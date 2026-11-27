@@ -24,7 +24,7 @@ public sealed partial class DeployedInvoiceTests
     {
         try
         {
-            (int code, string value, string reason) = await QueryAzureAsync("tsv", "functionapp", "function", "show",
+            (int code, string value, string reason) = await QueryAzureAsync("tsv", CancellationToken.None, "functionapp", "function", "show",
                 "--resource-group", Required("AZURE_RESOURCE_GROUP"), "--name", app,
                 "--function-name", "InvoiceNotificationDeliveryConsumer",
                 "--query", "length(config.bindings[?type=='serviceBusTrigger' && queueName=='notificationdeliveryevent-invoicing' && connection=='NotificationQueueOptions'])");
