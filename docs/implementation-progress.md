@@ -1,5 +1,24 @@
 # Research plan implementation
 
+## B10 invoice MCP status and draft preview
+
+The first MCP increment adds role-scoped status reads and calculates a draft with
+shared invoicing validation, tax and due-date rules. It uses the existing
+Invoicing biller and management-group token claims through stateless Streamable
+HTTP. See the [MCP access and verification guide](invoice-mcp.md) for the
+tool contract and remaining draft and machine-delegation work.
+
+Local verification passed 316 Core cases and 181 component and loopback storage
+cases with zero skips. The Release solution and deployed-test projects built,
+and combined authored line coverage was 93.86%.
+
+The prior delivery milestone closed in [PR #36](https://github.com/niobium-nz/Niobium.Invoicing/pull/36).
+The live test invoice reached Delivered after the verified provider receipt.
+Both Azure suites passed 55 cases on retry, the merge passed five production
+read-only checks, and Contracts 2.0.49 was published.
+[Azure test run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46391801610/attempts/2) ·
+[Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46399046812)
+
 ## Authenticated history reader implementation: 2026-11-14
 
 The next local increment exposes committed invoice/line history to the owning

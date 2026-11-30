@@ -2,6 +2,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.Protocol;
 using Niobium.Invoicing.Options;
 using Niobium.Messaging.ServiceBus;
 using Niobium.Notification;
@@ -40,9 +42,24 @@ namespace Niobium.Invoicing.Server
             builder.AddDatabase();
             builder.AddDatabaseResourceTokenSupport();
             builder.AddCore();
+            builder.Services.AddInvoiceMcp();
             builder.Services.AddInvoiceQueueTelemetry(builder.Configuration);
             builder.AddInvoicing(builder.Configuration.GetSection(nameof(BillingOptions)).Bind);
             return builder;
+        }
+
+        /// <summary>Registers the authenticated, stateless MCP endpoint and its tools.</summary>
+        public static IServiceCollection AddInvoiceMcp(this IServiceCollection services)
+        {
+            services.AddSingleton<InvoiceMcpEndpoint>();
+            services.AddMcpServer(options => options.ServerInfo = new Implementation
+            {
+                Name = "Niobium.Invoicing",
+                Version = "1.0.0",
+            })
+                .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
+                .WithTools<InvoiceMcpTools>();
+            return services;
         }
 
         /// <summary>

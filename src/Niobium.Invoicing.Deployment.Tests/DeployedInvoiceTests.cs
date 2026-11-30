@@ -786,14 +786,20 @@ public sealed partial class DeployedInvoiceTests
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await http.SendAsync(message);
     }
-    private static string Token(Guid user, Guid group) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+    private static string Token(Guid user, Guid group, string? role = null)
     {
-        Issuer = Required("TEST_TOKEN_ISSUER"),
-        Audience = Required("TEST_TOKEN_AUDIENCE"),
-        Expires = DateTime.UtcNow.AddMinutes(10),
-        Subject = new ClaimsIdentity([new Claim(ClaimTypes.Sid, user.ToString()), new Claim(ClaimTypes.GroupSid, group.ToString())]),
-        SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Required("TEST_SIGNING_KEY"))), SecurityAlgorithms.HmacSha256)
-    });
+        ClaimsIdentity identity = new([new Claim(ClaimTypes.Sid, user.ToString()), new Claim(ClaimTypes.GroupSid, group.ToString())]);
+        if (role != null)
+            identity.AddClaim(new Claim(ClaimTypes.Role, role));
+        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Required("TEST_TOKEN_ISSUER"),
+            Audience = Required("TEST_TOKEN_AUDIENCE"),
+            Expires = DateTime.UtcNow.AddMinutes(10),
+            Subject = identity,
+            SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Required("TEST_SIGNING_KEY"))), SecurityAlgorithms.HmacSha256)
+        });
+    }
     private static string Required(string key) => Environment.GetEnvironmentVariable(key) is { Length: > 0 } value ? value : throw new InvalidOperationException($"Required deployment test setting is missing: {key}");
     private static async Task Eventually(Func<Task<bool>> condition, string failure)
     {
