@@ -1,0 +1,59 @@
+using System.Security.Claims;
+
+namespace Niobium.Invoicing.Server;
+
+/// <summary>Defines the Entra resource and its approved biller mappings for MCP.</summary>
+public sealed class InvoiceMcpEntraOptions
+{
+    internal const string AuthenticationScheme = "InvoicingMcpEntra";
+    internal const string MetadataRoute = ".well-known/oauth-protected-resource/mcp";
+    private const string ReadPermission = "Invoicing.Read";
+
+    public bool Enabled { get; set; }
+    public Guid TenantId { get; set; }
+    public Guid ResourceAppId { get; set; }
+    public Guid ChatGptClientId { get; set; }
+    public string ResourceUrl { get; set; } = String.Empty;
+    public InvoiceMcpEntraBiller[] Billers { get; set; } = [];
+
+    internal string Authority => $"https://login.microsoftonline.com/{TenantId:D}/v2.0";
+    internal string Scope => $"api://{ResourceAppId:D}/{ReadPermission}";
+    internal string MetadataUrl => new Uri(new Uri(ResourceUrl), "/" + MetadataRoute).AbsoluteUri;
+
+    internal bool IsValid() => !Enabled || TenantId != Guid.Empty && ResourceAppId != Guid.Empty
+        && ChatGptClientId != Guid.Empty
+        && Uri.TryCreate(ResourceUrl, UriKind.Absolute, out Uri? uri)
+        && uri.AbsoluteUri == ResourceUrl && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.AbsolutePath == "/mcp"
+        && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0
+        && Billers.All(biller => biller.ObjectId != Guid.Empty && biller.BillerId != Guid.Empty
+            && biller.ManagementGroupId != Guid.Empty)
+        && Billers.Select(biller => biller.ObjectId).Distinct().Count() == Billers.Length;
+
+    internal ClaimsPrincipal? MapBiller(ClaimsPrincipal principal)
+    {
+        if (!Guid.TryParse(principal.FindFirstValue("tid"), out Guid tenant) || tenant != TenantId
+            || !Guid.TryParse(principal.FindFirstValue("azp"), out Guid client) || client != ChatGptClientId
+            || !Guid.TryParse(principal.FindFirstValue("oid"), out Guid user)
+            || principal.FindFirstValue("scp")?.Split(' ').Contains(ReadPermission, StringComparer.Ordinal) != true)
+            return null;
+
+        InvoiceMcpEntraBiller? biller = Billers.SingleOrDefault(entry => entry.ObjectId == user);
+        if (biller == null)
+            return null;
+
+        // Carry only the approved billing identity into the MCP handler for this request.
+        return new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.Sid, biller.BillerId.ToString("D")),
+            new Claim(ClaimTypes.GroupSid, biller.ManagementGroupId.ToString("D")),
+            new Claim(ClaimTypes.Role, InvoiceMcpTools.ReadRole),
+        ], AuthenticationScheme));
+    }
+}
+
+public sealed record InvoiceMcpEntraBiller
+{
+    public Guid ObjectId { get; init; }
+    public Guid BillerId { get; init; }
+    public Guid ManagementGroupId { get; init; }
+}

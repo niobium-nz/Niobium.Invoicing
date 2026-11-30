@@ -1,10 +1,18 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 using Moq;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Server;
@@ -19,6 +27,14 @@ public sealed class InvoiceMcpHttpTests
     private static readonly Guid BillerID = Guid.NewGuid();
     private static readonly Guid Tenant = Guid.NewGuid();
     private static readonly Guid CustomerID = Guid.NewGuid();
+    private static readonly Guid EntraTenant = Guid.NewGuid();
+    private static readonly Guid ResourceApp = Guid.NewGuid();
+    private static readonly Guid ChatGptClient = Guid.NewGuid();
+    private static readonly Guid EntraAccount = Guid.NewGuid();
+    private const string Resource = "https://invoices.example.invalid/mcp";
+    private const string Metadata = "https://invoices.example.invalid/.well-known/oauth-protected-resource/mcp";
+    private const string EntraScheme = "InvoicingMcpEntra";
+    private static string EntraAuthority => $"https://login.microsoftonline.com/{EntraTenant:D}/v2.0";
 
     [TestMethod]
     [DataRow("anonymous", "POST", false, 401)]
@@ -127,9 +143,98 @@ public sealed class InvoiceMcpHttpTests
         Assert.AreEqual(11500L, summary.GetProperty("grandTotalCents").GetInt64());
     }
 
-    private static IHost CreateHost(Action<IServiceCollection>? configure = null)
+    [TestMethod]
+    public async Task OAuth_challenge_and_metadata_publish_the_configured_resource_and_scope()
+    {
+        using IHost host = CreateHost(entra: true);
+        (int status, string _, IHeaderDictionary headers) = await SendAsync(host, new ClaimsPrincipal(), "POST", false, "{}");
+        Assert.AreEqual(401, status);
+        Assert.AreEqual($"Bearer resource_metadata=\"{Metadata}\", scope=\"api://{ResourceApp:D}/Invoicing.Read\"",
+            headers.WWWAuthenticate.ToString());
+
+        using IServiceScope scope = host.Services.CreateScope();
+        using MemoryStream responseBody = new();
+        DefaultHttpContext context = new() { RequestServices = scope.ServiceProvider };
+        context.Request.Host = new HostString("ignored.example.invalid");
+        context.Response.Body = responseBody;
+        InvoiceMcp function = CreateFunction(host);
+        await function.InvoiceMcpProtectedResource(context.Request).ExecuteResultAsync(ActionContextFor(context));
+        using JsonDocument document = JsonDocument.Parse(responseBody.ToArray());
+        JsonElement metadata = document.RootElement;
+        Assert.AreEqual(Resource, metadata.GetProperty("resource").GetString());
+        Assert.AreEqual(EntraAuthority, metadata.GetProperty("authorization_servers")[0].GetString());
+        Assert.AreEqual($"api://{ResourceApp:D}/Invoicing.Read", metadata.GetProperty("scopes_supported")[0].GetString());
+    }
+
+    [TestMethod]
+    [DataRow("valid", 200)]
+    [DataRow("signature", 401)]
+    [DataRow("issuer", 401)]
+    [DataRow("audience", 401)]
+    [DataRow("expired", 401)]
+    [DataRow("other-tenant", 403)]
+    [DataRow("other-client", 403)]
+    [DataRow("other-scope", 403)]
+    [DataRow("other-account", 403)]
+    public async Task Entra_oauth_requires_a_valid_delegated_access_token_and_approved_mapping(string mode, int expected)
+    {
+        using RSA signing = RSA.Create(2048);
+        using RSA wrong = RSA.Create(2048);
+        RsaSecurityKey trusted = new(signing) { KeyId = "test-trust" };
+        using IHost host = CreateHost(services => services.PostConfigure<JwtBearerOptions>(EntraScheme, jwt =>
+        {
+            OpenIdConnectConfiguration metadata = new() { Issuer = EntraAuthority };
+            metadata.SigningKeys.Add(trusted);
+            jwt.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
+        }), entra: true);
+
+        string token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = mode == "issuer" ? "https://wrong.example.invalid/v2.0" : EntraAuthority,
+            Audience = mode == "audience" ? Guid.NewGuid().ToString("D") : ResourceApp.ToString("D"),
+            IssuedAt = DateTime.UtcNow.AddHours(-1),
+            NotBefore = DateTime.UtcNow.AddHours(-1),
+            Expires = mode == "expired" ? DateTime.UtcNow.AddMinutes(-2) : DateTime.UtcNow.AddMinutes(5),
+            Claims = new Dictionary<string, object>
+            {
+                ["tid"] = (mode == "other-tenant" ? Guid.NewGuid() : EntraTenant).ToString("D"),
+                ["azp"] = (mode == "other-client" ? Guid.NewGuid() : ChatGptClient).ToString("D"),
+                ["oid"] = (mode == "other-account" ? Guid.NewGuid() : EntraAccount).ToString("D"),
+                ["scp"] = mode == "other-scope" ? "Invoicing.Draft" : "openid Invoicing.Read",
+            },
+            SigningCredentials = new SigningCredentials(
+                mode == "signature" ? new RsaSecurityKey(wrong) { KeyId = trusted.KeyId } : trusted, SecurityAlgorithms.RsaSha256),
+        });
+
+        (int status, string body, _) = await SendAsync(host, new ClaimsPrincipal(), "POST", false, """
+            {"jsonrpc":"2.0","id":4,"method":"tools/list"}
+            """, token);
+        Assert.AreEqual(expected, status);
+        if (expected == 200)
+        {
+            using JsonDocument message = ParseMessage(body);
+            Assert.AreEqual(2, message.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
+        }
+    }
+
+    private static IHost CreateHost(Action<IServiceCollection>? configure = null, bool entra = false)
     {
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+        if (entra)
+        {
+            const string section = nameof(InvoiceMcpEntraOptions);
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"{section}:Enabled"] = "true",
+                [$"{section}:TenantId"] = EntraTenant.ToString("D"),
+                [$"{section}:ResourceAppId"] = ResourceApp.ToString("D"),
+                [$"{section}:ChatGptClientId"] = ChatGptClient.ToString("D"),
+                [$"{section}:ResourceUrl"] = Resource,
+                [$"{section}:Billers:0:ObjectId"] = EntraAccount.ToString("D"),
+                [$"{section}:Billers:0:BillerId"] = BillerID.ToString("D"),
+                [$"{section}:Billers:0:ManagementGroupId"] = Tenant.ToString("D"),
+            });
+        }
         builder.Services.AddInvoiceMcp();
         configure?.Invoke(builder.Services);
         return builder.Build();
@@ -145,7 +250,7 @@ public sealed class InvoiceMcpHttpTests
     }
 
     private static async Task<(int, string, IHeaderDictionary)> SendAsync(IHost host, ClaimsPrincipal principal,
-        string method, bool origin, string json)
+        string method, bool origin, string json, string? bearer = null)
     {
         using IServiceScope scope = host.Services.CreateScope();
         using MemoryStream input = new(Encoding.UTF8.GetBytes(json));
@@ -158,15 +263,22 @@ public sealed class InvoiceMcpHttpTests
         context.Request.Body = input;
         context.Request.Headers.Accept = "application/json, text/event-stream";
         context.Request.Headers["Mcp-Protocol-Version"] = "2025-11-25";
+        if (bearer != null)
+            context.Request.Headers.Authorization = $"Bearer {bearer}";
         if (origin)
             context.Request.Headers.Origin = "https://browser.example.invalid";
         context.Response.Body = output;
-        InvoiceMcp function = new(host.Services.GetRequiredService<InvoiceMcpEndpoint>());
-        IActionResult result = function.Run(context.Request);
-        await result.ExecuteResultAsync(new ActionContext(context, new Microsoft.AspNetCore.Routing.RouteData(),
-            new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor()));
+        InvoiceMcp function = CreateFunction(host);
+        IActionResult result = await function.Run(context.Request);
+        await result.ExecuteResultAsync(ActionContextFor(context));
         return (context.Response.StatusCode, Encoding.UTF8.GetString(output.ToArray()), context.Response.Headers);
     }
+
+    private static InvoiceMcp CreateFunction(IHost host) => new(host.Services.GetRequiredService<InvoiceMcpEndpoint>(),
+        host.Services.GetRequiredService<IOptions<InvoiceMcpEntraOptions>>());
+
+    private static ActionContext ActionContextFor(HttpContext context) => new(context,
+        new Microsoft.AspNetCore.Routing.RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor());
 
     private static JsonDocument ParseMessage(string body)
     {

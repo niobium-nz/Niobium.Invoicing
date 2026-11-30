@@ -29,9 +29,47 @@ and `text/event-stream` in `Accept`. Responses carry `Cache-Control: no-store`.
 | `preview_invoice_draft` | `customerId`, 1 to 100 `lines` with `unitPriceCents` and `quantity`, and optional ISO 8601 `dueBy` | Currency, subtotal, tax, grand total and due time. The calculation uses the biller's current profile, its stored customer and the existing whole-unit and tax rules. The seven-day default uses the server's draft calculation time. |
 
 Draft previews calculate an unsaved invoice in memory. Persisted drafts and
-dedicated machine delegation are subsequent B10 work. Sending, cancellation and
+draft-write grants are subsequent B10 work. Sending, cancellation and
 payment tools require their own approved scopes under Q29.
 [Business decisions](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations)
+
+## ChatGPT with Entra OAuth
+
+The owner selected ChatGPT with Entra OAuth on 1 December 2026. The MCP endpoint
+can validate Entra v2 access tokens for a dedicated Invoicing resource app. This
+path uses a single authorized Entra tenant and ChatGPT OAuth client, the
+delegated `Invoicing.Read` scope, and an explicit mapping from each approved
+Entra object ID to a biller and management group. The mapping is applied after
+token validation and only within the MCP request.
+
+Configure these options for the target service environment:
+
+| `InvoiceMcpEntraOptions` key | Value |
+| --- | --- |
+| `Enabled` | `true` when the reviewed Entra registration and mappings are ready |
+| `TenantId` | Approved Entra tenant ID |
+| `ResourceAppId` | Dedicated Invoicing API registration's application ID |
+| `ChatGptClientId` | OAuth client registration's application ID used by ChatGPT |
+| `ResourceUrl` | Canonical HTTPS URL ending in `/mcp` |
+| `Billers:<index>:ObjectId` | Approved user's Entra object ID in the configured tenant |
+| `Billers:<index>:BillerId` and `Billers:<index>:ManagementGroupId` | The authorized Invoicing identity for that account |
+
+Expose `api://<ResourceAppId>/Invoicing.Read` on the resource registration.
+Use the redirect URI from the actual ChatGPT custom MCP configuration for the
+OAuth client registration. Enter any OAuth client secret in ChatGPT's connection
+setup. The Invoicing server verifies tokens using Entra signing metadata.
+
+When enabled, the server advertises protected resource metadata at
+`/.well-known/oauth-protected-resource/mcp` and in the 401 challenge. It rejects
+invalid signatures, audiences, issuers and lifetimes. It also rejects a valid
+token from an unapproved client or account or without the delegated read scope.
+[ChatGPT OAuth](https://developers.openai.com/plugins/build/auth)
+
+Activation requires projection of the reviewed environment settings into the
+existing deployment path. Live acceptance requires a ChatGPT connection that
+completes consent and reads an approved test biller's invoice. The local tests
+use synthetic signing keys to verify the challenge and token boundaries.
+[Delivery policy](delivery-and-operations.md)
 
 ## Verification
 
