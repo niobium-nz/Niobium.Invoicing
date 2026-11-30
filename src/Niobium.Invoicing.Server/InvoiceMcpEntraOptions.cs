@@ -58,7 +58,9 @@ public sealed class InvoiceMcpEntraOptions
         && Billers != null
         && Billers.All(biller => biller != null && biller.ObjectId != Guid.Empty && biller.BillerId != Guid.Empty
             && biller.ManagementGroupId != Guid.Empty)
-        && Billers.Select(biller => biller.ObjectId).Distinct().Count() == Billers.Length;
+        && Billers.Select(biller => biller.ObjectId).Distinct().Count() == Billers.Length
+        && Billers.GroupBy(biller => biller.BillerId)
+            .All(accounts => accounts.Select(account => account.ManagementGroupId).Distinct().Count() == 1);
 
     internal ClaimsPrincipal? MapBiller(ClaimsPrincipal principal)
     {

@@ -46,7 +46,8 @@ can validate Entra v2 access tokens for a dedicated Invoicing resource app. This
 path uses a single authorized Entra tenant and ChatGPT OAuth client, the
 delegated `Invoicing.Read` scope, and an explicit mapping from each approved
 Entra object ID to a biller and management group. The mapping is applied after
-token validation and only within the MCP request.
+token validation and only within the MCP request. Multiple approved Entra
+accounts can share a biller when they map to the same management group.
 
 Set the `InvoiceMcpEntraConfiguration` application setting to one JSON object
 for the target service environment. The existing Key Vault reference path
@@ -91,8 +92,12 @@ synthetic signing keys to verify the challenge and token boundaries.
 
 ## Verification
 
-Local component tests run the SDK through the same Functions result adapter with
-signed synthetic access tokens. Core tests cover the calculation, due dates,
+Local component tests run signed synthetic access tokens through the installed
+platform bearer middleware and the Functions result adapter. The bearer
+middleware passes unrecognized tokens downstream to the MCP handler.
+[Niobium 4.2.80 bearer middleware](https://github.com/niobium-nz/Niobium/blob/e82065df679af28d78b02ce1b25d78b970c57172/Niobium.Platform.Identity/BearerTokenMiddleware.cs)
+
+Core tests cover the calculation, due dates,
 profile ownership, currency and bounds. Candidate Azure tests use the existing
 test signing configuration and owned invoice fixtures to exercise role checks,
 ownership, status and an unchanged invoice ETag. The preview's external profile

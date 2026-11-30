@@ -9,7 +9,7 @@ check. Read access and saved-draft creation require separate grants. Saved draft
 use a caller-supplied ID for exact retries and are stored separately from issued
 invoices.
 
-Local verification passed 316 Core and 196 component and loopback storage cases.
+Local verification passed 316 Core and 198 component and loopback storage cases.
 The test roles and OAuth signing keys used in those cases were synthetic. Live
 acceptance requires the test API and ChatGPT client registrations, the approved
 account mapping and a ChatGPT connection that completes consent and calls the

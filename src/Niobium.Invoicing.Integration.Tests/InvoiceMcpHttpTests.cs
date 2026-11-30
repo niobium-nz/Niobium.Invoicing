@@ -16,6 +16,7 @@ using Microsoft.IdentityModel.Tokens;
 using Moq;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Server;
+using Niobium.Platform.Identity;
 using Niobium.Profile;
 
 namespace Niobium.Invoicing.Integration.Tests;
@@ -186,6 +187,23 @@ public sealed class InvoiceMcpHttpTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Entra_accounts_for_a_biller_require_the_same_management_group(bool conflicting)
+    {
+        using IHost host = CreateHost(entra: true, billers:
+        [
+            new() { ObjectId = EntraAccount, BillerId = BillerID, ManagementGroupId = Tenant },
+            new() { ObjectId = Guid.NewGuid(), BillerId = BillerID, ManagementGroupId = conflicting ? Guid.NewGuid() : Tenant },
+        ]);
+        IOptions<InvoiceMcpEntraOptions> options = host.Services.GetRequiredService<IOptions<InvoiceMcpEntraOptions>>();
+        if (conflicting)
+            Assert.ThrowsExactly<OptionsValidationException>(() => _ = options.Value);
+        else
+            Assert.HasCount(2, options.Value.Billers);
+    }
+
+    [TestMethod]
     [DataRow("valid", 200)]
     [DataRow("draft-allowed", 200)]
     [DataRow("draft-unmapped", 200)]
@@ -244,7 +262,8 @@ public sealed class InvoiceMcpHttpTests
         }
     }
 
-    private static IHost CreateHost(Action<IServiceCollection>? configure = null, bool entra = false, bool allowDrafts = false)
+    private static IHost CreateHost(Action<IServiceCollection>? configure = null, bool entra = false, bool allowDrafts = false,
+        InvoiceMcpEntraBiller[]? billers = null)
     {
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
         if (entra)
@@ -258,7 +277,7 @@ public sealed class InvoiceMcpHttpTests
                     ResourceAppId = ResourceApp,
                     ChatGptClientId = ChatGptClient,
                     ResourceUrl = Resource,
-                    Billers = [new()
+                    Billers = billers ?? [new()
                     {
                         ObjectId = EntraAccount,
                         BillerId = BillerID,
@@ -302,8 +321,14 @@ public sealed class InvoiceMcpHttpTests
             context.Request.Headers.Origin = "https://browser.example.invalid";
         context.Response.Body = output;
         InvoiceMcp function = CreateFunction(host);
-        IActionResult result = await function.Run(context.Request);
-        await result.ExecuteResultAsync(ActionContextFor(context));
+        // Exercise the installed platform middleware before the route handles the Entra scheme.
+        Type type = typeof(PrincipalParser).Assembly.GetType("Niobium.Platform.Identity.BearerTokenMiddleware", throwOnError: true)!;
+        IMiddleware bearerMiddleware = (IMiddleware)Activator.CreateInstance(type, HttpBoundaryTests.Parser())!;
+        await bearerMiddleware.InvokeAsync(context, async requestContext =>
+        {
+            IActionResult result = await function.Run(requestContext.Request);
+            await result.ExecuteResultAsync(ActionContextFor(requestContext));
+        });
         return (context.Response.StatusCode, Encoding.UTF8.GetString(output.ToArray()), context.Response.Headers);
     }
 
