@@ -114,15 +114,21 @@ A newly seeded reference is tracked as temporary until HTTP issuance returns suc
 
 Store the approved mailbox in the test environment secret `TEST_NOTIFICATION_RECIPIENT`. `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` can select the existing reference invoice used to identify the test biller. When both are absent, the owner-authorized fixture setup retains a reference invoice in real test storage and writes its IDs to `artifacts/deployed/test-invoice-fixture.json`. It reuses an existing test biller when available, or a synthetic biller snapshot when the test table is empty. A working downstream Invoice template for that biller is still necessary for actual email delivery; this suite does not invent a Notification template. Tests use synthetic recipient/customer data and snapshot fixtures; external profile provisioning and provider receipt handling are not covered.
 
-Cleanup verifies the ownership of the suite's temporary invoices and lines. A
-trusted suite can run against a deployment that has already captured a delivery
-receipt. After conditionally deleting the owned invoice, cleanup looks up that
-invoice's delivery projection by its exact keys, validates the observed version,
-deletes by ETag, and checks that the projection is absent. The delivery table
-may be absent on deployments before receipt activation. The retained reference
-fixture and shared tables stay outside temporary cleanup. Abrupt termination
-may leave temporary test records. Credentials, tokens, notification payloads
-and fixture response bodies must stay out of logs.
+The suite checks the generated invoice key for existing delivery evidence before
+claiming the test fixture. It records the two cases that attempt an approved
+notification send. When the deployed receipt listener is indexed, cleanup waits
+for both submission and delivery evidence for each notification fixture using
+the existing bounded wait. A fixture that has yet to receive that evidence stays
+in test storage and fails the suite for investigation.
+
+Cleanup checks run-specific ownership and validates the receipt representation
+before conditionally deleting the invoice. It removes the observed projection
+by ETag after the owned invoice and its other related rows are removed, then
+checks for absence. The delivery table may be absent before activation. This
+wait covers the expected provider facts for the fixture. Later provider events
+remain possible. The retained reference invoice and shared tables stay outside
+temporary cleanup. Credentials, tokens, notification payloads and fixture
+response bodies must stay out of logs.
 
 ## Invoice-item resource-token verification (B07)
 

@@ -29,6 +29,8 @@ public sealed partial class DeployedInvoiceTests
     private static readonly Guid customer = Guid.NewGuid();
     private static readonly string itemSubject = $"Synthetic CI service {biller:N}";
     private static readonly List<(Guid Biller, long ID)> invoices = [];
+    private static readonly HashSet<(Guid Biller, long ID)> notificationFixtures = [];
+    private static bool receiptConsumerIndexed;
     private static Guid referenceBiller;
     private static long referenceInvoice;
     private const string ReferenceTerms = "Niobium.Invoicing CI reference fixture";
@@ -75,6 +77,7 @@ public sealed partial class DeployedInvoiceTests
         _ = Required("TEST_SIGNING_KEY");
         _ = Required("TEST_TOKEN_ISSUER");
         _ = Required("TEST_TOKEN_AUDIENCE");
+        receiptConsumerIndexed = await IsNotificationReceiptConsumerIndexed();
         await EnsureReferenceInvoice();
     }
 
@@ -213,6 +216,7 @@ public sealed partial class DeployedInvoiceTests
             NotifyBillee = true
         };
         await using ServiceBusSender incoming = bus.CreateSender("issueinvoicecommand");
+        notificationFixtures.Add((sender, id));
         await incoming.SendMessageAsync(new ServiceBusMessage(JsonMarshaller.Marshall(command))
         {
             MessageId = Guid.NewGuid().ToString(),
@@ -320,6 +324,7 @@ public sealed partial class DeployedInvoiceTests
 
         using HttpRequestMessage request = new(HttpMethod.Get, $"/email/{referenceBiller}/invoices/{id}");
         request.Headers.Add("x-functions-key", await ReadExistingTestFunctionKey());
+        notificationFixtures.Add((referenceBiller, id));
         using HttpResponseMessage response = await http.SendAsync(request);
         Assert.AreEqual(HttpStatusCode.Created, response.StatusCode);
         Assert.AreEqual(0, (await response.Content.ReadAsByteArrayAsync()).Length);
@@ -455,6 +460,16 @@ public sealed partial class DeployedInvoiceTests
             "--resource-type", "Microsoft.Web/sites", "--api-version", "2024-11-01", "--query", "properties.defaultHostName");
         Assert.IsTrue(string.Equals(endpoint.Host, hostname, StringComparison.OrdinalIgnoreCase), "The test app must match the verified deployment host.");
         return app;
+    }
+
+    private static async Task<bool> IsNotificationReceiptConsumerIndexed()
+    {
+        string app = await VerifiedTestFunctionApp();
+        string count = await ReadAzureValue("functionapp", "function", "list",
+            "--resource-group", Required("AZURE_RESOURCE_GROUP"), "--name", app,
+            "--query", "length([?name=='InvoiceNotificationDeliveryConsumer' || ends_with(name, '/InvoiceNotificationDeliveryConsumer')])");
+        Assert.IsTrue(count is "0" or "1", "An unambiguous test receipt listener result is required.");
+        return count == "1";
     }
 
     private static async Task<string> ReadExistingTestFunctionKey()
@@ -617,6 +632,24 @@ public sealed partial class DeployedInvoiceTests
     {
         TableEntity owned = await Read(id, owningBiller);
         Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == customer, "Refusing to delete an unrelated invoice.");
+        TableClient receipts = tables.GetTableClient(NotificationDeliveryTable);
+        TableEntity? receipt = await ReadNotificationDelivery(receipts, owned.PartitionKey, owned.RowKey);
+        if (notificationFixtures.Contains((owningBiller, id)) && (receiptConsumerIndexed || receipt != null))
+        {
+            await Eventually(async () =>
+            {
+                receipt = await ReadNotificationDelivery(receipts, owned.PartitionKey, owned.RowKey);
+                return receipt != null && receipt.GetDateTimeOffset("SubmittedAt") != null && receipt.GetDateTimeOffset("DeliveredAt") != null;
+            }, "The owned notification did not record both expected provider facts before cleanup.");
+            owned = await Read(id, owningBiller);
+            Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == customer, "Refusing to delete a changed invoice owner.");
+        }
+        if (receipt != null)
+            Assert.IsTrue(receipt.PartitionKey == owned.PartitionKey && receipt.RowKey == owned.RowKey
+                && receipt.GetInt32("Version") == 1 && receipt.ETag != ETag.All
+                && !String.IsNullOrWhiteSpace(receipt.ETag.ToString()),
+                "Refusing to remove delivery evidence without the owned invoice key and an observed version.");
+
         await InvoicePaymentFixture.RemoveAsync(tables.GetTableClient(InvoicePaymentFixture.PaymentsTable),
             tables.GetTableClient(InvoicePaymentFixture.PostingsTable), tables.GetTableClient(InvoicePaymentIndexFixture.Table),
             owned, owningBiller, id, customer, () => InvoiceHistoryFixture.RemoveAsync(tables.GetTableClient(InvoiceHistoryFixture.RevisionsTable),
@@ -630,35 +663,27 @@ public sealed partial class DeployedInvoiceTests
                     ownedItems.Add(item);
                 }
                 await tables.GetTableClient(nameof(Invoice)).DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag);
-                await RemoveOwnedNotificationDelivery(owned);
                 foreach (TableEntity item in ownedItems)
                     await items.DeleteEntityAsync(item.PartitionKey, item.RowKey, item.ETag);
             }));
+        if (receipt != null)
+            await receipts.DeleteEntityAsync(owned.PartitionKey, owned.RowKey, receipt.ETag);
+        Assert.IsTrue(await ReadNotificationDelivery(receipts, owned.PartitionKey, owned.RowKey) is null,
+            "The owned invoice delivery projection must be absent after fixture cleanup.");
     }
 
-    private static async Task RemoveOwnedNotificationDelivery(TableEntity owned)
+    private static async Task<TableEntity?> ReadNotificationDelivery(TableClient table, string billerKey, string invoiceKey)
     {
-        TableClient receipts = tables.GetTableClient(NotificationDeliveryTable);
-        NullableResponse<TableEntity> evidence;
         try
         {
-            evidence = await receipts.GetEntityIfExistsAsync<TableEntity>(owned.PartitionKey, owned.RowKey, ["PartitionKey", "RowKey", "Version"]);
+            NullableResponse<TableEntity> evidence = await table.GetEntityIfExistsAsync<TableEntity>(
+                billerKey, invoiceKey, ["PartitionKey", "RowKey", "Version", "SubmittedAt", "DeliveredAt"]);
+            return evidence.HasValue ? evidence.Value : null;
         }
         catch (RequestFailedException failure) when (failure.Status == 404 && failure.ErrorCode == "TableNotFound")
         {
-            return;
+            return null;
         }
-        if (!evidence.HasValue)
-            return;
-
-        TableEntity receipt = evidence.Value;
-        Assert.IsTrue(receipt.PartitionKey == owned.PartitionKey && receipt.RowKey == owned.RowKey
-            && receipt.GetInt32("Version") == 1 && receipt.ETag != ETag.All
-            && !String.IsNullOrWhiteSpace(receipt.ETag.ToString()),
-            "Refusing to remove delivery evidence without the owned invoice key and an observed version.");
-        await receipts.DeleteEntityAsync(owned.PartitionKey, owned.RowKey, receipt.ETag);
-        Assert.IsFalse((await receipts.GetEntityIfExistsAsync<TableEntity>(owned.PartitionKey, owned.RowKey)).HasValue,
-            "The owned invoice delivery projection must be absent after fixture cleanup.");
     }
 
     private static async Task<long> SeedInvoice(Guid? issuer = null, Guid? group = null, string? recipient = null, long? invoiceID = null, bool legacyFrozen = false)
@@ -670,6 +695,9 @@ public sealed partial class DeployedInvoiceTests
             Assert.Fail("Generated invoice ID collides with existing items; refusing to modify them.");
         }
         Guid owningBiller = issuer ?? biller;
+        TableClient receipts = tables.GetTableClient(NotificationDeliveryTable);
+        Assert.IsTrue(await ReadNotificationDelivery(receipts, Invoice.BuildPartitionKey(owningBiller), Invoice.BuildRowKey(id)) is null,
+            "Generated invoice ID collides with existing delivery evidence; refusing to claim it.");
         Invoice invoice = Invoice.BuildNew(id, new Biller
         {
             PartitionKey = group ?? tenant,
