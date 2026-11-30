@@ -244,18 +244,23 @@ public sealed class InvoiceMcpHttpTests
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
         if (entra)
         {
-            const string section = nameof(InvoiceMcpEntraOptions);
             builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                [$"{section}:Enabled"] = "true",
-                [$"{section}:TenantId"] = EntraTenant.ToString("D"),
-                [$"{section}:ResourceAppId"] = ResourceApp.ToString("D"),
-                [$"{section}:ChatGptClientId"] = ChatGptClient.ToString("D"),
-                [$"{section}:ResourceUrl"] = Resource,
-                [$"{section}:Billers:0:ObjectId"] = EntraAccount.ToString("D"),
-                [$"{section}:Billers:0:BillerId"] = BillerID.ToString("D"),
-                [$"{section}:Billers:0:ManagementGroupId"] = Tenant.ToString("D"),
-                [$"{section}:Billers:0:MayCreateDrafts"] = allowDrafts.ToString(),
+                ["InvoiceMcpEntraConfiguration"] = JsonSerializer.Serialize(new InvoiceMcpEntraOptions
+                {
+                    Enabled = true,
+                    TenantId = EntraTenant,
+                    ResourceAppId = ResourceApp,
+                    ChatGptClientId = ChatGptClient,
+                    ResourceUrl = Resource,
+                    Billers = [new()
+                    {
+                        ObjectId = EntraAccount,
+                        BillerId = BillerID,
+                        ManagementGroupId = Tenant,
+                        MayCreateDrafts = allowDrafts,
+                    }],
+                }),
             });
         }
         builder.Services.AddInvoiceMcp();

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace Niobium.Invoicing.Server;
 
@@ -7,8 +8,10 @@ public sealed class InvoiceMcpEntraOptions
 {
     internal const string AuthenticationScheme = "InvoicingMcpEntra";
     internal const string MetadataRoute = ".well-known/oauth-protected-resource/mcp";
+    internal const string ConfigurationKey = "InvoiceMcpEntraConfiguration";
     private const string ReadPermission = "Invoicing.Read";
     private const string DraftPermission = "Invoicing.Draft";
+    private static readonly JsonSerializerOptions ConfigurationJson = new(JsonSerializerDefaults.Web) { MaxDepth = 8 };
 
     public bool Enabled { get; set; }
     public Guid TenantId { get; set; }
@@ -22,12 +25,38 @@ public sealed class InvoiceMcpEntraOptions
     internal string DraftScope => $"api://{ResourceAppId:D}/{DraftPermission}";
     internal string MetadataUrl => new Uri(new Uri(ResourceUrl), "/" + MetadataRoute).AbsoluteUri;
 
+    internal void Load(string? json)
+    {
+        if (String.IsNullOrWhiteSpace(json))
+            return;
+
+        InvoiceMcpEntraOptions? configured;
+        try
+        {
+            configured = JsonSerializer.Deserialize<InvoiceMcpEntraOptions>(json, ConfigurationJson);
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("The Invoicing Entra configuration must be a JSON object.");
+        }
+        if (configured == null)
+            throw new InvalidOperationException("The Invoicing Entra configuration must be a JSON object.");
+
+        Enabled = configured.Enabled;
+        TenantId = configured.TenantId;
+        ResourceAppId = configured.ResourceAppId;
+        ChatGptClientId = configured.ChatGptClientId;
+        ResourceUrl = configured.ResourceUrl;
+        Billers = configured.Billers;
+    }
+
     internal bool IsValid() => !Enabled || TenantId != Guid.Empty && ResourceAppId != Guid.Empty
         && ChatGptClientId != Guid.Empty
         && Uri.TryCreate(ResourceUrl, UriKind.Absolute, out Uri? uri)
         && uri.AbsoluteUri == ResourceUrl && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.AbsolutePath == "/mcp"
         && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0
-        && Billers.All(biller => biller.ObjectId != Guid.Empty && biller.BillerId != Guid.Empty
+        && Billers != null
+        && Billers.All(biller => biller != null && biller.ObjectId != Guid.Empty && biller.BillerId != Guid.Empty
             && biller.ManagementGroupId != Guid.Empty)
         && Billers.Select(biller => biller.ObjectId).Distinct().Count() == Billers.Length;
 

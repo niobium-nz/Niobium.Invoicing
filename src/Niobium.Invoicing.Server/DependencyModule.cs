@@ -55,7 +55,7 @@ namespace Niobium.Invoicing.Server
         public static IServiceCollection AddInvoiceMcp(this IServiceCollection services)
         {
             services.AddOptions<InvoiceMcpEntraOptions>()
-                .BindConfiguration(nameof(InvoiceMcpEntraOptions))
+                .Configure<IConfiguration>((options, config) => options.Load(config[InvoiceMcpEntraOptions.ConfigurationKey]))
                 .Validate(options => options.IsValid(), "The Invoicing Entra resource or biller mapping is invalid.");
             services.AddAuthentication().AddJwtBearer(InvoiceMcpEntraOptions.AuthenticationScheme);
             services.AddOptions<JwtBearerOptions>(InvoiceMcpEntraOptions.AuthenticationScheme)

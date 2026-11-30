@@ -48,18 +48,20 @@ delegated `Invoicing.Read` scope, and an explicit mapping from each approved
 Entra object ID to a biller and management group. The mapping is applied after
 token validation and only within the MCP request.
 
-Configure these options for the target service environment:
+Set the `InvoiceMcpEntraConfiguration` application setting to one JSON object
+for the target service environment. The existing Key Vault reference path
+supports supplying the whole settings object in one deployment binding.
 
-| `InvoiceMcpEntraOptions` key | Value |
+| JSON field | Value |
 | --- | --- |
 | `Enabled` | `true` when the reviewed Entra registration and mappings are ready |
 | `TenantId` | Approved Entra tenant ID |
 | `ResourceAppId` | Dedicated Invoicing API registration's application ID |
 | `ChatGptClientId` | OAuth client registration's application ID used by ChatGPT |
 | `ResourceUrl` | Canonical HTTPS URL ending in `/mcp` |
-| `Billers:<index>:ObjectId` | Approved user's Entra object ID in the configured tenant |
-| `Billers:<index>:BillerId` and `Billers:<index>:ManagementGroupId` | The authorized Invoicing identity for that account |
-| `Billers:<index>:MayCreateDrafts` | `true` for an account approved to create drafts |
+| `Billers[].ObjectId` | Approved user's Entra object ID in the configured tenant |
+| `Billers[].BillerId` and `Billers[].ManagementGroupId` | The authorized Invoicing identity for that account |
+| `Billers[].MayCreateDrafts` | `true` for an account approved to create drafts |
 
 Expose `api://<ResourceAppId>/Invoicing.Read` and
 `api://<ResourceAppId>/Invoicing.Draft` on the resource registration. Include the
