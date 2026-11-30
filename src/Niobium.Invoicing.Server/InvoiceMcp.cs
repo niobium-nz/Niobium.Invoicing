@@ -33,7 +33,7 @@ public sealed class InvoiceMcp(InvoiceMcpEndpoint endpoint, IOptions<InvoiceMcpE
             if (!verified.Succeeded || verified.Principal == null)
             {
                 request.HttpContext.Response.Headers.WWWAuthenticate =
-                    $"Bearer resource_metadata=\"{settings.MetadataUrl}\", scope=\"{settings.Scope}\"";
+                    $"Bearer resource_metadata=\"{settings.MetadataUrl}\", scope=\"{settings.ReadScope} {settings.DraftScope}\"";
                 return new UnauthorizedResult();
             }
             ClaimsPrincipal? mapped = settings.MapBiller(verified.Principal);
@@ -65,7 +65,7 @@ public sealed class InvoiceMcp(InvoiceMcpEndpoint endpoint, IOptions<InvoiceMcpE
         {
             resource = settings.ResourceUrl,
             authorization_servers = new[] { settings.Authority },
-            scopes_supported = new[] { settings.Scope, settings.DraftScope },
+            scopes_supported = new[] { settings.ReadScope, settings.DraftScope },
             bearer_methods_supported = new[] { "header" }
         });
         return new HttpResult(metadata.ExecuteAsync);

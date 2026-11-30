@@ -63,12 +63,17 @@ supports supplying the whole settings object in one deployment binding.
 | `Billers[].BillerId` and `Billers[].ManagementGroupId` | The authorized Invoicing identity for that account |
 | `Billers[].MayCreateDrafts` | `true` for an account approved to create drafts |
 
+In the resource app manifest, set `api.requestedAccessTokenVersion` to `2`.
 Expose `api://<ResourceAppId>/Invoicing.Read` and
-`api://<ResourceAppId>/Invoicing.Draft` on the resource registration. Include the
-draft scope for accounts approved to create drafts.
-Use the redirect URI from the actual ChatGPT custom MCP configuration for the
-OAuth client registration. Enter any OAuth client secret in ChatGPT's connection
-setup. The Invoicing server verifies tokens using Entra signing metadata.
+`api://<ResourceAppId>/Invoicing.Draft`. The server verifies v2 tokens using
+Entra signing metadata. [Microsoft Graph application API](https://learn.microsoft.com/graph/api/resources/apiapplication?view=graph-rest-1.0)
+
+Add both delegated scopes to the ChatGPT client registration and use the
+redirect URI from the actual ChatGPT custom MCP configuration. Enter any OAuth
+client secret in ChatGPT's connection setup. The initial challenge asks ChatGPT
+to obtain consent for both scopes. Draft creation also requires
+`MayCreateDrafts` on the approved account mapping. Reconnect an existing
+read-only connection to consent to the draft scope.
 
 When enabled, the server advertises protected resource metadata at
 `/.well-known/oauth-protected-resource/mcp` and in the 401 challenge. It rejects

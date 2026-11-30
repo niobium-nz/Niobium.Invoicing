@@ -158,12 +158,14 @@ public sealed class InvoiceMcpHttpTests
     }
 
     [TestMethod]
-    public async Task OAuth_challenge_and_metadata_publish_the_configured_resource_and_scope()
+    public async Task OAuth_challenge_and_metadata_publish_the_configured_resource_and_both_scopes()
     {
         using IHost host = CreateHost(entra: true);
         (int status, string _, IHeaderDictionary headers) = await SendAsync(host, new ClaimsPrincipal(), "POST", false, "{}");
         Assert.AreEqual(401, status);
-        Assert.AreEqual($"Bearer resource_metadata=\"{Metadata}\", scope=\"api://{ResourceApp:D}/Invoicing.Read\"",
+        string readScope = $"api://{ResourceApp:D}/Invoicing.Read";
+        string draftScope = $"api://{ResourceApp:D}/Invoicing.Draft";
+        Assert.AreEqual($"Bearer resource_metadata=\"{Metadata}\", scope=\"{readScope} {draftScope}\"",
             headers.WWWAuthenticate.ToString());
 
         using IServiceScope scope = host.Services.CreateScope();
@@ -177,7 +179,10 @@ public sealed class InvoiceMcpHttpTests
         JsonElement metadata = document.RootElement;
         Assert.AreEqual(Resource, metadata.GetProperty("resource").GetString());
         Assert.AreEqual(EntraAuthority, metadata.GetProperty("authorization_servers")[0].GetString());
-        Assert.AreEqual($"api://{ResourceApp:D}/Invoicing.Read", metadata.GetProperty("scopes_supported")[0].GetString());
+        JsonElement scopes = metadata.GetProperty("scopes_supported");
+        Assert.AreEqual(2, scopes.GetArrayLength());
+        Assert.AreEqual(readScope, scopes[0].GetString());
+        Assert.AreEqual(draftScope, scopes[1].GetString());
     }
 
     [TestMethod]
