@@ -19,8 +19,9 @@ evidence table. Production routing remains disabled. The coordinated producer
 route and live Invoicing status projection still need verification.
 [Notification PR #17](https://github.com/niobium-nz/Niobium.Notification/pull/17) · [Production verification](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46424935990) · [Lifecycle](invoice-lifecycle.md#provider-delivery-receipts)
 
-Notification PR #19 verified a dedicated missing-template fixture in TEST,
-including durable terminal evidence and replay without a second broker message.
+Notification PR #19 verified a dedicated missing-template fixture in TEST.
+Exact replay published the same failure event ID and time at a new broker
+sequence and preserved the committed submission row's ETag.
 The 17 candidate and 15 trusted cases passed. Production verified the running
 merge commit `f61274236449da166a1969aa682c0c9f580da2c2` with a read-only health
 check. The package workflow skipped publication because Contracts had no
