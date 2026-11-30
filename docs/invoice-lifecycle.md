@@ -93,10 +93,11 @@ event in `InvoiceSubmissionFailure`. The same event is idempotent
 and conflicting evidence requires investigation. The status shows the latest
 failure while retaining delivery confirmation, payment and cancellation facts.
 
-The listener is disabled until deployment enables
-`ENABLE_NOTIFICATION_SUBMISSION_FAILURES` and grants the existing managed
+The TEST deployment enables the listener and grants the existing managed
 identity receiver access to `notificationsubmissionfailureevent-invoicing`.
-Notification owns provisioning that queue and configuring the `Invoice` route.
+Production activation uses `ENABLE_NOTIFICATION_SUBMISSION_FAILURES` after
+Notification provisions that queue. Notification controls publishing through
+its explicit `Invoice` route.
 Invoicing provisioning includes `InvoiceSubmissionFailure` when a
 deployment supplies a storage table-name override.
 
