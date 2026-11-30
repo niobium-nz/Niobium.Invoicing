@@ -1,5 +1,6 @@
 using Azure;
 using Azure.Data.Tables;
+using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Deployment.Tests;
 
@@ -41,7 +42,7 @@ public sealed partial class DeployedInvoiceTests
         try
         {
             using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(20));
-            NullableResponse<TableEntity> row = await tables.GetTableClient(NotificationDeliveryTable)
+            NullableResponse<TableEntity> row = await tables.GetTableClient(InvoiceDeliveryFixture.Table)
                 .GetEntityIfExistsAsync<TableEntity>(owner, invoice, ["DeliveredAt"], deadline.Token);
             return !row.HasValue ? "missing" : row.Value.GetDateTimeOffset("DeliveredAt").HasValue ? "confirmed" : "unconfirmed";
         }
