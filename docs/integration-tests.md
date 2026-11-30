@@ -130,6 +130,10 @@ remain possible. The retained reference invoice and shared tables stay outside
 temporary cleanup. Credentials, tokens, notification payloads and fixture
 response bodies must stay out of logs.
 
+Loopback Table integration cases verify stale-key refusal, validation before
+parent deletion, cleanup after both expected facts, fixture preservation on
+timeout, and refusal to delete a changed receipt using an obsolete ETag.
+
 ## Invoice-item resource-token verification (B07)
 
 Azure [Table SAS access ranges](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-table-access-ranges) filter queries to the authorized range. The deployed point-read assertion therefore expects 404 for the second, out-of-range invoice and independently checks with the fixture credential that its item still exists with the same ETag. A query-only credential must reject an insert with 403.

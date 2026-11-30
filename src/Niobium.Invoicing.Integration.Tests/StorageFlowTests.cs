@@ -24,7 +24,8 @@ public sealed partial class StorageFlowTests
 {
     private static IHost? host;
     private static TableServiceClient? tableService;
-    private static readonly string prefix = "InvTest" + Guid.NewGuid().ToString("N");
+    // Retain the complete unique suffix within the Table Storage name limit.
+    private static readonly string prefix = "Inv" + Guid.NewGuid().ToString("N");
     private static readonly Dictionary<(Guid, Guid), Biller> profiles = [];
     private static readonly List<MessagingEntry<NotifyCommand>> messages = [];
     // Published Azurite development account key. This is an emulator fixture, never a cloud credential.
@@ -43,7 +44,7 @@ public sealed partial class StorageFlowTests
         TableClientOptions options = new();
         options.Retry.MaxRetries = 0;
         tableService = new TableServiceClient(uri, new TableSharedKeyCredential("devstoreaccount1", EmulatorKey), options);
-        foreach (string table in new[] { nameof(Invoice), nameof(InvoiceItem), nameof(Billee), InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable, nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex) })
+        foreach (string table in new[] { nameof(Invoice), nameof(InvoiceItem), nameof(Billee), InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable, nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table })
         {
             await tableService.CreateTableAsync(prefix + table);
         }
@@ -81,7 +82,7 @@ public sealed partial class StorageFlowTests
         host?.Dispose();
         if (tableService != null)
         {
-            foreach (string table in new[] { nameof(Invoice), nameof(InvoiceItem), nameof(Billee), InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable, nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex) })
+            foreach (string table in new[] { nameof(Invoice), nameof(InvoiceItem), nameof(Billee), InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable, nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table })
             {
                 await tableService.DeleteTableAsync(prefix + table);
             }

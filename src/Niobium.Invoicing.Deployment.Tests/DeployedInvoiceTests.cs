@@ -34,7 +34,6 @@ public sealed partial class DeployedInvoiceTests
     private static Guid referenceBiller;
     private static long referenceInvoice;
     private const string ReferenceTerms = "Niobium.Invoicing CI reference fixture";
-    private const string NotificationDeliveryTable = "InvoiceNotificationDelivery";
 
     [ClassInitialize]
     public static async Task Initialize(TestContext context)
@@ -628,28 +627,17 @@ public sealed partial class DeployedInvoiceTests
         }
     }
 
-    private static async Task DeleteOwnedInvoice(Guid owningBiller, long id)
+    private static Task DeleteOwnedInvoice(Guid owningBiller, long id)
+        => InvoiceDeliveryFixture.RemoveAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+            Invoice.BuildPartitionKey(owningBiller), Invoice.BuildRowKey(id),
+            notificationFixtures.Contains((owningBiller, id)), receiptConsumerIndexed,
+            condition => Eventually(condition, "The owned notification did not record both expected provider facts before cleanup."),
+            () => DeleteOwnedInvoiceRows(owningBiller, id));
+
+    private static async Task DeleteOwnedInvoiceRows(Guid owningBiller, long id)
     {
         TableEntity owned = await Read(id, owningBiller);
         Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == customer, "Refusing to delete an unrelated invoice.");
-        TableClient receipts = tables.GetTableClient(NotificationDeliveryTable);
-        TableEntity? receipt = await ReadNotificationDelivery(receipts, owned.PartitionKey, owned.RowKey);
-        if (notificationFixtures.Contains((owningBiller, id)) && (receiptConsumerIndexed || receipt != null))
-        {
-            await Eventually(async () =>
-            {
-                receipt = await ReadNotificationDelivery(receipts, owned.PartitionKey, owned.RowKey);
-                return receipt != null && receipt.GetDateTimeOffset("SubmittedAt") != null && receipt.GetDateTimeOffset("DeliveredAt") != null;
-            }, "The owned notification did not record both expected provider facts before cleanup.");
-            owned = await Read(id, owningBiller);
-            Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == customer, "Refusing to delete a changed invoice owner.");
-        }
-        if (receipt != null)
-            Assert.IsTrue(receipt.PartitionKey == owned.PartitionKey && receipt.RowKey == owned.RowKey
-                && receipt.GetInt32("Version") == 1 && receipt.ETag != ETag.All
-                && !String.IsNullOrWhiteSpace(receipt.ETag.ToString()),
-                "Refusing to remove delivery evidence without the owned invoice key and an observed version.");
-
         await InvoicePaymentFixture.RemoveAsync(tables.GetTableClient(InvoicePaymentFixture.PaymentsTable),
             tables.GetTableClient(InvoicePaymentFixture.PostingsTable), tables.GetTableClient(InvoicePaymentIndexFixture.Table),
             owned, owningBiller, id, customer, () => InvoiceHistoryFixture.RemoveAsync(tables.GetTableClient(InvoiceHistoryFixture.RevisionsTable),
@@ -666,24 +654,6 @@ public sealed partial class DeployedInvoiceTests
                 foreach (TableEntity item in ownedItems)
                     await items.DeleteEntityAsync(item.PartitionKey, item.RowKey, item.ETag);
             }));
-        if (receipt != null)
-            await receipts.DeleteEntityAsync(owned.PartitionKey, owned.RowKey, receipt.ETag);
-        Assert.IsTrue(await ReadNotificationDelivery(receipts, owned.PartitionKey, owned.RowKey) is null,
-            "The owned invoice delivery projection must be absent after fixture cleanup.");
-    }
-
-    private static async Task<TableEntity?> ReadNotificationDelivery(TableClient table, string billerKey, string invoiceKey)
-    {
-        try
-        {
-            NullableResponse<TableEntity> evidence = await table.GetEntityIfExistsAsync<TableEntity>(
-                billerKey, invoiceKey, ["PartitionKey", "RowKey", "Version", "SubmittedAt", "DeliveredAt"]);
-            return evidence.HasValue ? evidence.Value : null;
-        }
-        catch (RequestFailedException failure) when (failure.Status == 404 && failure.ErrorCode == "TableNotFound")
-        {
-            return null;
-        }
     }
 
     private static async Task<long> SeedInvoice(Guid? issuer = null, Guid? group = null, string? recipient = null, long? invoiceID = null, bool legacyFrozen = false)
@@ -695,9 +665,8 @@ public sealed partial class DeployedInvoiceTests
             Assert.Fail("Generated invoice ID collides with existing items; refusing to modify them.");
         }
         Guid owningBiller = issuer ?? biller;
-        TableClient receipts = tables.GetTableClient(NotificationDeliveryTable);
-        Assert.IsTrue(await ReadNotificationDelivery(receipts, Invoice.BuildPartitionKey(owningBiller), Invoice.BuildRowKey(id)) is null,
-            "Generated invoice ID collides with existing delivery evidence; refusing to claim it.");
+        await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+            Invoice.BuildPartitionKey(owningBiller), Invoice.BuildRowKey(id));
         Invoice invoice = Invoice.BuildNew(id, new Biller
         {
             PartitionKey = group ?? tenant,
