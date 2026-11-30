@@ -9,7 +9,8 @@ internal static class InvoiceDeliveryFixture
 
     internal static async Task RequireUnclaimedAsync(TableClient table, string billerKey, string invoiceKey)
     {
-        if (await ReadAsync(table, billerKey, invoiceKey) != null)
+        TableEntity? existing = await ReadAsync(table, billerKey, invoiceKey);
+        if (existing != null)
             throw new InvalidOperationException("Generated invoice ID collides with existing delivery evidence; refusing to claim it.");
     }
 
@@ -34,7 +35,8 @@ internal static class InvoiceDeliveryFixture
         await removeOwnedInvoice();
         if (receipt != null)
             await table.DeleteEntityAsync(billerKey, invoiceKey, receipt.ETag);
-        if (await ReadAsync(table, billerKey, invoiceKey) != null)
+        TableEntity? remaining = await ReadAsync(table, billerKey, invoiceKey);
+        if (remaining != null)
             throw new InvalidOperationException("The owned invoice delivery projection must be absent after fixture cleanup.");
     }
 
