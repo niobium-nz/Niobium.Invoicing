@@ -5,8 +5,7 @@ using Niobium.Invoicing.History;
 namespace Niobium.Invoicing.Flows;
 
 public sealed partial class InvoiceLifecycleFlow(IDomainRepository<InvoiceDomain, Invoice> invoices, TimeProvider clock,
-    IDomainRepository<InvoiceNotificationDeliveryDomain, InvoiceNotificationDelivery> deliveries,
-    IDomainRepository<InvoiceSubmissionFailureDomain, InvoiceSubmissionFailure> failures) : IFlow
+    IDomainRepository<InvoiceNotificationDeliveryDomain, InvoiceNotificationDelivery> deliveries) : IFlow
 {
     public async Task<InvoiceHistoryPage> GetHistoryAsync(Guid biller, long invoice, Guid tenant, string? continuation = null,
         CancellationToken cancellationToken = default)
@@ -46,10 +45,7 @@ public sealed partial class InvoiceLifecycleFlow(IDomainRepository<InvoiceDomain
         StorageKey key = InvoiceNotificationDelivery.BuildKey(biller, invoice);
         InvoiceNotificationDeliveryDomain delivery = await deliveries.GetAsync(key.PartitionKey, key.RowKey,
             forceLoad: true, cancellationToken: cancellationToken);
-        InvoiceLifecycleStatus delivered = await delivery.ProjectAsync(status, cancellationToken);
-        InvoiceSubmissionFailureDomain failure = await failures.GetAsync(key.PartitionKey, key.RowKey,
-            forceLoad: true, cancellationToken: cancellationToken);
-        return await failure.ProjectAsync(delivered, cancellationToken);
+        return await delivery.ProjectAsync(status, cancellationToken);
     }
 
     private Task<InvoiceDomain> LoadAsync(Guid biller, long invoice, CancellationToken cancellationToken)

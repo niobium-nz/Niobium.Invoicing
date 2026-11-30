@@ -3,7 +3,8 @@ namespace Niobium.Invoicing.Delivery;
 /// <summary>Persisted evidence for the original frozen invoice notification.</summary>
 public sealed record InvoiceNotificationDelivery
 {
-    internal const int CurrentVersion = 1;
+    internal const int ReceiptVersion = 1;
+    internal const int SubmissionFailureVersion = 2;
 
     public int Version
     {
@@ -94,18 +95,48 @@ public sealed record InvoiceNotificationDelivery
         get;
         init;
     }
+    public string? SubmissionFailureEventID
+    {
+        get;
+        private init;
+    }
+    public DateTimeOffset? SubmissionFailedAt
+    {
+        get;
+        private init;
+    }
+    public int? SubmissionFailureCode
+    {
+        get;
+        private init;
+    }
 
     internal static StorageKey BuildKey(Guid biller, long invoice)
         => new(Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(invoice));
 
-    internal static InvoiceNotificationDelivery Create(StorageKey key, string submissionID, string provider, string providerMessageID)
+    internal static InvoiceNotificationDelivery Create(StorageKey key, string submissionID,
+        string provider = "", string providerMessageID = "")
         => new()
         {
-            Version = CurrentVersion,
+            Version = ReceiptVersion,
             Biller = key.PartitionKey,
             InvoiceID = key.RowKey,
             SubmissionID = submissionID,
             Provider = provider,
             ProviderMessageID = providerMessageID,
         };
+
+    internal InvoiceNotificationDelivery WithProvider(string provider, string providerMessageID) => this with
+    {
+        Provider = provider,
+        ProviderMessageID = providerMessageID,
+    };
+
+    internal InvoiceNotificationDelivery WithSubmissionFailure(string eventID, DateTimeOffset at, InvoiceNotificationFailure kind) => this with
+    {
+        Version = SubmissionFailureVersion,
+        SubmissionFailureEventID = eventID,
+        SubmissionFailedAt = at.ToUniversalTime(),
+        SubmissionFailureCode = (int)kind,
+    };
 }

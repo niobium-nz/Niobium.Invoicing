@@ -5,8 +5,7 @@ using Niobium.Notification;
 namespace Niobium.Invoicing.Flows;
 
 public sealed class InvoiceNotificationDeliveryFlow(IDomainRepository<InvoiceDomain, Invoice> invoices,
-    IDomainRepository<InvoiceNotificationDeliveryDomain, InvoiceNotificationDelivery> deliveries,
-    IDomainRepository<InvoiceSubmissionFailureDomain, InvoiceSubmissionFailure> failures) : IFlow
+    IDomainRepository<InvoiceNotificationDeliveryDomain, InvoiceNotificationDelivery> deliveries) : IFlow
 {
     public async Task RunAsync(NotificationDeliveryEvent receipt, CancellationToken cancellationToken = default)
     {
@@ -20,11 +19,11 @@ public sealed class InvoiceNotificationDeliveryFlow(IDomainRepository<InvoiceDom
 
     public async Task RunAsync(NotificationSubmissionFailureEvent failure, CancellationToken cancellationToken = default)
     {
-        (Guid biller, long invoice) = InvoiceSubmissionFailureDomain.VerifyReference(failure);
+        (Guid biller, long invoice) = InvoiceNotificationDeliveryDomain.VerifyReference(failure);
         StorageKey key = await VerifyOperationAsync(biller, invoice, failure.NotificationID, cancellationToken);
-        InvoiceSubmissionFailureDomain submission = await failures.GetAsync(key.PartitionKey, key.RowKey,
+        InvoiceNotificationDeliveryDomain delivery = await deliveries.GetAsync(key.PartitionKey, key.RowKey,
             forceLoad: true, cancellationToken: cancellationToken);
-        await submission.RecordAsync(failure, key, cancellationToken);
+        await delivery.RecordFailureAsync(failure, key, cancellationToken);
     }
 
     private async Task<StorageKey> VerifyOperationAsync(Guid biller, long invoice, string operation, CancellationToken cancellationToken)

@@ -119,7 +119,6 @@ var notificationFailureSettings = useNotificationFailureQueue ? [] : [
 ]
 
 var dataStorageAccountName = replace('${appShortName}-${abbrs.storageStorageAccounts}d${environmentName}', '-', '')
-var configuredStorageTables = filter(split(storageTableNames, ','), tableName => !empty(tableName) && toLower(tableName) != 'invoicesubmissionfailure')
 module dataStorageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {
   params: {
     name: dataStorageAccountName
@@ -141,7 +140,7 @@ module dataStorageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {
       ]
     }
     tableServices: {
-      tables: [for tableName in concat(configuredStorageTables, ['InvoiceSubmissionFailure']): { name: tableName }]
+      tables: [for tableName in (empty(storageTableNames) ? [] : split(storageTableNames, ',')): { name: tableName }]
       corsRules: [
         {
           allowedOrigins: ['*']

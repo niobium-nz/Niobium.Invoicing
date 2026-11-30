@@ -25,22 +25,60 @@ public sealed class InvoiceNotificationDeliveryDomain(
         CancellationToken cancellationToken)
     {
         StorageKey key = InvoiceNotificationDelivery.BuildKey(biller, invoice);
+        InvoiceNotificationDelivery? existing = await LoadEvidenceAsync(key, receipt.SubmissionID, cancellationToken);
+        if (existing?.Provider is { Length: > 0 } provider
+            && (provider != receipt.Provider || existing.ProviderMessageID != receipt.ProviderMessageID))
+            throw Conflict("The receipt belongs to another provider message.");
+
+        InvoiceNotificationDelivery current = existing ?? InvoiceNotificationDelivery.Create(key,
+            receipt.SubmissionID, receipt.Provider, receipt.ProviderMessageID);
+        InvoiceNotificationDelivery next = Observe(current, receipt).WithProvider(receipt.Provider, receipt.ProviderMessageID);
+        if (next != current)
+            await SaveAsync([next], cancellationToken: cancellationToken);
+    }
+
+    internal static (Guid Biller, long InvoiceID) VerifyReference(NotificationSubmissionFailureEvent failure)
+    {
+        ArgumentNullException.ThrowIfNull(failure);
+        if (!Invoice.TryParseFullID(failure.NotificationID, out Guid biller, out long invoice)
+            || biller != failure.Tenant || failure.Channel != Constants.InvoiceNotificationChannel
+            || failure.OccurredAt == default || !Enum.IsDefined(failure.Kind)
+            || !ValidValue(failure.ID, 128) || !ValidValue(failure.SubmissionID, 128))
+            throw new ApplicationException(InternalError.BadRequest, "Invalid invoice notification submission failure.");
+        return (biller, invoice);
+    }
+
+    internal async Task RecordFailureAsync(NotificationSubmissionFailureEvent failure, StorageKey key,
+        CancellationToken cancellationToken)
+    {
+        InvoiceNotificationFailure kind = failure.Kind switch
+        {
+            NotificationSubmissionFailureKind.TemplateMissing => InvoiceNotificationFailure.TemplateMissing,
+            NotificationSubmissionFailureKind.ProviderRejected => InvoiceNotificationFailure.ProviderRejected,
+            _ => throw Conflict("Unsupported invoice notification submission failure."),
+        };
+        InvoiceNotificationDelivery? existing = await LoadEvidenceAsync(key, failure.SubmissionID, cancellationToken);
+        InvoiceNotificationDelivery current = existing ?? InvoiceNotificationDelivery.Create(key, failure.SubmissionID);
+        InvoiceNotificationDelivery next = current.WithSubmissionFailure(failure.ID, failure.OccurredAt, kind);
+        if (next == current)
+            return;
+        if (current.SubmissionFailureEventID != null)
+            throw Conflict("The invoice already has different submission failure evidence.");
+        await SaveAsync([next], cancellationToken: cancellationToken);
+    }
+
+    private async Task<InvoiceNotificationDelivery?> LoadEvidenceAsync(StorageKey key, string submissionID, CancellationToken cancellationToken)
+    {
         if (key.PartitionKey != PartitionKey || key.RowKey != RowKey)
-            throw Conflict("The receipt belongs to another invoice.");
+            throw Conflict("The notification evidence belongs to another invoice.");
         InvoiceNotificationDelivery? existing = await TryGetEntityAsync(cancellationToken);
         if (existing != null)
         {
             VerifyStoredEvidence(existing);
-            if (existing.SubmissionID != receipt.SubmissionID || existing.Provider != receipt.Provider
-                || existing.ProviderMessageID != receipt.ProviderMessageID)
-                throw Conflict("The receipt belongs to another notification submission.");
+            if (existing.SubmissionID != submissionID)
+                throw Conflict("The evidence belongs to another notification submission.");
         }
-
-        InvoiceNotificationDelivery current = existing ?? InvoiceNotificationDelivery.Create(key,
-            receipt.SubmissionID, receipt.Provider, receipt.ProviderMessageID);
-        InvoiceNotificationDelivery next = Observe(current, receipt);
-        if (next != current)
-            await SaveAsync([next], cancellationToken: cancellationToken);
+        return existing;
     }
 
     internal async Task<InvoiceLifecycleStatus> ProjectAsync(InvoiceLifecycleStatus status, CancellationToken cancellationToken)
@@ -56,12 +94,15 @@ public sealed class InvoiceNotificationDeliveryDomain(
 
         InvoiceDeliveryState delivery = delivered.HasValue ? InvoiceDeliveryState.Delivered
             : evidence.SubmittedAt.HasValue ? InvoiceDeliveryState.Delivering : status.Delivery;
+        bool useSubmissionFailure = evidence.SubmissionFailedAt is DateTimeOffset failedAt
+            && (evidence.LastFailureAt is not DateTimeOffset receiptFailure || failedAt > receiptFailure);
         return status with
         {
             Delivery = delivery,
             ConfirmedDeliveredAt = delivered,
-            Notification = new(evidence.SubmittedAt, evidence.LastDelayedAt, evidence.LastFailureAt,
-                (InvoiceNotificationFailure?)evidence.LastFailureCode),
+            Notification = new(evidence.SubmittedAt, evidence.LastDelayedAt,
+                useSubmissionFailure ? evidence.SubmissionFailedAt : evidence.LastFailureAt,
+                (InvoiceNotificationFailure?)(useSubmissionFailure ? evidence.SubmissionFailureCode : evidence.LastFailureCode)),
         };
     }
 
@@ -119,11 +160,25 @@ public sealed class InvoiceNotificationDeliveryDomain(
 
     private void VerifyStoredEvidence(InvoiceNotificationDelivery evidence)
     {
-        if (evidence.Version != InvoiceNotificationDelivery.CurrentVersion
-            || evidence.Biller != PartitionKey || evidence.InvoiceID != RowKey
+        bool validSubmissionFailure = evidence.Version switch
+        {
+            InvoiceNotificationDelivery.ReceiptVersion => evidence.SubmissionFailureEventID == null
+                && evidence.SubmissionFailedAt == null && evidence.SubmissionFailureCode == null,
+            InvoiceNotificationDelivery.SubmissionFailureVersion => evidence.SubmissionFailedAt.HasValue
+                && ValidObservation(evidence.SubmissionFailedAt, evidence.SubmissionFailureEventID)
+                && evidence.SubmissionFailureCode is (int)InvoiceNotificationFailure.TemplateMissing or (int)InvoiceNotificationFailure.ProviderRejected,
+            _ => false,
+        };
+        bool knownProvider = ValidValue(evidence.Provider, 50) && ValidValue(evidence.ProviderMessageID, 128);
+        bool submissionOnly = evidence.Version == InvoiceNotificationDelivery.SubmissionFailureVersion
+            && String.IsNullOrEmpty(evidence.Provider) && String.IsNullOrEmpty(evidence.ProviderMessageID)
+            && evidence.SubmittedAt == null && evidence.DeliveredAt == null
+            && evidence.LastDelayedAt == null && evidence.LastFailureAt == null;
+
+        if (evidence.Biller != PartitionKey || evidence.InvoiceID != RowKey
             || String.IsNullOrWhiteSpace(evidence.ETag) || evidence.ETag == "*"
-            || !ValidValue(evidence.SubmissionID, 128) || !ValidValue(evidence.Provider, 50)
-            || !ValidValue(evidence.ProviderMessageID, 128)
+            || !ValidValue(evidence.SubmissionID, 128) || !(knownProvider || submissionOnly)
+            || !validSubmissionFailure
             || !ValidObservation(evidence.SubmittedAt, evidence.SubmittedEventID)
             || !ValidObservation(evidence.DeliveredAt, evidence.DeliveredEventID)
             || !ValidObservation(evidence.LastDelayedAt, evidence.DelayEventID)

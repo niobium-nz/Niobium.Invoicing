@@ -88,18 +88,18 @@ link and public HTML continue to use the invoice's cancellation and token rules.
 
 Definitive submission failure evidence adds `TemplateMissing` and
 `ProviderRejected` to `lastFailure`. Invoicing checks the envelope ID, channel,
-biller and original frozen operation. It records the first accepted terminal
-event in `InvoiceSubmissionFailure`. The same event is idempotent
-and conflicting evidence requires investigation. The status shows the latest
-failure while retaining delivery confirmation, payment and cancellation facts.
+biller and original frozen operation. Both event types share one conditional
+`InvoiceNotificationDelivery` row and one stored submission ID. A new terminal
+failure uses version 2 of that row. Existing receipt-only rows use version 1.
+Exact failure replays preserve the stored evidence. The status shows the most
+recent failure while retaining delivery confirmation, payment and cancellation
+facts. Keep version 2 read support when disabling the route after activation.
 
 The TEST deployment enables the listener and grants the existing managed
 identity receiver access to `notificationsubmissionfailureevent-invoicing`.
-Production activation uses `ENABLE_NOTIFICATION_SUBMISSION_FAILURES` after
+A separate reviewed production deployment change enables the listener after
 Notification provisions that queue. Notification controls publishing through
 its explicit `Invoice` route.
-Invoicing provisioning includes `InvoiceSubmissionFailure` when a
-deployment supplies a storage table-name override.
 
 ## HTTP contracts
 

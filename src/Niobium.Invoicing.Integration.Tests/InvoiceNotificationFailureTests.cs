@@ -1,3 +1,4 @@
+using Azure;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.Delivery;
@@ -24,16 +25,7 @@ public sealed partial class StorageFlowTests
         InvoiceNotificationDeliveryFlow notifications = host.Services.GetRequiredService<InvoiceNotificationDeliveryFlow>();
         InvoiceNotificationFailureConsumer consumer = new(notifications);
         DateTimeOffset at = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
-        NotificationSubmissionFailureEvent failure = new()
-        {
-            ID = "submission-failure",
-            Tenant = request.BillerID,
-            Channel = "Invoice",
-            NotificationID = Invoice.BuildFullID(request.BillerID, request.InvoiceID),
-            SubmissionID = "original-invoice-submission",
-            Kind = outcome,
-            OccurredAt = at,
-        };
+        NotificationSubmissionFailureEvent failure = FailureEvent(request, outcome, at);
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => ReceiveFailure(consumer, failure, "wrong-envelope"));
         await Assert.ThrowsExactlyAsync<ApplicationException>(() => ReceiveFailure(consumer, failure));
 
@@ -54,8 +46,8 @@ public sealed partial class StorageFlowTests
         failure.Channel = "Invoice";
         await ReceiveFailure(consumer, failure);
 
-        IRepository<InvoiceSubmissionFailure> evidenceRows = host.Services.GetRequiredService<IRepository<InvoiceSubmissionFailure>>();
-        InvoiceSubmissionFailure stored = (await evidenceRows.RetrieveAsync(biller, invoice))!;
+        IRepository<InvoiceNotificationDelivery> evidenceRows = host.Services.GetRequiredService<IRepository<InvoiceNotificationDelivery>>();
+        InvoiceNotificationDelivery stored = (await evidenceRows.RetrieveAsync(biller, invoice))!;
         await ReceiveFailure(consumer, failure);
         failure.OccurredAt = at.AddSeconds(1);
         await Assert.ThrowsExactlyAsync<ApplicationException>(() => ReceiveFailure(consumer, failure));
@@ -67,7 +59,12 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(new InvoiceNotificationProgress(null, null, at, expected), withFailure.Notification);
 
         InvoiceNotificationDeliveryConsumer receipts = new(notifications);
-        await Receive(receipts, Receipt(request, NotificationDeliveryKind.Delivered, "delivered", at.AddSeconds(2)));
+        NotificationDeliveryEvent delivered = Receipt(request, NotificationDeliveryKind.Delivered, "delivered", at.AddSeconds(2));
+        delivered.SubmissionID = "unrelated-submission";
+        await Assert.ThrowsExactlyAsync<ApplicationException>(() => Receive(receipts, delivered));
+        Assert.AreEqual(stored.ETag, (await evidenceRows.RetrieveAsync(biller, invoice))?.ETag);
+        delivered.SubmissionID = failure.SubmissionID;
+        await Receive(receipts, delivered);
         InvoiceLifecycleStatus confirmed = await lifecycle.GetAsync(request.BillerID, request.InvoiceID, request.Tenant);
         Assert.AreEqual(InvoiceDeliveryState.Delivered, confirmed.Delivery);
         Assert.AreEqual(expected, confirmed.Notification?.LastFailure);
@@ -79,6 +76,55 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(original.ETag, (await invoiceRows.RetrieveAsync(biller, invoice))?.ETag);
         Assert.IsEmpty(messages);
     }
+
+    [TestMethod]
+    public async Task ReceiptAndFailureShareASubmissionAndConditionalVersion()
+    {
+        IssueInvoiceRequest request = await NewRequest();
+        await host!.Services.GetRequiredService<IssueFlow>().RunAsync(request, null, default);
+        StorageKey key = InvoiceNotificationDelivery.BuildKey(request.BillerID, request.InvoiceID);
+        var invoices = host.Services.GetRequiredService<IDomainRepository<InvoiceDomain, Invoice>>();
+        InvoiceDomain owner = await invoices.GetAsync(key.PartitionKey, key.RowKey, forceLoad: true);
+        await owner.FreezeAsync(request.InvoiceItems.ToArray(), "synthetic-integration-salt", default);
+        InvoiceNotificationDeliveryFlow notifications = host.Services.GetRequiredService<InvoiceNotificationDeliveryFlow>();
+        InvoiceNotificationDeliveryConsumer receipts = new(notifications);
+        InvoiceNotificationFailureConsumer failures = new(notifications);
+        DateTimeOffset at = DateTimeOffset.UtcNow;
+        await Receive(receipts, Receipt(request, NotificationDeliveryKind.Submitted, "submitted", at));
+
+        NotificationSubmissionFailureEvent failure = FailureEvent(request, NotificationSubmissionFailureKind.ProviderRejected, at.AddSeconds(1));
+        string submissionID = failure.SubmissionID;
+        failure.SubmissionID = "unrelated-submission";
+        await Assert.ThrowsExactlyAsync<ApplicationException>(() => ReceiveFailure(failures, failure));
+
+        var repository = host.Services.GetRequiredService<IDomainRepository<InvoiceNotificationDeliveryDomain, InvoiceNotificationDelivery>>();
+        InvoiceNotificationDeliveryDomain stale = await repository.GetAsync(key.PartitionKey, key.RowKey, forceLoad: true);
+        await stale.GetEntityAsync();
+        failure.SubmissionID = submissionID;
+        await ReceiveFailure(failures, failure);
+
+        NotificationDeliveryEvent delivered = Receipt(request, NotificationDeliveryKind.Delivered, "delivered", at.AddSeconds(2));
+        RequestFailedException conflict = await Assert.ThrowsExactlyAsync<RequestFailedException>(() =>
+            stale.RecordAsync(delivered, request.BillerID, request.InvoiceID, default));
+        Assert.AreEqual(412, conflict.Status);
+        await Receive(receipts, delivered);
+        InvoiceLifecycleStatus status = await host.Services.GetRequiredService<InvoiceLifecycleFlow>()
+            .GetAsync(request.BillerID, request.InvoiceID, request.Tenant);
+        Assert.AreEqual<DateTimeOffset?>(delivered.OccurredAt, status.ConfirmedDeliveredAt);
+        Assert.AreEqual(InvoiceNotificationFailure.ProviderRejected, status.Notification?.LastFailure);
+    }
+
+    private static NotificationSubmissionFailureEvent FailureEvent(IssueInvoiceRequest request,
+        NotificationSubmissionFailureKind outcome, DateTimeOffset at) => new()
+    {
+        ID = "submission-failure",
+        Tenant = request.BillerID,
+        Channel = "Invoice",
+        NotificationID = Invoice.BuildFullID(request.BillerID, request.InvoiceID),
+        SubmissionID = "original-invoice-submission",
+        Kind = outcome,
+        OccurredAt = at,
+    };
 
     private static Task ReceiveFailure(InvoiceNotificationFailureConsumer consumer, NotificationSubmissionFailureEvent failure,
         string? envelopeID = null)

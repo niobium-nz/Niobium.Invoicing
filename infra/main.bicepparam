@@ -4,7 +4,7 @@ var targetEnvironment = readEnvironmentVariable('AZURE_ENV_NAME', 'dev')
 
 param environmentName = targetEnvironment
 param notificationReceiptResourceGroup = targetEnvironment == 'test' || targetEnvironment == 'prod' ? 'rg-niobium-notify-${targetEnvironment}' : ''
-param enableNotificationSubmissionFailures = targetEnvironment == 'test' || bool(readEnvironmentVariable('ENABLE_NOTIFICATION_SUBMISSION_FAILURES', 'false'))
+param enableNotificationSubmissionFailures = targetEnvironment == 'test'
 param appShortName = readEnvironmentVariable('APP_SHORT_NAME', 'niobiuminvoicing')
 param customDomainName = readEnvironmentVariable('CUSTOM_DOMAIN_NAME', '')
 param serviceBusQueueNames = readEnvironmentVariable('SERVICE_BUS_QUEUE_NAMES', 'issueinvoicecommand')

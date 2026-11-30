@@ -24,7 +24,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual("0", disabled, "The test submission failure listener must be enabled.");
 
         int tableCount = 0;
-        await foreach (TableItem _ in tables.QueryAsync(filter: $"TableName eq '{nameof(InvoiceSubmissionFailure)}'"))
+        await foreach (TableItem _ in tables.QueryAsync(filter: $"TableName eq '{nameof(InvoiceNotificationDelivery)}'"))
             tableCount++;
         Assert.AreEqual(1, tableCount);
     }

@@ -27,12 +27,6 @@ public sealed partial class StorageFlowTests
     private static TableServiceClient? tableService;
     // Retain the complete unique suffix within the Table Storage name limit.
     private static readonly string prefix = "Inv" + Guid.NewGuid().ToString("N");
-    private static readonly string[] fixtureTables =
-    [
-        nameof(Invoice), nameof(InvoiceItem), nameof(Billee), InvoiceHistoryFixture.RevisionsTable,
-        InvoiceHistoryFixture.PartsTable, nameof(InvoicePayment), nameof(InvoicePaymentPosting),
-        nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table, nameof(InvoiceSubmissionFailure),
-    ];
     private static readonly Dictionary<(Guid, Guid), Biller> profiles = [];
     private static readonly List<MessagingEntry<NotifyCommand>> messages = [];
     // Published Azurite development account key. This is an emulator fixture, never a cloud credential.
@@ -51,7 +45,7 @@ public sealed partial class StorageFlowTests
         TableClientOptions options = new();
         options.Retry.MaxRetries = 0;
         tableService = new TableServiceClient(uri, new TableSharedKeyCredential("devstoreaccount1", EmulatorKey), options);
-        foreach (string table in fixtureTables)
+        foreach (string table in new[] { nameof(Invoice), nameof(InvoiceItem), nameof(Billee), InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable, nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table })
         {
             await tableService.CreateTableAsync(prefix + table);
         }
@@ -89,7 +83,7 @@ public sealed partial class StorageFlowTests
         host?.Dispose();
         if (tableService != null)
         {
-            foreach (string table in fixtureTables)
+            foreach (string table in new[] { nameof(Invoice), nameof(InvoiceItem), nameof(Billee), InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable, nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table })
             {
                 await tableService.DeleteTableAsync(prefix + table);
             }
@@ -268,7 +262,8 @@ public sealed partial class StorageFlowTests
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table, string? partition = null, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!fixtureTables.Contains(table, StringComparer.Ordinal))
+            if (table is not (nameof(Invoice) or nameof(InvoiceItem) or nameof(Billee) or nameof(InvoiceRevision) or nameof(InvoiceRevisionPart)
+                or nameof(InvoicePayment) or nameof(InvoicePaymentPosting) or nameof(InvoicePaymentIndex) or nameof(InvoiceNotificationDelivery)))
             {
                 throw new InvalidOperationException("Unexpected integration table.");
             }
