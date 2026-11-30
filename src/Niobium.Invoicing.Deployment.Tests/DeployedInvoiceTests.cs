@@ -786,10 +786,10 @@ public sealed partial class DeployedInvoiceTests
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await http.SendAsync(message);
     }
-    private static string Token(Guid user, Guid group, string? role = null)
+    private static string Token(Guid user, Guid group, params string[] roles)
     {
         ClaimsIdentity identity = new([new Claim(ClaimTypes.Sid, user.ToString()), new Claim(ClaimTypes.GroupSid, group.ToString())]);
-        if (role != null)
+        foreach (string role in roles)
             identity.AddClaim(new Claim(ClaimTypes.Role, role));
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {

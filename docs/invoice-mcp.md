@@ -27,10 +27,16 @@ and `text/event-stream` in `Accept`. Responses carry `Cache-Control: no-store`.
 | --- | --- | --- |
 | `get_invoice_status` | `invoiceId`, the reverse-millisecond identifier supplied by Invoicing | Preparation, delivery, payment history and cancellation status. The owning biller and stored management group must match the signed claims. |
 | `preview_invoice_draft` | `customerId`, 1 to 100 `lines` with `unitPriceCents` and `quantity`, and optional ISO 8601 `dueBy` | Currency, subtotal, tax, grand total and due time. The calculation uses the biller's current profile, its stored customer and the existing whole-unit and tax rules. The seven-day default uses the server's draft calculation time. |
+| `get_invoice_draft` | `draftId`, the UUID used to create the draft | Saved customer, lines, optional due time and creation time. The owning biller and management group must match the claims. |
+| `create_invoice_draft` | Client-generated UUID `draftId` and `draft` with `customerId`, `lines` and optional `dueBy`. Lines include `subject`, optional `description`, `unitPriceCents` and `quantity`. | Saves the draft for an existing customer of the signed-in biller. Requires draft permission. |
 
-Draft previews calculate an unsaved invoice in memory. Persisted drafts and
-draft-write grants are subsequent B10 work. Sending, cancellation and
-payment tools require their own approved scopes under Q29.
+Draft previews calculate invoice totals in memory. Saved drafts retain original
+input in the `InvoiceDraft` table and record the creating principal. A repeat
+with the same draft ID and content returns the original draft. Reusing that ID
+with changed content returns a conflict. Draft creation uses a separate table
+from issued invoices and their lines. A biller creates a draft with a token
+carrying both `invoicing.mcp.read` and `invoicing.mcp.draft`. Sending,
+cancellation and payment tools require their own approved scopes under Q29.
 [Business decisions](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations)
 
 ## ChatGPT with Entra OAuth
@@ -53,8 +59,11 @@ Configure these options for the target service environment:
 | `ResourceUrl` | Canonical HTTPS URL ending in `/mcp` |
 | `Billers:<index>:ObjectId` | Approved user's Entra object ID in the configured tenant |
 | `Billers:<index>:BillerId` and `Billers:<index>:ManagementGroupId` | The authorized Invoicing identity for that account |
+| `Billers:<index>:MayCreateDrafts` | `true` for an account approved to create drafts |
 
-Expose `api://<ResourceAppId>/Invoicing.Read` on the resource registration.
+Expose `api://<ResourceAppId>/Invoicing.Read` and
+`api://<ResourceAppId>/Invoicing.Draft` on the resource registration. Include the
+draft scope for accounts approved to create drafts.
 Use the redirect URI from the actual ChatGPT custom MCP configuration for the
 OAuth client registration. Enter any OAuth client secret in ChatGPT's connection
 setup. The Invoicing server verifies tokens using Entra signing metadata.

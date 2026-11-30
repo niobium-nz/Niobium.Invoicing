@@ -84,7 +84,7 @@ public sealed class InvoiceMcpHttpTests
         Assert.AreEqual(200, status);
         using JsonDocument discovery = ParseMessage(body);
         JsonElement tools = discovery.RootElement.GetProperty("result").GetProperty("tools");
-        CollectionAssert.AreEquivalent(new[] { "get_invoice_status", "preview_invoice_draft" },
+        CollectionAssert.AreEquivalent(new[] { "get_invoice_status", "preview_invoice_draft", "get_invoice_draft" },
             tools.EnumerateArray().Select(tool => tool.GetProperty("name").GetString()).ToArray());
         foreach (JsonElement tool in tools.EnumerateArray())
         {
@@ -92,6 +92,20 @@ public sealed class InvoiceMcpHttpTests
             JsonElement arguments = tool.GetProperty("inputSchema").GetProperty("properties");
             Assert.IsFalse(arguments.TryGetProperty("billerId", out _) || arguments.TryGetProperty("tenant", out _));
         }
+    }
+
+    [TestMethod]
+    public async Task Read_credentials_cannot_call_the_draft_creation_tool_directly()
+    {
+        using IHost host = CreateHost();
+        (int status, string body, _) = await SendAsync(host, await PrincipalAsync("role"), "POST", false, """
+            {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                "name":"create_invoice_draft","arguments":{"draftId":"f4b059a9-eb94-4154-9d4f-089f085d088a",
+                "draft":{"customerId":"745c0856-b953-4d51-8b71-e07a05721e7f","lines":[]}}}}
+            """);
+        Assert.AreEqual(200, status);
+        using JsonDocument message = ParseMessage(body);
+        Assert.IsTrue(message.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
     }
 
     [TestMethod]
@@ -168,6 +182,8 @@ public sealed class InvoiceMcpHttpTests
 
     [TestMethod]
     [DataRow("valid", 200)]
+    [DataRow("draft-allowed", 200)]
+    [DataRow("draft-unmapped", 200)]
     [DataRow("signature", 401)]
     [DataRow("issuer", 401)]
     [DataRow("audience", 401)]
@@ -186,7 +202,7 @@ public sealed class InvoiceMcpHttpTests
             OpenIdConnectConfiguration metadata = new() { Issuer = EntraAuthority };
             metadata.SigningKeys.Add(trusted);
             jwt.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
-        }), entra: true);
+        }), entra: true, allowDrafts: mode == "draft-allowed");
 
         string token = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
@@ -200,7 +216,12 @@ public sealed class InvoiceMcpHttpTests
                 ["tid"] = (mode == "other-tenant" ? Guid.NewGuid() : EntraTenant).ToString("D"),
                 ["azp"] = (mode == "other-client" ? Guid.NewGuid() : ChatGptClient).ToString("D"),
                 ["oid"] = (mode == "other-account" ? Guid.NewGuid() : EntraAccount).ToString("D"),
-                ["scp"] = mode == "other-scope" ? "Invoicing.Draft" : "openid Invoicing.Read",
+                ["scp"] = mode switch
+                {
+                    "other-scope" => "Invoicing.Draft",
+                    "draft-allowed" or "draft-unmapped" => "Invoicing.Read Invoicing.Draft",
+                    _ => "openid Invoicing.Read",
+                },
             },
             SigningCredentials = new SigningCredentials(
                 mode == "signature" ? new RsaSecurityKey(wrong) { KeyId = trusted.KeyId } : trusted, SecurityAlgorithms.RsaSha256),
@@ -213,11 +234,12 @@ public sealed class InvoiceMcpHttpTests
         if (expected == 200)
         {
             using JsonDocument message = ParseMessage(body);
-            Assert.AreEqual(2, message.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
+            Assert.AreEqual(mode == "draft-allowed" ? 4 : 3,
+                message.RootElement.GetProperty("result").GetProperty("tools").GetArrayLength());
         }
     }
 
-    private static IHost CreateHost(Action<IServiceCollection>? configure = null, bool entra = false)
+    private static IHost CreateHost(Action<IServiceCollection>? configure = null, bool entra = false, bool allowDrafts = false)
     {
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
         if (entra)
@@ -233,6 +255,7 @@ public sealed class InvoiceMcpHttpTests
                 [$"{section}:Billers:0:ObjectId"] = EntraAccount.ToString("D"),
                 [$"{section}:Billers:0:BillerId"] = BillerID.ToString("D"),
                 [$"{section}:Billers:0:ManagementGroupId"] = Tenant.ToString("D"),
+                [$"{section}:Billers:0:MayCreateDrafts"] = allowDrafts.ToString(),
             });
         }
         builder.Services.AddInvoiceMcp();

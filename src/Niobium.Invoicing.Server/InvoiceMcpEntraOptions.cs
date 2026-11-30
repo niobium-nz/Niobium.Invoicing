@@ -8,6 +8,7 @@ public sealed class InvoiceMcpEntraOptions
     internal const string AuthenticationScheme = "InvoicingMcpEntra";
     internal const string MetadataRoute = ".well-known/oauth-protected-resource/mcp";
     private const string ReadPermission = "Invoicing.Read";
+    private const string DraftPermission = "Invoicing.Draft";
 
     public bool Enabled { get; set; }
     public Guid TenantId { get; set; }
@@ -18,6 +19,7 @@ public sealed class InvoiceMcpEntraOptions
 
     internal string Authority => $"https://login.microsoftonline.com/{TenantId:D}/v2.0";
     internal string Scope => $"api://{ResourceAppId:D}/{ReadPermission}";
+    internal string DraftScope => $"api://{ResourceAppId:D}/{DraftPermission}";
     internal string MetadataUrl => new Uri(new Uri(ResourceUrl), "/" + MetadataRoute).AbsoluteUri;
 
     internal bool IsValid() => !Enabled || TenantId != Guid.Empty && ResourceAppId != Guid.Empty
@@ -31,10 +33,11 @@ public sealed class InvoiceMcpEntraOptions
 
     internal ClaimsPrincipal? MapBiller(ClaimsPrincipal principal)
     {
+        string[] scopes = principal.FindFirstValue("scp")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
         if (!Guid.TryParse(principal.FindFirstValue("tid"), out Guid tenant) || tenant != TenantId
             || !Guid.TryParse(principal.FindFirstValue("azp"), out Guid client) || client != ChatGptClientId
             || !Guid.TryParse(principal.FindFirstValue("oid"), out Guid user)
-            || principal.FindFirstValue("scp")?.Split(' ').Contains(ReadPermission, StringComparer.Ordinal) != true)
+            || !scopes.Contains(ReadPermission, StringComparer.Ordinal))
             return null;
 
         InvoiceMcpEntraBiller? biller = Billers.SingleOrDefault(entry => entry.ObjectId == user);
@@ -42,12 +45,16 @@ public sealed class InvoiceMcpEntraOptions
             return null;
 
         // Carry only the approved billing identity into the MCP handler for this request.
-        return new ClaimsPrincipal(new ClaimsIdentity(
+        ClaimsIdentity identity = new(
         [
             new Claim(ClaimTypes.Sid, biller.BillerId.ToString("D")),
             new Claim(ClaimTypes.GroupSid, biller.ManagementGroupId.ToString("D")),
+            new Claim(ClaimTypes.NameIdentifier, user.ToString("D")),
             new Claim(ClaimTypes.Role, InvoiceMcpTools.ReadRole),
-        ], AuthenticationScheme));
+        ], AuthenticationScheme);
+        if (biller.MayCreateDrafts && scopes.Contains(DraftPermission, StringComparer.Ordinal))
+            identity.AddClaim(new Claim(ClaimTypes.Role, InvoiceMcpTools.DraftRole));
+        return new ClaimsPrincipal(identity);
     }
 }
 
@@ -56,4 +63,5 @@ public sealed record InvoiceMcpEntraBiller
     public Guid ObjectId { get; init; }
     public Guid BillerId { get; init; }
     public Guid ManagementGroupId { get; init; }
+    public bool MayCreateDrafts { get; init; }
 }

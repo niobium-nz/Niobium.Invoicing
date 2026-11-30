@@ -2,12 +2,15 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Niobium.Invoicing.Drafts;
 
 namespace Niobium.Invoicing.Deployment.Tests;
 
 public sealed partial class DeployedInvoiceTests
 {
     private const string InvoiceMcpReadRole = "invoicing.mcp.read";
+    private const string InvoiceMcpDraftRole = "invoicing.mcp.draft";
 
     [TestMethod]
     [DataRow("anonymous", 401)]
@@ -61,6 +64,86 @@ public sealed partial class DeployedInvoiceTests
             Assert.IsFalse(failure.TryGetProperty("structuredContent", out _));
         }
         Assert.AreEqual(version, (await Read(invoice)).ETag.ToString());
+    }
+
+    [TestMethod]
+    public async Task Mcp_draft_creation_requires_draft_permission_and_reuses_its_operation()
+    {
+        IRepository<Billee> customers = services.GetRequiredService<IRepository<Billee>>();
+        IRepository<InvoiceDraft> drafts = services.GetRequiredService<IRepository<InvoiceDraft>>();
+        Billee ownedCustomer = Customer();
+        ownedCustomer.ID = Guid.NewGuid();
+        Guid id = Guid.NewGuid();
+        StorageKey key = InvoiceDraft.Key(biller, id);
+        InvoiceDraft? existing = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
+        Assert.IsNull(existing);
+
+        await customers.CreateAsync([ownedCustomer], replaceIfExist: false);
+        try
+        {
+            string create = JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0", id = 1, method = "tools/call",
+                @params = new
+                {
+                    name = "create_invoice_draft",
+                    arguments = new
+                    {
+                        draftId = id,
+                        draft = new
+                        {
+                            customerId = ownedCustomer.ID,
+                            lines = new[] { new { subject = "Owned test draft", unitPriceCents = 300, quantity = 2 } },
+                        },
+                    },
+                },
+            });
+            using (HttpResponseMessage denied = await McpRequest(create, Token(biller, tenant, InvoiceMcpReadRole)))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, denied.StatusCode);
+                using JsonDocument response = await McpMessage(denied);
+                Assert.IsTrue(response.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
+            }
+            Assert.IsNull(await drafts.RetrieveAsync(key.PartitionKey, key.RowKey));
+
+            string credential = Token(biller, tenant, InvoiceMcpReadRole, InvoiceMcpDraftRole);
+            using (HttpResponseMessage first = await McpRequest(create, credential))
+            {
+                Assert.AreEqual(HttpStatusCode.OK, first.StatusCode);
+                using JsonDocument response = await McpMessage(first);
+                JsonElement stored = response.RootElement.GetProperty("result").GetProperty("structuredContent");
+                Assert.AreEqual(id, stored.GetProperty("draftId").GetGuid());
+                Assert.AreEqual(ownedCustomer.ID, stored.GetProperty("content").GetProperty("customerId").GetGuid());
+            }
+            InvoiceDraft? before = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
+            Assert.IsNotNull(before);
+            Assert.AreEqual(biller, before.CreatedBy);
+            using HttpResponseMessage replay = await McpRequest(create, credential);
+            Assert.AreEqual(HttpStatusCode.OK, replay.StatusCode);
+            using JsonDocument replayResponse = await McpMessage(replay);
+            Assert.AreEqual(id, replayResponse.RootElement.GetProperty("result").GetProperty("structuredContent")
+                .GetProperty("draftId").GetGuid());
+            Assert.AreEqual(before.ETag, (await drafts.RetrieveAsync(key.PartitionKey, key.RowKey))?.ETag);
+        }
+        finally
+        {
+            InvoiceDraft? owned = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
+            if (owned != null)
+            {
+                Assert.AreEqual(biller, owned.Biller);
+                Assert.AreEqual(biller, owned.CreatedBy);
+                Assert.AreEqual(tenant, owned.ManagementGroup);
+                Assert.AreEqual(id, owned.DraftId);
+                await drafts.DeleteAsync([owned], preconditionCheck: true);
+            }
+            Billee? customer = await customers.RetrieveAsync(Billee.BuildPartitionKey(biller), Billee.BuildRowKey(ownedCustomer.ID));
+            if (customer != null)
+            {
+                Assert.AreEqual(biller, customer.Biller);
+                Assert.AreEqual(ownedCustomer.ID, customer.ID);
+                await customers.DeleteAsync([customer], preconditionCheck: true);
+            }
+        }
     }
 
     private static async Task<HttpResponseMessage> McpRequest(string json, string? credential, bool origin = false)

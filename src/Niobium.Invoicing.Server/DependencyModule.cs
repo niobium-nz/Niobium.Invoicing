@@ -82,10 +82,20 @@ namespace Niobium.Invoicing.Server
                     };
                 });
             services.AddSingleton<InvoiceMcpEndpoint>();
-            services.AddMcpServer(options => options.ServerInfo = new Implementation
+            services.AddMcpServer(options =>
             {
-                Name = "Niobium.Invoicing",
-                Version = "1.0.0",
+                options.ServerInfo = new Implementation
+                {
+                    Name = "Niobium.Invoicing",
+                    Version = "1.0.0",
+                };
+                options.Filters.Request.ListToolsFilters.Add(next => async (context, cancellationToken) =>
+                {
+                    ListToolsResult result = await next(context, cancellationToken);
+                    if (context.User?.IsInRole(InvoiceMcpTools.DraftRole) != true)
+                        result.Tools = [.. result.Tools.Where(tool => tool.Name != InvoiceMcpTools.CreateDraftTool)];
+                    return result;
+                });
             })
                 .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
                 .WithTools<InvoiceMcpTools>();

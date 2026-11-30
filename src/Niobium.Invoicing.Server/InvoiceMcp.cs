@@ -65,7 +65,7 @@ public sealed class InvoiceMcp(InvoiceMcpEndpoint endpoint, IOptions<InvoiceMcpE
         {
             resource = settings.ResourceUrl,
             authorization_servers = new[] { settings.Authority },
-            scopes_supported = new[] { settings.Scope },
+            scopes_supported = new[] { settings.Scope, settings.DraftScope },
             bearer_methods_supported = new[] { "header" }
         });
         return new HttpResult(metadata.ExecuteAsync);
