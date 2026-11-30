@@ -163,8 +163,8 @@ public sealed class InvoiceMcpHttpTests
         using IHost host = CreateHost(entra: true);
         (int status, string _, IHeaderDictionary headers) = await SendAsync(host, new ClaimsPrincipal(), "POST", false, "{}");
         Assert.AreEqual(401, status);
-        string readScope = $"api://{ResourceApp:D}/Invoicing.Read";
-        string draftScope = $"api://{ResourceApp:D}/Invoicing.Draft";
+        string readScope = $"{Resource}/Invoicing.Read";
+        string draftScope = $"{Resource}/Invoicing.Draft";
         Assert.AreEqual($"Bearer resource_metadata=\"{Metadata}\", scope=\"{readScope} {draftScope}\"",
             headers.WWWAuthenticate.ToString());
 

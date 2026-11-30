@@ -21,8 +21,8 @@ public sealed class InvoiceMcpEntraOptions
     public InvoiceMcpEntraBiller[] Billers { get; set; } = [];
 
     internal string Authority => $"https://login.microsoftonline.com/{TenantId:D}/v2.0";
-    internal string ReadScope => $"api://{ResourceAppId:D}/{ReadPermission}";
-    internal string DraftScope => $"api://{ResourceAppId:D}/{DraftPermission}";
+    internal string ReadScope => $"{ResourceUrl}/{ReadPermission}";
+    internal string DraftScope => $"{ResourceUrl}/{DraftPermission}";
     internal string MetadataUrl => new Uri(new Uri(ResourceUrl), "/" + MetadataRoute).AbsoluteUri;
 
     internal void Load(string? json)

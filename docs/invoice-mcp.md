@@ -58,15 +58,16 @@ supports supplying the whole settings object in one deployment binding.
 | `TenantId` | Approved Entra tenant ID |
 | `ResourceAppId` | Dedicated Invoicing API registration's application ID |
 | `ChatGptClientId` | OAuth client registration's application ID used by ChatGPT |
-| `ResourceUrl` | Canonical HTTPS URL ending in `/mcp` |
+| `ResourceUrl` | Canonical HTTPS URL ending in `/mcp`, also registered as the Application ID URI |
 | `Billers[].ObjectId` | Approved user's Entra object ID in the configured tenant |
 | `Billers[].BillerId` and `Billers[].ManagementGroupId` | The authorized Invoicing identity for that account |
 | `Billers[].MayCreateDrafts` | `true` for an account approved to create drafts |
 
 In the resource app manifest, set `api.requestedAccessTokenVersion` to `2`.
-Expose `api://<ResourceAppId>/Invoicing.Read` and
-`api://<ResourceAppId>/Invoicing.Draft`. The server verifies v2 tokens using
-Entra signing metadata. [Microsoft Graph application API](https://learn.microsoft.com/graph/api/resources/apiapplication?view=graph-rest-1.0)
+Set the Application ID URI to the same canonical endpoint as `ResourceUrl`.
+Expose `<ResourceUrl>/Invoicing.Read` and `<ResourceUrl>/Invoicing.Draft`.
+Entra uses that URI for the OAuth resource and scopes. The v2 token audience
+is the resource app's `ResourceAppId` GUID. [Microsoft Entra MCP guidance](https://learn.microsoft.com/en-us/entra/agent-id/secure-mcp-server-with-entra-id) · [Microsoft Graph application API](https://learn.microsoft.com/graph/api/resources/apiapplication?view=graph-rest-1.0)
 
 Add both delegated scopes to the ChatGPT client registration and use the
 redirect URI from the actual ChatGPT custom MCP configuration. Enter any OAuth
