@@ -139,6 +139,11 @@ Application Insights read fails. It retries one consecutive service or
 transport error within the existing six-minute window. The check still
 requires all three queue instruments from the current deployment.
 
+TEST setup prepares the Application Insights access token in the Azure CLI
+cache before the suite creates fixtures. The subsequent read uses the same
+runner identity and resource. Setup reports only the command's fixed
+diagnostic category on failure.
+
 ## Invoice-item resource-token verification (B07)
 
 Azure [Table SAS access ranges](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-table-access-ranges) filter queries to the authorized range. The deployed point-read assertion therefore expects 404 for the second, out-of-range invoice and independently checks with the fixture credential that its item still exists with the same ETag. A query-only credential must reject an insert with 403.

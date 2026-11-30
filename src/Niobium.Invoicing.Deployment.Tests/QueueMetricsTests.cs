@@ -7,6 +7,15 @@ namespace Niobium.Invoicing.Deployment.Tests;
 
 public sealed partial class DeployedInvoiceTests
 {
+    private const string TelemetryQueryResource = "https://api.applicationinsights.io";
+
+    private static async Task PrepareTelemetryAuthenticationAsync()
+    {
+        (int code, _, string reason) = await QueryAzureAsync("none", CancellationToken.None,
+            "account", "get-access-token", "--resource", TelemetryQueryResource);
+        Assert.AreEqual(0, code, $"The test telemetry credential could not be prepared ({reason}).");
+    }
+
     [TestMethod]
     public async Task Deployed_queue_measurements_reach_the_current_test_Application_Insights()
     {
@@ -67,7 +76,7 @@ public sealed partial class DeployedInvoiceTests
         while (ingestion.Elapsed < TimeSpan.FromMinutes(6))
         {
             (int code, string observed, string reason) = await QueryAzureAsync("tsv", CancellationToken.None, "rest", "--method", "get",
-                "--resource", "https://api.applicationinsights.io", "--url", url, "--query", "tables[0].rows[0][0]");
+                "--resource", TelemetryQueryResource, "--url", url, "--query", "tables[0].rows[0][0]");
             if (code != 0)
             {
                 Assert.IsTrue((reason is "transport-read-failed" or "service-read-failed") && ++consecutiveReadFailures <= 1,
