@@ -147,6 +147,8 @@ public sealed partial class DeployedInvoiceTests
         using HttpResponseMessage view = await http.GetAsync($"/{biller}/invoices/{id}?token={linkToken}");
         Assert.AreEqual(HttpStatusCode.OK, view.StatusCode);
         Assert.AreEqual("text/html", view.Content.Headers.ContentType?.MediaType);
+        Assert.IsTrue(view.Headers.CacheControl?.NoStore is true);
+        CollectionAssert.AreEqual(new[] { "no-referrer" }, view.Headers.GetValues("Referrer-Policy").ToArray());
         string html = await view.Content.ReadAsStringAsync();
         StringAssert.Contains(html, "Synthetic CI customer");
         StringAssert.Contains(html, "&lt;script&gt;literal&lt;/script&gt;");
