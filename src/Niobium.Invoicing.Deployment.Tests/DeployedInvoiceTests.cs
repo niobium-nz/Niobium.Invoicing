@@ -555,7 +555,9 @@ public sealed partial class DeployedInvoiceTests
             || lower.Contains("readtimeout", StringComparison.Ordinal))
             return "transport-read-failed";
         if (lower.Contains("serviceunavailable", StringComparison.Ordinal)
+            || lower.Contains("service unavailable", StringComparison.Ordinal)
             || lower.Contains("gatewaytimeout", StringComparison.Ordinal)
+            || lower.Contains("gateway timeout", StringComparison.Ordinal)
             || lower.Contains("too many requests", StringComparison.Ordinal))
             return "service-read-failed";
         if (lower.Contains("badrequest", StringComparison.Ordinal)
