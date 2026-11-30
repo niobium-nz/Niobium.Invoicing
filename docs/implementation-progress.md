@@ -1,5 +1,19 @@
 # Research plan implementation
 
+## B06 definitive submission failures (1 December 2026, Pacific/Auckland)
+
+The Invoicing consumer projects a missing template or definitive provider
+rejection into `notification.lastFailure` for the original frozen invoice.
+Duplicate events leave the stored version unchanged. The tests exercise both
+events through the Functions consumer and loopback Table adapter, including
+wrong biller, wrong channel and inconsistent evidence. All 316 Core and 183
+component and storage cases passed with 93.89% combined authored coverage.
+
+The consumer pins Notification Contracts `2.0.26`. The producer from
+Notification PR #17 was deployed and verified on `f737690`. The dedicated queue,
+receiver and producer route still need joint verification in the test
+environment. [Notification PR #17](https://github.com/niobium-nz/Niobium.Notification/pull/17) · [Production verification](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46424935990) · [Lifecycle](invoice-lifecycle.md#provider-delivery-receipts)
+
 ## B10 invoice MCP status and draft preview
 
 The first MCP increment adds role-scoped status reads and calculates a draft with

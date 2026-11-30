@@ -129,7 +129,8 @@ public sealed class InvoiceNotificationDeliveryDomain(
             || !ValidObservation(evidence.LastDelayedAt, evidence.DelayEventID)
             || !ValidObservation(evidence.LastFailureAt, evidence.FailureEventID)
             || (evidence.LastFailureAt == null) != (evidence.LastFailureCode == null)
-            || (evidence.LastFailureCode is int code && !Enum.IsDefined((InvoiceNotificationFailure)code)))
+            || (evidence.LastFailureCode is int code && (code < (int)InvoiceNotificationFailure.Bounced
+                || code > (int)InvoiceNotificationFailure.Complained)))
             throw Conflict("Invoice notification evidence is not supported.");
     }
 
