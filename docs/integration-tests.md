@@ -114,7 +114,30 @@ A newly seeded reference is tracked as temporary until HTTP issuance returns suc
 
 Store the approved mailbox in the test environment secret `TEST_NOTIFICATION_RECIPIENT`. `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` can select the existing reference invoice used to identify the test biller. When both are absent, the owner-authorized fixture setup retains a reference invoice in real test storage and writes its IDs to `artifacts/deployed/test-invoice-fixture.json`. It reuses an existing test biller when available, or a synthetic biller snapshot when the test table is empty. A working downstream Invoice template for that biller is still necessary for actual email delivery; this suite does not invent a Notification template. Tests use synthetic recipient/customer data and snapshot fixtures; external profile provisioning and provider receipt handling are not covered.
 
-Cleanup deletes only the suite's temporary invoice/item records; it verifies item ownership markers. It retains the reference fixture requested by the owner and never deletes shared tables. Abrupt termination may leave temporary test records. Credentials, tokens, notification payloads and fixture response bodies must not be logged.
+The suite checks the generated invoice key for existing delivery evidence before
+claiming the test fixture. It records the two cases that attempt an approved
+notification send. When the deployed receipt listener is indexed, cleanup waits
+for both submission and delivery evidence for each notification fixture using
+the existing bounded wait. A fixture that has yet to receive that evidence stays
+in test storage and fails the suite for investigation.
+
+Cleanup checks run-specific ownership and validates the receipt representation
+before conditionally deleting the invoice. It removes the observed projection
+by ETag after the owned invoice and its other related rows are removed, then
+checks for absence. The delivery table may be absent before activation. This
+wait covers the expected provider facts for the fixture. Later provider events
+remain possible. The retained reference invoice and shared tables stay outside
+temporary cleanup. Credentials, tokens, notification payloads and fixture
+response bodies must stay out of logs.
+
+Loopback Table integration cases verify stale-key refusal, validation before
+parent deletion, cleanup after both expected facts, fixture preservation on
+timeout, and refusal to delete a changed receipt using an obsolete ETag.
+
+The deployed queue-metrics check reports a fixed diagnostic category if its
+Application Insights read fails. It retries one consecutive service or
+transport error within the existing six-minute window. The check still
+requires all three queue instruments from the current deployment.
 
 ## Invoice-item resource-token verification (B07)
 

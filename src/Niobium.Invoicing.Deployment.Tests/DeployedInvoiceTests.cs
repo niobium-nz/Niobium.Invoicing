@@ -29,10 +29,11 @@ public sealed partial class DeployedInvoiceTests
     private static readonly Guid customer = Guid.NewGuid();
     private static readonly string itemSubject = $"Synthetic CI service {biller:N}";
     private static readonly List<(Guid Biller, long ID)> invoices = [];
+    private static readonly HashSet<(Guid Biller, long ID)> notificationFixtures = [];
+    private static bool receiptConsumerIndexed;
     private static Guid referenceBiller;
     private static long referenceInvoice;
     private const string ReferenceTerms = "Niobium.Invoicing CI reference fixture";
-    private const string NotificationDeliveryTable = "InvoiceNotificationDelivery";
 
     [ClassInitialize]
     public static async Task Initialize(TestContext context)
@@ -75,6 +76,7 @@ public sealed partial class DeployedInvoiceTests
         _ = Required("TEST_SIGNING_KEY");
         _ = Required("TEST_TOKEN_ISSUER");
         _ = Required("TEST_TOKEN_AUDIENCE");
+        receiptConsumerIndexed = await IsNotificationReceiptConsumerIndexed();
         await EnsureReferenceInvoice();
     }
 
@@ -213,6 +215,7 @@ public sealed partial class DeployedInvoiceTests
             NotifyBillee = true
         };
         await using ServiceBusSender incoming = bus.CreateSender("issueinvoicecommand");
+        notificationFixtures.Add((sender, id));
         await incoming.SendMessageAsync(new ServiceBusMessage(JsonMarshaller.Marshall(command))
         {
             MessageId = Guid.NewGuid().ToString(),
@@ -342,6 +345,7 @@ public sealed partial class DeployedInvoiceTests
 
         using HttpRequestMessage request = new(HttpMethod.Get, $"/email/{referenceBiller}/invoices/{id}");
         request.Headers.Add("x-functions-key", await ReadExistingTestFunctionKey());
+        notificationFixtures.Add((referenceBiller, id));
         using HttpResponseMessage response = await http.SendAsync(request);
         Assert.AreEqual(HttpStatusCode.Created, response.StatusCode);
         Assert.AreEqual(0, (await response.Content.ReadAsByteArrayAsync()).Length);
@@ -479,6 +483,16 @@ public sealed partial class DeployedInvoiceTests
         return app;
     }
 
+    private static async Task<bool> IsNotificationReceiptConsumerIndexed()
+    {
+        string app = await VerifiedTestFunctionApp();
+        string count = await ReadAzureValue("functionapp", "function", "list",
+            "--resource-group", Required("AZURE_RESOURCE_GROUP"), "--name", app,
+            "--query", "length([?name=='InvoiceNotificationDeliveryConsumer' || ends_with(name, '/InvoiceNotificationDeliveryConsumer')])");
+        Assert.IsTrue(count is "0" or "1", "An unambiguous test receipt listener result is required.");
+        return count == "1";
+    }
+
     private static async Task<string> ReadExistingTestFunctionKey()
     {
         string app = await VerifiedTestFunctionApp();
@@ -563,7 +577,9 @@ public sealed partial class DeployedInvoiceTests
             || lower.Contains("readtimeout", StringComparison.Ordinal))
             return "transport-read-failed";
         if (lower.Contains("serviceunavailable", StringComparison.Ordinal)
+            || lower.Contains("service unavailable", StringComparison.Ordinal)
             || lower.Contains("gatewaytimeout", StringComparison.Ordinal)
+            || lower.Contains("gateway timeout", StringComparison.Ordinal)
             || lower.Contains("too many requests", StringComparison.Ordinal))
             return "service-read-failed";
         if (lower.Contains("badrequest", StringComparison.Ordinal)
@@ -679,7 +695,14 @@ public sealed partial class DeployedInvoiceTests
         }
     }
 
-    private static async Task DeleteOwnedInvoice(Guid owningBiller, long id)
+    private static Task DeleteOwnedInvoice(Guid owningBiller, long id)
+        => InvoiceDeliveryFixture.RemoveAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+            Invoice.BuildPartitionKey(owningBiller), Invoice.BuildRowKey(id),
+            notificationFixtures.Contains((owningBiller, id)), receiptConsumerIndexed,
+            condition => Eventually(condition, "The owned notification did not record both expected provider facts before cleanup."),
+            () => DeleteOwnedInvoiceRows(owningBiller, id));
+
+    private static async Task DeleteOwnedInvoiceRows(Guid owningBiller, long id)
     {
         TableEntity owned = await Read(id, owningBiller);
         Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == customer, "Refusing to delete an unrelated invoice.");
@@ -698,10 +721,6 @@ public sealed partial class DeployedInvoiceTests
                 await tables.GetTableClient(nameof(Invoice)).DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag);
                 foreach (TableEntity item in ownedItems)
                     await items.DeleteEntityAsync(item.PartitionKey, item.RowKey, item.ETag);
-                TableClient deliveries = tables.GetTableClient(NotificationDeliveryTable);
-                NullableResponse<TableEntity> delivery = await deliveries.GetEntityIfExistsAsync<TableEntity>(owned.PartitionKey, owned.RowKey);
-                if (delivery.HasValue)
-                    await deliveries.DeleteEntityAsync(owned.PartitionKey, owned.RowKey, delivery.Value.ETag);
             }));
     }
 
@@ -714,6 +733,8 @@ public sealed partial class DeployedInvoiceTests
             Assert.Fail("Generated invoice ID collides with existing items; refusing to modify them.");
         }
         Guid owningBiller = issuer ?? biller;
+        await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+            Invoice.BuildPartitionKey(owningBiller), Invoice.BuildRowKey(id));
         Invoice invoice = Invoice.BuildNew(id, new Biller
         {
             PartitionKey = group ?? tenant,
