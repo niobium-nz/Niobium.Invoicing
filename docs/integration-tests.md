@@ -114,7 +114,15 @@ A newly seeded reference is tracked as temporary until HTTP issuance returns suc
 
 Store the approved mailbox in the test environment secret `TEST_NOTIFICATION_RECIPIENT`. `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` can select the existing reference invoice used to identify the test biller. When both are absent, the owner-authorized fixture setup retains a reference invoice in real test storage and writes its IDs to `artifacts/deployed/test-invoice-fixture.json`. It reuses an existing test biller when available, or a synthetic biller snapshot when the test table is empty. A working downstream Invoice template for that biller is still necessary for actual email delivery; this suite does not invent a Notification template. Tests use synthetic recipient/customer data and snapshot fixtures; external profile provisioning and provider receipt handling are not covered.
 
-Cleanup deletes only the suite's temporary invoice/item records; it verifies item ownership markers. It retains the reference fixture requested by the owner and never deletes shared tables. Abrupt termination may leave temporary test records. Credentials, tokens, notification payloads and fixture response bodies must not be logged.
+Cleanup verifies the ownership of the suite's temporary invoices and lines. A
+trusted suite can run against a deployment that has already captured a delivery
+receipt. After conditionally deleting the owned invoice, cleanup looks up that
+invoice's delivery projection by its exact keys, validates the observed version,
+deletes by ETag, and checks that the projection is absent. The delivery table
+may be absent on deployments before receipt activation. The retained reference
+fixture and shared tables stay outside temporary cleanup. Abrupt termination
+may leave temporary test records. Credentials, tokens, notification payloads
+and fixture response bodies must stay out of logs.
 
 ## Invoice-item resource-token verification (B07)
 

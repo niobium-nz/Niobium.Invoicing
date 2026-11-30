@@ -32,6 +32,7 @@ public sealed partial class DeployedInvoiceTests
     private static Guid referenceBiller;
     private static long referenceInvoice;
     private const string ReferenceTerms = "Niobium.Invoicing CI reference fixture";
+    private const string NotificationDeliveryTable = "InvoiceNotificationDelivery";
 
     [ClassInitialize]
     public static async Task Initialize(TestContext context)
@@ -629,9 +630,35 @@ public sealed partial class DeployedInvoiceTests
                     ownedItems.Add(item);
                 }
                 await tables.GetTableClient(nameof(Invoice)).DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag);
+                await RemoveOwnedNotificationDelivery(owned);
                 foreach (TableEntity item in ownedItems)
                     await items.DeleteEntityAsync(item.PartitionKey, item.RowKey, item.ETag);
             }));
+    }
+
+    private static async Task RemoveOwnedNotificationDelivery(TableEntity owned)
+    {
+        TableClient receipts = tables.GetTableClient(NotificationDeliveryTable);
+        NullableResponse<TableEntity> evidence;
+        try
+        {
+            evidence = await receipts.GetEntityIfExistsAsync<TableEntity>(owned.PartitionKey, owned.RowKey, ["PartitionKey", "RowKey", "Version"]);
+        }
+        catch (RequestFailedException failure) when (failure.Status == 404 && failure.ErrorCode == "TableNotFound")
+        {
+            return;
+        }
+        if (!evidence.HasValue)
+            return;
+
+        TableEntity receipt = evidence.Value;
+        Assert.IsTrue(receipt.PartitionKey == owned.PartitionKey && receipt.RowKey == owned.RowKey
+            && receipt.GetInt32("Version") == 1 && receipt.ETag != ETag.All
+            && !String.IsNullOrWhiteSpace(receipt.ETag.ToString()),
+            "Refusing to remove delivery evidence without the owned invoice key and an observed version.");
+        await receipts.DeleteEntityAsync(owned.PartitionKey, owned.RowKey, receipt.ETag);
+        Assert.IsFalse((await receipts.GetEntityIfExistsAsync<TableEntity>(owned.PartitionKey, owned.RowKey)).HasValue,
+            "The owned invoice delivery projection must be absent after fixture cleanup.");
     }
 
     private static async Task<long> SeedInvoice(Guid? issuer = null, Guid? group = null, string? recipient = null, long? invoiceID = null, bool legacyFrozen = false)
