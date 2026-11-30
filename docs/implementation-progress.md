@@ -1,5 +1,20 @@
 # Research plan implementation
 
+## B10 ChatGPT OAuth and saved drafts (1 December 2026, Pacific/Auckland)
+
+The first delegated client is ChatGPT with Microsoft Entra OAuth. The
+configuration maps each approved Entra account to an Invoicing biller and
+management group. The existing approved test biller is the target for the live
+check. Read access and saved-draft creation require separate grants. Saved drafts
+use a caller-supplied ID for exact retries and are stored separately from issued
+invoices.
+
+Local verification passed 316 Core and 196 component and loopback storage cases.
+The test roles and OAuth signing keys used in those cases were synthetic. Live
+acceptance requires the test API and ChatGPT client registrations, the approved
+account mapping and a ChatGPT connection that completes consent and calls the
+tools. [MCP access and verification guide](invoice-mcp.md#chatgpt-with-entra-oauth)
+
 ## B10 invoice MCP status and draft preview
 
 The first MCP increment adds role-scoped status reads and calculates a draft with
@@ -11,6 +26,11 @@ tool contract and remaining draft and machine-delegation work.
 Local verification passed 316 Core cases and 181 component and loopback storage
 cases with zero skips. The Release solution and deployed-test projects built,
 and combined authored line coverage was 93.86%.
+
+[PR #38](https://github.com/niobium-nz/Niobium.Invoicing/pull/38) merged at
+`99c52573672d1c1fd57a7f65dfb740bb5f01eaec`. On the exact tested feature commit,
+the candidate deployed suite passed 59 cases and the independent suite passed
+55. [Azure test run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46406910546)
 
 The prior delivery milestone closed in [PR #36](https://github.com/niobium-nz/Niobium.Invoicing/pull/36).
 The live test invoice reached Delivered after the verified provider receipt.

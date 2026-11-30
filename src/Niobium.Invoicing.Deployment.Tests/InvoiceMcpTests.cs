@@ -74,13 +74,17 @@ public sealed partial class DeployedInvoiceTests
         Billee ownedCustomer = Customer();
         ownedCustomer.ID = Guid.NewGuid();
         Guid id = Guid.NewGuid();
+        ownedCustomer.Name = $"Owned MCP draft {id:N}";
         StorageKey key = InvoiceDraft.Key(biller, id);
         InvoiceDraft? existing = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
         Assert.IsNull(existing);
+        string customerPartition = Billee.BuildPartitionKey(biller);
+        string customerRow = Billee.BuildRowKey(ownedCustomer.ID);
+        Assert.IsNull(await customers.RetrieveAsync(customerPartition, customerRow));
 
-        await customers.CreateAsync([ownedCustomer], replaceIfExist: false);
         try
         {
+            await customers.CreateAsync([ownedCustomer], replaceIfExist: false);
             string create = JsonSerializer.Serialize(new
             {
                 jsonrpc = "2.0", id = 1, method = "tools/call",
@@ -127,21 +131,30 @@ public sealed partial class DeployedInvoiceTests
         }
         finally
         {
-            InvoiceDraft? owned = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
-            if (owned != null)
+            try
             {
-                Assert.AreEqual(biller, owned.Biller);
-                Assert.AreEqual(biller, owned.CreatedBy);
-                Assert.AreEqual(tenant, owned.ManagementGroup);
-                Assert.AreEqual(id, owned.DraftId);
-                await drafts.DeleteAsync([owned], preconditionCheck: true);
+                InvoiceDraft? owned = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
+                if (owned != null)
+                {
+                    Assert.AreEqual(biller, owned.Biller);
+                    Assert.AreEqual(biller, owned.CreatedBy);
+                    Assert.AreEqual(tenant, owned.ManagementGroup);
+                    Assert.AreEqual(id, owned.DraftId);
+                    using JsonDocument data = JsonDocument.Parse(owned.DraftData);
+                    Assert.AreEqual(ownedCustomer.ID, data.RootElement.GetProperty("customerId").GetGuid());
+                    await drafts.DeleteAsync([owned], preconditionCheck: true);
+                }
             }
-            Billee? customer = await customers.RetrieveAsync(Billee.BuildPartitionKey(biller), Billee.BuildRowKey(ownedCustomer.ID));
-            if (customer != null)
+            finally
             {
-                Assert.AreEqual(biller, customer.Biller);
-                Assert.AreEqual(ownedCustomer.ID, customer.ID);
-                await customers.DeleteAsync([customer], preconditionCheck: true);
+                Billee? customer = await customers.RetrieveAsync(customerPartition, customerRow);
+                if (customer != null)
+                {
+                    Assert.AreEqual(biller, customer.Biller);
+                    Assert.AreEqual(ownedCustomer.ID, customer.ID);
+                    Assert.AreEqual(ownedCustomer.Name, customer.Name);
+                    await customers.DeleteAsync([customer], preconditionCheck: true);
+                }
             }
         }
     }

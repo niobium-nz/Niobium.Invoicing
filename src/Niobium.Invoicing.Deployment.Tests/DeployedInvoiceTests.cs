@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Niobium.Database.StorageTable;
+using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Deployment.Tests;
@@ -816,7 +817,8 @@ public sealed partial class DeployedInvoiceTests
     {
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table, string? partition = null, CancellationToken cancellationToken = default)
         {
-            if (table is not (nameof(Invoice) or nameof(InvoiceItem) or InvoiceHistoryFixture.RevisionsTable or InvoiceHistoryFixture.PartsTable))
+            if (table is not (nameof(Invoice) or nameof(InvoiceItem) or nameof(Billee) or nameof(InvoiceDraft)
+                or InvoiceHistoryFixture.RevisionsTable or InvoiceHistoryFixture.PartsTable))
                 throw new InvalidOperationException("Unexpected test table.");
             return Task.FromResult(client);
         }

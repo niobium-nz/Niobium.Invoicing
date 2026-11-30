@@ -78,8 +78,9 @@ token from an unapproved client or account or without the delegated read scope.
 
 Activation requires projection of the reviewed environment settings into the
 existing deployment path. Live acceptance requires a ChatGPT connection that
-completes consent and reads an approved test biller's invoice. The local tests
-use synthetic signing keys to verify the challenge and token boundaries.
+completes consent and calls the tools using the existing approved test biller.
+Use the approved Entra account object ID for that mapping. The local tests use
+synthetic signing keys to verify the challenge and token boundaries.
 [Delivery policy](delivery-and-operations.md)
 
 ## Verification
