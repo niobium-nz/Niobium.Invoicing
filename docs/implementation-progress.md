@@ -1,5 +1,17 @@
 # Research plan implementation
 
+## Recipient-link checks (1 December 2026, Pacific/Auckland)
+
+PR #42 deployed at `b68915d97630264c2da9cfe577081ee78e05b423`. The public
+invoice view checks the current stored token and sends no-store and
+no-referrer headers. Both deployed TEST suites passed 59 cases. Production
+passed the five read-only checks on the merge commit. The package workflow
+completed and skipped publication because Contracts had no changes.
+[PR #42](https://github.com/niobium-nz/Niobium.Invoicing/pull/42) ·
+[TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46477692372) ·
+[Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46524159728) ·
+[Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46524159552)
+
 ## B10 ChatGPT OAuth and saved drafts (1 December 2026, Pacific/Auckland)
 
 The first delegated client is ChatGPT with Microsoft Entra OAuth. The
