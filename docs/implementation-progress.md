@@ -1,5 +1,14 @@
 # Research plan implementation
 
+## U01 AU and NZ calculation review
+
+The post-MCP review records the AU and NZ GST rounding rules and verifies
+examples for the proposed version, including fractional quantities and
+linked corrections. The proposed rules need a product decision on precision,
+GST method and credits against settled invoices. Existing arithmetic and
+historical amounts continue to use the current version.
+[Calculation review](invoice-calculation-policy.md)
+
 ## B07 deployed telemetry read timeout
 
 The Azure CLI deadline interrupted the trusted queue-metrics check in an
