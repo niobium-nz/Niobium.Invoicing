@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Moq;
 using Niobium.Database.StorageTable;
+using Niobium.Invoicing.Delivery;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Server;
@@ -262,7 +263,7 @@ public sealed partial class StorageFlowTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (table is not (nameof(Invoice) or nameof(InvoiceItem) or nameof(Billee) or nameof(InvoiceRevision) or nameof(InvoiceRevisionPart)
-                or nameof(InvoicePayment) or nameof(InvoicePaymentPosting) or nameof(InvoicePaymentIndex)))
+                or nameof(InvoicePayment) or nameof(InvoicePaymentPosting) or nameof(InvoicePaymentIndex) or nameof(InvoiceNotificationDelivery)))
             {
                 throw new InvalidOperationException("Unexpected integration table.");
             }

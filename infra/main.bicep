@@ -20,6 +20,9 @@ param customDomainName string = ''
 @description('Name of the Queues, separated by comma.')
 param serviceBusQueueNames string = ''
 
+@description('Resource group that owns the configured Notification receipt destination.')
+param notificationReceiptResourceGroup string = ''
+
 @description('Names of storage tables, separated by comma.')
 param storageTableNames string = ''
 
@@ -62,6 +65,36 @@ var serviceBusSettings = [
         name: 'AzureWebJobsServiceBus__clientId'
         value: sharedManagedIdentity.outputs.clientId
     }
+]
+
+var useNotificationDeliveryQueue = !empty(notificationReceiptResourceGroup)
+var notificationNamespaceSettings = filter(appSettings, setting => toLower(setting.name) == 'notificationqueueoptions__fullyqualifiednamespace')
+var notificationNamespaceName = empty(notificationNamespaceSettings) ? '' : first(split(string(notificationNamespaceSettings[0].value), '.'))
+
+module notificationReceiptReceiver 'receipt-reader.bicep' = if (useNotificationDeliveryQueue) {
+  name: 'invoicing-receipt-receiver'
+  scope: resourceGroup(notificationReceiptResourceGroup)
+  params: {
+    serviceBusNamespaceName: notificationNamespaceName
+    queueName: 'notificationdeliveryevent-invoicing'
+    principalId: sharedManagedIdentity.outputs.principalId
+  }
+}
+
+var notificationReceiptSettings = useNotificationDeliveryQueue ? [
+  {
+    name: 'NotificationQueueOptions__credential'
+    value: 'managedidentity'
+  }
+  {
+    name: 'NotificationQueueOptions__clientId'
+    value: sharedManagedIdentity.outputs.clientId
+  }
+] : [
+  {
+    name: 'AzureWebJobs.InvoiceNotificationDeliveryConsumer.Disabled'
+    value: 'true'
+  }
 ]
 
 var dataStorageAccountName = replace('${appShortName}-${abbrs.storageStorageAccounts}d${environmentName}', '-', '')
@@ -119,6 +152,9 @@ var storageSettings = [
 ]
 
 module app 'function-app.bicep' = {
+  dependsOn: [
+    notificationReceiptReceiver
+  ]
   params: {
     appShortName: appShortName
     // Request binding also allocates in the Functions host before Core validation.
@@ -127,7 +163,7 @@ module app 'function-app.bicep' = {
     httpPerInstanceConcurrency: 2
     userAssignedManagedIdentityName: sharedManagedIdentityName
     environmentName: environmentName
-    appSettings: concat(appSettings, serviceBusSettings, storageSettings)
+    appSettings: concat(appSettings, serviceBusSettings, notificationReceiptSettings, storageSettings)
     customDomainName: customDomainName
     userIdentityPrincipalId: userIdentityPrincipalId
     isInteractiveDeployer: isInteractiveDeployer

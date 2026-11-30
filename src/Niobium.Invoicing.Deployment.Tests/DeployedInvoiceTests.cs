@@ -196,7 +196,7 @@ public sealed partial class DeployedInvoiceTests
     }
 
     [TestMethod]
-    public async Task Real_test_notification_service_accepts_an_invoice_for_the_approved_mailbox()
+    public async Task Real_test_notification_service_confirms_delivery_for_the_approved_mailbox()
     {
         string recipient = Required("TEST_NOTIFICATION_RECIPIENT");
         Assert.IsTrue(System.Net.Mail.MailAddress.TryCreate(recipient, out _), "A valid approved test mailbox is required.");
@@ -229,7 +229,29 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsFalse(string.IsNullOrWhiteSpace(token));
         using HttpResponseMessage html = await http.GetAsync($"/{sender}/invoices/{id}?token={token}");
         Assert.AreEqual(HttpStatusCode.OK, html.StatusCode);
-        // Delivered is an enqueue acknowledgement, not a provider receipt. Do not steal the real consumer's messages.
+        int? statusCode = null;
+        InvoiceDeliveryState? delivery = null;
+        try
+        {
+            await Eventually(async () =>
+            {
+                using HttpRequestMessage statusRequest = new(HttpMethod.Get, $"/{sender}/invoices/{id}/status");
+                statusRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(sender, group));
+                using HttpResponseMessage statusResponse = await http.SendAsync(statusRequest);
+                statusCode = (int)statusResponse.StatusCode;
+                if (!statusResponse.IsSuccessStatusCode)
+                    return false;
+                InvoiceLifecycleStatus? status = JsonSerializer.Deserialize<InvoiceLifecycleStatus>(
+                    await statusResponse.Content.ReadAsStringAsync(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                delivery = status?.Delivery;
+                return status is { Delivery: InvoiceDeliveryState.Delivered, ConfirmedDeliveredAt: not null, Notification: not null };
+            }, "The owned invoice did not project a verified provider delivery receipt.");
+        }
+        catch (AssertFailedException)
+        {
+            string evidence = await DescribeReceiptBoundaryAsync(sender, id);
+            Assert.Fail($"The owned invoice did not project a verified delivery receipt. HTTP {statusCode}; delivery {delivery}. {evidence}");
+        }
     }
 
     [TestMethod]
