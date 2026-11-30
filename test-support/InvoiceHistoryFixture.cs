@@ -20,15 +20,15 @@ internal static class InvoiceHistoryFixture
             || !Conditional(owned))
             throw Invalid();
         ArgumentNullException.ThrowIfNull(deleteOwnedInvoice);
-        Guid? referenced = InvoiceCheckpoint.ReadHistoryReference(owned);
+        Guid? referenced = InvoiceCheckpoint.ReadHistoryReference(owned, out bool softDeleted);
         bool expected = referenced.HasValue;
         DateTimeOffset created = Invoice.ParseID(invoice);
         List<TableEntity> revisionRows = await ReadAsync(revisions, owned.PartitionKey, created, false, expected, cancellationToken);
         List<TableEntity> partRows = await ReadAsync(parts, owned.PartitionKey, created, true, expected || revisionRows.Count > 0, cancellationToken);
 
-        HashSet<Guid> selected = revisionRows.Select(row => Guid.ParseExact(row.RowKey, "D")).ToHashSet();
-        if ((referenced.HasValue && !selected.Contains(referenced.Value))
-            || partRows.Any(row => !selected.Contains(row.GetGuid("Revision")!.Value)))
+        Dictionary<Guid, int?> selected = revisionRows.ToDictionary(row => Guid.ParseExact(row.RowKey, "D"), row => row.GetInt32("Version"));
+        if ((referenced.HasValue && (!selected.TryGetValue(referenced.Value, out int? version) || (version == 3) != softDeleted))
+            || partRows.Any(row => !selected.ContainsKey(row.GetGuid("Revision")!.Value)))
             throw Invalid();
 
         // The caller deletes its owned lines and observed parent with conditional
@@ -54,7 +54,8 @@ internal static class InvoiceHistoryFixture
                 cancellationToken: cancellationToken))
             {
                 if (result.Count >= 10000 || row.PartitionKey != biller || row.GetDateTimeOffset("InvoiceCreated") != invoice
-                    || (part ? row.GetInt32("Version") != 1 : row.GetInt32("Version") is not (1 or 2)) || !Conditional(row) || String.IsNullOrWhiteSpace(row.RowKey))
+                    || (part ? row.GetInt32("Version") != 1 : row.GetInt32("Version") is not (1 or 2 or 3))
+                    || !Conditional(row) || String.IsNullOrWhiteSpace(row.RowKey))
                     throw Invalid();
                 if (part)
                 {

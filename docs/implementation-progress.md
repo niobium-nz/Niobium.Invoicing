@@ -1,5 +1,21 @@
 # Research plan implementation
 
+## B08 audited invoice soft deletion
+
+The soft-deletion candidate adds an owning-biller HTTP operation, an auditable
+conditional invoice update and continued access to committed history. Ordinary
+status and debug reads hide the invoice. Existing recipient links and authorized
+payment records retain their original business meaning. The API, version
+compatibility and direct Table client behavior are documented in the
+[history guide](invoice-history.md#audited-soft-deletion).
+
+Both Release builds passed. Local verification passed 316 Core and 185 component
+and loopback Table cases with zero skips, with 93.88% combined authored line
+coverage. The cases cover saved links and payments after archive, exact replay,
+active and competing preparation, and history fixture ownership.
+Azure TEST deployment, native and independent review, and production/package
+verification are pending.
+
 ## B10 invoice MCP status and draft preview
 
 The first MCP increment adds role-scoped status reads and calculates a draft with
@@ -11,6 +27,16 @@ tool contract and remaining draft and machine-delegation work.
 Local verification passed 316 Core cases and 181 component and loopback storage
 cases with zero skips. The Release solution and deployed-test projects built,
 and combined authored line coverage was 93.86%.
+
+PR #38 delivered the role-scoped MCP increment at
+`99c52573672d1c1fd57a7f65dfb740bb5f01eaec`. TEST passed 59 candidate and 55
+trusted deployed cases. Production passed all five read-only checks on the
+merge commit. The package workflow completed successfully and skipped
+publication because Contracts remained at the prior revision.
+[PR #38](https://github.com/niobium-nz/Niobium.Invoicing/pull/38) ·
+[TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46406910546) ·
+[Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46417258255) ·
+[Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46417258349)
 
 The prior delivery milestone closed in [PR #36](https://github.com/niobium-nz/Niobium.Invoicing/pull/36).
 The live test invoice reached Delivered after the verified provider receipt.

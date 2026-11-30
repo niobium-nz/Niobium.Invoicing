@@ -49,24 +49,27 @@ public partial class InvoiceDomain(
             throw new ApplicationException(InternalError.Forbidden, "Invalid token.") { Reference = entity.GetFullID() };
         }
 
-        return await RenderHTMLAsync(entity, cancellationToken);
+        return await RenderHTMLAsync(entity, Lifecycle(entity), cancellationToken);
     }
 
     /// <summary>Renders stored data for the key-authorized debug flow without creating a token or saving.</summary>
     internal async Task<string> BuildDebugHTMLAsync(CancellationToken cancellationToken)
     {
+        await ReloadAsync(cancellationToken);
         Invoice entity = await GetEntityAsync(cancellationToken);
-        return await RenderHTMLAsync(entity, cancellationToken);
+        InvoiceLifecycleSnapshot lifecycle = Lifecycle(entity);
+        RequireVisible(lifecycle);
+        return await RenderHTMLAsync(entity, lifecycle, cancellationToken);
     }
 
-    private static async Task<string> RenderHTMLAsync(Invoice entity, CancellationToken cancellationToken)
+    private static async Task<string> RenderHTMLAsync(Invoice entity, InvoiceLifecycleSnapshot lifecycle,
+        CancellationToken cancellationToken)
     {
         TimeZoneInfo timezone = TimeZoneInfoHelper.ParseTimeZoneFromIANA(entity.TimeZone);
         CultureInfo culture = CultureInfo.GetCultureInfo(entity.Culture, true);
         htmlTemplate ??= await R.GetEmbededResourceAsStringAsync(Constants.InvoiceTemplateResourceName, cancellationToken)
             ?? throw new ApplicationException(InternalError.InternalServerError, "Missing invoice template.");
         Dictionary<string, string> parameters = entity.BuildTemplateParameters(timezone, culture).ToDictionary();
-        InvoiceLifecycleSnapshot lifecycle = Lifecycle(entity);
         if (lifecycle.Payments != null)
         {
             InvoicePaymentBalance balance = PaymentBalance(entity);

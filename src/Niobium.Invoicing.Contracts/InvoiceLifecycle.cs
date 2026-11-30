@@ -22,6 +22,13 @@ public enum InvoiceCancellationBlock
 }
 
 public sealed record InvoiceCancellation(Guid Operation, Guid Actor, string Reason, DateTimeOffset At);
+
+public sealed record InvoiceSoftDeletion(Guid Operation, Guid Actor, string Reason, DateTimeOffset At)
+{
+    public bool IsValid() => Operation != Guid.Empty && Actor != Guid.Empty && At != default && At.Offset == TimeSpan.Zero
+        && !String.IsNullOrWhiteSpace(Reason) && Reason.Length <= 500 && Reason == Reason.Trim();
+}
+
 public sealed record InvoicePaymentHistoryDecision(Guid Operation, Guid Actor, InvoicePaymentHistory Finding,
     string Reason, string Evidence, DateTimeOffset At);
 
@@ -29,7 +36,8 @@ public sealed record InvoicePaymentHistoryDecision(Guid Operation, Guid Actor, I
 // model alone encodes this snapshot into its mapped scalar column.
 public sealed record InvoiceLifecycleSnapshot
 {
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
+    private const int PaymentVersion = 3;
     private const int HistoryVersion = 2;
     private const int UnanchoredVersion = 1;
     [JsonInclude]
@@ -46,6 +54,12 @@ public sealed record InvoiceLifecycleSnapshot
     [JsonInclude]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public InvoicePaymentPosition? Payments
+    {
+        get; private init;
+    }
+    [JsonInclude]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InvoiceSoftDeletion? SoftDeletion
     {
         get; private init;
     }
@@ -97,27 +111,38 @@ public sealed record InvoiceLifecycleSnapshot
         => revision == Guid.Empty ? throw new InvalidOperationException("A history revision is required.")
             : this with
             {
-                Version = Payments == null ? HistoryVersion : CurrentVersion,
+                Version = Version == UnanchoredVersion ? HistoryVersion : Version,
                 HistoryRevision = revision
             };
 
     internal InvoiceLifecycleSnapshot CapturePayments(InvoicePaymentPosition position)
-        => HistoryRevision.HasValue && HistoryRevision.Value != Guid.Empty && ValidPaymentPosition(position)
+        => HasHistoryRevision() && ValidPaymentPosition(position)
             ? this with
             {
-                Version = CurrentVersion,
+                Version = SoftDeletion == null ? PaymentVersion : CurrentVersion,
                 Payments = position
             }
             : throw new InvalidOperationException("Unsupported invoice payment position.");
 
+    internal InvoiceLifecycleSnapshot CaptureSoftDeletion(InvoiceSoftDeletion deletion)
+        => this with
+        {
+            Version = CurrentVersion,
+            SoftDeletion = deletion
+        };
+
     internal bool HasSupportedRepresentation()
         => Version switch
         {
-            UnanchoredVersion => HistoryRevision == null && Payments == null,
-            HistoryVersion => HistoryRevision.HasValue && HistoryRevision.Value != Guid.Empty && Payments == null,
-            CurrentVersion => HistoryRevision.HasValue && HistoryRevision.Value != Guid.Empty && ValidPaymentPosition(Payments),
+            UnanchoredVersion => HistoryRevision == null && Payments == null && SoftDeletion == null,
+            HistoryVersion => HasHistoryRevision() && Payments == null && SoftDeletion == null,
+            PaymentVersion => HasHistoryRevision() && ValidPaymentPosition(Payments) && SoftDeletion == null,
+            CurrentVersion => HasHistoryRevision() && SoftDeletion?.IsValid() == true && Preparation != InvoicePreparationStage.Preparing
+                && (Payments == null || ValidPaymentPosition(Payments)),
             _ => false
         };
+
+    private bool HasHistoryRevision() => HistoryRevision.HasValue && HistoryRevision.Value != Guid.Empty;
 
     private static bool ValidPaymentPosition(InvoicePaymentPosition? position)
         => position != null && !String.IsNullOrWhiteSpace(position.Head) && position.Head.Length <= 160
@@ -154,6 +179,7 @@ public partial class Invoice
         {
             InvoiceLifecycleSnapshot? snapshot = JsonSerializer.Deserialize<InvoiceLifecycleSnapshot>(LifecycleData, LifecycleJson);
             if (snapshot == null || !snapshot.HasSupportedRepresentation()
+                || (snapshot.SoftDeletion is { } deletion && deletion.Actor != Biller)
                 || !Enum.IsDefined(snapshot.Preparation)
                 || !Guid.TryParseExact(snapshot.WriteID, "N", out Guid write) || write == Guid.Empty)
                 throw InvalidLifecycle();
@@ -182,11 +208,13 @@ public partial class Invoice
     public void StoreLifecycle(InvoiceLifecycleSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        if (!snapshot.HasSupportedRepresentation() || !Enum.IsDefined(snapshot.Preparation))
+        if (!snapshot.HasSupportedRepresentation() || !Enum.IsDefined(snapshot.Preparation)
+            || (snapshot.SoftDeletion is { } deletion && deletion.Actor != Biller))
             throw InvalidLifecycle();
         InvoiceLifecycleSnapshot? current = ReadLifecycle();
         if ((current?.HistoryRevision != null && snapshot.HistoryRevision == null)
-            || (current?.Payments != null && snapshot.Payments == null))
+            || (current?.Payments != null && snapshot.Payments == null)
+            || (current?.SoftDeletion is { } prior && snapshot.SoftDeletion != prior))
             throw InvalidLifecycle();
         string serialized = JsonSerializer.Serialize(snapshot.CaptureWrite(), LifecycleJson);
         if (Encoding.UTF8.GetByteCount(serialized) > MaximumLifecycleBytes)
@@ -218,7 +246,26 @@ public partial class Invoice
         StoreLifecycle(snapshot.CapturePayments(position));
     }
 
+    public void ReferenceSoftDeletion(InvoiceSoftDeletion deletion)
+    {
+        ArgumentNullException.ThrowIfNull(deletion);
+        InvoiceLifecycleSnapshot snapshot = ReadLifecycle() ?? throw InvalidLifecycle();
+        StoreLifecycle(snapshot.CaptureSoftDeletion(deletion));
+    }
+
     private static InvalidOperationException InvalidLifecycle() => new("Unsupported invoice lifecycle representation.");
+}
+
+public sealed class SoftDeleteInvoiceRequest
+{
+    public Guid Operation
+    {
+        get; set;
+    }
+    public string Reason
+    {
+        get; set;
+    } = String.Empty;
 }
 
 public sealed class CancelInvoiceRequest

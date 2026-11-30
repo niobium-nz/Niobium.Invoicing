@@ -11,7 +11,8 @@ namespace Niobium.Invoicing.History;
 /// <summary>An immutable historical revision. Only a reference committed on its invoice makes it history.</summary>
 public sealed class InvoiceRevision
 {
-    private const int CurrentVersion = 2;
+    private const int SoftDeletionVersion = 3;
+    private const int PaymentsVersion = 2;
     private const int LegacyVersion = 1;
     private const int PartBytes = 18 * 1024;
     private const int MaximumSnapshotBytes = 16 * 1024 * 1024;
@@ -96,7 +97,8 @@ public sealed class InvoiceRevision
     // The model owns the serialized size. The domain chooses the application
     // response for an oversized request or an existing row that cannot be captured.
     internal static Prepared? CaptureWithinCapacity(Invoice invoice, IReadOnlyList<InvoiceItem> lines,
-        InvoiceLineEvidence lineEvidence, InvoiceChange change, Guid? previous = null, InvoicePaymentPosition? payments = null)
+        InvoiceLineEvidence lineEvidence, InvoiceChange change, Guid? previous = null, InvoicePaymentPosition? payments = null,
+        InvoiceSoftDeletion? softDeletion = null)
     {
         ArgumentNullException.ThrowIfNull(invoice);
         ArgumentNullException.ThrowIfNull(lines);
@@ -115,10 +117,15 @@ public sealed class InvoiceRevision
         // credentials/transport metadata. The original aggregate is never mutated.
         Invoice copy = CopyBusiness(invoice);
         InvoiceItem[] itemCopies = CopyLines(lines);
-        InvoiceRevisionLifecycle? historyLifecycle = CopyLifecycle(invoice, payments);
-        if (change.Kind is InvoiceChangeKind.PaymentReceived or InvoiceChangeKind.PaymentReversed && historyLifecycle?.Payments == null)
+        InvoiceRevisionLifecycle? historyLifecycle = CopyLifecycle(invoice, payments, softDeletion);
+        int version = historyLifecycle switch
+        {
+            { SoftDeletion: not null } => SoftDeletionVersion,
+            { Payments: not null } => PaymentsVersion,
+            _ => LegacyVersion
+        };
+        if (!ValidLifecycle(version, historyLifecycle, change, invoice.Biller))
             throw InvalidRepresentation();
-        int version = historyLifecycle?.Payments == null ? LegacyVersion : CurrentVersion;
         InvoiceRevisionSnapshot snapshot = new(copy, invoice.GetPreparationStage(), historyLifecycle, lineEvidence, itemCopies);
         Guid id = Guid.NewGuid();
         InvoiceChange normalized = change with
@@ -255,8 +262,7 @@ public sealed class InvoiceRevision
                 || envelope.Snapshot.Invoice.Created != InvoiceCreated || envelope.Snapshot.Invoice.Token != null
                 || envelope.Snapshot.Invoice.ETag != null || envelope.Snapshot.Invoice.Timestamp != null
                 || !Enum.IsDefined(envelope.Snapshot.Preparation) || !Enum.IsDefined(envelope.Snapshot.LineEvidence)
-                || (Version == LegacyVersion ? envelope.Snapshot.Lifecycle?.Payments != null
-                    : !ValidPayments(envelope.Snapshot.Lifecycle?.Payments))
+                || !ValidLifecycle(Version, envelope.Snapshot.Lifecycle, envelope.Change, Biller)
                 || envelope.Snapshot.Lines == null
                 || envelope.Snapshot.Lines.Any(line => line == null || line.Invoice != InvoiceCreated || line.ETag != null || line.UpdatedAt != null)
                 || envelope.Snapshot.Lines.Select(line => line.ID).Distinct().Count() != envelope.Snapshot.Lines.Count)
@@ -308,10 +314,11 @@ public sealed class InvoiceRevision
         return copy;
     }
 
-    private static InvoiceRevisionLifecycle? CopyLifecycle(Invoice invoice, InvoicePaymentPosition? proposedPayments = null)
+    private static InvoiceRevisionLifecycle? CopyLifecycle(Invoice invoice, InvoicePaymentPosition? proposedPayments = null,
+        InvoiceSoftDeletion? proposedSoftDeletion = null)
     {
         InvoiceLifecycleSnapshot? lifecycle = invoice.ReadLifecycle();
-        if (proposedPayments != null && lifecycle == null)
+        if ((proposedPayments != null || proposedSoftDeletion != null) && lifecycle == null)
             throw InvalidRepresentation();
         InvoicePaymentPosition? payments = proposedPayments ?? lifecycle?.Payments;
         return lifecycle == null ? null : new(lifecycle.PaymentHistory, lifecycle.PaymentObservedAt,
@@ -319,18 +326,40 @@ public sealed class InvoiceRevision
             lifecycle.QueuedAt, lifecycle.ConfirmedDeliveredAt)
         {
             Payments = payments == null ? null : new(payments.Operation, payments.Currency,
-                payments.OpeningSettledCents, payments.SettledCents, payments.Sequence)
+                payments.OpeningSettledCents, payments.SettledCents, payments.Sequence),
+            SoftDeletion = proposedSoftDeletion ?? lifecycle.SoftDeletion
         };
     }
 
     private void ValidateHeader()
     {
-        if (Version is not (LegacyVersion or CurrentVersion) || Biller == Guid.Empty || ID == Guid.Empty || InvoiceCreated == default
+        if (Version is not (LegacyVersion or PaymentsVersion or SoftDeletionVersion)
+            || Biller == Guid.Empty || ID == Guid.Empty || InvoiceCreated == default
             || Previous == Guid.Empty || Previous == ID || PartCount < 1
             || PartCount > (MaximumSnapshotBytes + PartBytes - 1) / PartBytes
             || String.IsNullOrEmpty(ContentDigest) || ContentDigest.Length != 64 || !ContentDigest.All(Uri.IsHexDigit)
             || !ValidChange(new((InvoiceChangeKind)ChangeCode, (InvoiceChangeAuthority)AuthorityCode, Actor, Reason, RecordedAt)))
             throw InvalidRepresentation();
+    }
+
+    private static bool ValidLifecycle(int version, InvoiceRevisionLifecycle? lifecycle, InvoiceChange change, Guid biller)
+    {
+        InvoiceSoftDeletion? deletion = lifecycle?.SoftDeletion;
+        InvoiceRevisionPayments? payments = lifecycle?.Payments;
+        if (change.Kind is InvoiceChangeKind.PaymentReceived or InvoiceChangeKind.PaymentReversed && payments == null)
+            return false;
+        if (change.Kind == InvoiceChangeKind.SoftDeleted
+            && (deletion == null || change.Authority != InvoiceChangeAuthority.AuthenticatedBiller
+                || change.Actor != deletion.Actor.ToString() || change.Reason != deletion.Reason || change.At != deletion.At))
+            return false;
+        return version switch
+        {
+            LegacyVersion => payments == null && deletion == null,
+            PaymentsVersion => ValidPayments(payments) && deletion == null,
+            SoftDeletionVersion => deletion?.IsValid() == true && deletion.Actor == biller
+                && (payments == null || ValidPayments(payments)),
+            _ => false
+        };
     }
 
     private static bool ValidPayments(InvoiceRevisionPayments? payments)
