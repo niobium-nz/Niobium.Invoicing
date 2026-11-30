@@ -29,6 +29,8 @@ public sealed partial class DeployedInvoiceTests
     private static readonly Guid customer = Guid.NewGuid();
     private static readonly string itemSubject = $"Synthetic CI service {biller:N}";
     private static readonly List<(Guid Biller, long ID)> invoices = [];
+    private static readonly HashSet<(Guid Biller, long ID)> notificationFixtures = [];
+    private static bool receiptConsumerIndexed;
     private static Guid referenceBiller;
     private static long referenceInvoice;
     private const string ReferenceTerms = "Niobium.Invoicing CI reference fixture";
@@ -74,6 +76,7 @@ public sealed partial class DeployedInvoiceTests
         _ = Required("TEST_SIGNING_KEY");
         _ = Required("TEST_TOKEN_ISSUER");
         _ = Required("TEST_TOKEN_AUDIENCE");
+        receiptConsumerIndexed = await IsNotificationReceiptConsumerIndexed();
         await EnsureReferenceInvoice();
     }
 
@@ -212,6 +215,7 @@ public sealed partial class DeployedInvoiceTests
             NotifyBillee = true
         };
         await using ServiceBusSender incoming = bus.CreateSender("issueinvoicecommand");
+        notificationFixtures.Add((sender, id));
         await incoming.SendMessageAsync(new ServiceBusMessage(JsonMarshaller.Marshall(command))
         {
             MessageId = Guid.NewGuid().ToString(),
@@ -319,6 +323,7 @@ public sealed partial class DeployedInvoiceTests
 
         using HttpRequestMessage request = new(HttpMethod.Get, $"/email/{referenceBiller}/invoices/{id}");
         request.Headers.Add("x-functions-key", await ReadExistingTestFunctionKey());
+        notificationFixtures.Add((referenceBiller, id));
         using HttpResponseMessage response = await http.SendAsync(request);
         Assert.AreEqual(HttpStatusCode.Created, response.StatusCode);
         Assert.AreEqual(0, (await response.Content.ReadAsByteArrayAsync()).Length);
@@ -456,6 +461,16 @@ public sealed partial class DeployedInvoiceTests
         return app;
     }
 
+    private static async Task<bool> IsNotificationReceiptConsumerIndexed()
+    {
+        string app = await VerifiedTestFunctionApp();
+        string count = await ReadAzureValue("functionapp", "function", "list",
+            "--resource-group", Required("AZURE_RESOURCE_GROUP"), "--name", app,
+            "--query", "length([?name=='InvoiceNotificationDeliveryConsumer' || ends_with(name, '/InvoiceNotificationDeliveryConsumer')])");
+        Assert.IsTrue(count is "0" or "1", "An unambiguous test receipt listener result is required.");
+        return count == "1";
+    }
+
     private static async Task<string> ReadExistingTestFunctionKey()
     {
         string app = await VerifiedTestFunctionApp();
@@ -473,6 +488,14 @@ public sealed partial class DeployedInvoiceTests
 
     private static async Task<string> ReadAzureValueAs(string output, CancellationToken cancellationToken, params string[] arguments)
     {
+        (int code, string value, string reason) = await QueryAzureAsync(output, cancellationToken, arguments);
+        Assert.AreEqual(0, code, $"Unable to read the existing test app through the workflow Azure identity ({reason}).");
+        return value;
+    }
+
+    private static async Task<(int Code, string Value, string Reason)> QueryAzureAsync(string output,
+        CancellationToken cancellationToken, params string[] arguments)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         ProcessStartInfo start = new("az")
         {
@@ -487,15 +510,15 @@ public sealed partial class DeployedInvoiceTests
         using Process process = Process.Start(start) ?? throw new InvalidOperationException("Azure CLI could not start.");
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
-        Task<string> standardOutput = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        Task<string> result = process.StandardOutput.ReadToEndAsync(timeout.Token);
         Task<string> error = process.StandardError.ReadToEndAsync(timeout.Token);
         try
         {
             await process.WaitForExitAsync(timeout.Token);
-            string value = await standardOutput;
-            _ = await error; // Never include CLI responses, which can contain keys, in test output.
-            Assert.AreEqual(0, process.ExitCode, "Unable to read the existing test app through the workflow Azure identity.");
-            return value.Trim();
+            string value = await result;
+            string detail = await error;
+            // Return only fixed error categories. Azure CLI output can include credentials or test data.
+            return (process.ExitCode, value.Trim(), AzureReadReason(detail));
         }
         catch
         {
@@ -503,6 +526,44 @@ public sealed partial class DeployedInvoiceTests
                 process.Kill(entireProcessTree: true);
             throw;
         }
+    }
+
+    private static string AzureReadReason(string detail)
+    {
+        string lower = detail.ToLowerInvariant();
+        if (lower.Contains("authorizationpermissionmismatch", StringComparison.Ordinal)
+            || lower.Contains("authorizationfailed", StringComparison.Ordinal)
+            || lower.Contains("insufficientaccess", StringComparison.Ordinal)
+            || lower.Contains("forbidden", StringComparison.Ordinal)
+            || lower.Contains("unauthorized", StringComparison.Ordinal))
+            return "access-denied";
+        if (lower.Contains("semanticerror", StringComparison.Ordinal)
+            || lower.Contains("badargumenterror", StringComparison.Ordinal))
+            return "query-rejected";
+        if (lower.Contains("resourcenotfound", StringComparison.Ordinal)
+            || lower.Contains("entitynotfound", StringComparison.Ordinal))
+            return "resource-missing";
+        if (lower.Contains("aadsts", StringComparison.Ordinal)
+            || lower.Contains("could not retrieve access token", StringComparison.Ordinal))
+            return "token-read-failed";
+        if (lower.Contains("certificate verify failed", StringComparison.Ordinal)
+            || lower.Contains("sslcertverificationerror", StringComparison.Ordinal))
+            return "tls-read-failed";
+        if (lower.Contains("connection reset", StringComparison.Ordinal)
+            || lower.Contains("name resolution", StringComparison.Ordinal)
+            || lower.Contains("max retries exceeded", StringComparison.Ordinal)
+            || lower.Contains("readtimeout", StringComparison.Ordinal))
+            return "transport-read-failed";
+        if (lower.Contains("serviceunavailable", StringComparison.Ordinal)
+            || lower.Contains("service unavailable", StringComparison.Ordinal)
+            || lower.Contains("gatewaytimeout", StringComparison.Ordinal)
+            || lower.Contains("gateway timeout", StringComparison.Ordinal)
+            || lower.Contains("too many requests", StringComparison.Ordinal))
+            return "service-read-failed";
+        if (lower.Contains("badrequest", StringComparison.Ordinal)
+            || lower.Contains("bad request", StringComparison.Ordinal))
+            return "query-rejected";
+        return "read-failed";
     }
 
     private static async Task VerifyReadOnlyClient(long id, string token)
@@ -612,7 +673,14 @@ public sealed partial class DeployedInvoiceTests
         }
     }
 
-    private static async Task DeleteOwnedInvoice(Guid owningBiller, long id)
+    private static Task DeleteOwnedInvoice(Guid owningBiller, long id)
+        => InvoiceDeliveryFixture.RemoveAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+            Invoice.BuildPartitionKey(owningBiller), Invoice.BuildRowKey(id),
+            notificationFixtures.Contains((owningBiller, id)), receiptConsumerIndexed,
+            condition => Eventually(condition, "The owned notification did not record both expected provider facts before cleanup."),
+            () => DeleteOwnedInvoiceRows(owningBiller, id));
+
+    private static async Task DeleteOwnedInvoiceRows(Guid owningBiller, long id)
     {
         TableEntity owned = await Read(id, owningBiller);
         Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == customer, "Refusing to delete an unrelated invoice.");
@@ -643,6 +711,8 @@ public sealed partial class DeployedInvoiceTests
             Assert.Fail("Generated invoice ID collides with existing items; refusing to modify them.");
         }
         Guid owningBiller = issuer ?? biller;
+        await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+            Invoice.BuildPartitionKey(owningBiller), Invoice.BuildRowKey(id));
         Invoice invoice = Invoice.BuildNew(id, new Biller
         {
             PartitionKey = group ?? tenant,
