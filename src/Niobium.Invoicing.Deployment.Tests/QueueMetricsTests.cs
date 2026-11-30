@@ -66,7 +66,7 @@ public sealed partial class DeployedInvoiceTests
         int consecutiveReadFailures = 0;
         while (ingestion.Elapsed < TimeSpan.FromMinutes(6))
         {
-            (int code, string observed, string reason) = await QueryAzureAsync("tsv", "rest", "--method", "get",
+            (int code, string observed, string reason) = await QueryAzureAsync("tsv", CancellationToken.None, "rest", "--method", "get",
                 "--resource", "https://api.applicationinsights.io", "--url", url, "--query", "tables[0].rows[0][0]");
             if (code != 0)
             {
