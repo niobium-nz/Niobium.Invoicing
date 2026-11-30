@@ -488,6 +488,14 @@ public sealed partial class DeployedInvoiceTests
 
     private static async Task<string> ReadAzureValueAs(string output, CancellationToken cancellationToken, params string[] arguments)
     {
+        (int code, string value, string reason) = await QueryAzureAsync(output, cancellationToken, arguments);
+        Assert.AreEqual(0, code, $"Unable to read the existing test app through the workflow Azure identity ({reason}).");
+        return value;
+    }
+
+    private static async Task<(int Code, string Value, string Reason)> QueryAzureAsync(string output,
+        CancellationToken cancellationToken, params string[] arguments)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         ProcessStartInfo start = new("az")
         {
@@ -502,15 +510,15 @@ public sealed partial class DeployedInvoiceTests
         using Process process = Process.Start(start) ?? throw new InvalidOperationException("Azure CLI could not start.");
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));
-        Task<string> standardOutput = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        Task<string> result = process.StandardOutput.ReadToEndAsync(timeout.Token);
         Task<string> error = process.StandardError.ReadToEndAsync(timeout.Token);
         try
         {
             await process.WaitForExitAsync(timeout.Token);
-            string value = await standardOutput;
-            _ = await error; // Never include CLI responses, which can contain keys, in test output.
-            Assert.AreEqual(0, process.ExitCode, "Unable to read the existing test app through the workflow Azure identity.");
-            return value.Trim();
+            string value = await result;
+            string detail = await error;
+            // Return only fixed error categories. Azure CLI output can include credentials or test data.
+            return (process.ExitCode, value.Trim(), AzureReadReason(detail));
         }
         catch
         {
@@ -518,6 +526,42 @@ public sealed partial class DeployedInvoiceTests
                 process.Kill(entireProcessTree: true);
             throw;
         }
+    }
+
+    private static string AzureReadReason(string detail)
+    {
+        string lower = detail.ToLowerInvariant();
+        if (lower.Contains("authorizationpermissionmismatch", StringComparison.Ordinal)
+            || lower.Contains("authorizationfailed", StringComparison.Ordinal)
+            || lower.Contains("insufficientaccess", StringComparison.Ordinal)
+            || lower.Contains("forbidden", StringComparison.Ordinal)
+            || lower.Contains("unauthorized", StringComparison.Ordinal))
+            return "access-denied";
+        if (lower.Contains("semanticerror", StringComparison.Ordinal)
+            || lower.Contains("badargumenterror", StringComparison.Ordinal))
+            return "query-rejected";
+        if (lower.Contains("resourcenotfound", StringComparison.Ordinal)
+            || lower.Contains("entitynotfound", StringComparison.Ordinal))
+            return "resource-missing";
+        if (lower.Contains("aadsts", StringComparison.Ordinal)
+            || lower.Contains("could not retrieve access token", StringComparison.Ordinal))
+            return "token-read-failed";
+        if (lower.Contains("certificate verify failed", StringComparison.Ordinal)
+            || lower.Contains("sslcertverificationerror", StringComparison.Ordinal))
+            return "tls-read-failed";
+        if (lower.Contains("connection reset", StringComparison.Ordinal)
+            || lower.Contains("name resolution", StringComparison.Ordinal)
+            || lower.Contains("max retries exceeded", StringComparison.Ordinal)
+            || lower.Contains("readtimeout", StringComparison.Ordinal))
+            return "transport-read-failed";
+        if (lower.Contains("serviceunavailable", StringComparison.Ordinal)
+            || lower.Contains("gatewaytimeout", StringComparison.Ordinal)
+            || lower.Contains("too many requests", StringComparison.Ordinal))
+            return "service-read-failed";
+        if (lower.Contains("badrequest", StringComparison.Ordinal)
+            || lower.Contains("bad request", StringComparison.Ordinal))
+            return "query-rejected";
+        return "read-failed";
     }
 
     private static async Task VerifyReadOnlyClient(long id, string token)

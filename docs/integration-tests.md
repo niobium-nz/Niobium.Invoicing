@@ -134,6 +134,11 @@ Loopback Table integration cases verify stale-key refusal, validation before
 parent deletion, cleanup after both expected facts, fixture preservation on
 timeout, and refusal to delete a changed receipt using an obsolete ETag.
 
+The deployed queue-metrics check reports a fixed diagnostic category if its
+Application Insights read fails. It retries one consecutive service or
+transport error within the existing six-minute window. The check still
+requires all three queue instruments from the current deployment.
+
 ## Invoice-item resource-token verification (B07)
 
 Azure [Table SAS access ranges](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-table-access-ranges) filter queries to the authorized range. The deployed point-read assertion therefore expects 404 for the second, out-of-range invoice and independently checks with the fixture credential that its item still exists with the same ETag. A query-only credential must reject an insert with 403.
