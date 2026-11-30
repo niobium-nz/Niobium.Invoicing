@@ -7,6 +7,7 @@ using Microsoft.Extensions.Hosting;
 using Moq;
 using Niobium.Database.StorageTable;
 using Niobium.Invoicing.Delivery;
+using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Server;
@@ -27,6 +28,12 @@ public sealed partial class StorageFlowTests
     private static TableServiceClient? tableService;
     // Retain the complete unique suffix within the Table Storage name limit.
     private static readonly string prefix = "Inv" + Guid.NewGuid().ToString("N");
+    private static readonly string[] IntegrationTables =
+    [
+        nameof(Invoice), nameof(InvoiceItem), nameof(Billee), nameof(InvoiceDraft),
+        InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable,
+        nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table,
+    ];
     private static readonly Dictionary<(Guid, Guid), Biller> profiles = [];
     private static readonly List<MessagingEntry<NotifyCommand>> messages = [];
     // Published Azurite development account key. This is an emulator fixture, never a cloud credential.
@@ -45,7 +52,7 @@ public sealed partial class StorageFlowTests
         TableClientOptions options = new();
         options.Retry.MaxRetries = 0;
         tableService = new TableServiceClient(uri, new TableSharedKeyCredential("devstoreaccount1", EmulatorKey), options);
-        foreach (string table in new[] { nameof(Invoice), nameof(InvoiceItem), nameof(Billee), InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable, nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table })
+        foreach (string table in IntegrationTables)
         {
             await tableService.CreateTableAsync(prefix + table);
         }
@@ -83,7 +90,7 @@ public sealed partial class StorageFlowTests
         host?.Dispose();
         if (tableService != null)
         {
-            foreach (string table in new[] { nameof(Invoice), nameof(InvoiceItem), nameof(Billee), InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable, nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table })
+            foreach (string table in IntegrationTables)
             {
                 await tableService.DeleteTableAsync(prefix + table);
             }
@@ -168,15 +175,50 @@ public sealed partial class StorageFlowTests
         Assert.IsNotNull(stored.Delivered);
         string html = await host.Services.GetRequiredService<HTMLFlow>().RunAsync(request.BillerID, request.InvoiceID, stored.Token!, CancellationToken.None);
         StringAssert.Contains(html, "Synthetic customer");
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         Microsoft.AspNetCore.Mvc.ContentResult response = (Microsoft.AspNetCore.Mvc.ContentResult)await new GetHTMLInvoice(
-            host.Services.GetRequiredService<HTMLFlow>()).Run(new Microsoft.AspNetCore.Http.DefaultHttpContext().Request,
+            host.Services.GetRequiredService<HTMLFlow>()).Run(context.Request,
                 request.BillerID, request.InvoiceID, stored.Token!, CancellationToken.None);
         Assert.AreEqual(200, response.StatusCode);
         Assert.AreEqual("text/html", response.ContentType);
+        Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
+        Assert.AreEqual("no-referrer", context.Response.Headers["Referrer-Policy"].ToString());
         Assert.AreEqual(html, response.Content);
         ApplicationException denied = await Assert.ThrowsAsync<ApplicationException>(() => host.Services.GetRequiredService<HTMLFlow>()
             .RunAsync(request.BillerID, request.InvoiceID, "wrong-synthetic-token", CancellationToken.None));
         Assert.AreEqual(403, denied.ErrorCode);
+    }
+
+    [TestMethod]
+    public async Task Public_view_authorizes_against_the_current_saved_link()
+    {
+        IssueInvoiceRequest request = await NewRequest();
+        request.NotifyBillee = true;
+        await host!.Services.GetRequiredService<IssueFlow>().RunAsync(request, null, CancellationToken.None);
+        IRepository<Invoice> invoices = host.Services.GetRequiredService<IRepository<Invoice>>();
+        Invoice saved = (await invoices.RetrieveAsync(
+            Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID)))!;
+        string originalToken = saved.Token!;
+        HTMLFlow viewer = host.Services.GetRequiredService<HTMLFlow>();
+        string original = await viewer.RunAsync(request.BillerID, request.InvoiceID, originalToken, CancellationToken.None);
+
+        // Change only the fixture row to exercise the public read boundary on the same viewer.
+        const string replacementToken = "synthetic-replacement-token";
+        saved.Token = replacementToken;
+        await invoices.UpdateAsync([saved], preconditionCheck: true, cancellationToken: CancellationToken.None);
+
+        ApplicationException denied = await Assert.ThrowsAsync<ApplicationException>(() =>
+            viewer.RunAsync(request.BillerID, request.InvoiceID, originalToken, CancellationToken.None));
+        Assert.AreEqual(403, denied.ErrorCode);
+        string replacement = await viewer.RunAsync(request.BillerID, request.InvoiceID, replacementToken, CancellationToken.None);
+        Assert.AreEqual(original, replacement);
+
+        Invoice updated = (await invoices.RetrieveAsync(
+            Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID)))!;
+        await invoices.DeleteAsync([updated], cancellationToken: CancellationToken.None);
+        ApplicationException missing = await Assert.ThrowsAsync<ApplicationException>(() =>
+            viewer.RunAsync(request.BillerID, request.InvoiceID, replacementToken, CancellationToken.None));
+        Assert.AreEqual(404, missing.ErrorCode);
     }
 
     [TestMethod]
@@ -262,8 +304,7 @@ public sealed partial class StorageFlowTests
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table, string? partition = null, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (table is not (nameof(Invoice) or nameof(InvoiceItem) or nameof(Billee) or nameof(InvoiceRevision) or nameof(InvoiceRevisionPart)
-                or nameof(InvoicePayment) or nameof(InvoicePaymentPosting) or nameof(InvoicePaymentIndex) or nameof(InvoiceNotificationDelivery)))
+            if (!IntegrationTables.Contains(table, StringComparer.Ordinal))
             {
                 throw new InvalidOperationException("Unexpected integration table.");
             }

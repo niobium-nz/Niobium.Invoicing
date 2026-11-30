@@ -11,12 +11,14 @@ public sealed record InvoiceDraftPreview(string Currency, long SubtotalCents, lo
 public sealed class InvoiceDraftPreviewFlow(IProfileService<Biller> profiles, IRepository<Billee> customers,
     TimeProvider clock) : IFlow
 {
+    internal const int MaximumLines = 100;
+
     public async Task<InvoiceDraftPreview> RunAsync(Guid billerID, Guid tenant, Guid customerID,
         IReadOnlyList<InvoiceDraftLine> lines, DateTimeOffset? dueBy, CancellationToken cancellationToken)
     {
         if (billerID == Guid.Empty || tenant == Guid.Empty || customerID == Guid.Empty)
             throw new ApplicationException(InternalError.BadRequest, "Invoice draft identities are required.");
-        if (lines == null || lines.Count is < 1 or > 100 || lines.Any(line => line == null))
+        if (lines == null || lines.Count is < 1 or > MaximumLines || lines.Any(line => line == null))
             throw new ApplicationException(InternalError.BadRequest, "An invoice draft needs between 1 and 100 lines.");
 
         Biller biller = await profiles.RetrieveAsync(tenant, billerID, cancellationToken: cancellationToken)

@@ -32,6 +32,8 @@ namespace Niobium.Invoicing.Server
             [FromQuery(Name = "token")] string token,
             CancellationToken cancellationToken)
         {
+            req.HttpContext.Response.Headers.CacheControl = "no-store";
+            req.HttpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
             if (string.IsNullOrWhiteSpace(token)
                 || invoice <= 0
                 || issuer == Guid.Empty)
