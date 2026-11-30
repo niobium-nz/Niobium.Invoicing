@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Niobium.Database.StorageTable;
+using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Deployment.Tests;
@@ -51,6 +52,7 @@ public sealed partial class DeployedInvoiceTests
         http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(40) };
         string expected = Required("TEST_EXPECTED_COMMIT");
         Assert.IsTrue(expected.Length == 40 && expected.All(Char.IsAsciiHexDigit), "The exact tested commit is required.");
+        await PrepareTelemetryAuthenticationAsync();
         await Eventually(async () =>
         {
             try
@@ -788,10 +790,10 @@ public sealed partial class DeployedInvoiceTests
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await http.SendAsync(message);
     }
-    private static string Token(Guid user, Guid group, string? role = null)
+    private static string Token(Guid user, Guid group, params string[] roles)
     {
         ClaimsIdentity identity = new([new Claim(ClaimTypes.Sid, user.ToString()), new Claim(ClaimTypes.GroupSid, group.ToString())]);
-        if (role != null)
+        foreach (string role in roles)
             identity.AddClaim(new Claim(ClaimTypes.Role, role));
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
@@ -818,7 +820,8 @@ public sealed partial class DeployedInvoiceTests
     {
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table, string? partition = null, CancellationToken cancellationToken = default)
         {
-            if (table is not (nameof(Invoice) or nameof(InvoiceItem) or InvoiceHistoryFixture.RevisionsTable or InvoiceHistoryFixture.PartsTable))
+            if (table is not (nameof(Invoice) or nameof(InvoiceItem) or nameof(Billee) or nameof(InvoiceDraft)
+                or InvoiceHistoryFixture.RevisionsTable or InvoiceHistoryFixture.PartsTable))
                 throw new InvalidOperationException("Unexpected test table.");
             return Task.FromResult(client);
         }

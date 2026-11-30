@@ -63,6 +63,10 @@ See the [runtime configuration catalog](configuration-and-development.md#runtime
 
 Update this inventory and [agent memory](../AGENTS.md) when a setting's owner, consumer or scope changes. Record verification in the normal PR and delivery checkpoint; retain the [delivery process](delivery-and-operations.md) for documentation changes too.
 
+The application provisioning adds `InvoiceDraft` when composing the storage
+table list, including deployments with a `STORAGE_TABLE_NAMES` override.
+[MCP configuration](invoice-mcp.md)
+
 ## Notification receipt consumer
 
 The test and production deployments use the existing

@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
 using Niobium.Platform;
 
@@ -13,6 +14,8 @@ namespace Niobium.Invoicing.Server;
 internal sealed class InvoiceMcpTools
 {
     internal const string ReadRole = "invoicing.mcp.read";
+    internal const string DraftRole = "invoicing.mcp.draft";
+    internal const string CreateDraftTool = "create_invoice_draft";
 
     internal static bool TryReadIdentity(ClaimsPrincipal? principal, out Guid biller, out Guid tenant)
     {
@@ -66,6 +69,53 @@ internal sealed class InvoiceMcpTools
         catch (ApplicationException failure) when (failure.ErrorCode == 400)
         {
             throw new McpException("The draft does not satisfy invoice billing rules. Check the customer, due date and amounts.");
+        }
+    }
+
+    [McpServerTool(Name = "get_invoice_draft", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Read a saved draft owned by the signed-in biller.")]
+    public static async Task<SavedInvoiceDraft> GetDraftAsync(Guid draftId, RequestContext<CallToolRequestParams> context,
+        CancellationToken cancellationToken)
+    {
+        (Guid biller, Guid tenant) = RequireReadAccess(context.User);
+        InvoiceDraftFlow flow = context.Services!.GetRequiredService<InvoiceDraftFlow>();
+        try
+        {
+            return await flow.GetAsync(biller, tenant, draftId, cancellationToken);
+        }
+        catch (ApplicationException failure) when (failure.ErrorCode is 400 or 403 or 404)
+        {
+            throw new McpException("The draft is unavailable to the signed-in biller.");
+        }
+    }
+
+    [McpServerTool(Name = CreateDraftTool, ReadOnly = false, Destructive = false,
+        Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
+    [Description("Save a new invoice draft for one of the signed-in biller's customers. Retrying the same draft ID and input returns the saved draft.")]
+    public static async Task<SavedInvoiceDraft> CreateDraftAsync(
+        [Description("A client-generated UUID retained for exact retries.")] Guid draftId,
+        InvoiceDraftContent draft, RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
+    {
+        (Guid biller, Guid tenant) = RequireReadAccess(context.User);
+        ClaimsPrincipal principal = context.User!;
+        if (!principal.IsInRole(DraftRole))
+            throw new McpException("The signed-in biller needs permission to create drafts.");
+        Guid actor = biller;
+        if (principal.Identity?.AuthenticationType == InvoiceMcpEntraOptions.AuthenticationScheme
+            && !Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out actor))
+            throw new McpException("The signed-in account could not be attributed to the draft.");
+        InvoiceDraftFlow flow = context.Services!.GetRequiredService<InvoiceDraftFlow>();
+        try
+        {
+            return await flow.CreateAsync(biller, tenant, draftId, actor, draft, cancellationToken);
+        }
+        catch (ApplicationException failure) when (failure.ErrorCode is 400 or 403 or 404)
+        {
+            throw new McpException("Check the draft ID, customer and line input.");
+        }
+        catch (ApplicationException failure) when (failure.ErrorCode == 409)
+        {
+            throw new McpException("This draft ID is already in use.");
         }
     }
 
