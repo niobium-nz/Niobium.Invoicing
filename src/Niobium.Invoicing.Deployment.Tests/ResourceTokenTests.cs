@@ -130,7 +130,15 @@ public sealed partial class DeployedInvoiceTests
                 {
                     NullableResponse<TableEntity> existing = await privileged.GetEntityIfExistsAsync<TableEntity>(partition, row);
                     if (existing.HasValue && existing.Value!.GetGuid(ItemIsolationFixture) == fixture)
-                        await privileged.DeleteEntityAsync(partition, row, existing.Value.ETag);
+                    {
+                        ETag version = existing.Value.ETag;
+                        if (version == ETag.All || String.IsNullOrWhiteSpace(version.ToString()))
+                        {
+                            cleanupFailures++;
+                            continue;
+                        }
+                        await privileged.DeleteEntityAsync(partition, row, version);
+                    }
                 }
                 catch (Exception) { cleanupFailures++; }
             }
