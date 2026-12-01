@@ -89,11 +89,14 @@ also needs the approved client, account mapping and delegated read scope.
 [Entra discovery and token validation](https://learn.microsoft.com/en-us/entra/agent-id/secure-mcp-server-with-entra-id)
 
 Activation requires projection of the reviewed environment settings into the
-existing deployment path. Live acceptance requires a ChatGPT connection that
+existing deployment path. The staged TEST definition passes the optional
+`APPSETTING_INVOICEMCPENTRACONFIGURATION` GitHub environment secret to
+`InvoiceMcpEntraConfiguration` through the existing Key Vault hooks after the
+reviewed workflow is active. Live acceptance requires a ChatGPT connection that
 completes consent and calls the tools using the existing approved test biller.
 Use the approved Entra account object ID for that mapping. The local tests use
 synthetic signing keys to verify the challenge and token boundaries.
-[Delivery policy](delivery-and-operations.md)
+[Reviewed activation](delivery-and-operations.md#chatgpt-entra-test-workflow-activation)
 
 ## Verification
 
