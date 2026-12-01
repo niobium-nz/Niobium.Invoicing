@@ -16,6 +16,8 @@ nearest cent, with an exact half-cent rounded up. For several taxable
 supplies, one permitted method adds the unrounded amounts before applying
 that rule to the total. The other permits calculation at the accounting
 system's precision for each supply before summing and rounding the total.
+When the system cannot record the full precision, it rounds each amount
+to its supported precision, with an exact tie rounded up.
 [GST Act section 9-90](https://www.legislation.gov.au/C2004A00446/latest/text) ·
 [ATO rounding guidance](https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/tax-invoices#ato-RoundingofGST)
 
@@ -30,12 +32,17 @@ period. The linked consolidated Act is dated 30 June 2026.
 [IRD calculation guidance](https://www.ird.govt.nz/gst/filing-and-paying-gst-and-refunds/calculating-your-gst)
 
 **Corrections.** In Australia, changing consideration or cancelling a supply
-can trigger a GST adjustment. For an attributed supply, compare the corrected
-and previously attributed GST. The ATO's adjustment-note ruling includes the
-reason, issue date, price difference and GST adjustment. New Zealand supply
-correction information, where required, identifies the original supply
-information and records the seller, date and correction, including any change
-to the amount of tax.
+can be an adjustment event. A Division 19 adjustment requires a change in
+GST attributable to an earlier tax period. This includes a supply whose
+GST would have been attributable to an earlier period if it had been
+taxable. Account for an event in the period of attribution in that period
+without a Division 19 adjustment note. When an adjustment note is required,
+include the date, reason and information needed to identify the price
+difference and tax effect. New Zealand supply correction information, where
+required, identifies the original supply information and records the seller,
+date and correction, including any change to the amount of tax. That
+requirement applies after payment too. The seller includes the correction
+in the GST return for the period it was provided.
 [Australian GST Act sections 19-10 and 19-40 to 19-55](https://www.legislation.gov.au/C2004A00446/latest/text) ·
 [ATO adjustment-note ruling](https://www.ato.gov.au/law/view/document?DocID=GST%2FGSTR20132%2FNAT%2FATO%2F00001) ·
 [NZ GST Act section 19N](https://www.legislation.govt.nz/act/public/1985/141/en/latest/sections/LMS849297/) ·
@@ -49,20 +56,24 @@ to the amount of tax.
    snapshot. Use the same Core calculation in preview, preparation and issue.
    Existing requests and invoices keep their current calculation. Replay,
    rendering and history use the committed version and amounts.
-2. Allow non-negative quantities exactly representable to three decimal
-   places in the new contract. Keep unit prices in integer cents. Multiply
-   price and quantity exactly, then round each extended price to cents with
-   an exact half-cent up. Use those cents as the charged line amounts so the
-   subtotal is the sum of the displayed amounts. Reject quantities outside
-   the chosen precision and amounts outside the stored cents range before
-   saving a draft or invoice. Store the exact scaled quantity and the
-   extended cents.
+2. Require non-negative unit prices in integer cents and non-negative
+   quantities exactly representable to three decimal places in the new
+   contract. Existing requests retain their current validation. Resolve
+   discounts separately and represent credits as linked corrections.
+   Multiply price and quantity exactly, then round each extended price to
+   cents with an exact half-cent up. Use those cents as the charged line
+   amounts so the subtotal is the sum of the displayed amounts. Reject
+   quantities outside the chosen precision and amounts outside the stored
+   cents range before saving a draft or invoice. Store the exact scaled
+   quantity and the extended cents.
 3. In Australia, calculate unrounded GST on the taxable consideration,
    sum it across the taxable supplies and round once with an exact half-cent
    up. In New Zealand, start with the section 19O individual-amount approach
-   and round exact half-cents down. Confirm that each taxable amount and
-   its supply grouping match the biller's accounting treatment. Adopt the
-   method at a taxable-period boundary when needed to keep the period consistent.
+   for GST shown in supply information and round exact half-cents down.
+   Confirm that each taxable amount and its supply grouping match the biller's
+   accounting treatment. Confirm how the displayed tax relates to charged
+   and ledger amounts. Adopt the method at a taxable-period boundary when
+   needed to keep the period consistent.
 4. Give each adjustment its own operation identity, source invoice and
    committed before-and-after amounts. Record the biller, reason, actor and
    dates, and render the applicable market's correction document. A retry
@@ -70,10 +81,15 @@ to the amount of tax.
    committed corrected position and retain the original amounts. Legacy
    corrections use the original tax evidence and need review where the old
    rounding affects attribution. Payment receipts and reversals continue to
-   represent cash movements. Define the credit-balance and refund treatment
-   before enabling adjustments on settled invoices.
+   represent cash movements. Define credit balances and refunds before
+   applying credits to settled balances in Invoicing. Preserve the biller's
+   ability to issue any required tax correction through their current process.
 
 ## Calculation examples and checks
+
+The Australian credit examples compare the commercial amounts before and
+after a price change. The tax period and attribution determine whether the
+supplier issues a Division 19 adjustment note.
 
 | Case | Expected result for the proposed policy |
 | --- | --- |
@@ -83,8 +99,9 @@ to the amount of tax.
 | Two individual NZ tax amounts on NZD 0.10 each at 15% | Each tax amount rounds to NZD 0.01 under the proposed individual method. If both amounts relate to one supply, applying section 19O to the total would give NZD 0.03 instead of NZD 0.02. |
 | Quantity 0.125 at a unit price of 0.12 | The exact extended price is 0.015. Proposed price rounding displays 0.02, or two cents. |
 | Quantity 0.1251 at a unit price of 0.12 | Reject the quantity because it cannot be represented exactly at three decimal places. |
+| Quantity 1 at a unit price of -0.12 on a new invoice | Reject the unit price. A credit follows the linked-correction process. |
 | AU taxable price corrected from AUD 10.00 to AUD 8.00 | GST decreases from AUD 1.00 to AUD 0.80. The credit is AUD 2.20 including AUD 0.20 GST. |
-| AU taxable price corrected from AUD 0.10 to AUD 0.05 | Under the proposed rule the GST is AUD 0.01 both times. The AUD 0.05 credit has a zero GST adjustment. |
+| AU taxable price corrected from AUD 0.10 to AUD 0.05 | Under the proposed rule the GST is AUD 0.01 both times. The AUD 0.05 credit has no GST difference. |
 
 An independent exact-decimal calculation reproduced the examples. The
 Release Core suite passed all 316 cases against the current implementation.
