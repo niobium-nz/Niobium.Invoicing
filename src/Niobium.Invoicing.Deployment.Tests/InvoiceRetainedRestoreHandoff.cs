@@ -13,7 +13,6 @@ public sealed partial class DeployedInvoiceTests
 {
     private const string RecoveryPhaseSetting = "TEST_RECOVERY_DRILL_PHASE";
     private const string RecoveryRunSetting = "TEST_RECOVERY_DRILL_RUN";
-    private const string RecoveryHandoffSetting = "TEST_RECOVERY_DRILL_HANDOFF";
     private const string RecoveryHandoffDigestSetting = "TEST_RECOVERY_DRILL_HANDOFF_DIGEST";
     private const string RetainedRestoreReportName = "test-invoice-retained-restore.json";
     private const int maximumRecoveryMetadataBytes = 16384;
@@ -54,13 +53,6 @@ public sealed partial class DeployedInvoiceTests
         RetainedRestoreHandoff handoff = new(2, Required(RecoveryRunSetting), Required("TEST_EXPECTED_COMMIT"),
             fixture.Invoice, copy, archiveOperation, ArchivedContentsDigest(fixture.OutageRows), OutageFingerprint(fixture.OutageRows),
             Convert.ToHexString(fixture.Render!.Digest), fixture.Payments!);
-        if (Environment.GetEnvironmentVariable(RecoveryHandoffSetting) is { Length: > 0 } path)
-        {
-            await using FileStream file = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            await JsonSerializer.SerializeAsync(file, handoff);
-            return;
-        }
-
         byte[] data = JsonSerializer.SerializeToUtf8Bytes(handoff);
         await using RetainedInvoiceBlob stored = await RetainedInvoiceBlob.Store(RecoveryBlobStorage(), data, copy.Cutoff,
             RecoveryScope(handoff.Run, "handoff"));
@@ -84,7 +76,7 @@ public sealed partial class DeployedInvoiceTests
         if (resumed)
             return;
 
-        var (handoff, transport) = await ReadRetainedHandoff();
+        var (handoff, transport) = await ReadRetainedHandoff(storage);
         Task<byte[]> ReadCopy() => RetainedInvoiceBlob.Read(storage, handoff.Copy.Fixture, handoff.Copy);
         byte[] snapshot = await ReadCopy();
         RestoreRow[] rows = ReadRestoreRows(snapshot);
@@ -147,37 +139,17 @@ public sealed partial class DeployedInvoiceTests
 
         async Task RecordReport(RestoreReport report)
         {
-            if (transport is not null)
-            {
-                RetainedRecoveryEvidence evidence = JsonSerializer.Deserialize<RetainedRecoveryEvidence>(
-                    report.Contents, recoveryReportJson) ?? throw new InvalidDataException("The restore report is missing.");
-                VerifiedRestoreReport verified = new(1, handoff.Run, handoff.Commit, transport.Receipt.Sha256, evidence);
-                _ = await RetainedInvoiceBlob.Store(storage, JsonSerializer.SerializeToUtf8Bytes(verified),
-                    handoff.Copy.Cutoff, RecoveryScope(handoff.Run, "report"));
-            }
+            RetainedRecoveryEvidence evidence = JsonSerializer.Deserialize<RetainedRecoveryEvidence>(
+                report.Contents, recoveryReportJson) ?? throw new InvalidDataException("The restore report is missing.");
+            VerifiedRestoreReport verified = new(1, handoff.Run, handoff.Commit, transport.Receipt.Sha256, evidence);
+            _ = await RetainedInvoiceBlob.Store(storage, JsonSerializer.SerializeToUtf8Bytes(verified),
+                handoff.Copy.Cutoff, RecoveryScope(handoff.Run, "report"));
             await WriteRestoreReport(report);
         }
 
         async Task RemoveVerifiedFixture(List<CapturedRestoreRow> observed)
         {
             await RequireCompleteRecoveryRows(observed, handoff.Invoice);
-            if (transport is null)
-            {
-                List<CapturedRestoreRow> removed = [];
-                try
-                {
-                    await RemoveRecoveryRows(observed, removed);
-                    await RequireCompleteRecoveryRows([], handoff.Invoice);
-                }
-                catch (Exception failure)
-                {
-                    await RepairMissingRestoreRows(removed, failure);
-                    throw;
-                }
-                await RetainedInvoiceBlob.Remove(storage, handoff.Copy.Fixture, handoff.Copy);
-                return;
-            }
-
             RetainedInvoiceBlob? report = await RetainedInvoiceBlob.Observe(storage, RecoveryScope(handoff.Run, "report"),
                 maximumRecoveryMetadataBytes);
             RecoveryCleanupRow[] plannedRows = observed.Select(row =>
@@ -195,8 +167,6 @@ public sealed partial class DeployedInvoiceTests
 
     private static async Task<bool> ReplayVerifiedRestore(BlobServiceClient storage)
     {
-        if (Environment.GetEnvironmentVariable(RecoveryHandoffSetting) is { Length: > 0 })
-            return false;
         string run = Required(RecoveryRunSetting);
         Guid fixture = RecoveryScope(run, "report");
         RetainedInvoiceBlob? saved = await RetainedInvoiceBlob.Observe(storage, fixture, maximumRecoveryMetadataBytes);
@@ -215,8 +185,6 @@ public sealed partial class DeployedInvoiceTests
 
     private static async Task<bool> ResumeCleanup(BlobServiceClient storage)
     {
-        if (Environment.GetEnvironmentVariable(RecoveryHandoffSetting) is { Length: > 0 })
-            return false;
         string run = Required(RecoveryRunSetting);
         Guid fixture = RecoveryScope(run, "cleanup");
         RetainedInvoiceBlob? receipt = await RetainedInvoiceBlob.Observe(storage, fixture, maximumRecoveryMetadataBytes);
@@ -310,41 +278,35 @@ public sealed partial class DeployedInvoiceTests
         await record(verified);
     }
 
-    private static async Task<(RetainedRestoreHandoff Handoff, RetainedInvoiceBlob? Transport)> ReadRetainedHandoff()
+    private static async Task<(RetainedRestoreHandoff Handoff, RetainedInvoiceBlob Transport)> ReadRetainedHandoff(BlobServiceClient storage)
     {
-        byte[] contents;
-        RetainedInvoiceBlob? transport = null;
-        if (Environment.GetEnvironmentVariable(RecoveryHandoffSetting) is { Length: > 0 } path)
-        {
-            await using FileStream file = File.OpenRead(path);
-            if (file.Length is <= 0 or > maximumRecoveryMetadataBytes)
-                throw new InvalidDataException("The recovery handoff has an invalid size.");
-            contents = new byte[file.Length];
-            await file.ReadExactlyAsync(contents);
-        }
-        else
-        {
-            string digest = Required(RecoveryHandoffDigestSetting);
-            if (!IsDigest(digest))
-                throw new InvalidDataException("The retained handoff needs the capture job's digest.");
-            BlobServiceClient storage = RecoveryBlobStorage();
-            Guid fixture = RecoveryScope(Required(RecoveryRunSetting), "handoff");
-            transport = await RetainedInvoiceBlob.Observe(storage, fixture, maximumRecoveryMetadataBytes)
-                ?? throw new InvalidDataException("The recovery handoff is missing.");
-            if (transport.Receipt.Sha256 != digest)
-                throw new InvalidDataException("The private handoff must match the capture job's digest.");
-            contents = await RetainedInvoiceBlob.Read(storage, fixture, transport.Receipt);
-        }
+        string run = Required(RecoveryRunSetting);
+        string digest = Required(RecoveryHandoffDigestSetting);
+        if (!IsDigest(digest))
+            throw new InvalidDataException("The retained handoff needs the capture job's digest.");
+        Guid fixture = RecoveryScope(run, "handoff");
+        RetainedInvoiceBlob transport = await RetainedInvoiceBlob.Observe(storage, fixture, maximumRecoveryMetadataBytes)
+            ?? throw new InvalidDataException("The recovery handoff is missing.");
+        if (transport.Receipt.Sha256 != digest)
+            throw new InvalidDataException("The private handoff must match the capture job's digest.");
+        byte[] contents = await RetainedInvoiceBlob.Read(storage, fixture, transport.Receipt);
+        return (ParseRetainedHandoff(contents, run), transport);
+    }
+
+    private static RetainedRestoreHandoff ParseRetainedHandoff(byte[] contents, string run)
+    {
+        if (contents.Length is <= 0 or > maximumRecoveryMetadataBytes)
+            throw new InvalidDataException("The recovery handoff has an invalid size.");
         RetainedRestoreHandoff? handoff = JsonSerializer.Deserialize<RetainedRestoreHandoff>(contents);
         if (handoff is not { Version: 2, Copy: not null, Payments.Receipt: not null, Payments.Reversal: not null }
-            || handoff.Run != Required(RecoveryRunSetting) || handoff.Commit != verifiedTestCommit
+            || handoff.Run != run || handoff.Commit != verifiedTestCommit
             || handoff.Invoice <= 0 || handoff.Copy.Fixture != RecoveryScope(handoff.Run, "snapshot")
             || handoff.ArchiveOperation == Guid.Empty || !IsDigest(handoff.ArchivedDigest)
             || !IsDigest(handoff.OutageDigest) || !IsDigest(handoff.RenderDigest)
             || handoff.Payments.Receipt.Operation == Guid.Empty || handoff.Payments.Reversal.Operation == Guid.Empty
             || handoff.Payments.Reversal.Reverses != handoff.Payments.Receipt.Operation)
             throw new InvalidDataException("The recovery handoff does not match this drill and verified deployment.");
-        return (handoff, transport);
+        return handoff;
     }
 
     private static bool IsDigest(string? value) => value is { Length: 64 } && value.All(Char.IsAsciiHexDigitUpper);

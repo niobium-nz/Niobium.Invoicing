@@ -316,10 +316,8 @@ Set `TEST_RECOVERY_DRILL_RUN` to the same unique run ID and attempt, such as
 the backup receipt and archived-row fingerprint. The workflow keeps the
 handoff and checkpoint in private TEST containers. The capture job passes the
 verified cutoff time, handoff digest and original attempt to the restore job.
-A retried restore reuses the attempt that captured the copy. When running
-directly from a private runner, `TEST_RECOVERY_DRILL_HANDOFF` optionally selects
-a local file. For a storage handoff, set `TEST_RECOVERY_DRILL_HANDOFF_DIGEST` on
-restore or cleanup from the capture evidence.
+A retried restore reuses the attempt that captured the copy. The restore and
+cleanup jobs use `TEST_RECOVERY_DRILL_HANDOFF_DIGEST` from the same capture.
 
 Run `TEST_RECOVERY_DRILL_PHASE=restore` from a fresh process with that handoff
 after at least 45 minutes from the verified cutoff and within one hour. The
