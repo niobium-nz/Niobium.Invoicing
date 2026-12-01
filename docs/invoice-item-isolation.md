@@ -1,0 +1,113 @@
+# Biller-scoped invoice-item storage
+
+Q28 #8 asks for a compatible key and rollout design after the first MCP
+increment. This assessment uses Invoicing main at `99c5257` and its resolved
+Niobium packages. Production migration is a separate decision.
+[Owner decision](decisions-and-risks.md#q28-business-decision-follow-up)
+
+## Storage and client dependencies
+
+The invoice uses a biller GUID partition and a canonical reverse-millisecond
+invoice row key. The item table uses the invoice row key as its partition. A
+line has a decimal `long` row key. The pinned adapter formats the full
+`long` value, while the public `InvoiceItem.BuildRowKey` helper accepts
+`int`. A legacy row contains the parent issue instant through its key.
+It has no persisted biller or management group to attribute the row.
+[Invoice](../src/Niobium.Invoicing.Contracts/Invoice.cs) ·
+[InvoiceItem](../src/Niobium.Invoicing.Contracts/InvoiceItem.cs) ·
+[Table adapter 4.2.66](https://github.com/niobium-nz/Niobium/blob/5c527723a607c1d03c002d4aa70531c9a55a767e/Niobium.Database.StorageTable/DBEntityHelper.cs)
+
+Upsert and repair, email, public and diagnostic HTML, and history capture
+all read that item partition. Store's inspected producer passes items in
+`IssueInvoiceCommand`, so keeping the command and line representation
+compatible avoids a Store producer change. Direct Table clients need a
+separate cutover. Their deployed versions and grants still need inventory.
+[Upsert](../src/Niobium.Invoicing.Core/Flows/UpsertFlow.cs) ·
+[Email](../src/Niobium.Invoicing.Core/Flows/EmailFlow.cs) ·
+[HTML](../src/Niobium.Invoicing.Core/Flows/HTMLFlow.cs) ·
+[History](../src/Niobium.Invoicing.Core/Domains/InvoiceHistory.cs) ·
+[Store producer](https://github.com/niobium-nz/Niobium.Store/blob/1e705e560a40c04aaeef35ed41d292c40800efa0/src/Niobium.Store.Core/Flows/InvoiceFlow.cs)
+
+The current ownership control checks the parent under the authenticated biller
+and issues a Query grant for one legacy partition. The framework accepts the
+first applicable grant, including externally configured entitlements. Issued
+SAS credentials authorize queries until their expiry or effective revocation.
+The application's default SAS lifetime is one day.
+[Resource-token contract](api-and-messaging.md#resource-token-and-direct-table-contract) ·
+[SignatureService 4.2.80](https://github.com/niobium-nz/Niobium/blob/e82065df679af28d78b02ce1b25d78b970c57172/Niobium.Platform.Identity/SignatureService.cs)
+
+## Proposed key and access
+
+Use a separate internal item table. The storage model derives its partition
+from the canonical biller GUID, an underscore, and the canonical invoice row
+key. Preserve the decimal line ID and verify the raw source row key before
+copying. Require reconciliation for rows whose keys cannot round-trip
+losslessly. Keep `InvoiceItem` and its command JSON, the full invoice ID,
+saved-link URLs, monetary values, frozen notification payloads and committed
+history formats compatible.
+[Model contract rules](model-contracts.md)
+
+Resolve the item store from the loaded parent invoice for every read and write
+path. A versioned grant checks the biller and management group against that
+invoice and derives the table and exact partition on the server. Return a
+Query-only SAS for that partition. Test that alternate token controls and
+entitlements cannot issue a broader grant. The client uses the table and
+partition returned by the grant, including when paging. Legacy grants remain
+available only for eligible legacy invoices during the reviewed transition.
+
+## Staged rollout and rollback
+
+1. Deploy readers and writers that understand both stores, initially selecting
+   legacy by default. Inventory clients, credentials and cooperating writers.
+   Upgrade direct clients and verify the new grant. Before enabling the new
+   location for an invoice, stop issuing legacy grants for it and account for
+   outstanding SAS and external access.
+2. Pilot new invoices in TEST. Verify that every line consumer dispatches from
+   the parent selection and that a new invoice receives key isolation from
+   its first write. Keep the existing issuance checkpoint rules.
+3. Before moving existing invoices, enumerate candidate parents by legacy
+   partition across billers, including retained archived parents. Require
+   attributable source evidence even when the inventory lists one parent.
+   Hold shared, orphaned or inconsistent partitions for reconciliation. A
+   committed history revision can support reconciliation. History observed
+   through the legacy item key needs independent ownership evidence.
+4. Fence the entire source partition during copy and cutover, including
+   competing invoice creation and direct writers. Settle active or uncertain
+   preparation before relying on that fence. Copy under a guarded migration
+   claim, verify count, keys and business content by reading the destination
+   back, then conditionally commit the selected location and copy identity on
+   the invoice's ETag. A retry checks that identity before resuming. Readers
+   use the committed location. A missing or mismatched destination at cutover
+   enters recovery. Extra candidate rows stay outside normal reads.
+5. Keep the source for reviewed recovery. Before writes diverge, a verified
+   source may be reselected conditionally once access and writer safety are
+   established. After destination-only writes, pause further migrations and
+   retain the release that can read both locations. The new location remains
+   authoritative for migrated invoices. Any return to the legacy layout then
+   needs a separate verified migration.
+
+## Evidence and acceptance
+
+An isolated check with the installed StorageTable 4.2.66 mapper round-tripped
+five legacy decimal line keys, including both `long` limits and a timestamp
+line ID. The two proposed partitions for synthetic billers with the same
+invoice row key mapped distinctly, with the same line key retained in each.
+An isolated Azurite 3.37.0 check using Azure.Data.Tables 12.12.0 wrote six
+lines across both ranges and read them back with partition-filtered paging.
+The library signed each credential with the expected exact range and read
+permission. Azurite rejected both insert probes. Point reads and unfiltered
+queries still returned rows outside the signed range.
+
+The Azure TEST probe uses the existing item table and two marked synthetic
+partitions with the same invoice ID and five matching line keys. It signs a
+read-only grant for each partition, requests both partitions in a paged query,
+and checks point reads, missing out-of-range rows and write denial. An independent
+fixture read verifies that the excluded rows exist. The probe cleans its own
+rows using their markers and ETags. The legacy grant test exercises the service
+endpoint and its current partition format. [Deployed SAS tests](../src/Niobium.Invoicing.Deployment.Tests/ResourceTokenTests.cs)
+
+A rollout pilot still needs the selected internal table, parent-based grant
+issuance, existing rows and links, group checks and the deployed direct-table
+client. Test interrupted copy, a lost commit response, concurrent preparation
+and duplicate commands. Verify totals, history reads, archive visibility,
+frozen replay and rollback before and after destination writes.
