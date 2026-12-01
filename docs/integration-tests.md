@@ -269,7 +269,9 @@ includes the restored operation and index row counts.
 The paid-invoice drill captures committed Table rows to a private, temporary
 container in the existing TEST data account. It records a verified cutoff and
 digest, reads the Blob back against its ETag, then commits an archive change
-to the synthetic invoice. Conditional deletes simulate loss of the owned
+to the synthetic invoice. It verifies ownership, the archive marker and the
+matching committed history reference on the observed parent version.
+Conditional deletes simulate loss of the owned
 invoice, history and payment rows. The drill restores the Blob checkpoint with
 create-only writes, keeps the parent row last, and compares all serialized
 values and keys. The TEST history, rendering and payment APIs verify the restored

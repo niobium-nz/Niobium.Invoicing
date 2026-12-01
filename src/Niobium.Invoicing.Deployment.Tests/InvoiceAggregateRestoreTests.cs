@@ -51,9 +51,7 @@ public sealed partial class DeployedInvoiceTests
         }
 
         TableEntity owner = await Read(id);
-        Assert.IsTrue(owner.GetGuid(nameof(Invoice.Billee)) == customer && owner.GetGuid(nameof(Invoice.Tenant)) == tenant
-            && !owner.ContainsKey(nameof(Invoice.Token)) && !owner.ContainsKey(nameof(Invoice.Delivered)),
-            "The drill requires this test's own unsent invoice.");
+        VerifyOwnedRestoreInvoice(owner, id);
         int lifecycleVersion = withPayments ? 3 : 2;
         InvoiceRevision[] revisions = (await ReadHistory(id, expectedLifecycleVersion: lifecycleVersion))
             .Select(entry => entry.Revision).ToArray();
@@ -117,14 +115,21 @@ public sealed partial class DeployedInvoiceTests
             InvoiceSoftDeletion deletion = await SoftDelete(id, archive, Token(biller, tenant));
             Assert.AreEqual(archive.Operation, deletion.Operation);
             TableEntity archived = await Read(id);
+            VerifyOwnedRestoreInvoice(archived, id);
             Assert.AreNotEqual(owner.ETag, archived.ETag);
+            InvoiceLifecycleSnapshot archivedCheckpoint = InvoiceCheckpoint.ReadEvidence(archived);
+            Assert.AreEqual(deletion, archivedCheckpoint.SoftDeletion,
+                "The observed archive version must contain this drill's exact change.");
             var changedHistory = await ReadHistory(id, expectedLifecycleVersion: 4);
             Assert.AreEqual(revisions.Length + 1, changedHistory.Count);
+            Assert.AreEqual(archivedCheckpoint.HistoryRevision, changedHistory[0].Revision.ID,
+                "The archived parent and new revision must refer to the same checkpoint.");
             Assert.IsTrue(changedHistory.Skip(1).Select(entry => entry.Revision.ID).SequenceEqual(revisions.Select(revision => revision.ID)),
                 "The post-capture revision must follow the retained checkpoint.");
 
             outageRows = [CaptureRow(captured[0].Table, archived), .. captured.Skip(1)];
             await CaptureRevision(changedHistory[0].Revision, outageRows);
+            Assert.AreEqual(archived.ETag, (await Read(id)).ETag, "The archive must retain its observed version before the fault.");
             Assert.ThrowsExactly<InvalidDataException>(() => BackupAgeAtOutage(cutoff, cutoff.AddMinutes(61)));
         }
 
@@ -275,6 +280,14 @@ public sealed partial class DeployedInvoiceTests
         if (age < TimeSpan.Zero || age > TimeSpan.FromHours(1))
             throw new InvalidDataException("The verified cutoff is outside the recovery-point target.");
         return age;
+    }
+
+    private static void VerifyOwnedRestoreInvoice(TableEntity invoice, long id)
+    {
+        Assert.IsTrue(invoice.PartitionKey == Invoice.BuildPartitionKey(biller) && invoice.RowKey == Invoice.BuildRowKey(id)
+            && invoice.GetGuid(nameof(Invoice.Billee)) == customer && invoice.GetGuid(nameof(Invoice.Tenant)) == tenant
+            && !invoice.ContainsKey(nameof(Invoice.Token)) && !invoice.ContainsKey(nameof(Invoice.Delivered)),
+            "The drill requires this test's own unsent invoice.");
     }
 
     private static async Task<byte[]> ReadRenderedInvoiceDigest(long id, string functionKey)
