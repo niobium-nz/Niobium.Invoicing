@@ -2,7 +2,12 @@
 
 ## Toolchain and safe commands
 
-[global.json](../global.json) requests SDK 10.0.100 with `latestFeature` roll-forward and selects Microsoft.Testing.Platform. All four projects target net10.0; Server is Functions v4 isolated with ASP.NET integration. Tests use MSTest.Sdk 4.4.0. Verified environment: Debian 13, linux-x64, .NET SDK 10.0.403/runtime 10.0.14. Other operating systems were not tested. Culture/timezone formatting requires appropriate system globalization data.
+The solution and separate deployed-test project target net10.0. Server is
+Functions v4 isolated with ASP.NET integration. The repository requests SDK
+10.0.100 with `latestFeature` roll-forward and selects Microsoft.Testing.Platform.
+The clean-cache check used Debian 13 x64, .NET SDK 10.0.403 with runtime
+10.0.14, and Azurite Table 3.37.0. Culture and timezone formatting require
+appropriate system globalization data. [SDK configuration](../global.json)
 
 For an authorized isolated host session, Azure Functions Core Tools v4 and compatible .NET support are additional prerequisites; host execution was not validated here. Azure provisioning requires Azure Developer CLI, Azure CLI, PowerShell for the tracked hooks, and separately authorized Azure access. Optional VS Code C# Dev Kit/Functions extensions support debugging. See the official [Functions local-development prerequisites](https://learn.microsoft.com/azure/azure-functions/functions-run-local) and [azd installation guidance](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd); installing tools does not authorize deployment.
 
@@ -11,14 +16,66 @@ No repository `NuGet.Config`, central package/build files or lockfile is tracked
 | Command from repository root | Status and prerequisites |
 | --- | --- |
 | `dotnet --info` | Verified SDK/runtime above. Ensure matching SDK is on PATH. |
-| `dotnet restore Niobium.Invoicing.slnx` | Inspected, not verified from an empty cache. Requires approved feed/network access; do not treat as a proved offline setup. |
-| `dotnet build Niobium.Invoicing.slnx --configuration Release --no-restore --nologo` | Verified with existing restored assets. Builds Contracts package locally because GeneratePackageOnBuild is true. Functions SDK still checks generated WorkerExtensions restore. |
-| `dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore` | Verified MTP invocation; 60 isolated cases in the security follow-up, 26 at discovery. Optional `--results-directory <outside-repo-path> --report-trx` was used for recorded evidence. |
+| `dotnet restore Niobium.Invoicing.slnx` | Verified from empty caches with access to NuGet.org. Use the isolated restore below to confirm the effective source and cache. |
+| `dotnet build Niobium.Invoicing.slnx --configuration Release --no-restore --nologo` | Verified after the clean restore. Builds the Contracts package locally. The Functions SDK also restores generated WorkerExtensions. |
+| `dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore` | Verified with Microsoft.Testing.Platform. All 316 Core cases passed in the clean-cache check. |
 | `git diff --check` | Verified documentation hygiene check. |
-| Functions host startup / live API requests | Not run. Requires explicitly isolated identity/profile/storage/messaging resources and synthetic records. |
+| Local Functions host startup | Still requires an isolated Identity, Profile, Storage and Service Bus configuration and synthetic records. The established Azure TEST host runs the deployed suite. [Integration guide](integration-tests.md) |
 | `azd package`, `azd provision`, `azd deploy` / provisioning scripts | Feature pushes now run these in the authorized test workflow. Provision/deploy have cloud/file/secret side effects; other environments still require authorization. See [delivery](delivery-and-operations.md). |
 
 In the discovery workspace, a reviewed `/workspace/.niobium-tools/env.sh` supplied PATH/cache/telemetry settings. It is environment-specific and is not a repository prerequisite. See [validation](discovery/validation.md) for exact recorded commands.
+
+## Clean-cache verification
+
+Commit `fe14b58dcc0851557e9c9ba7c4072ac41dfb28b6` restored and built the
+solution and deployed-test project in a fresh checkout. All seven resolved
+package graphs, including WorkerExtensions, used the empty-at-start package
+directory and NuGet.org. Their package IDs, versions and SHA-512 hashes
+matched the previous cached build. NuGet reported NU1603 and selected
+`Niobium.Messaging.ServiceBus` 4.2.66 because the dependency's minimum
+version 4.2.0 was unavailable. Both Release builds passed.
+
+To reproduce the restore and build, use a fresh checkout of the revision
+being verified, with empty build output and intermediate directories. Run
+in a disposable shell with a compatible .NET SDK on PATH.
+
+```sh
+set -e
+niobium_restore_root=$(mktemp -d)
+export NUGET_PACKAGES="$niobium_restore_root/packages"
+export NUGET_HTTP_CACHE_PATH="$niobium_restore_root/http-cache"
+export NUGET_PLUGINS_CACHE_PATH="$niobium_restore_root/plugin-cache"
+export NUGET_SCRATCH="$niobium_restore_root/nuget-scratch"
+export DOTNET_CLI_HOME="$niobium_restore_root/dotnet-cli"
+export DOTNET_GENERATE_ASPNET_CERTIFICATE=false
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
+mkdir -p "$NUGET_PACKAGES" "$NUGET_HTTP_CACHE_PATH" "$NUGET_PLUGINS_CACHE_PATH" \
+  "$NUGET_SCRATCH" "$DOTNET_CLI_HOME"
+cat > "$niobium_restore_root/NuGet.Config" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <fallbackPackageFolders>
+    <clear />
+  </fallbackPackageFolders>
+</configuration>
+XML
+niobium_deployed_tests=src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj
+dotnet restore Niobium.Invoicing.slnx --configfile "$niobium_restore_root/NuGet.Config" --no-http-cache --nologo
+dotnet restore "$niobium_deployed_tests" --configfile "$niobium_restore_root/NuGet.Config" --no-http-cache --nologo
+dotnet build Niobium.Invoicing.slnx --configuration Release --no-restore --nologo \
+  -p:RestoreConfigFile="$niobium_restore_root/NuGet.Config"
+dotnet build "$niobium_deployed_tests" --configuration Release --no-restore --nologo \
+  -p:RestoreConfigFile="$niobium_restore_root/NuGet.Config"
+```
+
+The resulting binaries passed 316 Core cases, 215 component and loopback
+Table cases, and four focused recovery-handoff cases, all with zero skips.
+The component tests used a disposable local Azurite Table process.
+[Local integration tests](integration-tests.md#run-locally)
 
 ## Configuration sources and precedence
 
