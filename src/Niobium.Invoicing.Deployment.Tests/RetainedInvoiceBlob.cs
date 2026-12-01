@@ -80,11 +80,12 @@ internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInv
         }
     }
 
-    public static async Task<RetainedInvoiceBlob> Observe(BlobServiceClient storage, Guid fixture, int maximumBytes)
+    public static async Task<RetainedInvoiceBlob?> Observe(BlobServiceClient storage, Guid fixture, int maximumBytes)
     {
         BlobContainerClient container = GetContainer(storage, fixture);
-        BlobContainerProperties owned = await ReadOwnedContainer(container, fixture)
-            ?? throw new InvalidOperationException("The recovery handoff is missing.");
+        BlobContainerProperties? owned = await ReadOwnedContainer(container, fixture);
+        if (owned is null)
+            return null;
         BlobProperties blob = (await container.GetBlobClient(BlobName).GetPropertiesAsync()).Value;
         if (blob.ContentLength <= 0 || blob.ContentLength > maximumBytes
             || !blob.Metadata.TryGetValue("cutoffutc", out string? value)

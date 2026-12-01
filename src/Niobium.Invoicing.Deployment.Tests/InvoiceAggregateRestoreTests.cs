@@ -68,8 +68,10 @@ public sealed partial class DeployedInvoiceTests
 
         DateTimeOffset cutoff = DateTimeOffset.UtcNow;
         byte[] snapshot = JsonSerializer.SerializeToUtf8Bytes(captured.Select(row => row.Backup).ToArray());
+        Guid? retainedIdentity = useRetainedBlob && recoveryDrill == RecoveryDrillPhase.Capture
+            ? RecoveryScope(Required(RecoveryRunSetting), "snapshot") : null;
         await using RetainedInvoiceBlob? blob = useRetainedBlob
-            ? await RetainedInvoiceBlob.Store(RecoveryBlobStorage(), snapshot, cutoff) : null;
+            ? await RetainedInvoiceBlob.Store(RecoveryBlobStorage(), snapshot, cutoff, retainedIdentity) : null;
         string temporaryPath = Path.Combine(Path.GetTempPath(), $"invoice-restore-{Guid.NewGuid():N}.json");
         await using FileStream? file = useRetainedBlob ? null : new(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite,
             FileShare.None, bufferSize: 4096, options: FileOptions.Asynchronous | FileOptions.DeleteOnClose);
@@ -307,6 +309,7 @@ public sealed partial class DeployedInvoiceTests
             }
             catch (RequestFailedException error) when (error.Status is 404 or 412)
             {
+                // This runner did not remove that row. Re-creating it could undo another writer.
                 throw;
             }
             catch

@@ -330,6 +330,9 @@ the same run's `cleanup` phase verifies the complete archived or restored
 checkpoint and removes the observed row versions. A partial or changed
 checkpoint stays available with its private copy for investigation. The
 workflow publishes the sanitized restore report.
+Once the TEST rows are confirmed absent, the workflow stores a private cleanup
+receipt before deleting either Blob. A cleanup retry rechecks row absence and
+uses that receipt to finish removing the recorded copies.
 If a job is cancelled after capture, the original run and attempt identify its
 private handoff for reviewed recovery with the same TEST commit.
 
