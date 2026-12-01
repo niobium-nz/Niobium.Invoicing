@@ -33,6 +33,7 @@ public sealed partial class StorageFlowTests
         nameof(Invoice), nameof(InvoiceItem), nameof(Billee), nameof(InvoiceDraft),
         InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable,
         nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table,
+        LegacyInventoryParents, LegacyInventoryLines,
     ];
     private static readonly Dictionary<(Guid, Guid), Biller> profiles = [];
     private static readonly List<MessagingEntry<NotifyCommand>> messages = [];
