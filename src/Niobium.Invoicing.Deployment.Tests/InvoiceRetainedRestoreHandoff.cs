@@ -107,7 +107,14 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(handoff.OutageDigest, OutageFingerprint(outage),
             "The live fixture rows and versions must match the archive observed by capture.");
 
-        if (recoveryDrill == RecoveryDrillPhase.Restore)
+        if (recoveryDrill == RecoveryDrillPhase.Cleanup)
+        {
+            ScheduleCleanup();
+            return;
+        }
+        await ScheduleCleanupAfterRestore(VerifyRestore, ScheduleCleanup);
+
+        async Task VerifyRestore()
         {
             _ = BackupAgeAtOutage(handoff.Copy.Cutoff, DateTimeOffset.UtcNow, minimumRetainedAge);
             RestoreRendering render = new(await ReadExistingTestFunctionKey(), Convert.FromHexString(handoff.RenderDigest));
@@ -115,10 +122,18 @@ public sealed partial class DeployedInvoiceTests
                 revisions, handoff.Payments, render);
             await RestorePreparedInvoice(fixture, ReadCopy, requireAgedCopy: true);
         }
-        // A failed verification preserves the owned fixture and copy for investigation.
-        // Only an explicit cleanup or a verified restore can enroll them for removal.
-        invoices.Add((biller, handoff.Invoice));
-        retainedRecoveryCopy = new(storage, handoff.Copy);
+
+        void ScheduleCleanup()
+        {
+            invoices.Add((biller, handoff.Invoice));
+            retainedRecoveryCopy = new(storage, handoff.Copy);
+        }
+    }
+
+    internal static async Task ScheduleCleanupAfterRestore(Func<Task> verifyRestore, Action scheduleCleanup)
+    {
+        await verifyRestore();
+        scheduleCleanup();
     }
 
     private static async Task<RetainedRestoreHandoff> ReadRetainedHandoff()
