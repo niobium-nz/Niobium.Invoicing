@@ -9,6 +9,6 @@ public partial class InvoiceDomain
             || invoice.GetPreparationStage() != InvoicePreparationStage.Frozen
             || String.IsNullOrWhiteSpace(invoice.Token)
             || String.IsNullOrWhiteSpace(invoice.IssuanceNotificationEndpoint))
-            throw Conflict("The receipt does not match the frozen invoice notification.");
+            throw Conflict("The evidence does not match the frozen invoice notification.");
     }
 }

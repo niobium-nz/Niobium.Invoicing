@@ -85,8 +85,21 @@ redelivery and lets existing invoice writers retain their current schema.
 The authenticated status may include a `notification` object with `submittedAt`,
 `lastDelayedAt`, `lastFailureAt` and `lastFailure`. The existing saved customer
 link and public HTML continue to use the invoice's cancellation and token rules.
-Templates and provider submissions that cannot produce a correlated receipt
-require the separate definitive-outcome work in the roadmap.
+
+Definitive submission failure evidence adds `TemplateMissing` and
+`ProviderRejected` to `lastFailure`. Invoicing checks the envelope ID, channel,
+biller and original frozen operation. Both event types share one conditional
+`InvoiceNotificationDelivery` row and one stored submission ID. A new terminal
+failure uses version 2 of that row. Existing receipt-only rows use version 1.
+Exact failure replays preserve the stored evidence. The status shows the most
+recent failure while retaining delivery confirmation, payment and cancellation
+facts. Keep version 2 read support when disabling the route after activation.
+
+The TEST deployment enables the listener and grants the existing managed
+identity receiver access to `notificationsubmissionfailureevent-invoicing`.
+A separate reviewed production deployment change enables the listener after
+Notification provisions that queue. Notification controls publishing through
+its explicit `Invoice` route.
 
 ## HTTP contracts
 

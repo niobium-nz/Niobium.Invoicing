@@ -121,7 +121,7 @@ There is **no tax-pricing defect recorded solely because current helpers add tax
 | ID | Deferred knowledge / decision | Documentation consequence |
 | --- | --- | --- |
 | U01 | Future rounding boundaries, fractional quantities and credit policy | Q28 #10 preserves existing totals now and schedules AU/NZ investigation after MCP. New precision/rounding policy still needs versioned examples. |
-| U02 | New-link expiry/revocation implementation | Q28 #11 schedules versioned new-link policy and replacement links after MCP; Q17's existing emailed-link compatibility remains. |
+| U02 | New-link expiry/revocation implementation | The [recipient link plan](invoice-recipient-links.md) covers current-row validation, replacement and frozen notification replay. Managed link activation still needs an accepted lifetime and replacement process. |
 | U03 | Actual deployed revisions, GitHub/Azure approvals and branch restrictions | Source declares eligibility; no claim about external protections or production state. |
 | U04 | Verified backup inventory/restores, retention-clock validation, purge/privacy/holds and operational ownership | Q28 #6/#7 establishes ten years and one-hour RPO/four-hour RTO engineering targets, not proven recovery or statutory compliance. |
 | U05 | Concrete MCP authority, payment/recurrence and confirmation wire contracts | Q28 #2-#4/#12 settles business semantics and starting scope. Additive authenticated events and concrete schemas remain implementation work. |

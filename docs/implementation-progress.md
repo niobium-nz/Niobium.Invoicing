@@ -1,6 +1,6 @@
 # Research plan implementation
 
-## B08 audited invoice soft deletion
+## B08 audited invoice soft deletion (1 December 2026, Pacific/Auckland)
 
 The soft-deletion candidate adds an owning-biller HTTP operation, an auditable
 conditional invoice update and continued access to committed history. Ordinary
@@ -9,20 +9,96 @@ payment records retain their original business meaning. The API, version
 compatibility and direct Table client behavior are documented in the
 [history guide](invoice-history.md#audited-soft-deletion).
 
-Both Release builds passed. Local verification passed 316 Core and 185 component
-and loopback Table cases with zero skips, with 93.88% combined authored line
-coverage. The cases cover saved links and payments after archive, exact replay,
-active and competing preparation, and history fixture ownership.
-Azure TEST deployment, native and independent review, and production/package
-verification are pending.
+Both Release builds passed with the current `main` included. Local verification
+passed 316 Core and 206 component and loopback Table cases with zero skips and
+93.35% combined authored line coverage. The cases cover saved links and payments
+after archive, exact replay, active and competing preparation, and history fixture
+ownership. The deployed TEST suite exercises owner authorization, a saved link,
+exact replay and audit history on the shared TEST host.
+
+## B06 definitive submission failures (1 December 2026, Pacific/Auckland)
+
+The Invoicing consumer projects a missing template or definitive provider
+rejection into `notification.lastFailure` for the original frozen invoice.
+Receipts and failures share the same stored submission identity and conditional
+version. The tests exercise both events through the Functions consumer and
+loopback Table adapter, including wrong biller, wrong channel, conflicting
+submissions in either arrival order and stale writes. After merging the current
+`main` into the feature branch, both Release builds succeeded, with 316 Core
+and 202 component and storage cases passing and 93.31% combined authored
+coverage.
+
+The consumer pins Notification Contracts `2.0.26`. Notification PR #17 deployed
+the producer and PR #18 provisioned the Invoicing failure queue. Invoicing
+PR #40 enables the consumer in TEST, where the deployed suite checked its
+binding and evidence table. Production activation is gated on verification of
+the coordinated producer route and live Invoicing status projection.
+[Notification PR #17](https://github.com/niobium-nz/Niobium.Notification/pull/17) · [Production verification](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46424935990) · [Lifecycle](invoice-lifecycle.md#provider-delivery-receipts)
+
+Invoicing PR #40 passed 61 candidate and 60 trusted deployed TEST cases with
+zero skips. The squash merge `313119033adf91b71c96d627ed41873d3813f83c` passed
+five production read-only checks, including the deployed commit. The package
+workflow published Invoicing Contracts `2.0.53` from that merge.
+[Invoicing PR #40](https://github.com/niobium-nz/Niobium.Invoicing/pull/40) ·
+[Invoicing TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46534691702) ·
+[Invoicing production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46542530489) ·
+[Invoicing package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46542530508)
+
+Notification PR #19 verified a dedicated missing-template fixture in TEST.
+Exact replay published the same failure event ID and time at a new broker
+sequence and preserved the committed submission row's ETag.
+The 17 candidate and 15 trusted cases passed. Production verified the running
+merge commit `f61274236449da166a1969aa682c0c9f580da2c2` with a read-only health
+check. The package workflow skipped publication because Contracts had no
+changes. The fixture and its queue belong to Notification TEST. The invoice-
+specific test still needs a dedicated biller fixture without an Invoice template.
+[Notification PR #19](https://github.com/niobium-nz/Niobium.Notification/pull/19) ·
+[Notification TEST run](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46525286608) ·
+[Notification production run](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46533394745) ·
+[Notification package run](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46533394744)
+
+## B10 ChatGPT OAuth and saved drafts (1 December 2026, Pacific/Auckland)
+
+The first delegated client is ChatGPT with Microsoft Entra OAuth. The
+configuration maps each approved Entra account to an Invoicing biller and
+management group. The existing approved test biller is the target for the live
+check. Read access and saved-draft creation require separate grants. Saved drafts
+use a caller-supplied ID for exact retries and are stored separately from issued
+invoices.
+
+PR #39 merged at `da69bcaba2160c88d7c59422ff54cf3ec7e7d4f3`. The Release build
+passed 316 Core and 199 component and loopback storage cases with 93.27% combined
+authored coverage. The deployed TEST candidate and trusted suites passed 60
+and 59 cases. Production passed five read-only checks against the deployed merge
+commit. The package workflow skipped publication because Contracts had no
+changes. The test roles and OAuth signing keys were synthetic. Live
+acceptance requires the test API and ChatGPT client registrations, the approved
+account mapping and a ChatGPT connection that completes consent and calls the
+tools. [PR #39](https://github.com/niobium-nz/Niobium.Invoicing/pull/39) ·
+[TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46526356971) ·
+[Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46533369419) ·
+[Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46533369332) ·
+[MCP access and verification guide](invoice-mcp.md#chatgpt-with-entra-oauth)
+
+## Recipient-link checks (1 December 2026, Pacific/Auckland)
+
+PR #42 deployed at `b68915d97630264c2da9cfe577081ee78e05b423`. The public
+invoice view checks the current stored token and sends no-store and
+no-referrer headers. Both deployed TEST suites passed 59 cases. Production
+passed the five read-only checks on the merge commit. The package workflow
+completed and skipped publication because Contracts had no changes.
+[PR #42](https://github.com/niobium-nz/Niobium.Invoicing/pull/42) ·
+[TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46477692372) ·
+[Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46524159728) ·
+[Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46524159552)
 
 ## B10 invoice MCP status and draft preview
 
 The first MCP increment adds role-scoped status reads and calculates a draft with
 shared invoicing validation, tax and due-date rules. It uses the existing
 Invoicing biller and management-group token claims through stateless Streamable
-HTTP. See the [MCP access and verification guide](invoice-mcp.md) for the
-tool contract and remaining draft and machine-delegation work.
+HTTP. The [MCP access and verification guide](invoice-mcp.md) covers the tools
+and subsequent saved-draft and delegated access increments.
 
 Local verification passed 316 Core cases and 181 component and loopback storage
 cases with zero skips. The Release solution and deployed-test projects built,

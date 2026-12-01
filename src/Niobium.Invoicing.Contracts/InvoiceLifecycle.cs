@@ -293,7 +293,7 @@ public sealed class ReconcileInvoicePaymentHistoryRequest
 
 public enum InvoiceNotificationFailure
 {
-    Bounced = 1, Failed = 2, Suppressed = 3, Complained = 4
+    Bounced = 1, Failed = 2, Suppressed = 3, Complained = 4, TemplateMissing = 5, ProviderRejected = 6
 }
 
 public sealed record InvoiceNotificationProgress(DateTimeOffset? SubmittedAt, DateTimeOffset? LastDelayedAt,
@@ -305,7 +305,7 @@ public sealed record InvoiceLifecycleStatus(InvoicePreparationStage Preparation,
 {
     public bool CanCancel => CancellationBlock == InvoiceCancellationBlock.None;
 
-    /// <summary>Additional provider progress when an authenticated receipt was recorded.</summary>
+    /// <summary>Additional progress when Notification recorded authenticated delivery or failure evidence.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public InvoiceNotificationProgress? Notification
     {

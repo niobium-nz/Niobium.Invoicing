@@ -35,15 +35,22 @@ public partial class InvoiceDomain(
     /// <param name="cancellationToken">Token forwarded to supported asynchronous operations.</param>
     /// <returns>HTML containing the invoice-item template block for later replacement.</returns>
     /// <remarks>
-    /// Loads and caches the embedded template; the stored Template selector is not used. This method does
-    /// not establish a recipient principal or an expiry policy. A saved token is required, including for
-    /// undelivered invoices. Text is HTML-encoded and URL attributes are prepared separately. Formatting
-    /// failures propagate.
+    /// Loads and caches the embedded template and reads the current saved token before rendering.
+    /// The saved token grants access to undelivered invoices too. Text is HTML-encoded and URL
+    /// attributes are prepared separately. Formatting failures propagate.
     /// </remarks>
     /// <exception cref="Niobium.ApplicationException">A token is missing or does not match, or the embedded template is missing.</exception>
     public async Task<string> BuildHTMLAsync(string token, CancellationToken cancellationToken)
     {
-        Invoice entity = await GetEntityAsync(cancellationToken);
+        CheckInitialized();
+        Invoice? entity = await Repository.RetrieveAsync(PartitionKey, RowKey, cancellationToken: cancellationToken);
+        if (entity == null)
+        {
+            throw new ApplicationException(InternalError.NotFound, $"{GetType().Name} not found.")
+            {
+                Reference = new StorageKey(PartitionKey, RowKey).ToString()
+            };
+        }
         if (!entity.MatchesAccessToken(token))
         {
             throw new ApplicationException(InternalError.Forbidden, "Invalid token.") { Reference = entity.GetFullID() };
