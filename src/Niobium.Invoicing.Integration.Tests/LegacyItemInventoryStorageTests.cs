@@ -84,10 +84,14 @@ public sealed partial class StorageFlowTests
         string second = Invoice.BuildPartitionKey(secondBiller);
         string invoiceKey = Invoice.BuildRowKey(id);
         TableClient parents = tableService!.GetTableClient(prefix + LegacyInventoryParents);
-        await parents.AddEntityAsync(new TableEntity(first, invoiceKey));
         await parents.AddEntityAsync(new TableEntity(second, invoiceKey));
-        ETag firstVersion = (await parents.GetEntityAsync<TableEntity>(first, invoiceKey)).Value.ETag;
         ETag secondVersion = (await parents.GetEntityAsync<TableEntity>(second, invoiceKey)).Value.ETag;
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            LegacyInvoiceItemInventory.RequireOnlyObservedParentAsync(parents, firstBiller, id, null, CancellationToken.None));
+        Assert.AreEqual(secondVersion, (await parents.GetEntityAsync<TableEntity>(second, invoiceKey)).Value.ETag);
+
+        await parents.AddEntityAsync(new TableEntity(first, invoiceKey));
+        ETag firstVersion = (await parents.GetEntityAsync<TableEntity>(first, invoiceKey)).Value.ETag;
 
         await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
             LegacyInvoiceItemInventory.RequireOnlyObservedParentAsync(parents, firstBiller, id, firstVersion, CancellationToken.None));

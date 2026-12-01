@@ -280,9 +280,10 @@ container in the existing TEST data account. It records a verified cutoff and
 digest, reads the Blob back against its ETag, then commits an archive change
 to the synthetic invoice. It verifies ownership, the archive marker and the
 matching committed history reference on the observed parent version.
-The drill checks the legacy invoice key across billers before preparing lines,
-capturing the invoice or removing rows. It requires the expected parent and
-observed ETag, or an empty parent set when resuming cleanup after removal.
+Generated fixtures require an empty legacy parent key across billers before
+creation. Before preparing recovery lines, capturing the invoice or removing
+rows, the drill requires the expected parent and observed ETag. A cleanup
+retry checks for an empty parent set once its recorded parent is gone.
 Ordinary fixture cleanup also requires Azure to acknowledge parent removal
 before deleting dependent rows.
 Conditional deletes simulate loss of the owned

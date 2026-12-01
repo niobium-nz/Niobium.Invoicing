@@ -790,6 +790,10 @@ public sealed partial class DeployedInvoiceTests
                 line.LineTotalCents = line.FigureLineTotalCents();
             invoice.GrandTotalCents = invoice.FigureGrandTotalCents(lines);
         }
+        // Generated fixtures must check the shared parent key before creation.
+        // Keep the explicit-ID probe on the storage client's conditional create.
+        if (!invoiceID.HasValue)
+            await RequireUnsharedFixtureParent(owningBiller, id, observedVersion: null);
         await services.GetRequiredService<IRepository<Invoice>>().CreateAsync([invoice]);
         // A rejected or uncertain creation must never claim a pre-existing row for cleanup.
         invoices.Add((owningBiller, id));
