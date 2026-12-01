@@ -188,7 +188,7 @@ public sealed partial class DeployedInvoiceTests
             if (plan.Length > maximumRecoveryMetadataBytes)
                 throw new InvalidDataException("The cleanup plan exceeds the replay limit.");
             RetainedInvoiceBlob receipt = await RetainedInvoiceBlob.Store(storage, plan,
-                DateTimeOffset.UtcNow, RecoveryScope(handoff.Run, "cleanup"));
+                DateTimeOffset.UtcNow, RecoveryScope(handoff.Run, "cleanup"), retryEmptyContainer: true);
             await FinishCleanup(storage, planned, receipt);
         }
     }
