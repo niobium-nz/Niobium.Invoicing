@@ -29,6 +29,8 @@ public sealed partial class DeployedInvoiceTests
             BlobContainerProperties properties = (await container.GetPropertiesAsync()).Value;
             Assert.IsTrue(properties.Metadata.TryGetValue("fixture", out string? owner) && owner == fixture,
                 "The recovery container must belong to this drill.");
+            Assert.IsTrue(HasObservedVersion(properties.ETag) && properties.LastModified != default,
+                "The owned recovery container needs a concrete version and modification time.");
             try
             {
                 Assert.AreEqual(PublicAccessType.None, properties.PublicAccess, "The recovery container must be private.");
@@ -42,6 +44,7 @@ public sealed partial class DeployedInvoiceTests
                         ["sha256"] = Convert.ToHexString(digest),
                     },
                 });
+                Assert.IsTrue(HasObservedVersion(stored.Value.ETag), "The retained Blob must have a concrete version.");
                 RetainedInvoiceBlob copy = new(container, properties, blob, stored.Value.ETag, cutoff, digest);
                 _ = await copy.Read();
                 return copy;
@@ -77,6 +80,8 @@ public sealed partial class DeployedInvoiceTests
         }
 
         public async ValueTask DisposeAsync() => await DeleteContainer(container, ownedContainer);
+
+        private static bool HasObservedVersion(ETag version) => version != ETag.All && !String.IsNullOrWhiteSpace(version.ToString());
 
         private static async Task DeleteContainer(BlobContainerClient container, BlobContainerProperties owned)
         {
