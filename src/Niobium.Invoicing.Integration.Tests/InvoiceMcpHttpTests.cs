@@ -36,6 +36,7 @@ public sealed class InvoiceMcpHttpTests
     private const string Metadata = "https://invoices.example.invalid/.well-known/oauth-protected-resource/mcp";
     private const string EntraScheme = "InvoicingMcpEntra";
     private static string EntraAuthority => $"https://login.microsoftonline.com/{EntraTenant:D}/v2.0";
+    private static string EntraAuthorizationServer => $"https://login.microsoftonline.com/{EntraTenant:D}/oauth21/2026-08";
 
     [TestMethod]
     [DataRow("anonymous", "POST", false, 401)]
@@ -179,7 +180,7 @@ public sealed class InvoiceMcpHttpTests
         using JsonDocument document = JsonDocument.Parse(responseBody.ToArray());
         JsonElement metadata = document.RootElement;
         Assert.AreEqual(Resource, metadata.GetProperty("resource").GetString());
-        Assert.AreEqual(EntraAuthority, metadata.GetProperty("authorization_servers")[0].GetString());
+        Assert.AreEqual(EntraAuthorizationServer, metadata.GetProperty("authorization_servers")[0].GetString());
         JsonElement scopes = metadata.GetProperty("scopes_supported");
         Assert.AreEqual(2, scopes.GetArrayLength());
         Assert.AreEqual(readScope, scopes[0].GetString());
@@ -222,6 +223,8 @@ public sealed class InvoiceMcpHttpTests
         RsaSecurityKey trusted = new(signing) { KeyId = "test-trust" };
         using IHost host = CreateHost(services => services.PostConfigure<JwtBearerOptions>(EntraScheme, jwt =>
         {
+            Assert.AreEqual(EntraAuthority, jwt.Authority);
+            Assert.AreEqual(EntraAuthority, jwt.TokenValidationParameters.ValidIssuer);
             OpenIdConnectConfiguration metadata = new() { Issuer = EntraAuthority };
             metadata.SigningKeys.Add(trusted);
             jwt.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(metadata);
