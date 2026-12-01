@@ -188,7 +188,6 @@ jobs:
       - name: Build the reviewed restore harness
         run: dotnet build "$RECOVERY_PROJECT" --configuration Release
       - name: Wait for the recovery copy to age
-        id: age
         env:
           COPY_CUTOFF_UTC: ${{ needs.capture.outputs.cutoff }}
         run: |
@@ -205,9 +204,6 @@ jobs:
           while remaining > 0:
               time.sleep(min(30, remaining))
               remaining = (target - datetime.now(timezone.utc)).total_seconds()
-          expired = datetime.now(timezone.utc) > cutoff + timedelta(hours=1)
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-              output.write(f'phase={"cleanup" if expired else "restore"}\n')
           PY
       - uses: azure/login@v3
         with:
@@ -219,14 +215,45 @@ jobs:
       - name: Exercise the retained TEST invoice
         env:
           RECOVERY_COMMIT: ${{ needs.select.outputs.commit }}
-          TEST_RECOVERY_DRILL_PHASE: ${{ steps.age.outputs.phase }}
+          TEST_RECOVERY_DRILL_PHASE: restore
           TEST_RECOVERY_DRILL_HANDOFF_DIGEST: ${{ needs.capture.outputs.digest }}
         run: TEST_EXPECTED_COMMIT="$RECOVERY_COMMIT" dotnet test --project "$RECOVERY_PROJECT" --configuration Release --no-build --no-restore --filter "$RECOVERY_CASE"
-      - name: Report a missed recovery point
-        if: steps.age.outputs.phase == 'cleanup'
-        run: exit 1
       - uses: actions/upload-artifact@v4
         with:
-          name: test-aged-invoice-recovery-${{ needs.select.outputs.commit }}
+          name: test-aged-invoice-recovery-${{ needs.select.outputs.commit }}-${{ github.run_attempt }}
           path: artifacts/deployed/test-invoice-retained-restore.json
           if-no-files-found: error
+
+  cleanup:
+    name: Remove the published rehearsal fixture
+    needs: [select, capture, restore]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: test
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      TEST_RECOVERY_DRILL_RUN: ${{ needs.capture.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.harness }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Prepare existing TEST fixture access
+        run: python scripts/test-resources.py credentials
+      - name: Clean up the verified TEST fixture and private copies
+        env:
+          RECOVERY_COMMIT: ${{ needs.select.outputs.commit }}
+          TEST_RECOVERY_DRILL_PHASE: cleanup
+          TEST_RECOVERY_DRILL_HANDOFF_DIGEST: ${{ needs.capture.outputs.digest }}
+        run: TEST_EXPECTED_COMMIT="$RECOVERY_COMMIT" dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter "$RECOVERY_CASE"

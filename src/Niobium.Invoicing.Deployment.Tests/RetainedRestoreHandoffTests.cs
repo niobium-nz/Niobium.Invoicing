@@ -4,21 +4,21 @@ namespace Niobium.Invoicing.Deployment.Tests;
 public sealed class RetainedRestoreHandoffTests
 {
     [TestMethod]
-    public async Task Failed_restore_preflight_preserves_the_owned_archive_and_copy()
+    public async Task Failed_restore_preflight_leaves_recovery_evidence_unrecorded()
     {
         TaskCompletionSource<int> preflight = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        bool cleanupScheduled = false;
-        Task restore = DeployedInvoiceTests.CleanupAfterVerifiedRestore(
+        bool recorded = false;
+        Task restore = DeployedInvoiceTests.RecordAfterVerifiedRestore(
             () => preflight.Task, _ =>
             {
-                cleanupScheduled = true;
+                recorded = true;
                 return Task.CompletedTask;
             });
 
-        Assert.IsFalse(cleanupScheduled);
+        Assert.IsFalse(recorded);
         preflight.SetException(new IOException("The final retained copy read failed."));
         _ = await Assert.ThrowsExactlyAsync<IOException>(() => restore);
-        Assert.IsFalse(cleanupScheduled);
+        Assert.IsFalse(recorded);
     }
 
     [TestMethod]

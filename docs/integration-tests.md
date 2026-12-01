@@ -304,7 +304,7 @@ The [TEST recovery rehearsal workflow](../.github/workflows/invoice-recovery-reh
 uses the existing test resources and keeps the `test-deploy` lock across the
 phases. Start it on `main` with the successful TEST deployment run ID. A
 reviewed merge that changes the rehearsal workflow also exercises it using
-the merge's verified feature deployment. Both jobs pin the reviewed harness
+the merge's verified feature deployment. The TEST jobs pin the reviewed harness
 and the same deployed commit. The harness checks that commit at `/health`
 and validates the TEST Function App and storage account. The workflow uses
 the delivery policy to authenticate the exact build, deployment and trusted
@@ -325,14 +325,19 @@ Run `TEST_RECOVERY_DRILL_PHASE=restore` from a fresh process with that handoff
 after at least 45 minutes from the verified cutoff and within one hour. The
 runner verifies the exact copy and the archived row contents and ETags before
 simulating loss. It restores and verifies the invoice, history and payment
-position, then cleans up the owned rows and Blob. If the window is missed,
-the same run's `cleanup` phase verifies the complete archived or restored
-checkpoint and removes the observed row versions. A partial or changed
-checkpoint stays available with its private copy for investigation. The
-workflow publishes the sanitized restore report.
-Once the TEST rows are confirmed absent, the workflow stores a private cleanup
-receipt before deleting either Blob. A cleanup retry rechecks row absence and
-uses that receipt to finish removing the recorded copies.
+position and saves the original timing report in private TEST storage. The
+restore job publishes the sanitized report. An upload retry reads that
+report and preserves the original measurements even after the capture window
+closes. If saving the private timing report fails, a new capture is required
+for measured timings. The original fixture and copy remain available for
+inspection or explicit cleanup.
+
+The dependent cleanup job starts after publication. It verifies the complete
+archived or restored checkpoint and records the exact observed row versions in
+a private plan before deleting rows. A retry uses that plan to finish the
+same cleanup. Changed rows or an incomplete checkpoint without a plan stay
+available with their private copies. The three jobs use the original
+capture attempt and verify the same deployed TEST commit.
 If a job is cancelled after capture, the original run and attempt identify its
 private handoff for reviewed recovery with the same TEST commit.
 

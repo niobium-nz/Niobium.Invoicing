@@ -14,6 +14,7 @@ namespace Niobium.Invoicing.Deployment.Tests;
 public sealed partial class DeployedInvoiceTests
 {
     private static readonly InvoicePaymentBalance recoveredPaymentBalance = new("NZD", 0, 0, 23000, 0, 2);
+    private static readonly JsonSerializerOptions recoveryReportJson = new(JsonSerializerDefaults.Web);
 
     [TestMethod]
     [DataRow(false)]
@@ -126,7 +127,8 @@ public sealed partial class DeployedInvoiceTests
             blob.TransferOwnership();
             return;
         }
-        await RestorePreparedInvoice(fixture, ReadRetained, requireAgedCopy: false);
+        RestoreReport report = await RestorePreparedInvoice(fixture, ReadRetained, requireAgedCopy: false);
+        await WriteRestoreReport(report);
 
         async Task<byte[]> ReadRetained()
         {
@@ -166,7 +168,7 @@ public sealed partial class DeployedInvoiceTests
         return captured;
     }
 
-    private static async Task<List<CapturedRestoreRow>> RestorePreparedInvoice(
+    private static async Task<RestoreReport> RestorePreparedInvoice(
         RestoreFixture fixture, Func<Task<byte[]>> readRetained, bool requireAgedCopy)
     {
         var (id, cutoff, snapshot, captured, outageRows, revisions, payments, render) = fixture;
@@ -184,7 +186,7 @@ public sealed partial class DeployedInvoiceTests
             ? BackupAgeAtOutage(cutoff, outage, requireAgedCopy ? minimumRetainedAge : TimeSpan.Zero)
             : TimeSpan.Zero;
         Stopwatch outageTime = Stopwatch.StartNew();
-        List<CapturedRestoreRow> restored = [];
+        List<RestoreRow> restored = [];
         try
         {
             await RemoveRecoveryRows(outageRows, removed);
@@ -201,9 +203,9 @@ public sealed partial class DeployedInvoiceTests
             foreach (CapturedRestoreRow row in captured)
             {
                 TableEntity value = (await row.Table.GetEntityAsync<TableEntity>(row.Backup.Partition, row.Backup.Row)).Value;
-                restored.Add(CaptureRow(row.Table, value));
+                restored.Add(Backup(row.Table, value));
             }
-            VerifyRecoverySnapshot(snapshot, JsonSerializer.SerializeToUtf8Bytes(restored.Select(row => row.Backup)));
+            VerifyRecoverySnapshot(snapshot, JsonSerializer.SerializeToUtf8Bytes(restored));
             var restoredHistory = await ReadHistory(id, expectedLifecycleVersion: lifecycleVersion);
             Assert.IsTrue(revisions.Select(revision => revision.ID)
                 .SequenceEqual(restoredHistory.Select(entry => entry.Revision.ID)),
@@ -232,40 +234,26 @@ public sealed partial class DeployedInvoiceTests
             throw;
         }
 
-        string directory = Path.Combine(Required("GITHUB_WORKSPACE"), "artifacts", "deployed");
-        Directory.CreateDirectory(directory);
-        var restoreEvidence = new
-        {
-            schema = 1,
-            environment = "test",
-            commit,
-            completed = true,
-            restoredRows = captured.Count,
-            restoredRevisions = revisions.Length,
-            restoredPaymentOperations = payments is not null ? recoveredPaymentBalance.Entries : 0,
-            restoredPaymentIndexRows = captured.Count(row => row.Backup.TableName == InvoicePaymentIndexFixture.Table),
-            restoreMilliseconds = restoreTime.Elapsed.TotalMilliseconds,
-        };
+        RecoveryEvidence restoreEvidence = new(1, "test", commit, true, captured.Count, revisions.Length,
+            payments is not null ? recoveredPaymentBalance.Entries : 0,
+            captured.Count(row => row.Backup.TableName == InvoicePaymentIndexFixture.Table), restoreTime.Elapsed.TotalMilliseconds);
         string reportName = payments is not null ? "test-invoice-payment-restore.json" : "test-invoice-aggregate-restore.json";
-        string report = JsonSerializer.Serialize(restoreEvidence);
+        string report = JsonSerializer.Serialize(restoreEvidence, recoveryReportJson);
         if (useRetainedBlob)
         {
-            reportName = "test-invoice-retained-restore.json";
-            report = JsonSerializer.Serialize(new
-            {
-                restoreEvidence,
-                cutoffUtc = cutoff,
-                outageUtc = outage,
-                backupAgeMilliseconds = backupAge.TotalMilliseconds,
-                outageToVerifiedMilliseconds = outageTime.Elapsed.TotalMilliseconds,
-                backupBytes = snapshot.Length,
-                removedRows = outageRows.Count,
-                staleCutoffRejected = true,
-                usedHandoff = requireAgedCopy,
-            });
+            reportName = RetainedRestoreReportName;
+            RetainedRecoveryEvidence evidence = new(restoreEvidence, cutoff, outage, backupAge.TotalMilliseconds,
+                outageTime.Elapsed.TotalMilliseconds, snapshot.Length, outageRows.Count, true, requireAgedCopy);
+            report = JsonSerializer.Serialize(evidence, recoveryReportJson);
         }
-        await File.WriteAllTextAsync(Path.Combine(directory, reportName), report);
-        return restored;
+        return new(reportName, report);
+    }
+
+    private static async Task WriteRestoreReport(RestoreReport report)
+    {
+        string directory = Path.Combine(Required("GITHUB_WORKSPACE"), "artifacts", "deployed");
+        Directory.CreateDirectory(directory);
+        await File.WriteAllTextAsync(Path.Combine(directory, report.Name), report.Contents);
     }
 
     private static async Task RepairMissingRestoreRows(List<CapturedRestoreRow> rows, Exception failure)
@@ -449,6 +437,15 @@ public sealed partial class DeployedInvoiceTests
     private sealed record RestorePayment(RecordInvoicePaymentRequest Receipt, ReverseInvoicePaymentRequest Reversal);
 
     private sealed record RestoreRendering(string FunctionKey, byte[] Digest);
+
+    private sealed record RestoreReport(string Name, string Contents);
+
+    private sealed record RecoveryEvidence(int Schema, string Environment, string Commit, bool Completed, int RestoredRows,
+        int RestoredRevisions, long RestoredPaymentOperations, int RestoredPaymentIndexRows, double RestoreMilliseconds);
+
+    private sealed record RetainedRecoveryEvidence(RecoveryEvidence RestoreEvidence, DateTimeOffset CutoffUtc, DateTimeOffset OutageUtc,
+        double BackupAgeMilliseconds, double OutageToVerifiedMilliseconds, int BackupBytes, int RemovedRows,
+        bool StaleCutoffRejected, bool UsedHandoff);
 
     private sealed record RestoreFixture(long Invoice, DateTimeOffset Cutoff, byte[] Snapshot,
         List<CapturedRestoreRow> Captured, List<CapturedRestoreRow> OutageRows, InvoiceRevision[] Revisions,
