@@ -12,6 +12,7 @@ internal sealed record RetainedInvoiceBlobReceipt(Guid Fixture, string StorageAc
 internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInvoiceBlobReceipt receipt) : IAsyncDisposable
 {
     private const string BlobName = "invoice.json";
+    private bool transferred;
 
     public RetainedInvoiceBlobReceipt Receipt { get; } = receipt;
 
@@ -120,7 +121,13 @@ internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInv
         await RemoveEmptyContainer(container, expectedFixture, owned.ETag, owned.LastModified);
     }
 
-    public async ValueTask DisposeAsync() => await Remove(storage, Receipt.Fixture, Receipt);
+    public void TransferOwnership() => transferred = true;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!transferred)
+            await Remove(storage, Receipt.Fixture, Receipt);
+    }
 
     private static BlobContainerClient OpenContainer(BlobServiceClient storage, Guid expectedFixture, RetainedInvoiceBlobReceipt receipt)
     {

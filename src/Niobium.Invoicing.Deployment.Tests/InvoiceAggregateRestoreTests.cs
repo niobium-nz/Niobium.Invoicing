@@ -13,6 +13,8 @@ namespace Niobium.Invoicing.Deployment.Tests;
 
 public sealed partial class DeployedInvoiceTests
 {
+    private static readonly InvoicePaymentBalance recoveredPaymentBalance = new("NZD", 0, 0, 23000, 0, 2);
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -21,12 +23,13 @@ public sealed partial class DeployedInvoiceTests
 
     [TestMethod]
     public Task Deployed_retained_blob_restores_the_committed_invoice_cutoff()
-        => RestoreOwnedInvoice(withPayments: true, useRetainedBlob: true);
+        => recoveryDrill is RecoveryDrillPhase.Restore or RecoveryDrillPhase.Cleanup
+            ? RestoreRetainedHandoff()
+            : RestoreOwnedInvoice(withPayments: true, useRetainedBlob: true);
 
     private static async Task RestoreOwnedInvoice(bool withPayments, bool useRetainedBlob)
     {
         await VerifiedTestFunctionApp();
-        string commit = verifiedTestCommit ?? throw new InvalidOperationException("A verified test deployment is required.");
         long id = await SeedInvoice(recipient: String.Empty);
         IssueInvoiceRequest request = Request(id);
         request.InvoiceItems[0].Description = new String('x', 20000);
@@ -40,7 +43,6 @@ public sealed partial class DeployedInvoiceTests
 
         RecordInvoicePaymentRequest receipt = ManualReceipt(12000);
         ReverseInvoicePaymentRequest reversal = ManualReversal(receipt, receipt.AmountCents);
-        InvoicePaymentBalance expectedBalance = new("NZD", 0, 0, 23000, 0, 2);
         if (withPayments)
         {
             string credential = Token(biller, tenant);
@@ -48,7 +50,7 @@ public sealed partial class DeployedInvoiceTests
             Assert.IsTrue(await PaymentResult(received) == new InvoicePaymentBalance("NZD", 0, 12000, 11000, 0, 1),
                 "The synthetic payment must be committed before the reversal.");
             using HttpResponseMessage reversed = await LifecycleRequest(id, "payments/reversals", reversal, credential);
-            Assert.IsTrue(await PaymentResult(reversed) == expectedBalance,
+            Assert.IsTrue(await PaymentResult(reversed) == recoveredPaymentBalance,
                 "The synthetic reversal must restore the full outstanding balance.");
         }
 
@@ -60,40 +62,12 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(revisions.Length == (withPayments ? 7 : 5) && revisions.Any(revision => revision.PartCount > 1),
             "The fixture must have its committed edits and multipart history.");
 
-        List<CapturedRestoreRow> captured = [];
-        Capture(tables.GetTableClient(nameof(Invoice)), owner);
-        TableClient items = tables.GetTableClient(nameof(InvoiceItem));
-        TableEntity line = (await items.GetEntityAsync<TableEntity>(InvoiceItem.BuildPartitionKey(id), InvoiceItem.BuildRowKey(1))).Value;
-        Assert.IsTrue(line.GetString(nameof(InvoiceItem.Subject)) == itemSubject, "The line must belong to this test.");
-        Capture(items, line);
-        TableClient history = tables.GetTableClient(nameof(InvoiceRevision));
-        TableClient parts = tables.GetTableClient(nameof(InvoiceRevisionPart));
-        foreach (InvoiceRevision revision in revisions)
-            await CaptureRevision(revision, captured);
-        int restoredPaymentIndexRows = 0;
-        if (withPayments)
-        {
-            TableClient payments = tables.GetTableClient(InvoicePaymentFixture.PaymentsTable);
-            TableClient postings = tables.GetTableClient(InvoicePaymentFixture.PostingsTable);
-            TableClient indexes = tables.GetTableClient(InvoicePaymentIndexFixture.Table);
-            var evidence = await InvoicePaymentFixture.ReadOwnedAsync(payments, postings, indexes,
-                owner, biller, id, customer, includeAllProperties: true);
-            Assert.IsTrue(evidence.Receipts.Count == 2 && evidence.Postings.Count == 2 && evidence.Indexes.Count > 0
-                && evidence.Receipts.Select(row => row.GetGuid("Operation")).ToHashSet().SetEquals([receipt.Operation, reversal.Operation]),
-                "The capture requires the two owned payment operations, their postings and the operation index.");
-            foreach (TableEntity posting in evidence.Postings)
-                Capture(postings, posting);
-            foreach (TableEntity index in evidence.Indexes)
-                Capture(indexes, index);
-            foreach (TableEntity payment in evidence.Receipts)
-                Capture(payments, payment);
-            restoredPaymentIndexRows = evidence.Indexes.Count;
-        }
+        RestorePayment? payments = withPayments ? new(receipt, reversal) : null;
+        List<CapturedRestoreRow> captured = await CaptureOwnedRestoreRows(id, owner, revisions, payments);
         Assert.IsTrue(owner.ETag == (await Read(id)).ETag, "The captured invoice must retain its observed version.");
 
         DateTimeOffset cutoff = DateTimeOffset.UtcNow;
         byte[] snapshot = JsonSerializer.SerializeToUtf8Bytes(captured.Select(row => row.Backup).ToArray());
-        byte[] digest = SHA256.HashData(snapshot);
         await using RetainedInvoiceBlob? blob = useRetainedBlob
             ? await RetainedInvoiceBlob.Store(RecoveryBlobStorage(), snapshot, cutoff) : null;
         string temporaryPath = Path.Combine(Path.GetTempPath(), $"invoice-restore-{Guid.NewGuid():N}.json");
@@ -108,6 +82,7 @@ public sealed partial class DeployedInvoiceTests
         List<CapturedRestoreRow> outageRows = captured;
         string? functionKey = null;
         byte[]? expectedHtml = null;
+        Guid archiveOperation = Guid.Empty;
         if (useRetainedBlob)
         {
             functionKey = await ReadExistingTestFunctionKey();
@@ -115,6 +90,7 @@ public sealed partial class DeployedInvoiceTests
             Assert.IsTrue(owner.ETag == (await Read(id)).ETag, "The committed capture must precede the fixture change.");
 
             SoftDeleteInvoiceRequest archive = new() { Operation = Guid.NewGuid(), Reason = "Synthetic post-capture change" };
+            archiveOperation = archive.Operation;
             InvoiceSoftDeletion deletion = await SoftDelete(id, archive, Token(biller, tenant));
             Assert.AreEqual(archive.Operation, deletion.Operation);
             TableEntity archived = await Read(id);
@@ -134,13 +110,76 @@ public sealed partial class DeployedInvoiceTests
             await CaptureRevision(changedHistory[0].Revision, outageRows);
             Assert.AreEqual(archived.ETag, (await Read(id)).ETag, "The archive must retain its observed version before the fault.");
             Assert.ThrowsExactly<InvalidDataException>(() => BackupAgeAtOutage(cutoff, cutoff.AddMinutes(61)));
+            Assert.ThrowsExactly<InvalidDataException>(() => BackupAgeAtOutage(cutoff, cutoff.AddMinutes(44), minimumRetainedAge));
+            Assert.AreEqual(minimumRetainedAge, BackupAgeAtOutage(cutoff, cutoff.AddMinutes(45), minimumRetainedAge));
         }
+
+        RestoreFixture fixture = new(id, cutoff, snapshot, captured, outageRows, revisions,
+            payments, useRetainedBlob ? new(functionKey!, expectedHtml!) : null);
+        if (blob is not null && recoveryDrill == RecoveryDrillPhase.Capture)
+        {
+            await WriteRetainedHandoff(fixture, blob.Receipt, archiveOperation);
+            bool transferred = invoices.Remove((biller, id));
+            Assert.IsTrue(transferred, "The capture must own the retained invoice.");
+            blob.TransferOwnership();
+            return;
+        }
+        await RestorePreparedInvoice(fixture, ReadRetained, requireAgedCopy: false);
+
+        async Task<byte[]> ReadRetained()
+        {
+            if (blob is not null)
+                return await RetainedInvoiceBlob.Read(RecoveryBlobStorage(), blob.Receipt.Fixture, blob.Receipt);
+            file!.Position = 0;
+            byte[] retained = new byte[snapshot.Length];
+            await file.ReadExactlyAsync(retained);
+            return retained;
+        }
+    }
+
+    private static async Task<List<CapturedRestoreRow>> CaptureOwnedRestoreRows(long id, TableEntity owner,
+        IEnumerable<InvoiceRevision> revisions, RestorePayment? operations)
+    {
+        List<CapturedRestoreRow> captured = [CaptureRow(tables.GetTableClient(nameof(Invoice)), owner)];
+        TableClient items = tables.GetTableClient(nameof(InvoiceItem));
+        TableEntity line = (await items.GetEntityAsync<TableEntity>(InvoiceItem.BuildPartitionKey(id), InvoiceItem.BuildRowKey(1))).Value;
+        Assert.IsTrue(line.GetString(nameof(InvoiceItem.Subject)) == itemSubject, "The line must belong to this test.");
+        captured.Add(CaptureRow(items, line));
+        foreach (InvoiceRevision revision in revisions)
+            await CaptureRevision(revision, captured);
+        if (operations is null)
+            return captured;
+
+        TableClient payments = tables.GetTableClient(InvoicePaymentFixture.PaymentsTable);
+        TableClient postings = tables.GetTableClient(InvoicePaymentFixture.PostingsTable);
+        TableClient indexes = tables.GetTableClient(InvoicePaymentIndexFixture.Table);
+        var evidence = await InvoicePaymentFixture.ReadOwnedAsync(payments, postings, indexes,
+            owner, biller, id, customer, includeAllProperties: true);
+        Assert.IsTrue(evidence.Receipts.Count == 2 && evidence.Postings.Count == 2 && evidence.Indexes.Count > 0
+            && evidence.Receipts.Select(row => row.GetGuid("Operation")).ToHashSet().SetEquals([operations.Receipt.Operation, operations.Reversal.Operation]),
+            "The capture requires the two owned payment operations, their postings and the operation index.");
+        captured.AddRange(evidence.Postings.Select(row => CaptureRow(postings, row)));
+        captured.AddRange(evidence.Indexes.Select(row => CaptureRow(indexes, row)));
+        captured.AddRange(evidence.Receipts.Select(row => CaptureRow(payments, row)));
+        return captured;
+    }
+
+    private static async Task RestorePreparedInvoice(RestoreFixture fixture, Func<Task<byte[]>> readRetained, bool requireAgedCopy)
+    {
+        var (id, cutoff, snapshot, captured, outageRows, revisions, payments, render) = fixture;
+        bool useRetainedBlob = render is not null;
+        int lifecycleVersion = payments is not null ? 3 : 2;
+        string commit = verifiedTestCommit ?? throw new InvalidOperationException("A verified test deployment is required.");
+        byte[] verified = await readRetained();
+        Assert.IsTrue(snapshot.AsSpan().SequenceEqual(verified), "The full retained copy must match before the outage begins.");
 
         int deletionAttempts = 0;
         bool restoringCapturedVersion = false;
         Stopwatch restoreTime = new();
         DateTimeOffset outage = DateTimeOffset.UtcNow;
-        TimeSpan backupAge = useRetainedBlob ? BackupAgeAtOutage(cutoff, outage) : TimeSpan.Zero;
+        TimeSpan backupAge = useRetainedBlob
+            ? BackupAgeAtOutage(cutoff, outage, requireAgedCopy ? minimumRetainedAge : TimeSpan.Zero)
+            : TimeSpan.Zero;
         Stopwatch outageTime = Stopwatch.StartNew();
         try
         {
@@ -158,18 +197,9 @@ public sealed partial class DeployedInvoiceTests
             }
 
             restoreTime.Start();
-            byte[] retained;
-            if (blob is not null)
-                retained = await RetainedInvoiceBlob.Read(RecoveryBlobStorage(), blob.Receipt.Fixture, blob.Receipt);
-            else
-            {
-                file!.Position = 0;
-                retained = new byte[snapshot.Length];
-                await file.ReadExactlyAsync(retained);
-                Assert.IsTrue(SHA256.HashData(retained).SequenceEqual(digest), "The retained file must match the captured digest.");
-            }
-            RestoreRow[] restore = JsonSerializer.Deserialize<RestoreRow[]>(retained)
-                ?? throw new InvalidOperationException("The retained copy could not be read.");
+            byte[] retained = await readRetained();
+            Assert.IsTrue(snapshot.AsSpan().SequenceEqual(retained), "The retained copy must match the captured contents.");
+            RestoreRow[] restore = ReadRestoreRows(retained);
             restoringCapturedVersion = true;
             // Restore the dependencies first so an invoice lookup sees the complete history and payment evidence.
             for (int index = restore.Length - 1; index >= 0; index--)
@@ -189,13 +219,13 @@ public sealed partial class DeployedInvoiceTests
                 "The history reader must resolve and validate the restored chain.");
             Assert.IsTrue(restoredHistory[0].Snapshot.Invoice.GrandTotalCents == 23000L,
                 "The latest restored snapshot must retain its committed total.");
-            if (withPayments)
-                await VerifyRestoredPayments(id, receipt, reversal, expectedBalance);
-            if (useRetainedBlob)
+            if (payments is not null)
+                await VerifyRestoredPayments(id, payments.Receipt, payments.Reversal, recoveredPaymentBalance);
+            if (render is not null)
             {
                 InvoiceHistoryPage latest = await HistoryPage(id);
                 Assert.AreEqual(revisions[0].ID, latest.Entry?.ID, "The history API must expose the retained checkpoint.");
-                Assert.IsTrue((await ReadRenderedInvoiceDigest(id, functionKey!)).SequenceEqual(expectedHtml!),
+                Assert.IsTrue((await ReadRenderedInvoiceDigest(id, render.FunctionKey)).SequenceEqual(render.Digest),
                     "The test service must render the retained invoice.");
             }
             restoreTime.Stop();
@@ -240,11 +270,11 @@ public sealed partial class DeployedInvoiceTests
             completed = true,
             restoredRows = captured.Count,
             restoredRevisions = revisions.Length,
-            restoredPaymentOperations = withPayments ? expectedBalance.Entries : 0,
-            restoredPaymentIndexRows,
+            restoredPaymentOperations = payments is not null ? recoveredPaymentBalance.Entries : 0,
+            restoredPaymentIndexRows = captured.Count(row => row.Backup.TableName == InvoicePaymentIndexFixture.Table),
             restoreMilliseconds = restoreTime.Elapsed.TotalMilliseconds,
         };
-        string reportName = withPayments ? "test-invoice-payment-restore.json" : "test-invoice-aggregate-restore.json";
+        string reportName = payments is not null ? "test-invoice-payment-restore.json" : "test-invoice-aggregate-restore.json";
         string report = JsonSerializer.Serialize(restoreEvidence);
         if (useRetainedBlob)
         {
@@ -259,23 +289,27 @@ public sealed partial class DeployedInvoiceTests
                 backupBytes = snapshot.Length,
                 removedRows = outageRows.Count,
                 staleCutoffRejected = true,
+                usedHandoff = requireAgedCopy,
             });
         }
         await File.WriteAllTextAsync(Path.Combine(directory, reportName), report);
+    }
 
-        void Capture(TableClient table, TableEntity entity) => captured.Add(CaptureRow(table, entity));
-
-        async Task CaptureRevision(InvoiceRevision revision, List<CapturedRestoreRow> rows)
+    private static async Task CaptureRevision(InvoiceRevision revision, List<CapturedRestoreRow> rows)
+    {
+        TableClient history = tables.GetTableClient(nameof(InvoiceRevision));
+        TableClient parts = tables.GetTableClient(nameof(InvoiceRevisionPart));
+        StorageKey header = revision.GetKey();
+        rows.Add(CaptureRow(history, (await history.GetEntityAsync<TableEntity>(header.PartitionKey, header.RowKey)).Value));
+        for (int index = 0; index < revision.PartCount; index++)
         {
-            StorageKey header = revision.GetKey();
-            rows.Add(CaptureRow(history, (await history.GetEntityAsync<TableEntity>(header.PartitionKey, header.RowKey)).Value));
-            for (int index = 0; index < revision.PartCount; index++)
-            {
-                StorageKey part = revision.GetPartKey(index);
-                rows.Add(CaptureRow(parts, (await parts.GetEntityAsync<TableEntity>(part.PartitionKey, part.RowKey)).Value));
-            }
+            StorageKey part = revision.GetPartKey(index);
+            rows.Add(CaptureRow(parts, (await parts.GetEntityAsync<TableEntity>(part.PartitionKey, part.RowKey)).Value));
         }
     }
+
+    private static RestoreRow[] ReadRestoreRows(byte[] contents) => JsonSerializer.Deserialize<RestoreRow[]>(contents)
+        ?? throw new InvalidDataException("The retained copy could not be read.");
 
     private static BlobServiceClient RecoveryBlobStorage()
     {
@@ -289,10 +323,10 @@ public sealed partial class DeployedInvoiceTests
             new StorageSharedKeyCredential(account, Required("TEST_STORAGE_KEY")), options);
     }
 
-    private static TimeSpan BackupAgeAtOutage(DateTimeOffset cutoff, DateTimeOffset outage)
+    private static TimeSpan BackupAgeAtOutage(DateTimeOffset cutoff, DateTimeOffset outage, TimeSpan minimumAge = default)
     {
         TimeSpan age = outage - cutoff;
-        if (age < TimeSpan.Zero || age > TimeSpan.FromHours(1))
+        if (age < minimumAge || age > TimeSpan.FromHours(1))
             throw new InvalidDataException("The verified cutoff is outside the recovery-point target.");
         return age;
     }
@@ -368,6 +402,14 @@ public sealed partial class DeployedInvoiceTests
             .ToArray());
 
     private sealed record CapturedRestoreRow(TableClient Table, ETag ETag, RestoreRow Backup);
+
+    private sealed record RestorePayment(RecordInvoicePaymentRequest Receipt, ReverseInvoicePaymentRequest Reversal);
+
+    private sealed record RestoreRendering(string FunctionKey, byte[] Digest);
+
+    private sealed record RestoreFixture(long Invoice, DateTimeOffset Cutoff, byte[] Snapshot,
+        List<CapturedRestoreRow> Captured, List<CapturedRestoreRow> OutageRows, InvoiceRevision[] Revisions,
+        RestorePayment? Payments, RestoreRendering? Render);
 
     private sealed record RestoreRow(string TableName, string Partition, string Row, RestoreProperty[] Properties)
     {

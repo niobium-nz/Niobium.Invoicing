@@ -298,6 +298,38 @@ outage. The one-hour recovery point and four-hour restore targets apply to this
 owned invoice scenario. A scheduled capture cadence, retained copy protection
 and recovery from loss of the whole storage account require further validation.
 
+#### Split capture and restore rehearsal
+
+Use a dedicated authenticated TEST runner with the existing test resources.
+Keep the `test-deploy` lock across the phases and pin both the reviewed harness
+and the deployed service commit. The harness checks the exact deployed commit
+at `/health` and validates the TEST Function App and storage account.
+
+Set `TEST_RECOVERY_DRILL_RUN` to the same unique run ID and attempt, such as
+`123456-1`, in both phases. Set `TEST_RECOVERY_DRILL_HANDOFF` to a private
+handoff file path. Run the single retained-copy case with
+`TEST_RECOVERY_DRILL_PHASE=capture` first. It writes a new handoff containing
+the private Blob receipt and the fingerprint of the archived synthetic rows.
+Keep the file restricted to the recovery runner. The raw snapshot remains in
+the private Blob.
+
+Run `TEST_RECOVERY_DRILL_PHASE=restore` from a fresh process with that handoff
+after at least 45 minutes from the verified cutoff and within one hour. The
+runner verifies the exact copy and the archived row contents and ETags before
+simulating loss. It restores and verifies the invoice, history and payment
+position, then cleans up the owned rows and Blob. If the window is missed, the
+same run's `cleanup` phase can remove an intact fixture after verifying its
+ownership and versions. Preserve mismatched evidence for investigation.
+
+```sh
+dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj \
+  --configuration Release \
+  --filter 'FullyQualifiedName=Niobium.Invoicing.Deployment.Tests.DeployedInvoiceTests.Deployed_retained_blob_restores_the_committed_invoice_cutoff'
+```
+
+The ordinary delivery pipeline exercises the same-run rehearsal. The live
+aged-copy result requires the dedicated runner and its own evidence report.
+
 ## Read-only production suite
 
 Use the [environment configuration inventory](environment-configuration.md) for the existing fixture settings, their exact runner mappings and why `TEST_INVOICE_TOKEN` must remain configured. The same guide records the service boundary: Invoicing owns invoice-specific integration tests, while Notification owns generic notification tests without biller/invoice fixtures.
