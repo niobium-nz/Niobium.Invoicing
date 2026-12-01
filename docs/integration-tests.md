@@ -142,9 +142,11 @@ kind or time differs. The deployed invoice status check needs an approved
 disposable TEST biller without an active `Invoice` template.
 
 The deployed queue-metrics check reports a fixed diagnostic category if its
-Application Insights read fails. It retries one consecutive service or
-transport error within the existing six-minute window. The check still
-requires all three queue instruments from the current deployment.
+Application Insights read fails. A read that reaches its 60-second CLI
+deadline returns a transport failure with empty output. The check can retry
+one consecutive service or transport error while time remains in the
+six-minute window. It requires all three queue instruments from the current
+deployment. Caller cancellation propagates to the test runner.
 
 TEST setup prepares the Application Insights access token in the Azure CLI
 cache before the suite creates fixtures. The subsequent read uses the same

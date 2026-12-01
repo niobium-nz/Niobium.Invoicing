@@ -537,10 +537,9 @@ public sealed partial class DeployedInvoiceTests
         return value;
     }
 
-    private static async Task<(int Code, string Value, string Reason)> QueryAzureAsync(string output,
+    private static Task<(int Code, string Value, string Reason)> QueryAzureAsync(string output,
         CancellationToken cancellationToken, params string[] arguments)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         ProcessStartInfo start = new("az")
         {
             UseShellExecute = false,
@@ -551,9 +550,16 @@ public sealed partial class DeployedInvoiceTests
             start.ArgumentList.Add(argument);
         foreach (string argument in new[] { "--only-show-errors", "--output", output })
             start.ArgumentList.Add(argument);
+        return RunAzureReadAsync(start, TimeSpan.FromSeconds(60), cancellationToken);
+    }
+
+    internal static async Task<(int Code, string Value, string Reason)> RunAzureReadAsync(ProcessStartInfo start,
+        TimeSpan maximumReadTime, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         using Process process = Process.Start(start) ?? throw new InvalidOperationException("Azure CLI could not start.");
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        timeout.CancelAfter(maximumReadTime);
         Task<string> result = process.StandardOutput.ReadToEndAsync(timeout.Token);
         Task<string> error = process.StandardError.ReadToEndAsync(timeout.Token);
         try
@@ -564,10 +570,13 @@ public sealed partial class DeployedInvoiceTests
             // Return only fixed error categories. Azure CLI output can include credentials or test data.
             return (process.ExitCode, value.Trim(), AzureReadReason(detail));
         }
-        catch
+        catch (Exception failure)
         {
-            if (!process.HasExited)
+            bool hasExited = process.HasExited;
+            if (!hasExited)
                 process.Kill(entireProcessTree: true);
+            if (failure is OperationCanceledException && timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                return (-1, string.Empty, "transport-read-failed");
             throw;
         }
     }
