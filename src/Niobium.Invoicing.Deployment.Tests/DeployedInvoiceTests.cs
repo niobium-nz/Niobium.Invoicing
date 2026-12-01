@@ -749,7 +749,9 @@ public sealed partial class DeployedInvoiceTests
                     Assert.AreEqual(itemSubject, item.GetString(nameof(InvoiceItem.Subject)), "Refusing to delete an unrelated item.");
                     ownedItems.Add(item);
                 }
-                await tables.GetTableClient(nameof(Invoice)).DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag);
+                await RequireUnsharedFixtureParent(owningBiller, id, owned.ETag);
+                Response removed = await tables.GetTableClient(nameof(Invoice)).DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag);
+                Assert.AreEqual((int)HttpStatusCode.NoContent, removed.Status, "Fixture cleanup requires an acknowledged parent removal.");
                 foreach (TableEntity item in ownedItems)
                     await items.DeleteEntityAsync(item.PartitionKey, item.RowKey, item.ETag);
             }));

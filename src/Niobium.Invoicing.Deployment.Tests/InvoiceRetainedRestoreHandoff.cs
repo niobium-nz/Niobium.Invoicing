@@ -253,7 +253,7 @@ public sealed partial class DeployedInvoiceTests
             present.Add(CaptureRow(table, entity));
         }
         await RequireCompleteRecoveryRows(present, planned.Invoice);
-        await RemoveRecoveryRows(present, []);
+        await RemoveRecoveryRows(planned.Invoice, present, []);
         await RequireRemovedRecoveryRows(planned.Invoice);
         await RetainedInvoiceBlob.Remove(storage, planned.Copy.Fixture, planned.Copy);
         await RetainedInvoiceBlob.Remove(storage, planned.Transport.Fixture, planned.Transport);
@@ -272,9 +272,7 @@ public sealed partial class DeployedInvoiceTests
 
     private static async Task RequireRemovedRecoveryRows(long invoice)
     {
-        NullableResponse<TableEntity> parent = await tables.GetTableClient(nameof(Invoice)).GetEntityIfExistsAsync<TableEntity>(
-            Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(invoice));
-        Assert.IsFalse(parent.HasValue, "Cleanup requires the rehearsal invoice to be removed.");
+        await RequireUnsharedFixtureParent(biller, invoice, observedVersion: null);
         await RequireCompleteRecoveryRows([], invoice);
     }
 

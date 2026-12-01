@@ -31,7 +31,7 @@ public sealed partial class DeployedInvoiceTests
     private static async Task RestoreOwnedInvoice(bool withPayments, bool useRetainedBlob)
     {
         await VerifiedTestFunctionApp();
-        long id = await SeedInvoice(recipient: String.Empty);
+        long id = await SeedOwnedRestoreInvoice();
         IssueInvoiceRequest request = Request(id);
         request.InvoiceItems[0].Description = new String('x', 20000);
         request.ChangeReason = "Synthetic initial backup revision";
@@ -141,9 +141,19 @@ public sealed partial class DeployedInvoiceTests
         }
     }
 
+    private static async Task<long> SeedOwnedRestoreInvoice()
+    {
+        long id = await SeedInvoice(recipient: String.Empty);
+        TableEntity seed = await Read(id);
+        VerifyOwnedRestoreInvoice(seed, id);
+        await RequireUnsharedFixtureParent(biller, id, seed.ETag);
+        return id;
+    }
+
     private static async Task<List<CapturedRestoreRow>> CaptureOwnedRestoreRows(long id, TableEntity owner,
         IEnumerable<InvoiceRevision> revisions, RestorePayment? operations)
     {
+        await RequireUnsharedFixtureParent(biller, id, owner.ETag);
         List<CapturedRestoreRow> captured = [CaptureRow(tables.GetTableClient(nameof(Invoice)), owner)];
         TableClient items = tables.GetTableClient(nameof(InvoiceItem));
         TableEntity line = (await items.GetEntityAsync<TableEntity>(InvoiceItem.BuildPartitionKey(id), InvoiceItem.BuildRowKey(1))).Value;
@@ -189,7 +199,7 @@ public sealed partial class DeployedInvoiceTests
         List<RestoreRow> restored = [];
         try
         {
-            await RemoveRecoveryRows(outageRows, removed);
+            await RemoveRecoveryRows(id, outageRows, removed);
 
             restoreTime.Start();
             byte[] retained = await readRetained();
@@ -278,8 +288,11 @@ public sealed partial class DeployedInvoiceTests
             throw new AggregateException("The drill and owned-fixture repair failed.", failures);
     }
 
-    private static async Task RemoveRecoveryRows(List<CapturedRestoreRow> rows, List<CapturedRestoreRow> removed)
+    private static async Task RemoveRecoveryRows(long id, List<CapturedRestoreRow> rows, List<CapturedRestoreRow> removed)
     {
+        CapturedRestoreRow? parent = rows.Find(row => row.Backup.TableName == nameof(Invoice));
+        await RequireUnsharedFixtureParent(biller, id, parent?.ETag);
+
         TableClientOptions options = new();
         // A retry could replace an acknowledged removal with a subsequent 404.
         options.Retry.MaxRetries = 0;
@@ -318,6 +331,13 @@ public sealed partial class DeployedInvoiceTests
                 row.Backup.Partition, row.Backup.Row);
             Assert.IsFalse(remaining.HasValue, "Each selected recovery row must be absent after conditional removal.");
         }
+    }
+
+    private static async Task RequireUnsharedFixtureParent(Guid owner, long id, ETag? observedVersion)
+    {
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(30));
+        await LegacyInvoiceItemInventory.RequireOnlyObservedParentAsync(tables.GetTableClient(nameof(Invoice)), owner, id,
+            observedVersion, deadline.Token);
     }
 
     internal static void VerifyRecoverySnapshot(byte[] retained, byte[] observed)

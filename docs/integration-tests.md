@@ -280,6 +280,11 @@ container in the existing TEST data account. It records a verified cutoff and
 digest, reads the Blob back against its ETag, then commits an archive change
 to the synthetic invoice. It verifies ownership, the archive marker and the
 matching committed history reference on the observed parent version.
+The drill checks the legacy invoice key across billers before preparing lines,
+capturing the invoice or removing rows. It requires the expected parent and
+observed ETag, or an empty parent set when resuming cleanup after removal.
+Ordinary fixture cleanup also requires Azure to acknowledge parent removal
+before deleting dependent rows.
 Conditional deletes simulate loss of the owned
 invoice, history and payment rows. The drill restores the Blob checkpoint with
 create-only writes, keeps the parent row last, and compares all serialized
@@ -347,6 +352,9 @@ synthetic invoice ID to verify absence of the invoice and dependent Table
 rows, and checks that the attempt's private copy containers are gone.
 If a job is cancelled after capture, the original run and attempt identify its
 private handoff for reviewed recovery with the same TEST commit.
+
+The cross-biller scan checks ownership at the time of the read. A storage
+cutover still needs a [writer fence and independent attribution](invoice-item-isolation.md#staged-rollout-and-rollback).
 
 ```sh
 dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj \

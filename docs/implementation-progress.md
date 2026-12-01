@@ -20,6 +20,13 @@ regressions cover partial output on timeout and cancellation by the caller.
 
 ## B08 retained-copy recovery drill
 
+The TEST recovery harness checks for shared legacy invoice keys across billers
+before preparing, capturing or removing fixture rows. The observed parent
+version also protects ordinary fixture cleanup, which requires an acknowledged
+parent removal before deleting dependent data. The loopback tests cover a
+shared key, a changed or missing expected parent, and a resumed cleanup that
+expects no parent. [Recovery drill](integration-tests.md#recovery-from-a-retained-test-blob-copy-b08)
+
 The TEST drill captures an owned invoice with a payment and reversal into a
 private Azure Blob. After an audited fixture change, it restores the verified
 pre-change checkpoint and exercises the history, rendering and payment APIs.
