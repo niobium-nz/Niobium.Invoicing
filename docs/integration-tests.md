@@ -288,7 +288,8 @@ The receipt records the fixture and storage account, both observed storage
 versions, the UTC cutoff and the digest. The restore uses a fresh Blob client
 to verify the receipt and private copy. Cleanup deletes the exact Blob version
 and removes the container only when it is empty and still belongs to the run.
-A copy with an unconfirmed Blob version stays available for investigation.
+After an upload with an unconfirmed Blob version, the container stays available
+for investigation even if its first listing is empty.
 
 `test-invoice-retained-restore.json` records the verified cutoff, time of the
 simulated outage, measured copy age, outage-to-verified duration, bytes and row

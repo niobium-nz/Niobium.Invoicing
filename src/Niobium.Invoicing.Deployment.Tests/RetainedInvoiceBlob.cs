@@ -26,6 +26,7 @@ internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInv
         BlobContainerInfo? created = null;
         BlobContainerProperties? owned = null;
         RetainedInvoiceBlob? copy = null;
+        bool uploadAttempted = false;
         try
         {
             Response<BlobContainerInfo>? creation = await container.CreateIfNotExistsAsync(PublicAccessType.None,
@@ -34,6 +35,7 @@ internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInv
             owned = await ReadCreatedContainer(container, fixture, created)
                 ?? throw new InvalidOperationException("The recovery container was not found after creation.");
             BlobClient blob = container.GetBlobClient(BlobName);
+            uploadAttempted = true;
             Response<BlobContentInfo> stored = await blob.UploadAsync(BinaryData.FromBytes(contents), new BlobUploadOptions
             {
                 Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All },
@@ -58,10 +60,10 @@ internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInv
             {
                 if (copy is not null)
                     await copy.DisposeAsync();
-                else
+                else if (!uploadAttempted)
                 {
-                    // An upload may have succeeded without returning its Blob version.
-                    // Only an empty container can be removed without that version.
+                    // An attempted upload may still commit after returning a failure.
+                    // Empty-container cleanup is safe only before the first upload attempt.
                     BlobContainerProperties? cleanup = owned ?? await ReadCreatedContainer(container, fixture, created);
                     if (cleanup is not null)
                         await RemoveEmptyContainer(container, fixture, cleanup.ETag, cleanup.LastModified);
