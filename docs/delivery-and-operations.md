@@ -53,6 +53,26 @@ Observe an automatic review on the exact pushed head before claiming the trigger
 
 The listener becomes active only when installed on the default branch. The initial installation and changes to the protected pipeline definitions therefore require an explicit reviewed activation decision; they cannot certify themselves using branch code. Before main contains the deployed-test project, the candidate suite still runs, but the trusted runner reports the missing baseline and skips its tests. That skipped step cannot produce the required custom status: readiness explicitly requires a successful trusted step at the controller's immutable main SHA. Do not report the initial candidate run as a successful trusted-harness run. An administrator must decide how to install the reviewed controller/harness while retaining actual candidate test evidence and required approval. Do not silently weaken rules, bypass review or post a synthetic success status. This concerns pre-merge verification, not an independent production gate.
 
+### ChatGPT Entra TEST workflow activation
+
+The [staged definition](../.github/reviewed-pipelines/azure-deploy.yml) adds the
+optional ChatGPT Entra settings bundle to the existing TEST Key Vault projection.
+GitHub Actions loads deployment workflows from `.github/workflows`. Review the
+staged definition and its pinned Git identities through a normal PR whose
+active deployment workflow continues to exercise both deployed suites.
+[ChatGPT configuration](invoice-mcp.md#chatgpt-with-entra-oauth)
+
+After staging reaches protected main, use a separate feature branch based on
+that main revision to install the exact staged workflow. The controller
+authenticates the full pinned predecessor pipeline, the staged workflow on the
+immutable main revision, and the candidate's exact workflow and protected
+files. The candidate still needs its own successful build, TEST deployment
+and candidate and trusted tests. Complete native and independent current-head
+review before each protected merge, then verify the deployment and package
+results. Once the reviewed workflow is installed, ordinary exact-main
+authentication applies and the staging files and pins can be removed.
+[PR approval handoff](pr-approval-handoff.md)
+
 Successful authenticated runs publish readiness for their exact feature SHA even when no PR exists. Authors check the latest branch head and its terminal evidence before creating a PR; a successful older commit does not authorize opening a PR for an untested newer head. PR events continue to refresh readiness without creating another PR. GitHub's [workflow_run documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) explains the default-branch requirement and privileged-code boundary; its [concurrency reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency) documents `queue: max`. These source controls do not replace repository administration or establish that every workflow a write-capable collaborator could add is trusted; maintain native review/protection and audit workflow permission changes.
 
 Required repository settings are PR-only main updates with no direct-push bypass, **one** required approval, stale-approval dismissal, up-to-date branches, and the required `Test deployment verified` status. Actions does not need permission to create or approve PRs; disable that repository setting to reinforce author-controlled creation. Verify the authenticated author before creating a PR: GitHub cannot request its author as reviewer and normally disallows formal self-approval. The owner has authorized `5he11` as reviewer when `niobium-nz` authors the PR. Check the active connection before submitting a review as either identity; a connected installation alone does not establish that the tool can act as its owner. Do not silently omit the requested reviewer or add a policy exclusion beyond GitHub's own restrictions. No CODEOWNERS approval requirement is introduced.
