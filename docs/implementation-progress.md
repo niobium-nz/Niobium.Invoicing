@@ -1,5 +1,14 @@
 # Research plan implementation
 
+## B08 retained-copy recovery drill
+
+The TEST drill captures an owned invoice with a payment and reversal into a
+private Azure Blob. After an audited fixture change, it restores the verified
+pre-change checkpoint and exercises the history, rendering and payment APIs.
+The report measures copy age and outage-to-verified time for this row-loss
+scenario. Longer-lived backup scheduling, retention and account recovery
+remain follow-up work. [Recovery drill](integration-tests.md#recovery-from-a-retained-test-blob-copy-b08)
+
 ## B08 audited invoice soft deletion (1 December 2026, Pacific/Auckland)
 
 The soft-deletion candidate adds an owning-biller HTTP operation, an auditable
