@@ -1,120 +1,178 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using Azure;
-using Azure.Storage;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 
 namespace Niobium.Invoicing.Deployment.Tests;
 
-public sealed partial class DeployedInvoiceTests
+internal sealed record RetainedInvoiceBlobReceipt(Guid Fixture, string StorageAccount, string ContainerETag,
+    DateTimeOffset ContainerLastModified, string BlobETag, DateTimeOffset Cutoff, string Sha256);
+
+internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInvoiceBlobReceipt receipt) : IAsyncDisposable
 {
-    private sealed class RetainedInvoiceBlob(BlobContainerClient container, BlobContainerProperties ownedContainer,
-        BlobClient blob, ETag blobVersion, DateTimeOffset cutoff, byte[] digest) : IAsyncDisposable
+    private const string BlobName = "invoice.json";
+
+    public RetainedInvoiceBlobReceipt Receipt { get; } = receipt;
+
+    public static async Task<RetainedInvoiceBlob> Store(BlobServiceClient storage, byte[] contents, DateTimeOffset cutoff)
     {
-        public static async Task<RetainedInvoiceBlob> Store(byte[] contents, DateTimeOffset cutoff, byte[] digest)
-        {
-            string account = Required("TEST_STORAGE_ACCOUNT");
-            Assert.AreEqual($"{account}.table.core.windows.net", tables.Uri.Host);
-            Assert.IsTrue(account.EndsWith("test", StringComparison.Ordinal), "The copy belongs to the test data account.");
-            string fixture = Guid.NewGuid().ToString("N");
-            string name = $"invoice-restore-{fixture}";
-            BlobClientOptions options = new();
-            options.Retry.NetworkTimeout = TimeSpan.FromSeconds(15);
-            options.Retry.MaxRetries = 2;
-            BlobContainerClient container = new(new Uri($"https://{account}.blob.core.windows.net/{name}"),
-                new StorageSharedKeyCredential(account, Required("TEST_STORAGE_KEY")), options);
-            BlobContainerInfo? created = null;
-            BlobContainerProperties? properties = null;
-            try
-            {
-                Response<BlobContainerInfo>? creation = await container.CreateIfNotExistsAsync(PublicAccessType.None,
-                    metadata: new Dictionary<string, string> { ["fixture"] = fixture });
-                created = creation?.Value;
-                properties = await ReadOwnedContainer(container, fixture, created)
-                    ?? throw new InvalidOperationException("The drill's recovery container was not found after creation.");
-                Assert.AreEqual(PublicAccessType.None, properties.PublicAccess, "The recovery container must be private.");
-                BlobClient blob = container.GetBlobClient("invoice.json");
-                Response<BlobContentInfo> stored = await blob.UploadAsync(BinaryData.FromBytes(contents), new BlobUploadOptions
-                {
-                    Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All },
-                    Metadata = new Dictionary<string, string>
-                    {
-                        ["cutoffutc"] = cutoff.ToString("O", CultureInfo.InvariantCulture),
-                        ["sha256"] = Convert.ToHexString(digest),
-                    },
-                });
-                Assert.IsTrue(HasObservedVersion(stored.Value.ETag), "The retained Blob must have a concrete version.");
-                RetainedInvoiceBlob copy = new(container, properties, blob, stored.Value.ETag, cutoff, digest);
-                _ = await copy.Read();
-                return copy;
-            }
-            catch (Exception failure)
-            {
-                try
-                {
-                    // Creation or the first read may have succeeded without returning a usable response.
-                    BlobContainerProperties? cleanup = properties ?? await ReadOwnedContainer(container, fixture, created);
-                    if (cleanup is not null)
-                        await DeleteContainer(container, cleanup);
-                }
-                catch (Exception cleanupFailure)
-                {
-                    throw new AggregateException("Retaining or cleaning the test copy failed.", failure, cleanupFailure);
-                }
-                throw;
-            }
-        }
+        if (cutoff == default || cutoff.Offset != TimeSpan.Zero)
+            throw new InvalidDataException("The retained copy needs a verified UTC cutoff.");
 
-        public async Task<byte[]> Read()
+        Guid fixture = Guid.NewGuid();
+        string digest = Convert.ToHexString(SHA256.HashData(contents));
+        BlobContainerClient container = GetContainer(storage, fixture);
+        BlobContainerInfo? created = null;
+        BlobContainerProperties? owned = null;
+        RetainedInvoiceBlob? copy = null;
+        try
         {
-            Response<BlobDownloadResult> downloaded = await blob.DownloadContentAsync(new BlobDownloadOptions
+            Response<BlobContainerInfo>? creation = await container.CreateIfNotExistsAsync(PublicAccessType.None,
+                metadata: new Dictionary<string, string> { ["fixture"] = fixture.ToString("N") });
+            created = creation?.Value;
+            owned = await ReadCreatedContainer(container, fixture, created)
+                ?? throw new InvalidOperationException("The recovery container was not found after creation.");
+            BlobClient blob = container.GetBlobClient(BlobName);
+            Response<BlobContentInfo> stored = await blob.UploadAsync(BinaryData.FromBytes(contents), new BlobUploadOptions
             {
-                Conditions = new BlobRequestConditions { IfMatch = blobVersion },
+                Conditions = new BlobRequestConditions { IfNoneMatch = ETag.All },
+                Metadata = new Dictionary<string, string>
+                {
+                    ["cutoffutc"] = Format(cutoff),
+                    ["sha256"] = digest,
+                },
             });
-            IDictionary<string, string> metadata = downloaded.Value.Details.Metadata;
-            Assert.IsTrue(metadata.TryGetValue("cutoffutc", out string? recordedCutoff)
-                && recordedCutoff == cutoff.ToString("O", CultureInfo.InvariantCulture), "The backup must preserve the verified cutoff.");
-            Assert.IsTrue(metadata.TryGetValue("sha256", out string? recordedDigest)
-                && recordedDigest == Convert.ToHexString(digest), "The backup must preserve the expected digest.");
-            byte[] contents = downloaded.Value.Content.ToArray();
-            Assert.IsTrue(SHA256.HashData(contents).SequenceEqual(digest), "The retained backup must match the committed capture.");
-            return contents;
+            if (!HasObservedVersion(stored.Value.ETag))
+                throw new InvalidOperationException("The retained Blob must have a concrete version.");
+
+            RetainedInvoiceBlobReceipt captured = new(fixture, storage.AccountName, owned.ETag.ToString(),
+                owned.LastModified, stored.Value.ETag.ToString(), cutoff, digest);
+            copy = new(storage, captured);
+            _ = await Read(storage, fixture, captured);
+            return copy;
         }
-
-        public async ValueTask DisposeAsync() => await DeleteContainer(container, ownedContainer);
-
-        private static bool HasObservedVersion(ETag version) => version != ETag.All && !String.IsNullOrWhiteSpace(version.ToString());
-
-        private static async Task<BlobContainerProperties?> ReadOwnedContainer(BlobContainerClient container, string fixture,
-            BlobContainerInfo? created)
+        catch (Exception failure)
         {
             try
             {
-                BlobContainerProperties properties = (await container.GetPropertiesAsync()).Value;
-                Assert.IsTrue(properties.Metadata.TryGetValue("fixture", out string? owner) && owner == fixture,
-                    "The recovery container must belong to this drill.");
-                Assert.IsTrue(HasObservedVersion(properties.ETag) && properties.LastModified != default,
-                    "The owned recovery container needs a concrete version and modification time.");
-                if (created is not null && HasObservedVersion(created.ETag) && created.LastModified != default)
+                if (copy is not null)
+                    await copy.DisposeAsync();
+                else
                 {
-                    Assert.AreEqual(created.ETag, properties.ETag, "The container must retain the acknowledged creation version.");
-                    Assert.AreEqual(created.LastModified, properties.LastModified, "The container must retain the acknowledged modification time.");
+                    // An upload may have succeeded without returning its Blob version.
+                    // Only an empty container can be removed without that version.
+                    BlobContainerProperties? cleanup = owned ?? await ReadCreatedContainer(container, fixture, created);
+                    if (cleanup is not null)
+                        await RemoveEmptyContainer(container, fixture, cleanup.ETag, cleanup.LastModified);
                 }
-                return properties;
             }
-            catch (RequestFailedException failure) when (failure.Status == 404) { return null; }
-        }
-
-        private static async Task DeleteContainer(BlobContainerClient container, BlobContainerProperties owned)
-        {
-            try
+            catch (Exception cleanupFailure)
             {
-                BlobContainerProperties current = (await container.GetPropertiesAsync()).Value;
-                Assert.AreEqual(owned.ETag, current.ETag, "Only the drill's observed recovery container can be deleted.");
-                await container.DeleteIfExistsAsync(new BlobRequestConditions { IfUnmodifiedSince = owned.LastModified });
+                throw new AggregateException("Retaining or cleaning the test copy failed.", failure, cleanupFailure);
             }
-            catch (RequestFailedException failure) when (failure.Status == 404) { }
+            throw;
         }
+    }
+
+    public static async Task<byte[]> Read(BlobServiceClient storage, Guid expectedFixture, RetainedInvoiceBlobReceipt receipt)
+    {
+        BlobContainerClient container = OpenContainer(storage, expectedFixture, receipt);
+        BlobContainerProperties owned = await ReadOwnedContainer(container, expectedFixture)
+            ?? throw new InvalidOperationException("The recovery container is missing.");
+        VerifyContainerVersion(owned, new ETag(receipt.ContainerETag), receipt.ContainerLastModified);
+        BlobClient blob = container.GetBlobClient(BlobName);
+        Response<BlobDownloadResult> downloaded = await blob.DownloadContentAsync(new BlobDownloadOptions
+        {
+            Conditions = new BlobRequestConditions { IfMatch = new ETag(receipt.BlobETag) },
+        });
+        IDictionary<string, string> metadata = downloaded.Value.Details.Metadata;
+        if (!metadata.TryGetValue("cutoffutc", out string? cutoff) || cutoff != Format(receipt.Cutoff)
+            || !metadata.TryGetValue("sha256", out string? digest) || digest != receipt.Sha256)
+            throw new InvalidDataException("The retained copy must match the recorded cutoff and digest.");
+        byte[] contents = downloaded.Value.Content.ToArray();
+        if (Convert.ToHexString(SHA256.HashData(contents)) != receipt.Sha256)
+            throw new InvalidDataException("The retained Blob must match the committed capture.");
+        return contents;
+    }
+
+    public static async Task Remove(BlobServiceClient storage, Guid expectedFixture, RetainedInvoiceBlobReceipt receipt)
+    {
+        BlobContainerClient container = OpenContainer(storage, expectedFixture, receipt);
+        BlobContainerProperties? owned = await ReadOwnedContainer(container, expectedFixture);
+        if (owned is null)
+            return;
+        VerifyContainerVersion(owned, new ETag(receipt.ContainerETag), receipt.ContainerLastModified);
+        BlobClient blob = container.GetBlobClient(BlobName);
+        try
+        {
+            await blob.DeleteIfExistsAsync(conditions: new BlobRequestConditions { IfMatch = new ETag(receipt.BlobETag) });
+        }
+        catch (RequestFailedException failure) when (failure.Status == 412)
+        {
+            // A retry may see a Blob already removed by the preceding attempt.
+            bool exists = await blob.ExistsAsync();
+            if (exists)
+                throw;
+        }
+        await RemoveEmptyContainer(container, expectedFixture, owned.ETag, owned.LastModified);
+    }
+
+    public async ValueTask DisposeAsync() => await Remove(storage, Receipt.Fixture, Receipt);
+
+    private static BlobContainerClient OpenContainer(BlobServiceClient storage, Guid expectedFixture, RetainedInvoiceBlobReceipt receipt)
+    {
+        if (expectedFixture == Guid.Empty || receipt.Fixture != expectedFixture || receipt.StorageAccount != storage.AccountName
+            || !HasObservedVersion(new ETag(receipt.ContainerETag)) || receipt.ContainerLastModified == default
+            || !HasObservedVersion(new ETag(receipt.BlobETag)) || receipt.Cutoff == default || receipt.Cutoff.Offset != TimeSpan.Zero
+            || receipt.Sha256 is not { Length: 64 } || !receipt.Sha256.All(Char.IsAsciiHexDigitUpper))
+            throw new InvalidDataException("The recovery receipt does not match the expected fixture and storage account.");
+        return GetContainer(storage, expectedFixture);
+    }
+
+    private static BlobContainerClient GetContainer(BlobServiceClient storage, Guid fixture)
+        => storage.GetBlobContainerClient($"invoice-restore-{fixture:N}");
+
+    private static string Format(DateTimeOffset cutoff) => cutoff.ToString("O", CultureInfo.InvariantCulture);
+
+    private static bool HasObservedVersion(ETag version) => version != ETag.All && !String.IsNullOrWhiteSpace(version.ToString());
+
+    private static async Task<BlobContainerProperties?> ReadCreatedContainer(BlobContainerClient container, Guid fixture,
+        BlobContainerInfo? created)
+    {
+        BlobContainerProperties? owned = await ReadOwnedContainer(container, fixture);
+        if (owned is not null && created is not null && HasObservedVersion(created.ETag) && created.LastModified != default)
+            VerifyContainerVersion(owned, created.ETag, created.LastModified);
+        return owned;
+    }
+
+    private static async Task<BlobContainerProperties?> ReadOwnedContainer(BlobContainerClient container, Guid fixture)
+    {
+        try
+        {
+            BlobContainerProperties result = (await container.GetPropertiesAsync()).Value;
+            if (result.PublicAccess != PublicAccessType.None || !result.Metadata.TryGetValue("fixture", out string? owner)
+                || owner != fixture.ToString("N") || !HasObservedVersion(result.ETag) || result.LastModified == default)
+                throw new InvalidDataException("The private recovery container must belong to this drill and have an observed version.");
+            return result;
+        }
+        catch (RequestFailedException failure) when (failure.Status == 404) { return null; }
+    }
+
+    private static void VerifyContainerVersion(BlobContainerProperties observed, ETag expected, DateTimeOffset lastModified)
+    {
+        if (observed.ETag != expected || observed.LastModified != lastModified)
+            throw new InvalidDataException("The private container must retain its observed version.");
+    }
+
+    private static async Task RemoveEmptyContainer(BlobContainerClient container, Guid fixture, ETag version, DateTimeOffset lastModified)
+    {
+        BlobContainerProperties? current = await ReadOwnedContainer(container, fixture);
+        if (current is null)
+            return;
+        VerifyContainerVersion(current, version, lastModified);
+        await foreach (BlobItem _ in container.GetBlobsAsync())
+            throw new InvalidDataException("The private recovery container still has Blob data.");
+        await container.DeleteIfExistsAsync(new BlobRequestConditions { IfUnmodifiedSince = lastModified });
     }
 }
