@@ -300,18 +300,23 @@ and recovery from loss of the whole storage account require further validation.
 
 #### Split capture and restore rehearsal
 
-Use a dedicated authenticated TEST runner with the existing test resources.
-Keep the `test-deploy` lock across the phases and pin both the reviewed harness
-and the deployed service commit. The harness checks the exact deployed commit
-at `/health` and validates the TEST Function App and storage account.
+The [TEST recovery rehearsal workflow](../.github/workflows/invoice-recovery-rehearsal.yml)
+uses the existing test resources and keeps the `test-deploy` lock across the
+phases. Start it on `main` with the successful TEST deployment run ID. A
+reviewed merge that changes the rehearsal workflow also exercises it using
+the merge's verified feature deployment. Both jobs pin the reviewed harness
+and the same deployed commit. The harness checks that commit at `/health`
+and validates the TEST Function App and storage account.
 
 Set `TEST_RECOVERY_DRILL_RUN` to the same unique run ID and attempt, such as
-`123456-1`, in both phases. Set `TEST_RECOVERY_DRILL_HANDOFF` to a private
-handoff file path. Run the single retained-copy case with
-`TEST_RECOVERY_DRILL_PHASE=capture` first. It writes a new handoff containing
-the private Blob receipt and the fingerprint of the archived synthetic rows.
-Keep the file restricted to the recovery runner. The raw snapshot remains in
-the private Blob.
+`123456-1`, in both phases. Run the single retained-copy case with
+`TEST_RECOVERY_DRILL_PHASE=capture` first. It writes a private handoff containing
+the backup receipt and archived-row fingerprint. The workflow keeps the
+handoff and checkpoint in private TEST containers. The capture job passes the
+verified cutoff time and handoff digest to the fresh restore job. When running
+directly from a private runner, `TEST_RECOVERY_DRILL_HANDOFF` optionally selects
+a local file. For a storage handoff, set `TEST_RECOVERY_DRILL_HANDOFF_DIGEST` on
+restore or cleanup from the capture evidence.
 
 Run `TEST_RECOVERY_DRILL_PHASE=restore` from a fresh process with that handoff
 after at least 45 minutes from the verified cutoff and within one hour. The
@@ -320,7 +325,9 @@ simulating loss. It restores and verifies the invoice, history and payment
 position, then cleans up the owned rows and Blob. If the window is missed, the
 same run's `cleanup` phase can remove an intact fixture after verifying its
 ownership and versions. A failed restore preserves the fixture and copy for
-retry or investigation.
+retry or investigation. The workflow publishes the sanitized restore report.
+If a job is cancelled after capture, the original run and attempt identify its
+private handoff for reviewed recovery with the same TEST commit.
 
 ```sh
 dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj \

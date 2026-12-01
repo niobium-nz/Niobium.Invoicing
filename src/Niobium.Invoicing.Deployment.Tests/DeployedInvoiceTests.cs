@@ -122,7 +122,11 @@ public sealed partial class DeployedInvoiceTests
             await CaptureHostDiagnostics();
         }
         if (failures.Count == 0 && retainedRecoveryCopy is not null)
+        {
             await retainedRecoveryCopy.DisposeAsync();
+            if (retainedRecoveryHandoff is not null)
+                await retainedRecoveryHandoff.DisposeAsync();
+        }
         http?.Dispose();
         if (failures.Count > 0)
             throw new AggregateException("Synthetic test fixture cleanup failed.", failures);

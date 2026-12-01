@@ -13,9 +13,11 @@ public sealed partial class DeployedInvoiceTests
     private const string RecoveryPhaseSetting = "TEST_RECOVERY_DRILL_PHASE";
     private const string RecoveryRunSetting = "TEST_RECOVERY_DRILL_RUN";
     private const string RecoveryHandoffSetting = "TEST_RECOVERY_DRILL_HANDOFF";
+    private const string RecoveryHandoffDigestSetting = "TEST_RECOVERY_DRILL_HANDOFF_DIGEST";
     private static readonly TimeSpan minimumRetainedAge = TimeSpan.FromMinutes(45);
     private static RecoveryDrillPhase recoveryDrill;
     private static RetainedInvoiceBlob? retainedRecoveryCopy;
+    private static RetainedInvoiceBlob? retainedRecoveryHandoff;
 
     private enum RecoveryDrillPhase { Inline, Capture, Restore, Cleanup }
 
@@ -36,15 +38,14 @@ public sealed partial class DeployedInvoiceTests
         string[] parts = run.Split('-');
         if (parts.Length != 2 || parts.Any(part => part.Length is < 1 or > 20 || !part.All(Char.IsAsciiDigit)))
             throw new InvalidOperationException("The recovery run must identify the workflow run and attempt.");
-        _ = Required(RecoveryHandoffSetting);
-        (tenant, biller, customer) = (Scope("group"), Scope("biller"), Scope("customer"));
+        (tenant, biller, customer) = (RecoveryScope(run, "group"), RecoveryScope(run, "biller"), RecoveryScope(run, "customer"));
         return selected;
+    }
 
-        Guid Scope(string role)
-        {
-            byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes($"Niobium.Invoicing TEST recovery {run} {role}"));
-            return new Guid(digest.AsSpan(0, 16));
-        }
+    private static Guid RecoveryScope(string run, string role)
+    {
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes($"Niobium.Invoicing TEST recovery {run} {role}"));
+        return new Guid(digest.AsSpan(0, 16));
     }
 
     private static async Task WriteRetainedHandoff(RestoreFixture fixture, RetainedInvoiceBlobReceipt copy, Guid archiveOperation)
@@ -52,8 +53,21 @@ public sealed partial class DeployedInvoiceTests
         RetainedRestoreHandoff handoff = new(1, Required(RecoveryRunSetting), Required("TEST_EXPECTED_COMMIT"),
             fixture.Invoice, copy, archiveOperation, OutageFingerprint(fixture.OutageRows),
             Convert.ToHexString(fixture.Render!.Digest), fixture.Payments!);
-        await using FileStream file = new(Required(RecoveryHandoffSetting), FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        await JsonSerializer.SerializeAsync(file, handoff);
+        if (Environment.GetEnvironmentVariable(RecoveryHandoffSetting) is { Length: > 0 } path)
+        {
+            await using FileStream file = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            await JsonSerializer.SerializeAsync(file, handoff);
+            return;
+        }
+
+        byte[] data = JsonSerializer.SerializeToUtf8Bytes(handoff);
+        await using RetainedInvoiceBlob stored = await RetainedInvoiceBlob.Store(RecoveryBlobStorage(), data, copy.Cutoff,
+            RecoveryScope(handoff.Run, "handoff"));
+        string directory = Path.Combine(Required("GITHUB_WORKSPACE"), "artifacts", "deployed");
+        Directory.CreateDirectory(directory);
+        await File.WriteAllTextAsync(Path.Combine(directory, "test-invoice-retained-capture.json"),
+            JsonSerializer.Serialize(new { cutoffUtc = copy.Cutoff, commit = handoff.Commit, handoffDigest = stored.Receipt.Sha256 }));
+        stored.TransferOwnership();
     }
 
     private static async Task RestoreRetainedHandoff()
@@ -109,10 +123,29 @@ public sealed partial class DeployedInvoiceTests
 
     private static async Task<RetainedRestoreHandoff> ReadRetainedHandoff()
     {
-        await using FileStream file = File.OpenRead(Required(RecoveryHandoffSetting));
-        if (file.Length is <= 0 or > 16384)
-            throw new InvalidDataException("The recovery handoff has an invalid size.");
-        RetainedRestoreHandoff? handoff = await JsonSerializer.DeserializeAsync<RetainedRestoreHandoff>(file);
+        const int maximumBytes = 16384;
+        byte[] contents;
+        if (Environment.GetEnvironmentVariable(RecoveryHandoffSetting) is { Length: > 0 } path)
+        {
+            await using FileStream file = File.OpenRead(path);
+            if (file.Length is <= 0 or > maximumBytes)
+                throw new InvalidDataException("The recovery handoff has an invalid size.");
+            contents = new byte[file.Length];
+            await file.ReadExactlyAsync(contents);
+        }
+        else
+        {
+            string digest = Required(RecoveryHandoffDigestSetting);
+            if (!IsDigest(digest))
+                throw new InvalidDataException("The retained handoff needs the capture job's digest.");
+            BlobServiceClient storage = RecoveryBlobStorage();
+            Guid fixture = RecoveryScope(Required(RecoveryRunSetting), "handoff");
+            retainedRecoveryHandoff = await RetainedInvoiceBlob.Observe(storage, fixture, maximumBytes);
+            if (retainedRecoveryHandoff.Receipt.Sha256 != digest)
+                throw new InvalidDataException("The private handoff must match the capture job's digest.");
+            contents = await RetainedInvoiceBlob.Read(storage, fixture, retainedRecoveryHandoff.Receipt);
+        }
+        RetainedRestoreHandoff? handoff = JsonSerializer.Deserialize<RetainedRestoreHandoff>(contents);
         if (handoff is not { Version: 1, Copy: not null, Payments.Receipt: not null, Payments.Reversal: not null }
             || handoff.Run != Required(RecoveryRunSetting) || handoff.Commit != verifiedTestCommit
             || handoff.Invoice <= 0

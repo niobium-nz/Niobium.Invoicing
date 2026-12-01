@@ -16,12 +16,14 @@ internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInv
 
     public RetainedInvoiceBlobReceipt Receipt { get; } = receipt;
 
-    public static async Task<RetainedInvoiceBlob> Store(BlobServiceClient storage, byte[] contents, DateTimeOffset cutoff)
+    public static async Task<RetainedInvoiceBlob> Store(BlobServiceClient storage, byte[] contents, DateTimeOffset cutoff, Guid? identity = null)
     {
         if (cutoff == default || cutoff.Offset != TimeSpan.Zero)
             throw new InvalidDataException("The retained copy needs a verified UTC cutoff.");
 
-        Guid fixture = Guid.NewGuid();
+        Guid fixture = identity ?? Guid.NewGuid();
+        if (fixture == Guid.Empty)
+            throw new InvalidDataException("The retained copy needs a fixture identity.");
         string digest = Convert.ToHexString(SHA256.HashData(contents));
         BlobContainerClient container = GetContainer(storage, fixture);
         BlobContainerInfo? created = null;
@@ -32,7 +34,7 @@ internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInv
         {
             Response<BlobContainerInfo>? creation = await container.CreateIfNotExistsAsync(PublicAccessType.None,
                 metadata: new Dictionary<string, string> { ["fixture"] = fixture.ToString("N") });
-            created = creation?.Value;
+            created = creation?.Value ?? throw new InvalidOperationException("This recovery copy already exists.");
             owned = await ReadCreatedContainer(container, fixture, created)
                 ?? throw new InvalidOperationException("The recovery container was not found after creation.");
             BlobClient blob = container.GetBlobClient(BlobName);
@@ -61,7 +63,7 @@ internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInv
             {
                 if (copy is not null)
                     await copy.DisposeAsync();
-                else if (!uploadAttempted)
+                else if (created is not null && !uploadAttempted)
                 {
                     // An attempted upload may still commit after returning a failure.
                     // Empty-container cleanup is safe only before the first upload attempt.
@@ -76,6 +78,21 @@ internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInv
             }
             throw;
         }
+    }
+
+    public static async Task<RetainedInvoiceBlob> Observe(BlobServiceClient storage, Guid fixture, int maximumBytes)
+    {
+        BlobContainerClient container = GetContainer(storage, fixture);
+        BlobContainerProperties owned = await ReadOwnedContainer(container, fixture)
+            ?? throw new InvalidOperationException("The recovery handoff is missing.");
+        BlobProperties blob = (await container.GetBlobClient(BlobName).GetPropertiesAsync()).Value;
+        if (blob.ContentLength <= 0 || blob.ContentLength > maximumBytes
+            || !blob.Metadata.TryGetValue("cutoffutc", out string? value)
+            || !DateTimeOffset.TryParseExact(value, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset cutoff)
+            || !blob.Metadata.TryGetValue("sha256", out string? digest))
+            throw new InvalidDataException("The observed recovery handoff has invalid metadata.");
+        return new(storage, new(fixture, storage.AccountName, owned.ETag.ToString(), owned.LastModified,
+            blob.ETag.ToString(), cutoff, digest));
     }
 
     public static async Task<byte[]> Read(BlobServiceClient storage, Guid expectedFixture, RetainedInvoiceBlobReceipt receipt)
