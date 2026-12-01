@@ -2,28 +2,26 @@
 
 ## Dependency baseline for provider delivery receipts
 
-Invoicing needs the released `NotificationDeliveryEvent` contract for the B06
-consumer. Notification Contracts `2.0.23` includes it and requires
-`Niobium.Abstractions` and `Niobium.Messaging` at `4.2.66`. Align the existing
-direct framework dependencies across the solution so the receipt package and
-existing functions use a compatible graph.
-[Published receipt package](https://www.nuget.org/packages/Niobium.Notification.Contracts/2.0.23)
+Invoicing consumes `NotificationDeliveryEvent` and
+`NotificationSubmissionFailureEvent` from Notification Contracts `2.0.26`.
+Its package metadata identifies source commit
+`f7376907c25a614e05fddcb8f79beccb58af964a` and references `Niobium.Abstractions`
+and `Niobium.Messaging` at `4.2.66`. [Published package](https://www.nuget.org/packages/Niobium.Notification.Contracts/2.0.26) · [Pinned Contracts source](https://github.com/niobium-nz/Niobium.Notification/tree/f7376907c25a614e05fddcb8f79beccb58af964a/src/Niobium.Notification.Contracts)
 
 | Existing direct references | Published version | Source baseline |
 | --- | --- | --- |
 | Abstractions, Helper, Profile, Finance, Identity, Database.StorageTable and Messaging | 4.2.66 | [Framework release source](https://github.com/niobium-nz/Niobium/tree/5c527723a607c1d03c002d4aa70531c9a55a767e) |
 | Platform.Functions and Platform.Profile | 4.2.70 | [Framework release source](https://github.com/niobium-nz/Niobium/tree/f5b1b46a4a8c83e8771d7a3e9ae9dcc7044b62f0) |
 | Platform.Identity, Platform.StorageTable and Platform.ServiceBus | 4.2.80 | [Multiple role correction](https://github.com/niobium-nz/Niobium/pull/6) |
-| Notification.Contracts | 2.0.23 | [Notification receipt release](https://github.com/niobium-nz/Niobium.Notification/pull/14) |
+| Notification.Contracts | 2.0.26 | [Notification submission failure release](https://github.com/niobium-nz/Niobium.Notification/pull/17) |
 
 The existing framework publication metadata can declare minimum dependencies at
 `4.2.0`. Check the actual resolved versions and restore warnings when verifying
 the feature run. [Package alignment convention](https://github.com/niobium-nz/Niobium/blob/main/docs/package-upgrades.md)
 
-This package change prepares the consumer. A later increment will give Invoicing
-its own receipt queue path and project authenticated events into invoice history.
-The versioned provenance below describes the discovery baseline before this
-package alignment.
+Invoicing receives both event types on explicit Notification queues and projects
+them onto the original invoice notification. The earlier discovery baseline is
+recorded below. [Invoice notification lifecycle](invoice-lifecycle.md#provider-delivery-receipts)
 
 ## Provenance and package map
 
@@ -92,7 +90,7 @@ The application passes cancellation to most repository/profile/broker operations
 
 ## Notification boundary
 
-The relevant snapshot is [Notification commit 9481cc3](https://github.com/niobium-nz/Niobium.Notification/tree/9481cc3974f50440d6a32b02b8b1341590457218), matched to **Contracts 2.0.7**, not established as the deployed server revision. Targeted inspection covered:
+The original discovery inspected [Notification commit 9481cc3](https://github.com/niobium-nz/Niobium.Notification/tree/9481cc3974f50440d6a32b02b8b1341590457218), matched to **Contracts 2.0.7**. The current deployed producer and package are recorded above. Discovery covered:
 
 - [NotifyCommand](https://github.com/niobium-nz/Niobium.Notification/blob/9481cc3974f50440d6a32b02b8b1341590457218/src/Niobium.Notification.Contracts/NotifyCommand.cs): sender tenant, channel, destination/display name, parameters and optional token.
 - [Consumer](https://github.com/niobium-nz/Niobium.Notification/blob/9481cc3974f50440d6a32b02b8b1341590457218/src/Niobium.Notification.Server/NotifyCommandConsumer.cs): parse/validate, template-parameter conversion, dispatch; invalid input paths log and return.

@@ -23,6 +23,9 @@ param serviceBusQueueNames string = ''
 @description('Resource group that owns the configured Notification receipt destination.')
 param notificationReceiptResourceGroup string = ''
 
+@description('Enable the listener after Notification has provisioned the invoice submission failure queue.')
+param enableNotificationSubmissionFailures bool = false
+
 @description('Names of storage tables, separated by comma.')
 param storageTableNames string = ''
 
@@ -68,6 +71,7 @@ var serviceBusSettings = [
 ]
 
 var useNotificationDeliveryQueue = !empty(notificationReceiptResourceGroup)
+var useNotificationFailureQueue = useNotificationDeliveryQueue && enableNotificationSubmissionFailures
 var notificationNamespaceSettings = filter(appSettings, setting => toLower(setting.name) == 'notificationqueueoptions__fullyqualifiednamespace')
 var notificationNamespaceName = empty(notificationNamespaceSettings) ? '' : first(split(string(notificationNamespaceSettings[0].value), '.'))
 
@@ -77,6 +81,16 @@ module notificationReceiptReceiver 'receipt-reader.bicep' = if (useNotificationD
   params: {
     serviceBusNamespaceName: notificationNamespaceName
     queueName: 'notificationdeliveryevent-invoicing'
+    principalId: sharedManagedIdentity.outputs.principalId
+  }
+}
+
+module notificationFailureReceiver 'receipt-reader.bicep' = if (useNotificationFailureQueue) {
+  name: 'invoicing-submission-failure-receiver'
+  scope: resourceGroup(notificationReceiptResourceGroup)
+  params: {
+    serviceBusNamespaceName: notificationNamespaceName
+    queueName: 'notificationsubmissionfailureevent-invoicing'
     principalId: sharedManagedIdentity.outputs.principalId
   }
 }
@@ -93,6 +107,13 @@ var notificationReceiptSettings = useNotificationDeliveryQueue ? [
 ] : [
   {
     name: 'AzureWebJobs.InvoiceNotificationDeliveryConsumer.Disabled'
+    value: 'true'
+  }
+]
+
+var notificationFailureSettings = useNotificationFailureQueue ? [] : [
+  {
+    name: 'AzureWebJobs.InvoiceNotificationFailureConsumer.Disabled'
     value: 'true'
   }
 ]
@@ -164,7 +185,7 @@ module app 'function-app.bicep' = {
     httpPerInstanceConcurrency: 2
     userAssignedManagedIdentityName: sharedManagedIdentityName
     environmentName: environmentName
-    appSettings: concat(appSettings, serviceBusSettings, notificationReceiptSettings, storageSettings)
+    appSettings: concat(appSettings, serviceBusSettings, notificationReceiptSettings, notificationFailureSettings, storageSettings)
     customDomainName: customDomainName
     userIdentityPrincipalId: userIdentityPrincipalId
     isInteractiveDeployer: isInteractiveDeployer

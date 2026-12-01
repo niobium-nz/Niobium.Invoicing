@@ -1,5 +1,60 @@
 # Research plan implementation
 
+## B06 definitive submission failures (1 December 2026, Pacific/Auckland)
+
+The Invoicing consumer projects a missing template or definitive provider
+rejection into `notification.lastFailure` for the original frozen invoice.
+Receipts and failures share the same stored submission identity and conditional
+version. The tests exercise both events through the Functions consumer and
+loopback Table adapter, including wrong biller, wrong channel, conflicting
+submissions in either arrival order and stale writes. After merging the current
+`main` into the feature branch, both Release builds succeeded, with 316 Core
+and 202 component and storage cases passing and 93.31% combined authored
+coverage.
+
+The consumer pins Notification Contracts `2.0.26`. Notification PR #17 deployed
+the producer and PR #18 provisioned the Invoicing failure queue. This candidate
+enables the consumer in TEST, where the deployed suite checks its binding and
+evidence table. Production routing remains disabled. The coordinated producer
+route and live Invoicing status projection still need verification.
+[Notification PR #17](https://github.com/niobium-nz/Niobium.Notification/pull/17) · [Production verification](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46424935990) · [Lifecycle](invoice-lifecycle.md#provider-delivery-receipts)
+
+Notification PR #19 verified a dedicated missing-template fixture in TEST.
+Exact replay published the same failure event ID and time at a new broker
+sequence and preserved the committed submission row's ETag.
+The 17 candidate and 15 trusted cases passed. Production verified the running
+merge commit `f61274236449da166a1969aa682c0c9f580da2c2` with a read-only health
+check. The package workflow skipped publication because Contracts had no
+changes. The fixture and its queue belong to Notification TEST. The invoice-
+specific test still needs a dedicated biller fixture without an Invoice template.
+[Notification PR #19](https://github.com/niobium-nz/Niobium.Notification/pull/19) ·
+[Notification TEST run](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46525286608) ·
+[Notification production run](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46533394745) ·
+[Notification package run](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46533394744)
+
+## B10 ChatGPT OAuth and saved drafts (1 December 2026, Pacific/Auckland)
+
+The first delegated client is ChatGPT with Microsoft Entra OAuth. The
+configuration maps each approved Entra account to an Invoicing biller and
+management group. The existing approved test biller is the target for the live
+check. Read access and saved-draft creation require separate grants. Saved drafts
+use a caller-supplied ID for exact retries and are stored separately from issued
+invoices.
+
+PR #39 merged at `da69bcaba2160c88d7c59422ff54cf3ec7e7d4f3`. The Release build
+passed 316 Core and 199 component and loopback storage cases with 93.27% combined
+authored coverage. The deployed TEST candidate and trusted suites passed 60
+and 59 cases. Production passed five read-only checks against the deployed merge
+commit. The package workflow skipped publication because Contracts had no
+changes. The test roles and OAuth signing keys were synthetic. Live
+acceptance requires the test API and ChatGPT client registrations, the approved
+account mapping and a ChatGPT connection that completes consent and calls the
+tools. [PR #39](https://github.com/niobium-nz/Niobium.Invoicing/pull/39) ·
+[TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46526356971) ·
+[Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46533369419) ·
+[Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46533369332) ·
+[MCP access and verification guide](invoice-mcp.md#chatgpt-with-entra-oauth)
+
 ## Recipient-link checks (1 December 2026, Pacific/Auckland)
 
 PR #42 deployed at `b68915d97630264c2da9cfe577081ee78e05b423`. The public
@@ -11,21 +66,6 @@ completed and skipped publication because Contracts had no changes.
 [TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46477692372) ·
 [Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46524159728) ·
 [Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46524159552)
-
-## B10 ChatGPT OAuth and saved drafts (1 December 2026, Pacific/Auckland)
-
-The first delegated client is ChatGPT with Microsoft Entra OAuth. The
-configuration maps each approved Entra account to an Invoicing biller and
-management group. The existing approved test biller is the target for the live
-check. Read access and saved-draft creation require separate grants. Saved drafts
-use a caller-supplied ID for exact retries and are stored separately from issued
-invoices.
-
-Local verification passed 316 Core and 198 component and loopback storage cases.
-The test roles and OAuth signing keys used in those cases were synthetic. Live
-acceptance requires the test API and ChatGPT client registrations, the approved
-account mapping and a ChatGPT connection that completes consent and calls the
-tools. [MCP access and verification guide](invoice-mcp.md#chatgpt-with-entra-oauth)
 
 ## B10 invoice MCP status and draft preview
 
