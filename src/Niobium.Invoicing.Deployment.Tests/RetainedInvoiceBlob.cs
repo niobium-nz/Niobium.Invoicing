@@ -24,15 +24,15 @@ public sealed partial class DeployedInvoiceTests
             options.Retry.MaxRetries = 2;
             BlobContainerClient container = new(new Uri($"https://{account}.blob.core.windows.net/{name}"),
                 new StorageSharedKeyCredential(account, Required("TEST_STORAGE_KEY")), options);
-            await container.CreateIfNotExistsAsync(PublicAccessType.None,
-                metadata: new Dictionary<string, string> { ["fixture"] = fixture });
-            BlobContainerProperties properties = (await container.GetPropertiesAsync()).Value;
-            Assert.IsTrue(properties.Metadata.TryGetValue("fixture", out string? owner) && owner == fixture,
-                "The recovery container must belong to this drill.");
-            Assert.IsTrue(HasObservedVersion(properties.ETag) && properties.LastModified != default,
-                "The owned recovery container needs a concrete version and modification time.");
+            BlobContainerInfo? created = null;
+            BlobContainerProperties? properties = null;
             try
             {
+                Response<BlobContainerInfo>? creation = await container.CreateIfNotExistsAsync(PublicAccessType.None,
+                    metadata: new Dictionary<string, string> { ["fixture"] = fixture });
+                created = creation?.Value;
+                properties = await ReadOwnedContainer(container, fixture, created)
+                    ?? throw new InvalidOperationException("The drill's recovery container was not found after creation.");
                 Assert.AreEqual(PublicAccessType.None, properties.PublicAccess, "The recovery container must be private.");
                 BlobClient blob = container.GetBlobClient("invoice.json");
                 Response<BlobContentInfo> stored = await blob.UploadAsync(BinaryData.FromBytes(contents), new BlobUploadOptions
@@ -53,7 +53,10 @@ public sealed partial class DeployedInvoiceTests
             {
                 try
                 {
-                    await DeleteContainer(container, properties);
+                    // Creation or the first read may have succeeded without returning a usable response.
+                    BlobContainerProperties? cleanup = properties ?? await ReadOwnedContainer(container, fixture, created);
+                    if (cleanup is not null)
+                        await DeleteContainer(container, cleanup);
                 }
                 catch (Exception cleanupFailure)
                 {
@@ -82,6 +85,26 @@ public sealed partial class DeployedInvoiceTests
         public async ValueTask DisposeAsync() => await DeleteContainer(container, ownedContainer);
 
         private static bool HasObservedVersion(ETag version) => version != ETag.All && !String.IsNullOrWhiteSpace(version.ToString());
+
+        private static async Task<BlobContainerProperties?> ReadOwnedContainer(BlobContainerClient container, string fixture,
+            BlobContainerInfo? created)
+        {
+            try
+            {
+                BlobContainerProperties properties = (await container.GetPropertiesAsync()).Value;
+                Assert.IsTrue(properties.Metadata.TryGetValue("fixture", out string? owner) && owner == fixture,
+                    "The recovery container must belong to this drill.");
+                Assert.IsTrue(HasObservedVersion(properties.ETag) && properties.LastModified != default,
+                    "The owned recovery container needs a concrete version and modification time.");
+                if (created is not null && HasObservedVersion(created.ETag) && created.LastModified != default)
+                {
+                    Assert.AreEqual(created.ETag, properties.ETag, "The container must retain the acknowledged creation version.");
+                    Assert.AreEqual(created.LastModified, properties.LastModified, "The container must retain the acknowledged modification time.");
+                }
+                return properties;
+            }
+            catch (RequestFailedException failure) when (failure.Status == 404) { return null; }
+        }
 
         private static async Task DeleteContainer(BlobContainerClient container, BlobContainerProperties owned)
         {
