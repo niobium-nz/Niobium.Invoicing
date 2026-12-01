@@ -1,10 +1,12 @@
 using Azure;
+using Azure.Data.Tables;
 using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.Delivery;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Server;
+using Niobium.Invoicing.Testing;
 using Niobium.Messaging;
 using Niobium.Notification;
 
@@ -75,6 +77,35 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(InvoiceNotificationFailure.Complained, latest.Notification?.LastFailure);
         Assert.AreEqual(original.ETag, (await invoiceRows.RetrieveAsync(biller, invoice))?.ETag);
         Assert.IsEmpty(messages);
+    }
+
+    [TestMethod]
+    public async Task MissingTemplateFixtureRemovesTheOwnedInvoiceAndExpectedFailure()
+    {
+        IssueInvoiceRequest request = await NewRequest();
+        await host!.Services.GetRequiredService<IssueFlow>().RunAsync(request, null, default);
+        StorageKey key = InvoiceNotificationDelivery.BuildKey(request.BillerID, request.InvoiceID);
+        var domains = host.Services.GetRequiredService<IDomainRepository<InvoiceDomain, Invoice>>();
+        InvoiceDomain invoice = await domains.GetAsync(key.PartitionKey, key.RowKey, forceLoad: true);
+        await invoice.FreezeAsync(request.InvoiceItems.ToArray(), "synthetic-integration-salt", default);
+        InvoiceNotificationFailureConsumer consumer = new(host.Services.GetRequiredService<InvoiceNotificationDeliveryFlow>());
+        NotificationSubmissionFailureEvent failure = FailureEvent(request, NotificationSubmissionFailureKind.TemplateMissing,
+            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        TableClient invoices = tableService!.GetTableClient(prefix + nameof(Invoice));
+        TableClient projections = tableService.GetTableClient(prefix + InvoiceDeliveryFixture.Table);
+        TableEntity owned = (await invoices.GetEntityAsync<TableEntity>(key.PartitionKey, key.RowKey)).Value;
+        await InvoiceDeliveryFixture.RemoveAfterMissingTemplateAsync(projections, key.PartitionKey, key.RowKey,
+            failure.OccurredAt, WaitForFailure, () => invoices.DeleteEntityAsync(key.PartitionKey, key.RowKey, owned.ETag));
+
+        Assert.IsFalse((await invoices.GetEntityIfExistsAsync<TableEntity>(key.PartitionKey, key.RowKey)).HasValue);
+        Assert.IsFalse((await projections.GetEntityIfExistsAsync<TableEntity>(key.PartitionKey, key.RowKey)).HasValue);
+
+        async Task WaitForFailure(Func<Task<bool>> observe)
+        {
+            Assert.IsFalse(await observe());
+            await ReceiveFailure(consumer, failure);
+            Assert.IsTrue(await observe());
+        }
     }
 
     [TestMethod]

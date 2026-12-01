@@ -70,6 +70,14 @@ binding and evidence table. Production activation is gated on verification of
 the coordinated producer route and live Invoicing status projection.
 [Notification PR #17](https://github.com/niobium-nz/Niobium.Notification/pull/17) · [Production verification](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46424935990) · [Lifecycle](invoice-lifecycle.md#provider-delivery-receipts)
 
+Notification PR #20 deployed the definitive `Invoice` failure route in TEST.
+The loopback cleanup check runs the Invoicing consumer and removes its owned
+version-2 projection after matching the missing-template outcome and observed
+failure time. Mismatched evidence preserves the fixture. The next live check
+needs a disposable TEST biller without an active `Invoice` template and must
+observe the failure on invoice status.
+[Notification PR #20](https://github.com/niobium-nz/Niobium.Notification/pull/20) · [TEST sender verification](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46584961970)
+
 Invoicing PR #40 passed 61 candidate and 60 trusted deployed TEST cases with
 zero skips. The squash merge `313119033adf91b71c96d627ed41873d3813f83c` passed
 five production read-only checks, including the deployed commit. The package

@@ -1,5 +1,6 @@
 using Azure;
 using Azure.Data.Tables;
+using Niobium.Invoicing.Delivery;
 using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Integration.Tests;
@@ -71,6 +72,32 @@ public sealed partial class StorageFlowTests
             await receipts.UpsertEntityAsync(receipt, TableUpdateMode.Replace);
             Assert.IsTrue(await observed());
         }
+    }
+
+    [TestMethod]
+    [DataRow(InvoiceNotificationFailure.ProviderRejected, 0)]
+    [DataRow(InvoiceNotificationFailure.TemplateMissing, 1)]
+    public async Task Missing_template_cleanup_preserves_the_invoice_when_the_failure_does_not_match(
+        InvoiceNotificationFailure outcome, int delaySeconds)
+    {
+        (TableClient invoices, TableClient projections, TableEntity owned) = await SeedDeliveryCleanupFixture();
+        DateTimeOffset failedAt = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        await projections.AddEntityAsync(new TableEntity(owned.PartitionKey, owned.RowKey)
+        {
+            [nameof(InvoiceNotificationDelivery.Version)] = 2,
+            [nameof(InvoiceNotificationDelivery.SubmissionID)] = "owned-submission",
+            [nameof(InvoiceNotificationDelivery.SubmissionFailureEventID)] = "owned-failure",
+            [nameof(InvoiceNotificationDelivery.SubmissionFailedAt)] = failedAt.AddSeconds(delaySeconds),
+            [nameof(InvoiceNotificationDelivery.SubmissionFailureCode)] = (int)outcome,
+        });
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            InvoiceDeliveryFixture.RemoveAfterMissingTemplateAsync(projections, owned.PartitionKey, owned.RowKey, failedAt,
+                async observe => Assert.IsFalse(await observe()),
+                () => invoices.DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag)));
+
+        Assert.IsTrue((await invoices.GetEntityIfExistsAsync<TableEntity>(owned.PartitionKey, owned.RowKey)).HasValue);
+        Assert.IsTrue((await projections.GetEntityIfExistsAsync<TableEntity>(owned.PartitionKey, owned.RowKey)).HasValue);
     }
 
     [TestMethod]
