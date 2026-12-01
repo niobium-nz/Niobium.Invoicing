@@ -164,7 +164,8 @@ public sealed partial class DeployedInvoiceTests
         return captured;
     }
 
-    private static async Task RestorePreparedInvoice(RestoreFixture fixture, Func<Task<byte[]>> readRetained, bool requireAgedCopy)
+    private static async Task<List<CapturedRestoreRow>> RestorePreparedInvoice(
+        RestoreFixture fixture, Func<Task<byte[]>> readRetained, bool requireAgedCopy)
     {
         var (id, cutoff, snapshot, captured, outageRows, revisions, payments, render) = fixture;
         bool useRetainedBlob = render is not null;
@@ -173,7 +174,7 @@ public sealed partial class DeployedInvoiceTests
         byte[] verified = await readRetained();
         Assert.IsTrue(snapshot.AsSpan().SequenceEqual(verified), "The full retained copy must match before the outage begins.");
 
-        int deletionAttempts = 0;
+        List<CapturedRestoreRow> removed = [];
         bool restoringCapturedVersion = false;
         Stopwatch restoreTime = new();
         DateTimeOffset outage = DateTimeOffset.UtcNow;
@@ -181,20 +182,10 @@ public sealed partial class DeployedInvoiceTests
             ? BackupAgeAtOutage(cutoff, outage, requireAgedCopy ? minimumRetainedAge : TimeSpan.Zero)
             : TimeSpan.Zero;
         Stopwatch outageTime = Stopwatch.StartNew();
+        List<CapturedRestoreRow> restored = [];
         try
         {
-            // The conditional parent removal must succeed before removing any child.
-            foreach (CapturedRestoreRow row in outageRows)
-            {
-                deletionAttempts++;
-                await row.Table.DeleteEntityAsync(row.Backup.Partition, row.Backup.Row, row.ETag);
-            }
-            foreach (CapturedRestoreRow row in outageRows)
-            {
-                NullableResponse<TableEntity> remaining = await row.Table.GetEntityIfExistsAsync<TableEntity>(
-                    row.Backup.Partition, row.Backup.Row);
-                Assert.IsFalse(remaining.HasValue, "The captured rows must be absent before restoration.");
-            }
+            await RemoveRecoveryRows(outageRows, removed);
 
             restoreTime.Start();
             byte[] retained = await readRetained();
@@ -205,14 +196,12 @@ public sealed partial class DeployedInvoiceTests
             for (int index = restore.Length - 1; index >= 0; index--)
                 await tables.GetTableClient(restore[index].TableName).AddEntityAsync(restore[index].BuildEntity());
 
-            List<RestoreRow> restored = [];
             foreach (CapturedRestoreRow row in captured)
             {
                 TableEntity value = (await row.Table.GetEntityAsync<TableEntity>(row.Backup.Partition, row.Backup.Row)).Value;
-                restored.Add(Backup(row.Table, value));
+                restored.Add(CaptureRow(row.Table, value));
             }
-            Assert.IsTrue(snapshot.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(restored.ToArray())),
-                "The restored keys, types and values must match the retained invoice copy.");
+            VerifyRecoverySnapshot(snapshot, JsonSerializer.SerializeToUtf8Bytes(restored.Select(row => row.Backup)));
             var restoredHistory = await ReadHistory(id, expectedLifecycleVersion: lifecycleVersion);
             Assert.IsTrue(revisions.Select(revision => revision.ID)
                 .SequenceEqual(restoredHistory.Select(entry => entry.Revision.ID)),
@@ -237,26 +226,7 @@ public sealed partial class DeployedInvoiceTests
         {
             // Repair only missing rows within the acknowledged fixture. Add preserves any
             // concurrent row, including one that arrived after the point read.
-            List<CapturedRestoreRow> repairRows = restoringCapturedVersion ? captured : outageRows;
-            int repairCount = restoringCapturedVersion ? captured.Count : deletionAttempts;
-            List<Exception> failures = [failure];
-            for (int index = repairCount - 1; index >= 0; index--)
-            {
-                CapturedRestoreRow row = repairRows[index];
-                try
-                {
-                    NullableResponse<TableEntity> existing = await row.Table.GetEntityIfExistsAsync<TableEntity>(
-                        row.Backup.Partition, row.Backup.Row);
-                    if (!existing.HasValue)
-                        await row.Table.AddEntityAsync(row.Backup.BuildEntity());
-                }
-                catch (Exception repairFailure)
-                {
-                    failures.Add(repairFailure);
-                }
-            }
-            if (failures.Count > 1)
-                throw new AggregateException("The restore drill and owned-fixture repair failed.", failures);
+            await RepairMissingRestoreRows(restoringCapturedVersion ? captured : removed, failure);
             throw;
         }
 
@@ -293,6 +263,76 @@ public sealed partial class DeployedInvoiceTests
             });
         }
         await File.WriteAllTextAsync(Path.Combine(directory, reportName), report);
+        return restored;
+    }
+
+    private static async Task RepairMissingRestoreRows(List<CapturedRestoreRow> rows, Exception failure)
+    {
+        List<Exception> failures = [failure];
+        for (int index = rows.Count - 1; index >= 0; index--)
+        {
+            CapturedRestoreRow row = rows[index];
+            try
+            {
+                NullableResponse<TableEntity> existing = await row.Table.GetEntityIfExistsAsync<TableEntity>(
+                    row.Backup.Partition, row.Backup.Row);
+                if (!existing.HasValue)
+                    await row.Table.AddEntityAsync(row.Backup.BuildEntity());
+            }
+            catch (Exception repairFailure)
+            {
+                failures.Add(repairFailure);
+            }
+        }
+        if (failures.Count > 1)
+            throw new AggregateException("The drill and owned-fixture repair failed.", failures);
+    }
+
+    private static async Task RemoveRecoveryRows(List<CapturedRestoreRow> rows, List<CapturedRestoreRow> removed)
+    {
+        TableClientOptions options = new();
+        // A retry could replace an acknowledged removal with a subsequent 404.
+        options.Retry.MaxRetries = 0;
+        options.Retry.NetworkTimeout = TimeSpan.FromSeconds(15);
+        TableServiceClient deletes = new(tables.Uri,
+            new TableSharedKeyCredential(Required("TEST_STORAGE_ACCOUNT"), Required("TEST_STORAGE_KEY")), options);
+        // A successful parent removal is required before any child is removed.
+        foreach (CapturedRestoreRow row in rows)
+        {
+            TableClient table = deletes.GetTableClient(row.Table.Name);
+            Response response;
+            try
+            {
+                response = await table.DeleteEntityAsync(row.Backup.Partition, row.Backup.Row, row.ETag);
+            }
+            catch (RequestFailedException error) when (error.Status is 404 or 412)
+            {
+                throw;
+            }
+            catch
+            {
+                // An unobserved outcome can have committed. Repair only this exact row if absent.
+                removed.Add(row);
+                throw;
+            }
+            // Azure.Data.Tables can return 404 without throwing when the row has vanished.
+            if (response.Status != 204)
+                throw new InvalidDataException("Each conditional recovery removal must be acknowledged.");
+            removed.Add(row);
+        }
+
+        foreach (CapturedRestoreRow row in rows)
+        {
+            NullableResponse<TableEntity> remaining = await row.Table.GetEntityIfExistsAsync<TableEntity>(
+                row.Backup.Partition, row.Backup.Row);
+            Assert.IsFalse(remaining.HasValue, "Each selected recovery row must be absent after conditional removal.");
+        }
+    }
+
+    internal static void VerifyRecoverySnapshot(byte[] retained, byte[] observed)
+    {
+        if (!retained.AsSpan().SequenceEqual(observed))
+            throw new InvalidDataException("The complete invoice rows must match the retained checkpoint.");
     }
 
     private static async Task CaptureRevision(InvoiceRevision revision, List<CapturedRestoreRow> rows)

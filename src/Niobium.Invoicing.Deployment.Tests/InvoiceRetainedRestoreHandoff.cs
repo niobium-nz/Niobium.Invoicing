@@ -16,8 +16,6 @@ public sealed partial class DeployedInvoiceTests
     private const string RecoveryHandoffDigestSetting = "TEST_RECOVERY_DRILL_HANDOFF_DIGEST";
     private static readonly TimeSpan minimumRetainedAge = TimeSpan.FromMinutes(45);
     private static RecoveryDrillPhase recoveryDrill;
-    private static RetainedInvoiceBlob? retainedRecoveryCopy;
-    private static RetainedInvoiceBlob? retainedRecoveryHandoff;
 
     private enum RecoveryDrillPhase { Inline, Capture, Restore, Cleanup }
 
@@ -50,8 +48,8 @@ public sealed partial class DeployedInvoiceTests
 
     private static async Task WriteRetainedHandoff(RestoreFixture fixture, RetainedInvoiceBlobReceipt copy, Guid archiveOperation)
     {
-        RetainedRestoreHandoff handoff = new(1, Required(RecoveryRunSetting), Required("TEST_EXPECTED_COMMIT"),
-            fixture.Invoice, copy, archiveOperation, OutageFingerprint(fixture.OutageRows),
+        RetainedRestoreHandoff handoff = new(2, Required(RecoveryRunSetting), Required("TEST_EXPECTED_COMMIT"),
+            fixture.Invoice, copy, archiveOperation, ArchivedContentsDigest(fixture.OutageRows), OutageFingerprint(fixture.OutageRows),
             Convert.ToHexString(fixture.Render!.Digest), fixture.Payments!);
         if (Environment.GetEnvironmentVariable(RecoveryHandoffSetting) is { Length: > 0 } path)
         {
@@ -73,9 +71,10 @@ public sealed partial class DeployedInvoiceTests
     private static async Task RestoreRetainedHandoff()
     {
         await VerifiedTestFunctionApp();
-        RetainedRestoreHandoff handoff = await ReadRetainedHandoff();
+        var (handoff, transport) = await ReadRetainedHandoff();
         BlobServiceClient storage = RecoveryBlobStorage();
         Task<byte[]> ReadCopy() => RetainedInvoiceBlob.Read(storage, handoff.Copy.Fixture, handoff.Copy);
+        bool cleanup = recoveryDrill == RecoveryDrillPhase.Cleanup;
         byte[] snapshot = await ReadCopy();
         RestoreRow[] rows = ReadRestoreRows(snapshot);
         Assert.IsTrue(rows.Length > 1 && rows[0].TableName == nameof(Invoice),
@@ -87,59 +86,111 @@ public sealed partial class DeployedInvoiceTests
         InvoiceLifecycleSnapshot capturedCheckpoint = InvoiceCheckpoint.ReadEvidence(capturedInvoice);
         Assert.AreEqual(3, capturedCheckpoint.Version);
 
-        TableEntity archivedInvoice = await Read(handoff.Invoice);
-        VerifyOwnedRestoreInvoice(archivedInvoice, handoff.Invoice);
-        InvoiceLifecycleSnapshot archivedCheckpoint = InvoiceCheckpoint.ReadEvidence(archivedInvoice);
-        Assert.AreEqual<Guid?>(handoff.ArchiveOperation, archivedCheckpoint.SoftDeletion?.Operation);
+        TableEntity current = await Read(handoff.Invoice);
+        VerifyOwnedRestoreInvoice(current, handoff.Invoice);
+        InvoiceLifecycleSnapshot checkpoint = InvoiceCheckpoint.ReadEvidence(current);
+        if (cleanup && checkpoint.Version == capturedCheckpoint.Version)
+        {
+            var restoredHistory = await ReadHistory(handoff.Invoice, expectedLifecycleVersion: 3);
+            List<CapturedRestoreRow> restored = await CaptureOwnedRestoreRows(handoff.Invoice, current,
+                restoredHistory.Select(entry => entry.Revision), handoff.Payments);
+            VerifyRecoverySnapshot(snapshot, JsonSerializer.SerializeToUtf8Bytes(restored.Select(row => row.Backup)));
+            await RemoveVerifiedFixture(restored);
+            return;
+        }
+
+        Assert.AreEqual<Guid?>(handoff.ArchiveOperation, checkpoint.SoftDeletion?.Operation);
         var history = await ReadHistory(handoff.Invoice, expectedLifecycleVersion: 4);
-        Assert.IsTrue(history.Count == 8 && history[0].Revision.ID == archivedCheckpoint.HistoryRevision
+        Assert.IsTrue(history.Count == 8 && history[0].Revision.ID == checkpoint.HistoryRevision
             && history[1].Revision.ID == capturedCheckpoint.HistoryRevision,
             "The fixture must still have the capture followed by this drill's archive.");
 
         InvoiceRevision[] revisions = history.Skip(1).Select(entry => entry.Revision).ToArray();
-        List<CapturedRestoreRow> outage = await CaptureOwnedRestoreRows(handoff.Invoice, archivedInvoice, revisions, handoff.Payments);
+        List<CapturedRestoreRow> outage = await CaptureOwnedRestoreRows(handoff.Invoice, current, revisions, handoff.Payments);
         byte[] retainedDependencies = JsonSerializer.SerializeToUtf8Bytes(rows.Skip(1));
         byte[] liveDependencies = JsonSerializer.SerializeToUtf8Bytes(outage.Skip(1).Select(row => row.Backup));
         Assert.IsTrue(retainedDependencies.AsSpan().SequenceEqual(liveDependencies),
             "Only the fixture's committed dependent rows may be restored.");
         List<CapturedRestoreRow> captured = [outage[0] with { Backup = rows[0] }, .. outage.Skip(1)];
         await CaptureRevision(history[0].Revision, outage);
-        Assert.AreEqual(handoff.OutageDigest, OutageFingerprint(outage),
-            "The live fixture rows and versions must match the archive observed by capture.");
-
-        if (recoveryDrill == RecoveryDrillPhase.Cleanup)
+        if (cleanup)
         {
-            ScheduleCleanup();
+            Assert.AreEqual(handoff.ArchivedDigest, ArchivedContentsDigest(outage),
+                "Cleanup requires the complete, unchanged archived invoice contents.");
+            await RemoveVerifiedFixture(outage);
             return;
         }
-        await ScheduleCleanupAfterRestore(VerifyRestore, ScheduleCleanup);
+        Assert.AreEqual(handoff.OutageDigest, OutageFingerprint(outage),
+            "The live fixture rows and versions must match the archive observed by capture.");
+        await RequireCompleteRecoveryRows(outage, handoff.Invoice);
+        await CleanupAfterVerifiedRestore(VerifyRestore, RemoveVerifiedFixture);
 
-        async Task VerifyRestore()
+        async Task<List<CapturedRestoreRow>> VerifyRestore()
         {
             _ = BackupAgeAtOutage(handoff.Copy.Cutoff, DateTimeOffset.UtcNow, minimumRetainedAge);
             RestoreRendering render = new(await ReadExistingTestFunctionKey(), Convert.FromHexString(handoff.RenderDigest));
             RestoreFixture fixture = new(handoff.Invoice, handoff.Copy.Cutoff, snapshot, captured, outage,
                 revisions, handoff.Payments, render);
-            await RestorePreparedInvoice(fixture, ReadCopy, requireAgedCopy: true);
+            return await RestorePreparedInvoice(fixture, ReadCopy, requireAgedCopy: true);
         }
 
-        void ScheduleCleanup()
+        async Task RemoveVerifiedFixture(List<CapturedRestoreRow> observed)
         {
-            invoices.Add((biller, handoff.Invoice));
-            retainedRecoveryCopy = new(storage, handoff.Copy);
+            await RequireCompleteRecoveryRows(observed, handoff.Invoice);
+            List<CapturedRestoreRow> removed = [];
+            try
+            {
+                await RemoveRecoveryRows(observed, removed);
+                await RequireCompleteRecoveryRows([], handoff.Invoice);
+            }
+            catch (Exception failure)
+            {
+                await RepairMissingRestoreRows(removed, failure);
+                throw;
+            }
+            await RetainedInvoiceBlob.Remove(storage, handoff.Copy.Fixture, handoff.Copy);
+            if (transport is not null)
+                await transport.DisposeAsync();
         }
     }
 
-    internal static async Task ScheduleCleanupAfterRestore(Func<Task> verifyRestore, Action scheduleCleanup)
+    private static async Task RequireCompleteRecoveryRows(List<CapturedRestoreRow> observed, long id)
     {
-        await verifyRestore();
-        scheduleCleanup();
+        string itemPartition = InvoiceItem.BuildPartitionKey(id);
+        string owner = Invoice.BuildPartitionKey(biller);
+        DateTimeOffset created = Invoice.ParseID(id);
+        await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+            owner, Invoice.BuildRowKey(id));
+        string ownedFilter = TableClient.CreateQueryFilter($"PartitionKey eq {owner} and InvoiceCreated eq {created}");
+        await VerifyKeys(nameof(InvoiceItem), TableClient.CreateQueryFilter($"PartitionKey eq {itemPartition}"));
+        await VerifyKeys(nameof(InvoiceRevision), ownedFilter);
+        await VerifyKeys(nameof(InvoiceRevisionPart), ownedFilter);
+        await VerifyKeys(InvoicePaymentFixture.PaymentsTable, ownedFilter);
+        await VerifyKeys(InvoicePaymentFixture.PostingsTable, ownedFilter);
+        await VerifyKeys(InvoicePaymentIndexFixture.Table, ownedFilter);
+
+        async Task VerifyKeys(string name, string filter)
+        {
+            HashSet<string> expected = observed.Where(row => row.Backup.TableName == name)
+                .Select(row => row.Backup.Row).ToHashSet(StringComparer.Ordinal);
+            await foreach (TableEntity row in tables.GetTableClient(name).QueryAsync<TableEntity>(
+                filter, select: [nameof(TableEntity.RowKey)]))
+                Assert.IsTrue(expected.Remove(row.RowKey), "The recovery fixture has an unexpected dependent row.");
+            Assert.IsEmpty(expected, "The recovery fixture is missing a dependent row.");
+        }
     }
 
-    private static async Task<RetainedRestoreHandoff> ReadRetainedHandoff()
+    internal static async Task CleanupAfterVerifiedRestore<T>(Func<Task<T>> verifyRestore, Func<T, Task> cleanup)
+    {
+        T verified = await verifyRestore();
+        await cleanup(verified);
+    }
+
+    private static async Task<(RetainedRestoreHandoff Handoff, RetainedInvoiceBlob? Transport)> ReadRetainedHandoff()
     {
         const int maximumBytes = 16384;
         byte[] contents;
+        RetainedInvoiceBlob? transport = null;
         if (Environment.GetEnvironmentVariable(RecoveryHandoffSetting) is { Length: > 0 } path)
         {
             await using FileStream file = File.OpenRead(path);
@@ -155,29 +206,33 @@ public sealed partial class DeployedInvoiceTests
                 throw new InvalidDataException("The retained handoff needs the capture job's digest.");
             BlobServiceClient storage = RecoveryBlobStorage();
             Guid fixture = RecoveryScope(Required(RecoveryRunSetting), "handoff");
-            retainedRecoveryHandoff = await RetainedInvoiceBlob.Observe(storage, fixture, maximumBytes);
-            if (retainedRecoveryHandoff.Receipt.Sha256 != digest)
+            transport = await RetainedInvoiceBlob.Observe(storage, fixture, maximumBytes);
+            if (transport.Receipt.Sha256 != digest)
                 throw new InvalidDataException("The private handoff must match the capture job's digest.");
-            contents = await RetainedInvoiceBlob.Read(storage, fixture, retainedRecoveryHandoff.Receipt);
+            contents = await RetainedInvoiceBlob.Read(storage, fixture, transport.Receipt);
         }
         RetainedRestoreHandoff? handoff = JsonSerializer.Deserialize<RetainedRestoreHandoff>(contents);
-        if (handoff is not { Version: 1, Copy: not null, Payments.Receipt: not null, Payments.Reversal: not null }
+        if (handoff is not { Version: 2, Copy: not null, Payments.Receipt: not null, Payments.Reversal: not null }
             || handoff.Run != Required(RecoveryRunSetting) || handoff.Commit != verifiedTestCommit
             || handoff.Invoice <= 0
-            || handoff.ArchiveOperation == Guid.Empty || !IsDigest(handoff.OutageDigest) || !IsDigest(handoff.RenderDigest)
+            || handoff.ArchiveOperation == Guid.Empty || !IsDigest(handoff.ArchivedDigest)
+            || !IsDigest(handoff.OutageDigest) || !IsDigest(handoff.RenderDigest)
             || handoff.Payments.Receipt.Operation == Guid.Empty || handoff.Payments.Reversal.Operation == Guid.Empty
             || handoff.Payments.Reversal.Reverses != handoff.Payments.Receipt.Operation)
             throw new InvalidDataException("The recovery handoff does not match this drill and verified deployment.");
-        return handoff;
+        return (handoff, transport);
     }
 
     private static bool IsDigest(string? value) => value is { Length: 64 } && value.All(Char.IsAsciiHexDigitUpper);
+
+    private static string ArchivedContentsDigest(IEnumerable<CapturedRestoreRow> rows)
+        => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(rows.Select(row => row.Backup))));
 
     private static string OutageFingerprint(IEnumerable<CapturedRestoreRow> rows)
         => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             rows.Select(row => new { Row = row.Backup, Version = row.ETag.ToString() }))));
 
     private sealed record RetainedRestoreHandoff(int Version, string Run, string Commit, long Invoice,
-        RetainedInvoiceBlobReceipt Copy, Guid ArchiveOperation, string OutageDigest, string RenderDigest,
+        RetainedInvoiceBlobReceipt Copy, Guid ArchiveOperation, string ArchivedDigest, string OutageDigest, string RenderDigest,
         RestorePayment Payments);
 }

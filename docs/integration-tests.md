@@ -325,10 +325,11 @@ Run `TEST_RECOVERY_DRILL_PHASE=restore` from a fresh process with that handoff
 after at least 45 minutes from the verified cutoff and within one hour. The
 runner verifies the exact copy and the archived row contents and ETags before
 simulating loss. It restores and verifies the invoice, history and payment
-position, then cleans up the owned rows and Blob. If the window is missed, the
-same run's `cleanup` phase can remove an intact fixture after verifying its
-ownership and versions. A failed restore preserves the fixture and copy for
-retry or investigation. The workflow publishes the sanitized restore report.
+position, then cleans up the owned rows and Blob. If the window is missed,
+the same run's `cleanup` phase verifies the complete archived or restored
+checkpoint and removes the observed row versions. A partial or changed
+checkpoint stays available with its private copy for investigation. The
+workflow publishes the sanitized restore report.
 If a job is cancelled after capture, the original run and attempt identify its
 private handoff for reviewed recovery with the same TEST commit.
 
