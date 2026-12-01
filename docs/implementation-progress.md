@@ -9,6 +9,13 @@ The report measures copy age and outage-to-verified time for this row-loss
 scenario. Longer-lived backup scheduling, retention and account recovery
 remain follow-up work. [Recovery drill](integration-tests.md#recovery-from-a-retained-test-blob-copy-b08)
 
+The dedicated TEST workflow runs capture, restore and cleanup under the
+existing deployment lock. The private handoff pins the TEST commit, run,
+Blob versions and archived row fingerprint. The restore requires a copy age
+from 45 to 60 minutes before it simulates loss. Cleanup follows publication
+of the aged-copy verification report.
+[Split rehearsal](integration-tests.md#split-capture-and-restore-rehearsal)
+
 ## B05 invoice-item storage isolation
 
 The Azure TEST probe evaluates the candidate biller-plus-invoice partition

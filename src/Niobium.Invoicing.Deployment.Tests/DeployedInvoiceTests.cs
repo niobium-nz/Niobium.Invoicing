@@ -25,10 +25,10 @@ public sealed partial class DeployedInvoiceTests
     private static TableServiceClient tables = null!;
     private static ServiceBusClient bus = null!;
     private static ServiceProvider services = null!;
-    private static readonly Guid tenant = Guid.NewGuid();
-    private static readonly Guid biller = Guid.NewGuid();
-    private static readonly Guid customer = Guid.NewGuid();
-    private static readonly string itemSubject = $"Synthetic CI service {biller:N}";
+    private static Guid tenant = Guid.NewGuid();
+    private static Guid biller = Guid.NewGuid();
+    private static Guid customer = Guid.NewGuid();
+    private static string itemSubject => $"Synthetic CI service {biller:N}";
     private static readonly List<(Guid Biller, long ID)> invoices = [];
     private static readonly HashSet<(Guid Biller, long ID)> notificationFixtures = [];
     private static bool receiptConsumerIndexed;
@@ -41,6 +41,7 @@ public sealed partial class DeployedInvoiceTests
     {
         diagnosticsStarted = DateTimeOffset.UtcNow;
         Assert.AreEqual("test", Required("TEST_ENVIRONMENT"), "Only the test environment is allowed.");
+        recoveryDrill = ReadRecoveryDrillPhase();
         Uri endpoint = new(Required("TEST_API_URL"));
         Assert.IsTrue(endpoint.Scheme == "https" && endpoint.Host.EndsWith(".azurewebsites.net", StringComparison.Ordinal)
             && endpoint.Host.Contains("test", StringComparison.OrdinalIgnoreCase), "A test Azure Functions hostname is required.");
@@ -52,7 +53,8 @@ public sealed partial class DeployedInvoiceTests
         http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(40) };
         string expected = Required("TEST_EXPECTED_COMMIT");
         Assert.IsTrue(expected.Length == 40 && expected.All(Char.IsAsciiHexDigit), "The exact tested commit is required.");
-        await PrepareTelemetryAuthenticationAsync();
+        if (recoveryDrill == RecoveryDrillPhase.Inline)
+            await PrepareTelemetryAuthenticationAsync();
         await Eventually(async () =>
         {
             try
@@ -78,8 +80,21 @@ public sealed partial class DeployedInvoiceTests
         _ = Required("TEST_SIGNING_KEY");
         _ = Required("TEST_TOKEN_ISSUER");
         _ = Required("TEST_TOKEN_AUDIENCE");
-        receiptConsumerIndexed = await IsNotificationReceiptConsumerIndexed();
-        await EnsureReferenceInvoice();
+        if (recoveryDrill == RecoveryDrillPhase.Inline)
+        {
+            receiptConsumerIndexed = await IsNotificationReceiptConsumerIndexed();
+            await EnsureReferenceInvoice();
+        }
+    }
+
+    public TestContext TestContext { get; set; } = null!;
+
+    [TestInitialize]
+    public void RequireRecoveryCase()
+    {
+        if (recoveryDrill != RecoveryDrillPhase.Inline)
+            Assert.AreEqual(nameof(Deployed_retained_blob_restores_the_committed_invoice_cutoff), TestContext.TestName,
+                "A split recovery phase must select the retained-copy case.");
     }
 
     [ClassCleanup]
@@ -101,8 +116,11 @@ public sealed partial class DeployedInvoiceTests
         if (bus != null)
             await bus.DisposeAsync();
         services?.Dispose();
-        await CaptureStorageRecoveryEvidence();
-        await CaptureHostDiagnostics();
+        if (recoveryDrill == RecoveryDrillPhase.Inline)
+        {
+            await CaptureStorageRecoveryEvidence();
+            await CaptureHostDiagnostics();
+        }
         http?.Dispose();
         if (failures.Count > 0)
             throw new AggregateException("Synthetic test fixture cleanup failed.", failures);

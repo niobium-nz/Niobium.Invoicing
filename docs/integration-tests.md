@@ -298,6 +298,63 @@ outage. The one-hour recovery point and four-hour restore targets apply to this
 owned invoice scenario. A scheduled capture cadence, retained copy protection
 and recovery from loss of the whole storage account require further validation.
 
+#### Split capture and restore rehearsal
+
+The [TEST recovery rehearsal workflow](../.github/workflows/invoice-recovery-rehearsal.yml)
+uses the existing test resources and keeps the `test-deploy` lock across the
+phases. Start it on `main` with the successful TEST deployment run ID. A
+reviewed merge that changes the rehearsal workflow also exercises it using
+the merge's verified feature deployment. The TEST jobs pin the reviewed harness
+and the same deployed commit. The harness checks that commit at `/health`
+and validates the TEST Function App and storage account. The workflow uses
+the delivery policy to authenticate the exact build, deployment and trusted
+TEST run against its reviewed main revision.
+
+Set `TEST_RECOVERY_DRILL_RUN` to the same unique run ID and attempt, such as
+`123456-1`, in both phases. Run the single retained-copy case with
+`TEST_RECOVERY_DRILL_PHASE=capture` first. It writes a private handoff containing
+the backup receipt and archived-row fingerprint. The workflow keeps the
+handoff and checkpoint in private TEST containers. The capture job passes the
+verified cutoff time, handoff digest and original attempt to the restore job.
+A retried restore reuses the attempt that captured the copy. The restore and
+cleanup jobs use `TEST_RECOVERY_DRILL_HANDOFF_DIGEST` from the same capture.
+Cleanup also uses the captured synthetic ID in `TEST_RECOVERY_DRILL_INVOICE`.
+
+Run `TEST_RECOVERY_DRILL_PHASE=restore` from a fresh process with that handoff
+after at least 45 minutes from the verified cutoff and within one hour. The
+runner verifies the exact copy and the archived row contents and ETags before
+simulating loss. It restores and verifies the invoice, history and payment
+position and saves the original timing report in private TEST storage. The
+restore job publishes the sanitized report. An upload retry reads that
+report and preserves the original measurements even after the capture window
+closes. If saving the private timing report fails, a new capture is required
+for measured timings. The original fixture and copy remain available for
+inspection or explicit cleanup.
+
+The dependent cleanup job starts after publication. It verifies the complete
+archived or restored checkpoint and records the exact observed row versions in
+a private plan before deleting rows. A retry uses that plan to finish the
+same cleanup. Changed rows or an incomplete checkpoint without a plan stay
+available with their private copies. The three jobs use the original
+capture attempt and verify the same deployed TEST commit.
+Cleanup plans use attempt-specific Blob names in one shared private TEST
+container. A retry uses a create-only write for its own plan. Cleanup removes
+the recorded Blob version and preserves the shared container. If the final
+delete succeeds without an acknowledgement, a fresh retry uses the capture's
+synthetic invoice ID to verify absence of the invoice and dependent Table
+rows, and checks that the attempt's private copy containers are gone.
+If a job is cancelled after capture, the original run and attempt identify its
+private handoff for reviewed recovery with the same TEST commit.
+
+```sh
+dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj \
+  --configuration Release \
+  --filter 'FullyQualifiedName=Niobium.Invoicing.Deployment.Tests.DeployedInvoiceTests.Deployed_retained_blob_restores_the_committed_invoice_cutoff'
+```
+
+The ordinary delivery pipeline exercises the same-run rehearsal. The live
+aged-copy result requires the dedicated runner and its own evidence report.
+
 ## Read-only production suite
 
 Use the [environment configuration inventory](environment-configuration.md) for the existing fixture settings, their exact runner mappings and why `TEST_INVOICE_TOKEN` must remain configured. The same guide records the service boundary: Invoicing owns invoice-specific integration tests, while Notification owns generic notification tests without biller/invoice fixtures.
