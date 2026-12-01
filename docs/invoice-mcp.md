@@ -88,14 +88,13 @@ also needs the approved client, account mapping and delegated read scope.
 [ChatGPT OAuth](https://developers.openai.com/plugins/build/auth) ·
 [Entra discovery and token validation](https://learn.microsoft.com/en-us/entra/agent-id/secure-mcp-server-with-entra-id)
 
-Activation requires projection of the reviewed environment settings into the
-existing deployment path. The staged TEST definition passes the optional
-`APPSETTING_INVOICEMCPENTRACONFIGURATION` GitHub environment secret to
-`InvoiceMcpEntraConfiguration` through the existing Key Vault hooks after the
-reviewed workflow is active. Live acceptance requires a ChatGPT connection that
-completes consent and calls the tools using the existing approved test biller.
-Use the approved Entra account object ID for that mapping. The local tests use
-synthetic signing keys to verify the challenge and token boundaries.
+The TEST deployment reads the optional GitHub environment secret
+`APPSETTING_INVOICEMCPENTRACONFIGURATION` and supplies the JSON to
+`InvoiceMcpEntraConfiguration` through the existing Key Vault hooks. Set the
+approved Entra account object ID and the existing test biller in the mapping.
+Verify that ChatGPT completes consent and can read status, preview and create
+an owned draft with the granted scopes. The local tests use synthetic signing
+keys to verify the challenge and token boundaries.
 [Reviewed activation](delivery-and-operations.md#chatgpt-entra-test-workflow-activation)
 
 ## Verification

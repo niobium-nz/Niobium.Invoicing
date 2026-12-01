@@ -16,6 +16,22 @@ from 45 to 60 minutes before it simulates loss. Cleanup follows publication
 of the aged-copy verification report.
 [Split rehearsal](integration-tests.md#split-capture-and-restore-rehearsal)
 
+The split rehearsal recovered one owned TEST invoice from a 224,248-byte
+copy that was 45 minutes and 38.8 seconds old at the simulated outage. It
+verified 31 restored rows, seven committed revisions and two payment
+operations in 32.6 seconds. The workflow published the report and then
+removed the rehearsal fixture and its private copies.
+[Azure TEST rehearsal](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46674848873) ·
+[Verified report](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46674848873/artifacts/15507971727)
+
+PR #48 passed 68 candidate and 64 trusted Azure TEST checks with zero skips.
+The squash merge `c5bce30dce27492c5f842ce9f62b5c757aa04d3a` passed all five
+production read-only checks. The package workflow completed and skipped
+publication.
+[PR #48](https://github.com/niobium-nz/Niobium.Invoicing/pull/48) ·
+[Production evidence](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46674849304/artifacts/15503570375) ·
+[Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46674849237)
+
 ## B05 invoice-item storage isolation
 
 The Azure TEST probe evaluates the candidate biller-plus-invoice partition
