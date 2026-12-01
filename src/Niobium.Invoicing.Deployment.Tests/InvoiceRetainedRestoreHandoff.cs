@@ -160,7 +160,7 @@ public sealed partial class DeployedInvoiceTests
             if (plan.Length > maximumRecoveryMetadataBytes)
                 throw new InvalidDataException("The cleanup plan exceeds the replay limit.");
             RetainedInvoiceBlob receipt = await RetainedInvoiceBlob.Store(storage, plan,
-                DateTimeOffset.UtcNow, RecoveryScope(handoff.Run, "cleanup"), retryEmptyContainer: true);
+                DateTimeOffset.UtcNow, RecoveryScope(handoff.Run, "cleanup"), cleanupPlan: true);
             await FinishCleanup(storage, planned, receipt);
         }
     }
@@ -187,13 +187,14 @@ public sealed partial class DeployedInvoiceTests
     {
         string run = Required(RecoveryRunSetting);
         Guid fixture = RecoveryScope(run, "cleanup");
-        RetainedInvoiceBlob? receipt = await RetainedInvoiceBlob.Observe(storage, fixture, maximumRecoveryMetadataBytes);
+        RetainedInvoiceBlob? receipt = await RetainedInvoiceBlob.Observe(storage, fixture, maximumRecoveryMetadataBytes, cleanupPlan: true);
         if (receipt is null)
             return false;
         byte[] payload = await RetainedInvoiceBlob.Read(storage, fixture, receipt.Receipt);
         RetainedCleanupReceipt? planned = JsonSerializer.Deserialize<RetainedCleanupReceipt>(payload);
         if (planned is not { Version: 2, Copy: not null, Transport: not null, Rows.Length: > 0 }
             || planned.Run != run || planned.Commit != verifiedTestCommit || planned.Invoice <= 0
+            || planned.Copy.IsCleanupPlan || planned.Transport.IsCleanupPlan || planned.Report?.IsCleanupPlan == true
             || planned.Copy.Fixture != RecoveryScope(run, "snapshot")
             || planned.Transport.Fixture != RecoveryScope(run, "handoff")
             || planned.Transport.Sha256 != Required(RecoveryHandoffDigestSetting)
@@ -300,7 +301,7 @@ public sealed partial class DeployedInvoiceTests
         RetainedRestoreHandoff? handoff = JsonSerializer.Deserialize<RetainedRestoreHandoff>(contents);
         if (handoff is not { Version: 2, Copy: not null, Payments.Receipt: not null, Payments.Reversal: not null }
             || handoff.Run != run || handoff.Commit != verifiedTestCommit
-            || handoff.Invoice <= 0 || handoff.Copy.Fixture != RecoveryScope(handoff.Run, "snapshot")
+            || handoff.Invoice <= 0 || handoff.Copy.IsCleanupPlan || handoff.Copy.Fixture != RecoveryScope(handoff.Run, "snapshot")
             || handoff.ArchiveOperation == Guid.Empty || !IsDigest(handoff.ArchivedDigest)
             || !IsDigest(handoff.OutageDigest) || !IsDigest(handoff.RenderDigest)
             || handoff.Payments.Receipt.Operation == Guid.Empty || handoff.Payments.Reversal.Operation == Guid.Empty

@@ -336,10 +336,9 @@ a private plan before deleting rows. A retry uses that plan to finish the
 same cleanup. Changed rows or an incomplete checkpoint without a plan stay
 available with their private copies. The three jobs use the original
 capture attempt and verify the same deployed TEST commit.
-A cleanup-plan retry can write to its owned empty container with a create-only
-condition. The cleanup-plan container stays in TEST after its recorded Blob
-is removed so a delayed upload continues to have its original destination.
-An empty container alone supplies no cleanup evidence.
+Cleanup plans use attempt-specific Blob names in one shared private TEST
+container. A retry uses a create-only write for its own plan. Cleanup removes
+the recorded Blob version and preserves the shared container.
 If a job is cancelled after capture, the original run and attempt identify its
 private handoff for reviewed recovery with the same TEST commit.
 
