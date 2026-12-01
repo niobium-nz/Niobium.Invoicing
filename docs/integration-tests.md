@@ -134,6 +134,13 @@ Loopback Table integration cases verify stale-key refusal, validation before
 parent deletion, cleanup after both expected facts, fixture preservation on
 timeout, and refusal to delete a changed receipt using an obsolete ETag.
 
+A missing-template fixture can wait for the version-2 projection at the owned
+invoice key with the expected failure time and no submitted or delivered receipt.
+Cleanup removes that projection with its observed ETag. Loopback tests exercise
+the real failure consumer and preserve the fixture when the recorded failure
+kind or time differs. The deployed invoice status check needs an approved
+disposable TEST biller without an active `Invoice` template.
+
 The deployed queue-metrics check reports a fixed diagnostic category if its
 Application Insights read fails. It retries one consecutive service or
 transport error within the existing six-minute window. The check still
