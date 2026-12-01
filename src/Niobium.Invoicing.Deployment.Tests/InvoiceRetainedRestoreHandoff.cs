@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -14,6 +15,7 @@ public sealed partial class DeployedInvoiceTests
     private const string RecoveryPhaseSetting = "TEST_RECOVERY_DRILL_PHASE";
     private const string RecoveryRunSetting = "TEST_RECOVERY_DRILL_RUN";
     private const string RecoveryHandoffDigestSetting = "TEST_RECOVERY_DRILL_HANDOFF_DIGEST";
+    private const string RecoveryInvoiceSetting = "TEST_RECOVERY_DRILL_INVOICE";
     private const string RetainedRestoreReportName = "test-invoice-retained-restore.json";
     private const int maximumRecoveryMetadataBytes = 16384;
     private static readonly TimeSpan minimumRetainedAge = TimeSpan.FromMinutes(45);
@@ -59,7 +61,8 @@ public sealed partial class DeployedInvoiceTests
         string directory = Path.Combine(Required("GITHUB_WORKSPACE"), "artifacts", "deployed");
         Directory.CreateDirectory(directory);
         await File.WriteAllTextAsync(Path.Combine(directory, "test-invoice-retained-capture.json"),
-            JsonSerializer.Serialize(new { cutoffUtc = copy.Cutoff, commit = handoff.Commit, handoffDigest = stored.Receipt.Sha256 }));
+            JsonSerializer.Serialize(new { cutoffUtc = copy.Cutoff, commit = handoff.Commit,
+                handoffDigest = stored.Receipt.Sha256, invoice = handoff.Invoice }));
         stored.TransferOwnership();
     }
 
@@ -68,15 +71,24 @@ public sealed partial class DeployedInvoiceTests
         await VerifiedTestFunctionApp();
         BlobServiceClient storage = RecoveryBlobStorage();
         bool cleanup = recoveryDrill == RecoveryDrillPhase.Cleanup;
+        long cleanupInvoice = 0;
         bool resumed;
         if (cleanup)
-            resumed = await ResumeCleanup(storage);
+        {
+            string invoiceSetting = Required(RecoveryInvoiceSetting);
+            bool hasCapturedInvoice = long.TryParse(invoiceSetting, NumberStyles.None, CultureInfo.InvariantCulture, out cleanupInvoice);
+            if (!hasCapturedInvoice || cleanupInvoice <= 0)
+                throw new InvalidDataException("Cleanup requires the captured TEST invoice ID.");
+            resumed = await ResumeCleanup(storage, cleanupInvoice);
+        }
         else
             resumed = await ReplayVerifiedRestore(storage);
         if (resumed)
             return;
 
         var (handoff, transport) = await ReadRetainedHandoff(storage);
+        if (cleanup && handoff.Invoice != cleanupInvoice)
+            throw new InvalidDataException("The cleanup invoice must match the verified capture.");
         Task<byte[]> ReadCopy() => RetainedInvoiceBlob.Read(storage, handoff.Copy.Fixture, handoff.Copy);
         byte[] snapshot = await ReadCopy();
         RestoreRow[] rows = ReadRestoreRows(snapshot);
@@ -183,21 +195,36 @@ public sealed partial class DeployedInvoiceTests
         return true;
     }
 
-    private static async Task<bool> ResumeCleanup(BlobServiceClient storage)
+    private static async Task<bool> ResumeCleanup(BlobServiceClient storage, long invoice)
     {
         string run = Required(RecoveryRunSetting);
+        string digest = Required(RecoveryHandoffDigestSetting);
+        if (!IsDigest(digest))
+            throw new InvalidDataException("Cleanup requires the capture job's handoff digest.");
         Guid fixture = RecoveryScope(run, "cleanup");
         RetainedInvoiceBlob? receipt = await RetainedInvoiceBlob.Observe(storage, fixture, maximumRecoveryMetadataBytes, cleanupPlan: true);
         if (receipt is null)
-            return false;
+        {
+            bool handoffRemains = await RetainedInvoiceBlob.HasDedicatedContainer(storage, RecoveryScope(run, "handoff"));
+            if (handoffRemains)
+                return false;
+            bool snapshotRemains = await RetainedInvoiceBlob.HasDedicatedContainer(storage, RecoveryScope(run, "snapshot"));
+            bool reportRemains = await RetainedInvoiceBlob.HasDedicatedContainer(storage, RecoveryScope(run, "report"));
+            if (snapshotRemains || reportRemains)
+                throw new InvalidDataException("Private recovery containers remain without a cleanup plan.");
+            // The final plan delete can commit without an acknowledgement. Check the
+            // original capture's exact row scope before accepting a completed retry.
+            await RequireRemovedRecoveryRows(invoice);
+            return true;
+        }
         byte[] payload = await RetainedInvoiceBlob.Read(storage, fixture, receipt.Receipt);
         RetainedCleanupReceipt? planned = JsonSerializer.Deserialize<RetainedCleanupReceipt>(payload);
         if (planned is not { Version: 2, Copy: not null, Transport: not null, Rows.Length: > 0 }
-            || planned.Run != run || planned.Commit != verifiedTestCommit || planned.Invoice <= 0
+            || planned.Run != run || planned.Commit != verifiedTestCommit || planned.Invoice != invoice
             || planned.Copy.IsCleanupPlan || planned.Transport.IsCleanupPlan || planned.Report?.IsCleanupPlan == true
             || planned.Copy.Fixture != RecoveryScope(run, "snapshot")
             || planned.Transport.Fixture != RecoveryScope(run, "handoff")
-            || planned.Transport.Sha256 != Required(RecoveryHandoffDigestSetting)
+            || planned.Transport.Sha256 != digest
             || (planned.Report is not null && planned.Report.Fixture != RecoveryScope(run, "report")))
             throw new InvalidDataException("The cleanup receipt must match the original verified capture.");
         await FinishCleanup(storage, planned, receipt);
@@ -227,11 +254,7 @@ public sealed partial class DeployedInvoiceTests
         }
         await RequireCompleteRecoveryRows(present, planned.Invoice);
         await RemoveRecoveryRows(present, []);
-        TableClient invoicesTable = tables.GetTableClient(nameof(Invoice));
-        NullableResponse<TableEntity> parent = await invoicesTable.GetEntityIfExistsAsync<TableEntity>(
-            owner, invoiceKey);
-        Assert.IsFalse(parent.HasValue, "Cleanup requires the rehearsal invoice to be removed.");
-        await RequireCompleteRecoveryRows([], planned.Invoice);
+        await RequireRemovedRecoveryRows(planned.Invoice);
         await RetainedInvoiceBlob.Remove(storage, planned.Copy.Fixture, planned.Copy);
         await RetainedInvoiceBlob.Remove(storage, planned.Transport.Fixture, planned.Transport);
         if (planned.Report is not null)
@@ -245,6 +268,14 @@ public sealed partial class DeployedInvoiceTests
                 or InvoicePaymentFixture.PostingsTable or InvoicePaymentIndexFixture.Table => row.Partition == owner,
             _ => false,
         };
+    }
+
+    private static async Task RequireRemovedRecoveryRows(long invoice)
+    {
+        NullableResponse<TableEntity> parent = await tables.GetTableClient(nameof(Invoice)).GetEntityIfExistsAsync<TableEntity>(
+            Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(invoice));
+        Assert.IsFalse(parent.HasValue, "Cleanup requires the rehearsal invoice to be removed.");
+        await RequireCompleteRecoveryRows([], invoice);
     }
 
     private static async Task RequireCompleteRecoveryRows(List<CapturedRestoreRow> observed, long id)

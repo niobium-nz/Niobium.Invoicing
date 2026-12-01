@@ -318,6 +318,7 @@ handoff and checkpoint in private TEST containers. The capture job passes the
 verified cutoff time, handoff digest and original attempt to the restore job.
 A retried restore reuses the attempt that captured the copy. The restore and
 cleanup jobs use `TEST_RECOVERY_DRILL_HANDOFF_DIGEST` from the same capture.
+Cleanup also uses the captured synthetic ID in `TEST_RECOVERY_DRILL_INVOICE`.
 
 Run `TEST_RECOVERY_DRILL_PHASE=restore` from a fresh process with that handoff
 after at least 45 minutes from the verified cutoff and within one hour. The
@@ -338,7 +339,10 @@ available with their private copies. The three jobs use the original
 capture attempt and verify the same deployed TEST commit.
 Cleanup plans use attempt-specific Blob names in one shared private TEST
 container. A retry uses a create-only write for its own plan. Cleanup removes
-the recorded Blob version and preserves the shared container.
+the recorded Blob version and preserves the shared container. If the final
+delete succeeds without an acknowledgement, a fresh retry uses the capture's
+synthetic invoice ID to verify absence of the invoice and dependent Table
+rows, and checks that the attempt's private copy containers are gone.
 If a job is cancelled after capture, the original run and attempt identify its
 private handoff for reviewed recovery with the same TEST commit.
 

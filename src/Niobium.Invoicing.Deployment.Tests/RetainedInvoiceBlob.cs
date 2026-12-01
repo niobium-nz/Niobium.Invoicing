@@ -113,6 +113,9 @@ internal sealed class RetainedInvoiceBlob(BlobServiceClient storage, RetainedInv
             blob.ETag.ToString(), cutoff, digest, cleanupPlan));
     }
 
+    public static async Task<bool> HasDedicatedContainer(BlobServiceClient storage, Guid fixture)
+        => await ReadOwnedContainer(GetContainer(storage, fixture, false), ContainerOwner(fixture, false)) is not null;
+
     public static async Task<byte[]> Read(BlobServiceClient storage, Guid expectedFixture, RetainedInvoiceBlobReceipt receipt)
     {
         BlobContainerClient container = OpenContainer(storage, expectedFixture, receipt);

@@ -121,6 +121,7 @@ jobs:
       cutoff: ${{ steps.cutoff.outputs.utc }}
       digest: ${{ steps.cutoff.outputs.digest }}
       run: ${{ steps.cutoff.outputs.run }}
+      invoice: ${{ steps.cutoff.outputs.invoice }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -154,15 +155,19 @@ jobs:
           capture = json.loads(Path('artifacts/deployed/test-invoice-retained-capture.json').read_text())
           cutoff = datetime.fromisoformat(capture['cutoffUtc']).astimezone(timezone.utc)
           digest = capture['handoffDigest']
+          invoice = capture['invoice']
           run = os.environ['TEST_RECOVERY_DRILL_RUN']
           if re.fullmatch('[A-F0-9]{64}', digest) is None:
               raise ValueError('The verified handoff digest is required.')
           if re.fullmatch('[0-9]{1,20}-[0-9]{1,20}', run) is None:
               raise ValueError('The original capture run and attempt are required.')
+          if type(invoice) is not int or not 0 < invoice < 2**63:
+              raise ValueError('The captured TEST invoice ID is required.')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write(f'utc={cutoff.isoformat()}\n')
               output.write(f'digest={digest}\n')
               output.write(f'run={run}\n')
+              output.write(f'invoice={invoice}\n')
           PY
 
   restore:
@@ -256,4 +261,5 @@ jobs:
           RECOVERY_COMMIT: ${{ needs.select.outputs.commit }}
           TEST_RECOVERY_DRILL_PHASE: cleanup
           TEST_RECOVERY_DRILL_HANDOFF_DIGEST: ${{ needs.capture.outputs.digest }}
+          TEST_RECOVERY_DRILL_INVOICE: ${{ needs.capture.outputs.invoice }}
         run: TEST_EXPECTED_COMMIT="$RECOVERY_COMMIT" dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter "$RECOVERY_CASE"
