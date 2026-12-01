@@ -14,7 +14,7 @@ public sealed partial class DeployedInvoiceTests
     {
         await VerifiedTestFunctionApp();
         string commit = verifiedTestCommit ?? throw new InvalidOperationException("A verified test deployment is required.");
-        long id = await SeedInvoice(recipient: String.Empty);
+        long id = await SeedOwnedRestoreInvoice();
         IssueInvoiceRequest request = Request(id);
         request.ChangeReason = "Synthetic line restore drill";
         request.InvoiceItems[0].Description = "Synthetic line retained in the restore copy";
@@ -22,14 +22,14 @@ public sealed partial class DeployedInvoiceTests
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
 
         TableEntity owner = await Read(id);
-        Assert.IsTrue(owner.GetGuid(nameof(Invoice.Billee)) == customer,
-            "The restore fixture must belong to this test.");
+        VerifyOwnedRestoreInvoice(owner, id);
         Guid[] revisions = (await ReadHistory(id)).Select(entry => entry.Revision.ID).ToArray();
         Assert.IsTrue(revisions.Length > 0, "The test invoice must have committed history.");
 
         string partition = InvoiceItem.BuildPartitionKey(id);
         string row = InvoiceItem.BuildRowKey(1);
         TableClient table = tables.GetTableClient(nameof(InvoiceItem));
+        await RequireUnsharedFixtureParent(biller, id, owner.ETag);
         TableEntity observed = (await table.GetEntityAsync<TableEntity>(partition, row)).Value;
         Assert.IsTrue(observed.GetString(nameof(InvoiceItem.Subject)) == itemSubject,
             "The line must belong to this test.");
@@ -52,7 +52,9 @@ public sealed partial class DeployedInvoiceTests
         Stopwatch restoreTime = new();
         try
         {
-            await table.DeleteEntityAsync(observed.PartitionKey, observed.RowKey, observed.ETag);
+            await RequireUnsharedFixtureParent(biller, id, owner.ETag);
+            Response deletion = await table.DeleteEntityAsync(observed.PartitionKey, observed.RowKey, observed.ETag);
+            Assert.AreEqual((int)HttpStatusCode.NoContent, deletion.Status, "Line recovery requires an acknowledged removal.");
             removed = true;
             NullableResponse<TableEntity> missing = await table.GetEntityIfExistsAsync<TableEntity>(partition, row);
             Assert.IsFalse(missing.HasValue, "The drill must observe the missing line before restoration.");

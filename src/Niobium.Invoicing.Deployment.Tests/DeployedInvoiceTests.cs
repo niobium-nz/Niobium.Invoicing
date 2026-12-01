@@ -749,7 +749,9 @@ public sealed partial class DeployedInvoiceTests
                     Assert.AreEqual(itemSubject, item.GetString(nameof(InvoiceItem.Subject)), "Refusing to delete an unrelated item.");
                     ownedItems.Add(item);
                 }
-                await tables.GetTableClient(nameof(Invoice)).DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag);
+                await RequireUnsharedFixtureParent(owningBiller, id, owned.ETag);
+                Response removed = await tables.GetTableClient(nameof(Invoice)).DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag);
+                Assert.AreEqual((int)HttpStatusCode.NoContent, removed.Status, "Fixture cleanup requires an acknowledged parent removal.");
                 foreach (TableEntity item in ownedItems)
                     await items.DeleteEntityAsync(item.PartitionKey, item.RowKey, item.ETag);
             }));
@@ -788,6 +790,10 @@ public sealed partial class DeployedInvoiceTests
                 line.LineTotalCents = line.FigureLineTotalCents();
             invoice.GrandTotalCents = invoice.FigureGrandTotalCents(lines);
         }
+        // Generated fixtures must check the shared parent key before creation.
+        // Keep the explicit-ID probe on the storage client's conditional create.
+        if (!invoiceID.HasValue)
+            await RequireUnsharedFixtureParent(owningBiller, id, observedVersion: null);
         await services.GetRequiredService<IRepository<Invoice>>().CreateAsync([invoice]);
         // A rejected or uncertain creation must never claim a pre-existing row for cleanup.
         invoices.Add((owningBiller, id));

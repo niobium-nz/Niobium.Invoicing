@@ -42,4 +42,62 @@ public sealed partial class StorageFlowTests
         TableEntity after = (await lines.GetEntityAsync<TableEntity>(partition, "0")).Value;
         Assert.AreEqual(version, after.ETag);
     }
+
+    [TestMethod]
+    public async Task Legacy_fixture_parent_check_requires_the_observed_version_or_confirmed_absence()
+    {
+        long id = Invoice.ParseID(new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        Guid biller = Guid.NewGuid();
+        string owner = Invoice.BuildPartitionKey(biller);
+        string invoiceKey = Invoice.BuildRowKey(id);
+        TableClient parents = tableService!.GetTableClient(prefix + LegacyInventoryParents);
+        await parents.AddEntityAsync(new TableEntity(owner, invoiceKey));
+        await parents.AddEntityAsync(new TableEntity(Invoice.BuildPartitionKey(Guid.NewGuid()), Invoice.BuildRowKey(id - 1)));
+        TableEntity original = (await parents.GetEntityAsync<TableEntity>(owner, invoiceKey)).Value;
+
+        await RequireParent(original.ETag);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => RequireParent(null));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => RequireParent(ETag.All));
+
+        original["Change"] = "new parent version";
+        await parents.UpdateEntityAsync(original, original.ETag, TableUpdateMode.Merge);
+        TableEntity current = (await parents.GetEntityAsync<TableEntity>(owner, invoiceKey)).Value;
+        Assert.AreNotEqual(original.ETag, current.ETag);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => RequireParent(original.ETag));
+        await RequireParent(current.ETag);
+
+        await parents.DeleteEntityAsync(owner, invoiceKey, current.ETag);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => RequireParent(current.ETag));
+        await RequireParent(null);
+
+        Task RequireParent(ETag? version) =>
+            LegacyInvoiceItemInventory.RequireOnlyObservedParentAsync(parents, biller, id, version, CancellationToken.None);
+    }
+
+    [TestMethod]
+    public async Task Legacy_fixture_parent_check_refuses_a_second_biller_with_the_same_key()
+    {
+        long id = Invoice.ParseID(new DateTimeOffset(2021, 1, 2, 0, 0, 0, TimeSpan.Zero));
+        Guid firstBiller = Guid.NewGuid();
+        Guid secondBiller = Guid.NewGuid();
+        string first = Invoice.BuildPartitionKey(firstBiller);
+        string second = Invoice.BuildPartitionKey(secondBiller);
+        string invoiceKey = Invoice.BuildRowKey(id);
+        TableClient parents = tableService!.GetTableClient(prefix + LegacyInventoryParents);
+        await parents.AddEntityAsync(new TableEntity(second, invoiceKey));
+        ETag secondVersion = (await parents.GetEntityAsync<TableEntity>(second, invoiceKey)).Value.ETag;
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            LegacyInvoiceItemInventory.RequireOnlyObservedParentAsync(parents, firstBiller, id, null, CancellationToken.None));
+        Assert.AreEqual(secondVersion, (await parents.GetEntityAsync<TableEntity>(second, invoiceKey)).Value.ETag);
+
+        await parents.AddEntityAsync(new TableEntity(first, invoiceKey));
+        ETag firstVersion = (await parents.GetEntityAsync<TableEntity>(first, invoiceKey)).Value.ETag;
+
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            LegacyInvoiceItemInventory.RequireOnlyObservedParentAsync(parents, firstBiller, id, firstVersion, CancellationToken.None));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() =>
+            LegacyInvoiceItemInventory.RequireOnlyObservedParentAsync(parents, secondBiller, id, secondVersion, CancellationToken.None));
+        Assert.AreEqual(firstVersion, (await parents.GetEntityAsync<TableEntity>(first, invoiceKey)).Value.ETag);
+        Assert.AreEqual(secondVersion, (await parents.GetEntityAsync<TableEntity>(second, invoiceKey)).Value.ETag);
+    }
 }
