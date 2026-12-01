@@ -94,16 +94,17 @@ public sealed partial class DeployedInvoiceTests
             "The live fixture rows and versions must match the archive observed by capture.");
 
         if (recoveryDrill == RecoveryDrillPhase.Restore)
+        {
             _ = BackupAgeAtOutage(handoff.Copy.Cutoff, DateTimeOffset.UtcNow, minimumRetainedAge);
-        // Failed ownership or age checks leave the handoff available to investigate or retry.
+            RestoreRendering render = new(await ReadExistingTestFunctionKey(), Convert.FromHexString(handoff.RenderDigest));
+            RestoreFixture fixture = new(handoff.Invoice, handoff.Copy.Cutoff, snapshot, captured, outage,
+                revisions, handoff.Payments, render);
+            await RestorePreparedInvoice(fixture, ReadCopy, requireAgedCopy: true);
+        }
+        // A failed verification preserves the owned fixture and copy for investigation.
+        // Only an explicit cleanup or a verified restore can enroll them for removal.
         invoices.Add((biller, handoff.Invoice));
         retainedRecoveryCopy = new(storage, handoff.Copy);
-        if (recoveryDrill == RecoveryDrillPhase.Cleanup)
-            return;
-        RestoreRendering render = new(await ReadExistingTestFunctionKey(), Convert.FromHexString(handoff.RenderDigest));
-        RestoreFixture fixture = new(handoff.Invoice, handoff.Copy.Cutoff, snapshot, captured, outage,
-            revisions, handoff.Payments, render);
-        await RestorePreparedInvoice(fixture, ReadCopy, requireAgedCopy: true);
     }
 
     private static async Task<RetainedRestoreHandoff> ReadRetainedHandoff()
