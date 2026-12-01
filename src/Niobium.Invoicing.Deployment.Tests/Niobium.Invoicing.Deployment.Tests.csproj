@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Azure.Storage.Blobs" Version="12.29.2" />
     <ProjectReference Include="../Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj" />
     <Compile Include="../../test-support/InvoiceCheckpoint.cs" Link="Support/InvoiceCheckpoint.cs" />
     <Compile Include="../../test-support/InvoiceDeliveryFixture.cs" Link="Support/InvoiceDeliveryFixture.cs" />

@@ -262,8 +262,27 @@ checks the balance and both operations through the API, replays both operations
 against the restored index, and verifies that an additional reversal is refused.
 It checks that the invoice retains its payment history and cancellation guard
 with a zero settled balance. The uploaded `test-invoice-payment-restore.json`
-includes the restored operation and index row counts. A complete recovery exercise
-from a separately retained backup remains necessary to measure RPO and RTO.
+includes the restored operation and index row counts.
+
+### Recovery from a retained TEST Blob copy (B08)
+
+The paid-invoice drill captures committed Table rows to a private, temporary
+container in the existing TEST data account. It records a verified cutoff and
+digest, reads the Blob back against its ETag, then commits an archive change
+to the synthetic invoice. It verifies ownership, the archive marker and the
+matching committed history reference on the observed parent version.
+Conditional deletes simulate loss of the owned
+invoice, history and payment rows. The drill restores the Blob checkpoint with
+create-only writes, keeps the parent row last, and compares all serialized
+values and keys. The TEST history, rendering and payment APIs verify the restored
+checkpoint and balance. The test deletes its own temporary container.
+
+`test-invoice-retained-restore.json` records the verified cutoff, time of the
+simulated outage, measured copy age, outage-to-verified duration, bytes and row
+counts. It also exercises rejection of a cutoff more than one hour before an
+outage. The one-hour recovery point and four-hour restore targets apply to this
+owned invoice scenario. A scheduled capture cadence, retained copy protection
+and recovery from loss of the whole storage account require further validation.
 
 ## Read-only production suite
 

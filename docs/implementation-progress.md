@@ -1,5 +1,14 @@
 # Research plan implementation
 
+## B08 retained-copy recovery drill
+
+The TEST drill captures an owned invoice with a payment and reversal into a
+private Azure Blob. After an audited fixture change, it restores the verified
+pre-change checkpoint and exercises the history, rendering and payment APIs.
+The report measures copy age and outage-to-verified time for this row-loss
+scenario. Longer-lived backup scheduling, retention and account recovery
+remain follow-up work. [Recovery drill](integration-tests.md#recovery-from-a-retained-test-blob-copy-b08)
+
 ## B05 invoice-item storage isolation
 
 The Azure TEST probe evaluates the candidate biller-plus-invoice partition
@@ -8,9 +17,20 @@ share an invoice ID. The test exercises exact-range read-only grants, continuati
 pages, point reads and denied inserts. The application and direct-client rollout
 still needs validation. [Item storage assessment](invoice-item-isolation.md)
 
+PR #43 passed 63 candidate and 62 trusted Azure TEST cases without skips. The
+verified candidate accepts paging and point reads within each signed range,
+excludes the sibling partition and rejects inserts. Cleanup requires a
+concrete ETag for a marked fixture row. [PR #43](https://github.com/niobium-nz/Niobium.Invoicing/pull/43) ·
+[Azure TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46564025605)
+
+The merge `0dec8573c4860bcbdd6ab60b535d770b09cb80e5` passed five production
+read-only checks, including exact commit verification. The package workflow
+completed and skipped publication. [Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46567762680) ·
+[Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46567762691)
+
 ## B08 audited invoice soft deletion (1 December 2026, Pacific/Auckland)
 
-The soft-deletion candidate adds an owning-biller HTTP operation, an auditable
+The soft-deletion release adds an owning-biller HTTP operation, an auditable
 conditional invoice update and continued access to committed history. Ordinary
 status and debug reads hide the invoice. Existing recipient links and authorized
 payment records retain their original business meaning. The API, version
@@ -23,6 +43,13 @@ passed 316 Core and 206 component and loopback Table cases with zero skips and
 after archive, exact replay, active and competing preparation, and history fixture
 ownership. The deployed TEST suite exercises owner authorization, a saved link,
 exact replay and audit history on the shared TEST host.
+
+PR #41 passed 62 candidate and 61 trusted deployed TEST checks. Production
+passed five read-only checks at `e93c8b32de1bce043bfcbbd29295d9b3c986ed59`.
+Invoicing Contracts `2.0.54` was published from the same merge.
+[PR #41](https://github.com/niobium-nz/Niobium.Invoicing/pull/41) ·
+[Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46547918885) ·
+[Invoicing Contracts 2.0.54](https://www.nuget.org/packages/Niobium.Invoicing.Contracts/2.0.54)
 
 ## B06 definitive submission failures (1 December 2026, Pacific/Auckland)
 
