@@ -1,5 +1,13 @@
 # Research plan implementation
 
+## B05 invoice-item storage isolation
+
+The Azure TEST probe evaluates the candidate biller-plus-invoice partition
+and full `long` line keys in the existing item table. Its two synthetic billers
+share an invoice ID. The test exercises exact-range read-only grants, continuation
+pages, point reads and denied inserts. The application and direct-client rollout
+still needs validation. [Item storage assessment](invoice-item-isolation.md)
+
 ## B08 audited invoice soft deletion (1 December 2026, Pacific/Auckland)
 
 The soft-deletion candidate adds an owning-biller HTTP operation, an auditable

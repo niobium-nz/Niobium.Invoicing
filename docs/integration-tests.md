@@ -156,6 +156,17 @@ The complete resource-token response is a credential. These tests never log it o
 
 The candidate deployed suite now contains 28 cases. Local component/storage integration contains 51 cases, including nine queue-measurement and four Functions resource-identity cases. A successful local build/test run does not establish the deployed result; the exact feature run must pass both candidate and trusted suites before PR creation.
 
+### Proposed biller-scoped item keys (B05)
+
+The Azure TEST probe adds marked rows to two synthetic biller partitions in the
+existing item table. Both use the same invoice and line IDs. Each short-lived
+read-only SAS is bound to one proposed composite partition. The test asks for
+both fixture partitions in the same paged query, verifies all owned keys, checks
+that the sibling point reads return 404 while the marked rows exist, and requires
+403 for an insert. Cleanup uses the observed ETag of each marked row. The
+[assessment](invoice-item-isolation.md#evidence-and-acceptance) describes the
+remaining application and client verification for a rollout.
+
 ## Queue metric export verification (B07)
 
 The deployed metrics case sends a synthetic invoice with notification disabled,
