@@ -21,6 +21,14 @@ public sealed partial class InvoiceLifecycleFlow(IDomainRepository<InvoiceDomain
         return await ReadDeliveryAsync(biller, invoice, status, cancellationToken);
     }
 
+    public async Task<InvoiceSoftDeletion> SoftDeleteAsync(Guid biller, long invoice, Guid tenant,
+        SoftDeleteInvoiceRequest request, CancellationToken cancellationToken = default)
+    {
+        InvoiceDomain domain = await LoadAsync(biller, invoice, cancellationToken);
+        await domain.ReloadAsync(cancellationToken);
+        return await domain.SoftDeleteAsync(tenant, biller, request, clock.GetUtcNow(), cancellationToken);
+    }
+
     public async Task<InvoiceLifecycleStatus> CancelAsync(Guid biller, long invoice, Guid tenant,
         CancelInvoiceRequest request, CancellationToken cancellationToken = default)
     {

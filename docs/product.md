@@ -11,7 +11,7 @@ Historical usage was one owner issuing invoices through a separate UI, plus priv
 | Management group / invoicing tenant | Groups separate biller businesses; intended shared defaults include tax, language, region and timezone. No management-policy engine is implemented here. |
 | Biller | Business issuing invoices to its own customers, with its own access, contact and payment details. Exactly one management group per biller (Q12). |
 | Billee | Customer receiving an invoice. Need not register or possess a service user principal to follow an invoice link. |
-| Agent / historical UI | Consumer acting for a biller. The initial MCP tools require a Niobium biller token with the MCP read role. |
+| Agent / historical UI | Consumer acting for a biller. MCP tools grant status reads and draft operations by role. Delegated Entra accounts are mapped to a biller and management group. |
 | Niobium.Store | Owner-confirmed private producer of `IssueInvoiceCommand` messages. Its implementation was outside discovery scope. |
 | Notification sender tenant | The invoicing biller, with sender branding/address managed by the separate Notification service. |
 | Service owner/operator | Product owner confirmed these requirements. Future support, release ownership and escalation commitments remain Unknown. |
@@ -36,8 +36,8 @@ For example, an invoicing management group can oversee a restaurant and a playgr
 | Delivery confirmation | Verified in Azure test and deployed | A verified recipient mail-server receipt updates invoice status. Legacy enqueue-only records retain unknown confirmation. [Release evidence](https://github.com/niobium-nz/Niobium.Invoicing/pull/36) |
 | Manual bank-transfer settlement | Implemented | Authenticated immutable receipts, partial and full reversals, exact retries and committed balances record external payment evidence. [Payment contract](invoice-payments.md) |
 | Processor collection/direct debit/reconciliation | Planned | No processor integrations or reconciliation workflows |
-| MCP tools | First increment | Role-scoped status and draft preview. Persisted drafts and machine delegation remain open. [MCP](invoice-mcp.md) |
-| Ten-year retention and version audit | History writer/reader implemented; retention controls pending | Committed invoice/line snapshots and authenticated history browsing exist. Ten-year policy, soft deletion, holds and restore proof remain separate work; [history](invoice-history.md). |
+| MCP tools | Status, draft preview and saved drafts deployed | Live ChatGPT acceptance requires the Entra TEST registrations and the approved test account mapping. [MCP](invoice-mcp.md) |
+| Ten-year retention and version audit | Committed history and authenticated browsing delivered. Audited soft deletion in verification. | Ten-year retention clock, holds and operational recovery targets still need validation. [History](invoice-history.md) |
 | Accounting | Out of scope | Q01 |
 
 Evidence entry points: [Contracts](../src/Niobium.Invoicing.Contracts), [Core flows](../src/Niobium.Invoicing.Core/Flows), [Server](../src/Niobium.Invoicing.Server). Tests and their limits are mapped in [testing](testing-and-conventions.md).
@@ -60,7 +60,7 @@ These are **Owner-confirmed requirements**, not claims that every row is enforce
 | R10 | Delivered requires verified recipient mail-server acceptance; queue/provider acceptance remains Delivering. Track failures and delays separately from invoice state. | Q28 #2/#4. Authenticated Notification events project delivery status. The submission failure listener projects missing templates and definitive rejections after its queue and route are configured. [Lifecycle](invoice-lifecycle.md#provider-delivery-receipts) |
 | R11 | Billees can view via a saved matching-token link without an account. | Q05/Q17; implemented. Q28 #11 schedules versioned new-link expiry/revocation and replacement links after MCP while preserving existing links. |
 | R12 | Feature deployment and real test integration succeed before a reviewed PR merge triggers production and read-only verification. | Q22-Q25; implemented in Invoicing. Q28 #5 requires equivalent Notification safeguards before downstream changes. |
-| R13 | Retain data for ten years with committed material-change snapshots, actor, reason and timestamps; soft deletion retains history. | Q28 #6 supersedes Q08's five years. A common invoice/history deadline and candidate financial-year clock need AU/NZ validation before purging. Controls, holds/privacy handling and restores still require implementation/verification. |
+| R13 | Retain data for ten years with committed material-change snapshots, actor, reason and timestamps. Soft deletion retains history. | Q28 #6 sets ten years. A common invoice/history deadline and candidate financial-year clock need AU/NZ validation before purging. Targeted TEST restores cover invoice lines, committed history and manual payments. [Integration evidence](integration-tests.md) |
 | R14 | Previously emailed links continue to work where the invoice has a saved token; resends preserve that token. | Q17; saved-token validation/reuse is implemented. No new expiry or legacy recovery for tokenless records is introduced. |
 
 No advertised SLA is committed. Q28 #7 sets engineering targets to cost and test: one hour maximum data loss and four hours restoration time. Q28 #13 starts measurement with queue age, uncertain sends, delivery failures and processing latency; capacity and support thresholds follow actual usage.

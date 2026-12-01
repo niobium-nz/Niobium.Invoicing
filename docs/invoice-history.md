@@ -1,11 +1,36 @@
 # Committed invoice history
 
-This implementation work addresses snapshots and authenticated history reading
-within Q28/B08. Exact-head delivery evidence is recorded in the implementation
-ledger and PRs. Soft deletion, a validated retention
-deadline and tested backup/restore remain separate work. Ten years is the accepted
-retention duration; no automatic expiry, purge, migration or production fixture is
-introduced here.
+Q28/B08 covers committed snapshots, authenticated history reading and soft
+deletion. The [implementation ledger](implementation-progress.md) records the
+delivery evidence. The ten-year retention requirement still needs a validated
+deadline, legal-hold and privacy policy, and operational recovery evidence.
+
+## Audited soft deletion
+
+`POST /{issuer}/invoices/{invoice}/soft-delete` requires the same owning biller
+and management-group claims as the history route. Supply an operation UUID and a
+reason of up to 500 characters after trimming. The non-cacheable response records
+the operation, authenticated actor, reason and UTC time. Use the same operation
+and reason on retry to obtain the original record. Conflicting requests and
+active item preparation return 409.
+
+The invoice ETag protects the deletion marker and its committed history
+reference. The new revision preserves the invoice and the observed lines.
+Later payments, cancellation and notification acknowledgement retain that
+revision in the history chain. Status and debug reads return 404 for a soft-deleted invoice.
+Issuance edits and new sends are blocked. Existing recipient links still show
+the original invoice obligation, including cancellation if it has occurred.
+The owning biller can browse history or record payment and cancellation evidence
+through the existing authenticated routes.
+
+Lifecycle schema 4 requires soft-deletion evidence and a committed history
+reference. History envelope 3 stores that evidence alongside any payment
+position. Older active rows and revisions keep their existing schemas. Older
+workers reject the new lifecycle version, so a rollback after soft deletion
+requires a compatible reader and writer. Existing biller-scoped Table grants
+can still return stored invoices. Compatible direct clients can use
+`Invoice.ReadLifecycle()?.SoftDeletion` to filter archived records from ordinary
+views.
 
 ## Authenticated history reading
 
