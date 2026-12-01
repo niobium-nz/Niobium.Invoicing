@@ -306,14 +306,17 @@ phases. Start it on `main` with the successful TEST deployment run ID. A
 reviewed merge that changes the rehearsal workflow also exercises it using
 the merge's verified feature deployment. Both jobs pin the reviewed harness
 and the same deployed commit. The harness checks that commit at `/health`
-and validates the TEST Function App and storage account.
+and validates the TEST Function App and storage account. The workflow uses
+the delivery policy to authenticate the exact build, deployment and trusted
+TEST run against its reviewed main revision.
 
 Set `TEST_RECOVERY_DRILL_RUN` to the same unique run ID and attempt, such as
 `123456-1`, in both phases. Run the single retained-copy case with
 `TEST_RECOVERY_DRILL_PHASE=capture` first. It writes a private handoff containing
 the backup receipt and archived-row fingerprint. The workflow keeps the
 handoff and checkpoint in private TEST containers. The capture job passes the
-verified cutoff time and handoff digest to the fresh restore job. When running
+verified cutoff time, handoff digest and original attempt to the restore job.
+A retried restore reuses the attempt that captured the copy. When running
 directly from a private runner, `TEST_RECOVERY_DRILL_HANDOFF` optionally selects
 a local file. For a storage handoff, set `TEST_RECOVERY_DRILL_HANDOFF_DIGEST` on
 restore or cleanup from the capture evidence.

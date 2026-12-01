@@ -43,13 +43,17 @@ jobs:
       commit: ${{ steps.deployment.outputs.commit }}
       harness: ${{ steps.deployment.outputs.harness }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/github-script@v8
         id: deployment
         with:
           script: |
+            const { testedRun } = require('./scripts/delivery-policy.cjs');
             const repo = context.repo;
             const repository = `${repo.owner}/${repo.repo}`;
-            const path = '.github/workflows/azure-deploy.yml';
             const shaFormat = /^[0-9a-f]{40}$/;
             const idFormat = /^[1-9][0-9]{0,15}$/;
             const harness = context.sha;
@@ -57,6 +61,7 @@ jobs:
 
             let runId;
             let commit;
+            let trustedMain;
             if (context.eventName === 'workflow_dispatch') {
               runId = context.payload.inputs?.deployment_run;
               if (!idFormat.test(runId) || !Number.isSafeInteger(Number(runId)))
@@ -69,6 +74,9 @@ jobs:
                 pr.base.ref === 'main' && pr.head.repo?.full_name === repository);
               if (!merged) throw new Error('The rehearsal workflow must be installed through a reviewed merge.');
               commit = merged.head.sha;
+              const { data: merge } = await github.rest.repos.getCommit({ ...repo, ref: harness });
+              if (merge.parents.length !== 1) throw new Error('The reviewed deployment needs a squash merge.');
+              trustedMain = merge.parents[0].sha;
             }
             if (!shaFormat.test(commit)) throw new Error('The exact TEST deployment commit is required.');
 
@@ -79,10 +87,22 @@ jobs:
             if (!idFormat.test(certified) || !Number.isSafeInteger(Number(certified)) || (runId && certified !== runId))
               throw new Error('The selected deployment needs the protected TEST verification result.');
 
-            const { data: run } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: Number(certified) });
-            if (run.path !== path || run.event !== 'push' || run.head_branch === 'main' || run.head_sha !== commit ||
-                run.head_repository?.full_name !== repository || run.status !== 'completed' || run.conclusion !== 'success')
-              throw new Error('The certified deployment run does not identify the verified feature commit.');
+            if (context.eventName === 'workflow_dispatch') {
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+                ...repo, run_id: Number(certified), filter: 'latest', per_page: 100,
+              });
+              const trusted = jobs.find(job => job.name === 'Verify trusted deployed integration' && job.conclusion === 'success');
+              const verifiedSteps = trusted?.steps?.flatMap(step => {
+                const match = /^Run trusted deployed integration tests at ([0-9a-f]{40})$/.exec(step.name);
+                return match && step.conclusion === 'success' ? [match[1]] : [];
+              });
+              if (verifiedSteps?.length !== 1) throw new Error('The deployment needs one exact reviewed TEST harness.');
+              trustedMain = verifiedSteps[0];
+              const comparison = await github.rest.repos.compareCommits({ ...repo, base: trustedMain, head: harness });
+              if (!['ahead', 'identical'].includes(comparison.data.status))
+                throw new Error('The tested harness must be a reviewed main revision.');
+            }
+            await testedRun(github, repo.owner, repo.repo, commit, trustedMain, Number(certified));
             core.setOutput('commit', commit);
             core.setOutput('harness', harness);
 
@@ -100,6 +120,7 @@ jobs:
     outputs:
       cutoff: ${{ steps.cutoff.outputs.utc }}
       digest: ${{ steps.cutoff.outputs.digest }}
+      run: ${{ steps.cutoff.outputs.run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -133,11 +154,15 @@ jobs:
           capture = json.loads(Path('artifacts/deployed/test-invoice-retained-capture.json').read_text())
           cutoff = datetime.fromisoformat(capture['cutoffUtc']).astimezone(timezone.utc)
           digest = capture['handoffDigest']
+          run = os.environ['TEST_RECOVERY_DRILL_RUN']
           if re.fullmatch('[A-F0-9]{64}', digest) is None:
               raise ValueError('The verified handoff digest is required.')
+          if re.fullmatch('[0-9]{1,20}-[0-9]{1,20}', run) is None:
+              raise ValueError('The original capture run and attempt are required.')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write(f'utc={cutoff.isoformat()}\n')
               output.write(f'digest={digest}\n')
+              output.write(f'run={run}\n')
           PY
 
   restore:
@@ -151,6 +176,7 @@ jobs:
       id-token: write
     env:
       AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      TEST_RECOVERY_DRILL_RUN: ${{ needs.capture.outputs.run }}
     steps:
       - uses: actions/checkout@v4
         with:
