@@ -282,7 +282,14 @@ Conditional deletes simulate loss of the owned
 invoice, history and payment rows. The drill restores the Blob checkpoint with
 create-only writes, keeps the parent row last, and compares all serialized
 values and keys. The TEST history, rendering and payment APIs verify the restored
-checkpoint and balance. The test deletes its own temporary container.
+checkpoint and balance.
+
+The receipt records the fixture and storage account, both observed storage
+versions, the UTC cutoff and the digest. The restore uses a fresh Blob client
+to verify the receipt and private copy. Cleanup deletes the exact Blob version
+and removes the container only when it is empty and still belongs to the run.
+After an upload with an unconfirmed Blob version, the container stays available
+for investigation even if its first listing is empty.
 
 `test-invoice-retained-restore.json` records the verified cutoff, time of the
 simulated outage, measured copy age, outage-to-verified duration, bytes and row

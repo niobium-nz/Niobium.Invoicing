@@ -4,6 +4,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Azure;
 using Azure.Data.Tables;
+using Azure.Storage;
+using Azure.Storage.Blobs;
 using Niobium.Invoicing.History;
 using Niobium.Invoicing.Testing;
 
@@ -92,7 +94,8 @@ public sealed partial class DeployedInvoiceTests
         DateTimeOffset cutoff = DateTimeOffset.UtcNow;
         byte[] snapshot = JsonSerializer.SerializeToUtf8Bytes(captured.Select(row => row.Backup).ToArray());
         byte[] digest = SHA256.HashData(snapshot);
-        await using RetainedInvoiceBlob? blob = useRetainedBlob ? await RetainedInvoiceBlob.Store(snapshot, cutoff, digest) : null;
+        await using RetainedInvoiceBlob? blob = useRetainedBlob
+            ? await RetainedInvoiceBlob.Store(RecoveryBlobStorage(), snapshot, cutoff) : null;
         string temporaryPath = Path.Combine(Path.GetTempPath(), $"invoice-restore-{Guid.NewGuid():N}.json");
         await using FileStream? file = useRetainedBlob ? null : new(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite,
             FileShare.None, bufferSize: 4096, options: FileOptions.Asynchronous | FileOptions.DeleteOnClose);
@@ -157,7 +160,7 @@ public sealed partial class DeployedInvoiceTests
             restoreTime.Start();
             byte[] retained;
             if (blob is not null)
-                retained = await blob.Read();
+                retained = await RetainedInvoiceBlob.Read(RecoveryBlobStorage(), blob.Receipt.Fixture, blob.Receipt);
             else
             {
                 file!.Position = 0;
@@ -272,6 +275,18 @@ public sealed partial class DeployedInvoiceTests
                 rows.Add(CaptureRow(parts, (await parts.GetEntityAsync<TableEntity>(part.PartitionKey, part.RowKey)).Value));
             }
         }
+    }
+
+    private static BlobServiceClient RecoveryBlobStorage()
+    {
+        string account = Required("TEST_STORAGE_ACCOUNT");
+        Assert.AreEqual($"{account}.table.core.windows.net", tables.Uri.Host);
+        Assert.IsTrue(account.EndsWith("test", StringComparison.Ordinal), "The copy belongs to the test data account.");
+        BlobClientOptions options = new();
+        options.Retry.NetworkTimeout = TimeSpan.FromSeconds(15);
+        options.Retry.MaxRetries = 2;
+        return new(new Uri($"https://{account}.blob.core.windows.net"),
+            new StorageSharedKeyCredential(account, Required("TEST_STORAGE_KEY")), options);
     }
 
     private static TimeSpan BackupAgeAtOutage(DateTimeOffset cutoff, DateTimeOffset outage)
