@@ -11,6 +11,7 @@ These names belong to GitHub environments in **`niobium-nz/Niobium.Invoicing`**.
 | `test` | `TEST_INVOICE_BILLER` | Variable | Existing valid test biller GUID, authorized to issue invoices and trigger test notifications. Candidate and trusted deployed suites use it to select the reference invoice's biller. |
 | `test` | `TEST_INVOICE_ID` | Variable | Existing retained reference invoice ID belonging to that biller. The deployed suite reads the pair before creating its own temporary case records. |
 | `test` | `TEST_NOTIFICATION_RECIPIENT` | Secret | Existing owner-approved mailbox for real test notifications. Both deployed suites receive it directly as a runner input; never substitute a template's fallback recipient. |
+| `test` | `APPSETTING_INVOICEMCPENTRACONFIGURATION` | Optional secret | The approved Entra tenant, resource, ChatGPT OAuth client and account-to-biller mapping. The TEST deployment loads this JSON through the existing Key Vault hooks. [ChatGPT settings](invoice-mcp.md#chatgpt-with-entra-oauth) |
 | `prod` | `TEST_INVOICE_BILLER` | Variable | Biller of the designated existing production test invoice. This is production's own fixture, not the test environment's biller. |
 | `prod` | `TEST_INVOICE_ID` | Variable | ID of that existing production test invoice. Production tests never create it. |
 | `prod` | `TEST_INVOICE_TOKEN` | Secret | Saved public invoice-link token for that exact production biller/invoice pair. Required for the positive invoice HTML read in production verification. |

@@ -55,22 +55,15 @@ The listener becomes active only when installed on the default branch. The initi
 
 ### ChatGPT Entra TEST workflow activation
 
-The [staged definition](../.github/reviewed-pipelines/azure-deploy.yml) adds the
-optional ChatGPT Entra settings bundle to the existing TEST Key Vault projection.
-GitHub Actions loads deployment workflows from `.github/workflows`. Review the
-staged definition and its pinned Git identities through a normal PR whose
-active deployment workflow continues to exercise both deployed suites.
-[ChatGPT configuration](invoice-mcp.md#chatgpt-with-entra-oauth)
-
-After staging reaches protected main, use a separate feature branch based on
-that main revision to install the exact staged workflow. The controller
-authenticates the full pinned predecessor pipeline, the staged workflow on the
-immutable main revision, and the candidate's exact workflow and protected
-files. The candidate still needs its own successful build, TEST deployment
-and candidate and trusted tests. Complete native and independent current-head
-review before each protected merge, then verify the deployment and package
-results. Once the reviewed workflow is installed, ordinary exact-main
-authentication applies and the staging files and pins can be removed.
+The reviewed workflow links the optional TEST Entra settings bundle to its
+existing Key Vault projection. The first PR stages the definition as data
+and pins its exact Git blob and complete predecessor pipeline. The activation
+PR installs that blob against immutable main with successful feature
+deployment, both deployed suites and its own current-head reviews. The
+activation retires the temporary staged files and pins. Subsequent feature
+runs compare the active pipeline with exact main.
+[Staged workflow](https://github.com/niobium-nz/Niobium.Invoicing/blob/f9503b890ea89532136cab88a77718d1786ecb78/.github/reviewed-pipelines/azure-deploy.yml) ·
+[ChatGPT configuration](invoice-mcp.md#chatgpt-with-entra-oauth) ·
 [PR approval handoff](pr-approval-handoff.md)
 
 Successful authenticated runs publish readiness for their exact feature SHA even when no PR exists. Authors check the latest branch head and its terminal evidence before creating a PR; a successful older commit does not authorize opening a PR for an untested newer head. PR events continue to refresh readiness without creating another PR. GitHub's [workflow_run documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) explains the default-branch requirement and privileged-code boundary; its [concurrency reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency) documents `queue: max`. These source controls do not replace repository administration or establish that every workflow a write-capable collaborator could add is trusted; maintain native review/protection and audit workflow permission changes.
