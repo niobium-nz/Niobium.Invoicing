@@ -86,6 +86,22 @@ available only for eligible legacy invoices during the reviewed transition.
    authoritative for migrated invoices. Any return to the legacy layout then
    needs a separate verified migration.
 
+## Read-only legacy key inventory
+
+The deployed TEST suite inspects the canonical legacy partition for its
+configured reference invoice. The inventory counts parent rows with the same
+invoice row key across all biller partitions, including archived parents. It
+also checks whether each line key round-trips as an invariant decimal
+`long`, including the full signed range. The report records counts and
+whether the parent key is missing, shared or has one candidate that needs
+independent attribution.
+
+`test-legacy-item-inventory.json` contains the verified TEST revision and
+these counts. The reader exhausts both queries under a 30-second deadline
+before writing the report. Each result is a storage observation. Cutover
+requires independent line ownership evidence and the source writer fence
+described above. [Deployed inventory test](../src/Niobium.Invoicing.Deployment.Tests/LegacyItemInventoryTests.cs)
+
 ## Evidence and acceptance
 
 An isolated check with the installed StorageTable 4.2.66 mapper round-tripped

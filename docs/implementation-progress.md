@@ -60,6 +60,13 @@ read-only checks, including exact commit verification. The package workflow
 completed and skipped publication. [Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46567762680) ·
 [Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46567762691)
 
+The TEST inventory classifies the configured reference invoice's legacy item
+partition using all exact-key parent rows and the full decimal line keys.
+Its loopback storage cases cover missing, single and shared parents, malformed
+keys, and preservation of the observed row version. Source attribution and
+writer fencing remain prerequisites for moving rows.
+[Legacy key inventory](invoice-item-isolation.md#read-only-legacy-key-inventory)
+
 ## B08 audited invoice soft deletion (1 December 2026, Pacific/Auckland)
 
 The soft-deletion release adds an owning-biller HTTP operation, an auditable
