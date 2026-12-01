@@ -78,10 +78,15 @@ to obtain consent for both scopes. Draft creation also requires
 read-only connection to consent to the draft scope.
 
 When enabled, the server advertises protected resource metadata at
-`/.well-known/oauth-protected-resource/mcp` and in the 401 challenge. It rejects
-invalid signatures, audiences, issuers and lifetimes. It also rejects a valid
-token from an unapproved client or account or without the delegated read scope.
-[ChatGPT OAuth](https://developers.openai.com/plugins/build/auth)
+`/.well-known/oauth-protected-resource/mcp` and in the 401 challenge. Its
+authorization server is the tenant's versioned Entra OAuth 2.1 endpoint
+`https://login.microsoftonline.com/<tenant-id>/oauth21/2026-08`, whose discovery
+metadata advertises PKCE with `S256` for ChatGPT. Entra v2 access tokens carry
+`https://login.microsoftonline.com/<tenant-id>/v2.0` as their issuer, which the
+API validates along with the signature, audience and lifetime. A valid token
+also needs the approved client, account mapping and delegated read scope.
+[ChatGPT OAuth](https://developers.openai.com/plugins/build/auth) ·
+[Entra discovery and token validation](https://learn.microsoft.com/en-us/entra/agent-id/secure-mcp-server-with-entra-id)
 
 Activation requires projection of the reviewed environment settings into the
 existing deployment path. Live acceptance requires a ChatGPT connection that

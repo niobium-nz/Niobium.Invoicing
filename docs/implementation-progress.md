@@ -109,6 +109,11 @@ check. Read access and saved-draft creation require separate grants. Saved draft
 use a caller-supplied ID for exact retries and are stored separately from issued
 invoices.
 
+Protected-resource discovery advertises the tenant's Entra OAuth 2.1 endpoint
+with the PKCE metadata required by ChatGPT. The signed access-token checks use
+the documented Entra v2 issuer. The HTTP tests verify both settings.
+[MCP discovery and verification](invoice-mcp.md#chatgpt-with-entra-oauth)
+
 PR #39 merged at `da69bcaba2160c88d7c59422ff54cf3ec7e7d4f3`. The Release build
 passed 316 Core and 199 component and loopback storage cases with 93.27% combined
 authored coverage. The deployed TEST candidate and trusted suites passed 60

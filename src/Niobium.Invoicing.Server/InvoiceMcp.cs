@@ -64,7 +64,7 @@ public sealed class InvoiceMcp(InvoiceMcpEndpoint endpoint, IOptions<InvoiceMcpE
         IResult metadata = Results.Json(new
         {
             resource = settings.ResourceUrl,
-            authorization_servers = new[] { settings.Authority },
+            authorization_servers = new[] { settings.AuthorizationServer },
             scopes_supported = new[] { settings.ReadScope, settings.DraftScope },
             bearer_methods_supported = new[] { "header" }
         });
