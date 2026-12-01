@@ -1,5 +1,14 @@
 # Research plan implementation
 
+## B07 deployed telemetry read timeout
+
+The Azure CLI deadline interrupted the trusted queue-metrics check in an
+earlier TEST run. A CLI read now reports its own expired deadline as a
+transport failure so the existing bounded retry can run. The deployed-test
+regressions cover partial output on timeout and cancellation by the caller.
+[Trusted job](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46640156135/job/142705846929) ·
+[Integration guide](integration-tests.md#queue-metric-export-verification-b07)
+
 ## B08 retained-copy recovery drill
 
 The TEST drill captures an owned invoice with a payment and reversal into a
