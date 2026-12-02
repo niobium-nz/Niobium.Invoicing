@@ -49,11 +49,11 @@ def run_process(command, directory, settings, log_name):
         finally:
             try:
                 os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
                 process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                pass
+            finally:
+                # A worker can outlive the process that started it.
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
@@ -243,5 +243,11 @@ def main():
         smoke(Path(temporary), func, azurite, args.commit)
 
 
+def exit_on_termination(signum, _frame):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, exit_on_termination)
     main()

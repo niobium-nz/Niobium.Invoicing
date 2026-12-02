@@ -3,9 +3,10 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import signal
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 
 def load(name, filename):
@@ -17,6 +18,31 @@ def load(name, filename):
 
 coverage = load("coverage_gate", "check-coverage.py")
 resources = load("resources", "test-resources.py")
+local_smoke = load("local_functions_smoke", "local-functions-smoke.py")
+
+
+@unittest.skipUnless(os.name == "posix", "Uses POSIX process groups")
+class LocalFunctionsSmokeTests(unittest.TestCase):
+    def test_sigterm_unwinds_and_kills_the_group_after_the_leader_exits(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(local_smoke.subprocess, "Popen") as start,
+            patch.object(local_smoke.os, "killpg") as stop,
+            patch.object(local_smoke.signal, "signal") as set_handler,
+        ):
+            process = start.return_value
+            process.pid = 42
+            process.wait.return_value = -signal.SIGTERM
+            with self.assertRaises(SystemExit) as stopped:
+                with local_smoke.run_process(["worker"], Path(directory), {}, "worker.log"):
+                    local_smoke.exit_on_termination(signal.SIGTERM, None)
+
+        self.assertEqual(stopped.exception.code, 128 + signal.SIGTERM)
+        set_handler.assert_called_once_with(signal.SIGTERM, signal.SIG_IGN)
+        self.assertEqual(stop.call_args_list, [
+            call(process.pid, signal.SIGTERM),
+            call(process.pid, signal.SIGKILL),
+        ])
 
 
 class CoverageGateTests(unittest.TestCase):
