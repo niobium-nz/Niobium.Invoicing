@@ -95,11 +95,13 @@ Exact failure replays preserve the stored evidence. The status shows the most
 recent failure while retaining delivery confirmation, payment and cancellation
 facts. Keep version 2 read support when disabling the route after activation.
 
-The TEST deployment enables the listener and grants the existing managed
-identity receiver access to `notificationsubmissionfailureevent-invoicing`.
-A separate reviewed production deployment change enables the listener after
-Notification provisions that queue. Notification controls publishing through
-its explicit `Invoice` route.
+The TEST and production deployment parameters enable the listener and grant
+the existing managed identity receiver access to
+`notificationsubmissionfailureevent-invoicing` in the matching environment.
+Notification provisions that queue before the receiver deployment. Its explicit
+`Invoice` route controls when events are published. Enable production publishing
+after the receiver deployment succeeds.
+[Queue provisioning](https://github.com/niobium-nz/Niobium.Notification/pull/18)
 
 ## HTTP contracts
 
