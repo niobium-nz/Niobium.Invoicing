@@ -100,9 +100,10 @@ The build property supplies the commit that `GET /health` reports, as in
 deployment CI. The runner starts the compiled worker and the selected HTTP
 Functions on loopback with host key enforcement enabled. It creates a local
 Azurite account for Functions host storage, generates synthetic Identity
-settings, and removes the processes and temporary directory on exit or after
-SIGTERM cancellation. It uses its own settings and excludes local settings
-files from the build copy.
+settings, and removes the processes and temporary directory on exit. Ctrl+C
+and SIGTERM cancellation wait for ongoing process startup or cleanup before
+exiting. The runner uses its own settings and excludes local settings files
+from the build copy.
 
 The 13 checks cover the build commit, public link privacy headers, Functions
 key enforcement, the token and resource-grant authorization boundaries,

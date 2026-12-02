@@ -27,6 +27,18 @@ HTTP_FUNCTIONS = (
     "DeploymentInfo", "GetHTMLInvoice", "NewInvoice", "DebugInvoice",
     "InvoiceMcp", "Auth", "RSAS",
 )
+termination_signal = None
+
+
+def request_termination(signum, _frame):
+    # Process creation and cleanup must finish before cancellation unwinds.
+    global termination_signal
+    termination_signal = signum
+
+
+def check_for_termination():
+    if termination_signal is not None:
+        raise SystemExit(128 + termination_signal)
 
 
 def local_ports(count):
@@ -39,12 +51,14 @@ def local_ports(count):
 
 @contextmanager
 def run_process(command, directory, settings, log_name):
+    check_for_termination()
     with (directory / log_name).open("wb") as log:
         process = subprocess.Popen(
             command, cwd=directory, env=settings, stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
         )
         try:
+            check_for_termination()
             yield process
         finally:
             try:
@@ -64,12 +78,14 @@ def run_process(command, directory, settings, log_name):
 def wait_for_start(process, ready, name):
     deadline = time.monotonic() + 45
     while process.poll() is None and time.monotonic() < deadline:
+        check_for_termination()
         try:
             if ready():
                 return
         except (OSError, HTTPException):
             pass
         time.sleep(0.25)
+    check_for_termination()
     raise RuntimeError(f"{name} did not become ready (exit code {process.poll()}).")
 
 
@@ -79,6 +95,7 @@ def listening(port):
 
 
 def request(port, method, path, payload=None, bearer=None):
+    check_for_termination()
     headers = {"Accept": "application/json, text/event-stream"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
@@ -179,10 +196,12 @@ def smoke(root, func, azurite, expected_commit):
         "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
         "FUNCTIONS_CORE_TOOLS_TELEMETRY_OPTOUT": "1",
     })
+    check_for_termination()
     key = subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"],
-                         env=environment, capture_output=True, check=True)
+                         env=environment, capture_output=True, check=True, timeout=15)
+    check_for_termination()
     public_key = subprocess.run(["openssl", "pkey", "-pubout"], env=environment, input=key.stdout,
-                                capture_output=True, check=True).stdout.decode()
+                                capture_output=True, check=True, timeout=15).stdout.decode()
     endpoints = {
         service: f"http://127.0.0.1:{port}/{account}"
         for service, port in (("Blob", blob_port), ("Queue", queue_port), ("Table", table_port))
@@ -241,13 +260,10 @@ def main():
         parser.error("Put Azure Functions Core Tools, Azurite and OpenSSL on PATH.")
     with TemporaryDirectory(prefix="invoicing-local-smoke-") as temporary:
         smoke(Path(temporary), func, azurite, args.commit)
-
-
-def exit_on_termination(signum, _frame):
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    raise SystemExit(128 + signum)
+    check_for_termination()
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, exit_on_termination)
+    signal.signal(signal.SIGINT, request_termination)
+    signal.signal(signal.SIGTERM, request_termination)
     main()

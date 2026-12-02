@@ -23,22 +23,48 @@ local_smoke = load("local_functions_smoke", "local-functions-smoke.py")
 
 @unittest.skipUnless(os.name == "posix", "Uses POSIX process groups")
 class LocalFunctionsSmokeTests(unittest.TestCase):
-    def test_sigterm_unwinds_and_kills_the_group_after_the_leader_exits(self):
+    def test_sigterm_during_launch_cleans_up_the_new_process_group(self):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(local_smoke.subprocess, "Popen") as start,
             patch.object(local_smoke.os, "killpg") as stop,
-            patch.object(local_smoke.signal, "signal") as set_handler,
+            patch.object(local_smoke, "termination_signal", None),
+        ):
+            process = start.return_value
+            process.pid = 42
+
+            def launch(*_args, **_kwargs):
+                local_smoke.request_termination(signal.SIGTERM, None)
+                return process
+
+            start.side_effect = launch
+            with self.assertRaises(SystemExit) as stopped:
+                with local_smoke.run_process(["worker"], Path(directory), {}, "worker.log"):
+                    self.fail("The startup cancellation should stop the checks")
+
+        self.assertEqual(stopped.exception.code, 128 + signal.SIGTERM)
+        self.assertEqual(stop.call_args_list, [
+            call(process.pid, signal.SIGTERM),
+            call(process.pid, signal.SIGKILL),
+        ])
+
+    def test_sigterm_during_cleanup_cannot_leave_workers_behind(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(local_smoke.subprocess, "Popen") as start,
+            patch.object(local_smoke.os, "killpg") as stop,
+            patch.object(local_smoke, "termination_signal", None),
         ):
             process = start.return_value
             process.pid = 42
             process.wait.return_value = -signal.SIGTERM
+            stop.side_effect = lambda *_: local_smoke.request_termination(signal.SIGTERM, None)
+            with local_smoke.run_process(["worker"], Path(directory), {}, "worker.log"):
+                pass
             with self.assertRaises(SystemExit) as stopped:
-                with local_smoke.run_process(["worker"], Path(directory), {}, "worker.log"):
-                    local_smoke.exit_on_termination(signal.SIGTERM, None)
+                local_smoke.check_for_termination()
 
         self.assertEqual(stopped.exception.code, 128 + signal.SIGTERM)
-        set_handler.assert_called_once_with(signal.SIGTERM, signal.SIG_IGN)
         self.assertEqual(stop.call_args_list, [
             call(process.pid, signal.SIGTERM),
             call(process.pid, signal.SIGKILL),
