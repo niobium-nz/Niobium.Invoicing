@@ -85,6 +85,30 @@ After abrupt runner termination, cleanup might not execute. Stop the disposable
 in-memory emulator to discard its test data. Do not point this suite at existing
 resources or reuse application credentials. No local settings file is required.
 
+### Local Functions HTTP smoke test
+
+On Linux, put the .NET 10 SDK, Functions Core Tools v4, Azurite, Python 3 and
+OpenSSL on PATH. Run from a clean checkout of the commit to verify.
+
+```sh
+invoicing_commit=$(git rev-parse HEAD)
+dotnet build Niobium.Invoicing.slnx --configuration Release --nologo -p:SourceRevisionId="$invoicing_commit"
+python3 scripts/local-functions-smoke.py "$invoicing_commit"
+```
+
+The build property supplies the commit that `GET /health` reports, as in
+deployment CI. The runner starts the compiled worker and the selected HTTP
+Functions on loopback with host key enforcement enabled. It creates a local
+Azurite account for Functions host storage, generates synthetic Identity
+settings, and removes the processes and temporary directory on exit. It
+uses its own settings and excludes local settings files from the build copy.
+
+The 13 checks cover the build commit, public link privacy headers, Functions
+key enforcement, the token and resource-grant authorization boundaries,
+invoice issuance authorization, and MCP discovery for the read and draft
+roles. The MCP checks list tools. The deployed suites exercise application
+Table I/O, Service Bus and Notification receipts in Azure TEST.
+
 ## Deployed test-environment suite
 
 `Niobium.Invoicing.Deployment.Tests` is outside the solution and runs explicitly after test deployment. Missing required configuration fails instead of skipping. It uses the existing MSTest SDK and installed Azure/Niobium versions.

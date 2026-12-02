@@ -1,0 +1,247 @@
+"""Exercise the built Invoicing HTTP functions with disposable local settings."""
+
+import argparse
+import base64
+from contextlib import contextmanager, ExitStack
+import hmac
+from http.client import HTTPConnection, HTTPException
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+from uuid import uuid4
+
+BUILD = Path(__file__).resolve().parents[1] / "src/Niobium.Invoicing.Server/bin/Release/net10.0"
+ISSUER = "invoicing-local-smoke"
+AUDIENCE = "invoicing-local-http"
+CLAIMS_2005 = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/"
+CLAIMS_2008 = "http://schemas.microsoft.com/ws/2008/06/identity/claims/"
+HTTP_FUNCTIONS = (
+    "DeploymentInfo", "GetHTMLInvoice", "NewInvoice", "DebugInvoice",
+    "InvoiceMcp", "Auth", "RSAS",
+)
+
+
+def local_ports(count):
+    with ExitStack() as stack:
+        sockets = [stack.enter_context(socket.socket()) for _ in range(count)]
+        for listener in sockets:
+            listener.bind(("127.0.0.1", 0))
+        return [listener.getsockname()[1] for listener in sockets]
+
+
+@contextmanager
+def run_process(command, directory, settings, log_name):
+    with (directory / log_name).open("wb") as log:
+        process = subprocess.Popen(
+            command, cwd=directory, env=settings, stdin=subprocess.DEVNULL,
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        try:
+            yield process
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+
+
+def wait_for_start(process, ready, name):
+    deadline = time.monotonic() + 45
+    while process.poll() is None and time.monotonic() < deadline:
+        try:
+            if ready():
+                return
+        except (OSError, HTTPException):
+            pass
+        time.sleep(0.25)
+    raise RuntimeError(f"{name} did not become ready (exit code {process.poll()}).")
+
+
+def listening(port):
+    with socket.create_connection(("127.0.0.1", port), timeout=1):
+        return True
+
+
+def request(port, method, path, payload=None, bearer=None):
+    headers = {"Accept": "application/json, text/event-stream"}
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+    if bearer is not None:
+        headers["Authorization"] = f"Bearer {bearer}"
+    connection = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        body = None if payload is None else json.dumps(payload)
+        connection.request(method, path, body=body, headers=headers)
+        response = connection.getresponse()
+        return response.status, dict(response.getheaders()), response.read()
+    finally:
+        connection.close()
+
+
+def token(key, biller, group, *roles):
+    def encode(value):
+        return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+    header = encode(b'{"alg":"HS256","kid":"0"}')
+    claims = {
+        "iss": ISSUER, "aud": AUDIENCE, "exp": int(time.time()) + 300,
+        CLAIMS_2005 + "sid": str(biller), CLAIMS_2008 + "groupsid": str(group),
+    }
+    if roles:
+        claims[CLAIMS_2008 + "role"] = roles
+    data = f"{header}.{encode(json.dumps(claims).encode())}"
+    signature = hmac.digest(key.encode(), data.encode(), "sha256")
+    return f"{data}.{encode(signature)}"
+
+
+def expect_status(name, expected, response):
+    status, headers, body = response
+    if status != expected:
+        raise RuntimeError(f"{name} returned HTTP {status}, expected {expected}.")
+    print(f"{name} returned HTTP {status}")
+    return {header.lower(): value for header, value in headers.items()}, body
+
+
+def verify_http(port, signing_key):
+    biller, group, customer = uuid4(), uuid4(), uuid4()
+    invoice = {
+        "tenant": str(group), "billerID": str(biller), "billeeID": str(customer),
+        "invoiceID": 1, "invoiceItems": [],
+    }
+    invoice_path = f"/{biller}/invoices/1"
+    headers, _ = expect_status("Public link without a token", 404, request(port, "GET", invoice_path))
+    if headers.get("cache-control") != "no-store" or headers.get("referrer-policy") != "no-referrer":
+        raise RuntimeError("Public link rejection did not set both privacy headers.")
+    expect_status("Debug invoice without a Functions key", 401, request(port, "GET", "/debug" + invoice_path))
+    expect_status("ID-token exchange without credentials", 401, request(port, "GET", "/token"))
+    expect_status("Resource grant without credentials", 401, request(port, "GET", "/rsas?type=1&resource=Invoice"))
+
+    issuance_cases = (
+        ("Invoice issuance without a bearer", 401, None),
+        ("Invoice issuance with a wrong signature", 401, token(secrets.token_hex(32), biller, group)),
+        ("Invoice issuance for a different biller", 403, token(signing_key, uuid4(), group)),
+        ("Invoice issuance for a different group", 403, token(signing_key, biller, uuid4())),
+    )
+    for label, status, bearer in issuance_cases:
+        expect_status(label, status, request(port, "POST", "/invoices", invoice, bearer))
+
+    tools_list = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    headers, _ = expect_status("MCP without a bearer", 401, request(port, "POST", "/mcp", tools_list))
+    if headers.get("www-authenticate") != "Bearer":
+        raise RuntimeError("MCP did not send a Bearer challenge.")
+    expect_status("MCP without the read role", 403, request(port, "POST", "/mcp", tools_list,
+                                                        token(signing_key, biller, group)))
+    read_tools = {"get_invoice_status", "get_invoice_draft", "preview_invoice_draft"}
+    for roles, expected_tools in (
+        (("invoicing.mcp.read",), read_tools),
+        (("invoicing.mcp.read", "invoicing.mcp.draft"), read_tools | {"create_invoice_draft"}),
+    ):
+        bearer = token(signing_key, biller, group, *roles)
+        label = "MCP discovery with " + ("read and draft roles" if len(roles) == 2 else "the read role")
+        headers, body = expect_status(label, 200, request(port, "POST", "/mcp", tools_list, bearer))
+        if headers.get("content-type", "").startswith("text/event-stream"):
+            body = next(line[6:] for line in body.splitlines() if line.startswith(b"data: {"))
+        names = {tool["name"] for tool in json.loads(body)["result"]["tools"]}
+        if names != expected_tools:
+            raise RuntimeError(f"{label} advertised an unexpected tool set.")
+
+
+def smoke(root, func, azurite, expected_commit):
+    host_port, blob_port, queue_port, table_port = local_ports(4)
+    account = "invoicinglocalhost"
+    account_key = base64.b64encode(secrets.token_bytes(64)).decode()
+    signing_key = secrets.token_hex(32)
+    build = root / "host"
+    shutil.copytree(BUILD, build, ignore=shutil.ignore_patterns("local.settings.json", "appsettings*.json"))
+    environment = {
+        name: os.environ[name]
+        for name in ("PATH", "DOTNET_ROOT", "DOTNET_ROOT_X64") if name in os.environ
+    }
+    environment.update({
+        "LANG": "C.UTF-8",
+        "DOTNET_CLI_HOME": str(root / "dotnet"),
+        "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        "FUNCTIONS_CORE_TOOLS_TELEMETRY_OPTOUT": "1",
+    })
+    key = subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"],
+                         env=environment, capture_output=True, check=True)
+    public_key = subprocess.run(["openssl", "pkey", "-pubout"], env=environment, input=key.stdout,
+                                capture_output=True, check=True).stdout.decode()
+    endpoints = {
+        service: f"http://127.0.0.1:{port}/{account}"
+        for service, port in (("Blob", blob_port), ("Queue", queue_port), ("Table", table_port))
+    }
+    connection = ";".join([
+        "DefaultEndpointsProtocol=http", f"AccountName={account}", f"AccountKey={account_key}",
+        *(f"{service}Endpoint={endpoint}" for service, endpoint in endpoints.items()),
+    ])
+    settings = {
+        **environment,
+        "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
+        "AZURE_FUNCTIONS_ENVIRONMENT": "Development",
+        "AzureWebJobsSecretStorageType": "files",
+        "FUNCTIONS_SECRETS_PATH": str(root / "secrets"),
+        "AzureWebJobsStorage": connection,
+        "StorageTableOptions__FullyQualifiedDomainName": endpoints["Table"],
+        "IdentityServiceOptions__AccessTokenAudience": AUDIENCE,
+        "IdentityServiceOptions__AccessTokenIssuer": ISSUER,
+        "IdentityServiceOptions__AccessTokenSecret": signing_key,
+        "IdentityServiceOptions__IDTokenPublicKey": public_key,
+        "ProfileOptions__ProfileServiceHost": f"http://127.0.0.1:{host_port}",
+        "ProfileOptions__ProfileAppID": str(uuid4()),
+    }
+    emulator = [
+        azurite, "--location", str(root / "azurite"), "--disableTelemetry",
+        "--blobHost", "127.0.0.1", "--blobPort", str(blob_port),
+        "--queueHost", "127.0.0.1", "--queuePort", str(queue_port),
+        "--tableHost", "127.0.0.1", "--tablePort", str(table_port),
+    ]
+    host = [
+        func, "start", "--no-build", "--enableAuth", "--address", "127.0.0.1",
+        "--port", str(host_port), "--functions", *HTTP_FUNCTIONS,
+    ]
+    with run_process(emulator, root, {**environment, "AZURITE_ACCOUNTS": f"{account}:{account_key}"},
+                     "azurite.log") as storage:
+        wait_for_start(storage, lambda: all(listening(port) for port in (blob_port, queue_port, table_port)), "Azurite")
+        with run_process(host, build, settings, "functions.log") as functions:
+            wait_for_start(functions, lambda: request(host_port, "GET", "/health")[0] == 200, "Functions host")
+            _, body = expect_status("Local Functions health", 200, request(host_port, "GET", "/health"))
+            health = json.loads(body)
+            if health.get("status") != "ready" or health.get("commit") != expected_commit:
+                raise RuntimeError(
+                    "Unexpected health response. Build with -p:SourceRevisionId set to the expected commit."
+                )
+            verify_http(host_port, signing_key)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("commit", help="full commit SHA of the Release build")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[0-9a-f]{40}", args.commit) or not (BUILD / "functions.metadata").is_file():
+        parser.error("Build the Release solution and supply its full commit SHA.")
+    func, azurite = shutil.which("func"), shutil.which("azurite")
+    if not func or not azurite or not shutil.which("openssl"):
+        parser.error("Put Azure Functions Core Tools, Azurite and OpenSSL on PATH.")
+    with TemporaryDirectory(prefix="invoicing-local-smoke-") as temporary:
+        smoke(Path(temporary), func, azurite, args.commit)
+
+
+if __name__ == "__main__":
+    main()
