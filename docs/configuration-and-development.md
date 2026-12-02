@@ -9,7 +9,11 @@ The clean-cache check used Debian 13 x64, .NET SDK 10.0.403 with runtime
 10.0.14, and Azurite Table 3.37.0. Culture and timezone formatting require
 appropriate system globalization data. [SDK configuration](../global.json)
 
-For an authorized isolated host session, Azure Functions Core Tools v4 and compatible .NET support are additional prerequisites; host execution was not validated here. Azure provisioning requires Azure Developer CLI, Azure CLI, PowerShell for the tracked hooks, and separately authorized Azure access. Optional VS Code C# Dev Kit/Functions extensions support debugging. See the official [Functions local-development prerequisites](https://learn.microsoft.com/azure/azure-functions/functions-run-local) and [azd installation guidance](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd); installing tools does not authorize deployment.
+The local HTTP smoke test uses Azure Functions Core Tools v4, Azurite, Python
+and OpenSSL alongside the .NET SDK. Azure provisioning requires Azure
+Developer CLI, Azure CLI, PowerShell for the tracked hooks, and authorized
+Azure access. [Functions local-development prerequisites](https://learn.microsoft.com/azure/azure-functions/functions-run-local) ·
+[azd installation](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd)
 
 No repository `NuGet.Config`, central package/build files or lockfile is tracked. Package versions are in csproj files; resolved graph/provenance is in [integration](niobium-integration.md). External feed configuration can affect restore. No new feeds/dependencies were installed for documentation.
 
@@ -20,7 +24,7 @@ No repository `NuGet.Config`, central package/build files or lockfile is tracked
 | `dotnet build Niobium.Invoicing.slnx --configuration Release --no-restore --nologo` | Verified after the clean restore. Builds the Contracts package locally. The Functions SDK also restores generated WorkerExtensions. |
 | `dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore` | Verified with Microsoft.Testing.Platform. All 316 Core cases passed in the clean-cache check. |
 | `git diff --check` | Verified documentation hygiene check. |
-| Local Functions host startup | Still requires an isolated Identity, Profile, Storage and Service Bus configuration and synthetic records. The established Azure TEST host runs the deployed suite. [Integration guide](integration-tests.md) |
+| Local Functions HTTP smoke test | Verified startup and authorization with synthetic credentials and Azurite host storage. [Local host commands](integration-tests.md#local-functions-http-smoke-test) |
 | `azd package`, `azd provision`, `azd deploy` / provisioning scripts | Feature pushes now run these in the authorized test workflow. Provision/deploy have cloud/file/secret side effects; other environments still require authorization. See [delivery](delivery-and-operations.md). |
 
 In the discovery workspace, a reviewed `/workspace/.niobium-tools/env.sh` supplied PATH/cache/telemetry settings. It is environment-specific and is not a repository prerequisite. See [validation](discovery/validation.md) for exact recorded commands.
@@ -156,6 +160,11 @@ Test/prod vary service identity/version, token audience/issuer, invoice URL, Not
 
 ## Isolated development and troubleshooting
 
-The demonstrated safe starting point is unit tests with synthetic fixtures and mocked repositories/profile/broker. A complete offline host environment is **Unknown**, not an existing feature. Before attempting it, inventory dependencies, disable/redirect real triggers, provision approved isolated identity/profile/table/messaging resources, seed synthetic biller/customer data, and verify destination configuration. Those steps are prerequisites, not a validated runbook or authorization to provision.
+Use the [local Functions HTTP smoke test](integration-tests.md#local-functions-http-smoke-test)
+for the worker, HTTP bindings and authorization. The smoke test starts only
+the selected HTTP Functions with synthetic settings and deletes its temporary
+data when it exits normally. End-to-end local issuance and delivery still
+need isolated Identity, Profile, application Table and Service Bus settings
+with owned biller and customer records.
 
 Debug pure flows through the unit tests first. Missing profile audience/host can fail retrieval; invalid culture/IANA timezone or unsupported display currency can fail rendering; missing template resource fails domain rendering; absent restore assets fail `--no-restore` builds. Microsoft.Testing.Platform uses `--project`/`--solution`, not arbitrary legacy VSTest switches. An empty recipient intentionally skips notification. A successful development broker call does not prove a message was sent. Record concrete failures before proposing setup or runtime changes.

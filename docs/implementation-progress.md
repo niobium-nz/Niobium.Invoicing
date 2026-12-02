@@ -1,13 +1,23 @@
 # Research plan implementation
 
+## B07 local Functions HTTP verification
+
+The smoke runner starts Invoicing's compiled Azure Functions worker on
+loopback with disposable Azurite host storage and synthetic Identity settings.
+On Debian 13 x64, Core Tools 4.16.0 and Azurite 3.37.0 passed all 13 HTTP
+checks against the Release build of `66bf5a0`. The checks cover the build
+commit, public link privacy headers, Functions key enforcement, biller and
+group authorization, and MCP tool visibility by role. Azure TEST remains
+the proof for live service integrations.
+[Run the local smoke test](integration-tests.md#local-functions-http-smoke-test)
+
 ## B07 clean-cache verification
 
 The solution and deployed-test project restored from NuGet.org in a fresh
 checkout at `fe14b58`. Both Release builds passed, and all seven package
 graphs matched the previous cached build. Local tests passed 316 Core,
 215 component and loopback Table, and four recovery-handoff cases with
-zero skips. A full local Functions host still needs its isolated service
-configuration verified. [Clean-cache verification](configuration-and-development.md#clean-cache-verification)
+zero skips. [Clean-cache verification](configuration-and-development.md#clean-cache-verification)
 
 ## U01 AU and NZ calculation review
 
