@@ -1,5 +1,14 @@
 # Research plan implementation
 
+## B07 clean-cache verification
+
+The solution and deployed-test project restored from NuGet.org in a fresh
+checkout at `fe14b58`. Both Release builds passed, and all seven package
+graphs matched the previous cached build. Local tests passed 316 Core,
+215 component and loopback Table, and four recovery-handoff cases with
+zero skips. A full local Functions host still needs its isolated service
+configuration verified. [Clean-cache verification](configuration-and-development.md#clean-cache-verification)
+
 ## U01 AU and NZ calculation review
 
 The post-MCP review records the AU and NZ GST rounding rules and verifies
