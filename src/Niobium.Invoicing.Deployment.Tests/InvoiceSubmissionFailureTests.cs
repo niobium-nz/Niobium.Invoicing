@@ -38,19 +38,21 @@ public sealed partial class DeployedInvoiceTests
     [TestMethod]
     public async Task Deployed_missing_template_projects_invoice_status()
     {
-        Assert.AreNotEqual(referenceBiller, biller, "The missing-template fixture needs a separate synthetic TEST biller.");
+        Guid failureBiller = Guid.NewGuid();
+        Guid failureGroup = Guid.NewGuid();
+        Assert.AreNotEqual(referenceBiller, failureBiller, "The missing-template fixture needs a separate synthetic TEST biller.");
         string recipient = Required("TEST_NOTIFICATION_RECIPIENT");
         Assert.IsTrue(MailAddress.TryCreate(recipient, out _), "A valid approved test mailbox is required.");
 
         await using ServiceBusSender incoming = bus.CreateSender("issueinvoicecommand");
-        long id = await SeedInvoice(recipient: recipient);
+        long id = await SeedInvoice(failureBiller, failureGroup, recipient);
         IssueInvoiceCommand command = new()
         {
-            Tenant = tenant,
-            BillerID = biller,
+            Tenant = failureGroup,
+            BillerID = failureBiller,
             BilleeID = customer,
             InvoiceID = id,
-            Billee = Customer(recipient: recipient),
+            Billee = Customer(failureBiller, recipient),
             InvoiceItems = Request(id).InvoiceItems,
             NotifyBillee = true
         };
@@ -59,17 +61,17 @@ public sealed partial class DeployedInvoiceTests
             MessageId = Guid.NewGuid().ToString(),
             ContentType = "application/json"
         };
-        string bearer = Token(biller, tenant);
-        Console.WriteLine($"Owned missing-template TEST invoice {id} for synthetic biller {biller:D}");
+        string bearer = Token(failureBiller, failureGroup);
+        Console.WriteLine($"Owned missing-template TEST invoice {id} for synthetic biller {failureBiller:D}");
         // An unacknowledged send can still reach the consumer. Wait for the
         // terminal failure evidence before removing the invoice and projection.
-        Assert.IsTrue(invoices.Remove((biller, id)));
+        Assert.IsTrue(invoices.Remove((failureBiller, id)));
         await incoming.SendMessageAsync(message);
 
         InvoiceLifecycleStatus? status = null;
         await Eventually(async () =>
         {
-            using HttpRequestMessage request = new(HttpMethod.Get, $"/{biller}/invoices/{id}/status");
+            using HttpRequestMessage request = new(HttpMethod.Get, $"/{failureBiller}/invoices/{id}/status");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
             using HttpResponseMessage response = await http.SendAsync(request);
             if (!response.IsSuccessStatusCode)
@@ -90,13 +92,13 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsNull(failed.ConfirmedDeliveredAt);
         Assert.IsNull(notification.SubmittedAt);
         Assert.IsNull(notification.LastDelayedAt);
-        TableEntity owned = await Read(id);
+        TableEntity owned = await Read(id, failureBiller);
         Assert.IsTrue(owned.GetString(nameof(Invoice.RecipientEmail)) == recipient,
             "The stored recipient must match the approved TEST mailbox.");
 
         await InvoiceDeliveryFixture.RemoveAfterMissingTemplateAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
-            Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(id), failedAt,
+            Invoice.BuildPartitionKey(failureBiller), Invoice.BuildRowKey(id), failedAt,
             condition => Eventually(condition, "The cleanup could not verify the expected missing-template projection."),
-            () => DeleteOwnedInvoiceRows(biller, id));
+            () => DeleteOwnedInvoiceRows(failureBiller, id));
     }
 }

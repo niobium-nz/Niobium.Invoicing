@@ -166,8 +166,8 @@ Cleanup removes that projection with its observed ETag. Loopback tests exercise
 the real failure consumer and preserve the fixture when the recorded failure
 kind or time differs.
 
-The deployed missing-template case uses the suite's disposable synthetic TEST
-biller and management group, separate from the configured reference biller.
+The deployed missing-template case creates a disposable synthetic TEST biller
+and management group for one run, separate from the suite's reference biller.
 It submits an owned invoice through the TEST issue queue with the approved
 mailbox as recipient. The new biller has no `Invoice` template. The case
 requires the authenticated status endpoint to show the frozen invoice,
