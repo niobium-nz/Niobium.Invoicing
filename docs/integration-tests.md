@@ -164,8 +164,21 @@ A missing-template fixture can wait for the version-2 projection at the owned
 invoice key with the expected failure time and no submitted or delivered receipt.
 Cleanup removes that projection with its observed ETag. Loopback tests exercise
 the real failure consumer and preserve the fixture when the recorded failure
-kind or time differs. The deployed invoice status check needs an approved
-disposable TEST biller without an active `Invoice` template.
+kind or time differs.
+
+The deployed missing-template case uses the suite's disposable synthetic TEST
+biller and management group, separate from the configured reference biller.
+It submits an owned invoice through the TEST issue queue with the approved
+mailbox as recipient. The new biller has no `Invoice` template. The case
+requires the authenticated status endpoint to show the frozen invoice,
+enqueue acknowledgement and the recorded `TemplateMissing` time, with no
+provider submission, delay or delivery confirmation.
+
+The case preserves the invoice and projection for investigation if it cannot
+confirm the terminal failure. Once it verifies the failure, the normal
+ownership checks protect invoice cleanup and the observed ETag protects
+projection cleanup. The terminal submission record stays in Notification's
+own inbox. [Notification TEST route](https://github.com/niobium-nz/Niobium.Notification/pull/20)
 
 The deployed queue-metrics check reports a fixed diagnostic category if its
 Application Insights read fails. A read that reaches its 60-second CLI

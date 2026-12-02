@@ -148,9 +148,9 @@ the coordinated producer route and live Invoicing status projection.
 Notification PR #20 deployed the definitive `Invoice` failure route in TEST.
 The loopback cleanup check runs the Invoicing consumer and removes its owned
 version-2 projection after matching the missing-template outcome and observed
-failure time. Mismatched evidence preserves the fixture. The next live check
-needs a disposable TEST biller without an active `Invoice` template and must
-observe the failure on invoice status.
+failure time. Mismatched evidence preserves the fixture. The deployed
+Invoicing suite uses its disposable synthetic biller to exercise the real
+TEST issue queue and observe the failure on authenticated invoice status.
 [Notification PR #20](https://github.com/niobium-nz/Niobium.Notification/pull/20) · [TEST sender verification](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46584961970)
 
 Invoicing PR #40 passed 61 candidate and 60 trusted deployed TEST cases with
