@@ -36,7 +36,7 @@ For example, an invoicing management group can oversee a restaurant and a playgr
 | Delivery confirmation | Verified in Azure test and deployed | A verified recipient mail-server receipt updates invoice status. Legacy enqueue-only records retain unknown confirmation. [Release evidence](https://github.com/niobium-nz/Niobium.Invoicing/pull/36) |
 | Manual bank-transfer settlement | Implemented | Authenticated immutable receipts, partial and full reversals, exact retries and committed balances record external payment evidence. [Payment contract](invoice-payments.md) |
 | Processor collection/direct debit/reconciliation | Planned | No processor integrations or reconciliation workflows |
-| MCP tools | Status, draft preview and saved drafts deployed | Live ChatGPT acceptance requires the Entra TEST registrations and the approved test account mapping. [MCP](invoice-mcp.md) |
+| MCP tools | Status, draft preview and saved drafts deployed | Live ChatGPT TEST verified Entra consent, invoice status, preview, draft save, retrieval and idempotent replay. [MCP](invoice-mcp.md) |
 | Ten-year retention and version audit | Committed history and authenticated browsing delivered. Audited soft deletion in verification. | Ten-year retention clock, holds and operational recovery targets still need validation. [History](invoice-history.md) |
 | Accounting | Out of scope | Q01 |
 

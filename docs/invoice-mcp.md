@@ -1,8 +1,8 @@
 # Invoice MCP
 
-The first B10 increment lets a signed-in biller inspect invoice status and
-calculate a draft. The stateless Streamable HTTP endpoint is `/mcp`. The Azure
-Functions route delegates protocol handling to the
+The Invoicing MCP endpoint lets a signed-in biller inspect invoice status,
+preview totals and save and retrieve drafts. The stateless Streamable HTTP
+endpoint is `/mcp`. The Azure Functions route delegates protocol handling to the
 [MCP .NET SDK 2.4.0](https://www.nuget.org/packages/ModelContextProtocol.AspNetCore/2.4.0).
 
 ## Access
@@ -92,10 +92,13 @@ The TEST deployment reads the optional GitHub environment secret
 `APPSETTING_INVOICEMCPENTRACONFIGURATION` and supplies the JSON to
 `InvoiceMcpEntraConfiguration` through the existing Key Vault hooks. Set the
 approved Entra account object ID and the existing test biller in the mapping.
-Verify that ChatGPT completes consent and can read status, preview and create
-an owned draft with the granted scopes. The local tests use synthetic signing
-keys to verify the challenge and token boundaries.
-[Reviewed activation](delivery-and-operations.md#chatgpt-entra-test-workflow-activation)
+Verify that ChatGPT completes consent, reads status, previews totals and saves
+and retrieves a draft for an approved TEST customer. Repeat creation with
+the same ID and input to verify that it returns the original draft. The
+local tests use synthetic signing keys to verify the challenge and token
+boundaries.
+[Reviewed activation](delivery-and-operations.md#chatgpt-entra-test-workflow-activation) ·
+[Live ChatGPT TEST results](implementation-progress.md#b10-live-chatgpt-test-access)
 
 ## Verification
 

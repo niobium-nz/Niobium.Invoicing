@@ -21,14 +21,21 @@ skipped publication because Contracts had no changes.
 
 ## B10 live ChatGPT TEST access
 
-The ChatGPT TEST connection used the deployed Entra account mapping to read
-the existing approved biller's reference invoice. The read also succeeded
-after TEST deployed `6182f3e`, confirming that the reviewed deployment path
-preserved the connection. The live draft authorization check reached the
-expected invalid ID response before accessing draft storage. Live acceptance
-of previews and saved drafts requires an approved TEST customer for that biller.
+The approved TEST account completed Entra consent and exercised all four
+ChatGPT tools on 3 December 2026 (Pacific/Auckland) against deployed build
+`e935886d0c2dc0c3b20048f273f9ad078f3678f3`. Invoice status returned
+`Ready` preparation and `Unknown` delivery confirmation. After restoring
+the approved synthetic TEST biller's missing profile, a NZ$10.00 line
+preview returned NZ$1.50 tax, NZ$11.50 total and the seven-day default due
+time.
+
+ChatGPT saved and retrieved a draft for the synthetic customer. Repeating
+creation with the same ID and input returned the original creation time and
+content. TEST telemetry recorded one `AddEntity` result for the original save.
+On 4 December, the connector retrieved the same saved draft and reproduced
+the preview amounts.
 [ChatGPT configuration](invoice-mcp.md#chatgpt-with-entra-oauth) ·
-[TEST deployment](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47203694081)
+[Azure TEST deployment](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46927099265/attempts/2)
 
 ## B07 local Functions HTTP verification
 
@@ -239,10 +246,10 @@ passed 316 Core and 199 component and loopback storage cases with 93.27% combine
 authored coverage. The deployed TEST candidate and trusted suites passed 60
 and 59 cases. Production passed five read-only checks against the deployed merge
 commit. The package workflow skipped publication because Contracts had no
-changes. The test roles and OAuth signing keys were synthetic. Live
-acceptance requires the test API and ChatGPT client registrations, the approved
-account mapping and a ChatGPT connection that completes consent and calls the
-tools. [PR #39](https://github.com/niobium-nz/Niobium.Invoicing/pull/39) ·
+changes. The test roles and OAuth signing keys were synthetic. The subsequent
+live verification used the approved Entra account and ChatGPT client.
+[Live ChatGPT TEST access](#b10-live-chatgpt-test-access) ·
+[PR #39](https://github.com/niobium-nz/Niobium.Invoicing/pull/39) ·
 [TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46526356971) ·
 [Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46533369419) ·
 [Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46533369332) ·
