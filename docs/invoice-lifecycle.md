@@ -98,7 +98,8 @@ facts. Keep version 2 read support when disabling the route after activation.
 The TEST and production deployment parameters enable the listener and grant
 the existing managed identity receiver access to
 `notificationsubmissionfailureevent-invoicing` in the matching environment.
-Notification provisions that queue before the receiver deployment. Its explicit
+Notification provisions that queue before the receiver deployment. The Function
+App settings deploy after the queue role assignment. Notification's explicit
 `Invoice` route controls when events are published. Enable production publishing
 after the receiver deployment succeeds.
 [Queue provisioning](https://github.com/niobium-nz/Niobium.Notification/pull/18)
