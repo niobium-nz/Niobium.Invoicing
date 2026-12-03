@@ -1,5 +1,35 @@
 # Research plan implementation
 
+## B06 production submission failure routing
+
+Invoicing deployed the dedicated receiver and its queue role in PR #58.
+The Function App settings wait for the role deployment before enabling the
+listener. The squash merge `58916b6` passed five production read-only
+checks against the deployed commit.
+[Invoicing PR #58](https://github.com/niobium-nz/Niobium.Invoicing/pull/58) ·
+[Production evidence](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47210131412/artifacts/15775194410)
+
+Notification deployed the definitive `Invoice` failure route in PR #21
+after the receiver verification. The squash merge `1bb2ab8` passed its
+production read-only health check on the deployed commit. The live failure
+and replay evidence comes from TEST. Both package workflows completed and
+skipped publication because Contracts had no changes.
+[Notification PR #21](https://github.com/niobium-nz/Niobium.Notification/pull/21) ·
+[Production evidence](https://github.com/niobium-nz/Niobium.Notification/actions/runs/47211151585/artifacts/15776429214) ·
+[Invoicing package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47210131345) ·
+[Notification package run](https://github.com/niobium-nz/Niobium.Notification/actions/runs/47211151453)
+
+## B10 live ChatGPT TEST access
+
+The ChatGPT TEST connection used the deployed Entra account mapping to read
+the existing approved biller's reference invoice. The read also succeeded
+after TEST deployed `6182f3e`, confirming that the reviewed deployment path
+preserved the connection. The live draft authorization check reached the
+expected invalid ID response before accessing draft storage. Live acceptance
+of previews and saved drafts requires an approved TEST customer for that biller.
+[ChatGPT configuration](invoice-mcp.md#chatgpt-with-entra-oauth) ·
+[TEST deployment](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47203694081)
+
 ## B07 local Functions HTTP verification
 
 The smoke runner starts Invoicing's compiled Azure Functions worker on

@@ -18,14 +18,19 @@ It has no persisted biller or management group to attribute the row.
 [Table adapter 4.2.66](https://github.com/niobium-nz/Niobium/blob/5c527723a607c1d03c002d4aa70531c9a55a767e/Niobium.Database.StorageTable/DBEntityHelper.cs)
 
 Upsert and repair, email, public and diagnostic HTML, and history capture
-all read that item partition. Store's inspected producer passes items in
-`IssueInvoiceCommand`, so keeping the command and line representation
-compatible avoids a Store producer change. Direct Table clients need a
-separate cutover. Their deployed versions and grants still need inventory.
+all read that item partition.
 [Upsert](../src/Niobium.Invoicing.Core/Flows/UpsertFlow.cs) ·
 [Email](../src/Niobium.Invoicing.Core/Flows/EmailFlow.cs) ·
 [HTML](../src/Niobium.Invoicing.Core/Flows/HTMLFlow.cs) ·
-[History](../src/Niobium.Invoicing.Core/Domains/InvoiceHistory.cs) ·
+[History](../src/Niobium.Invoicing.Core/Domains/InvoiceHistory.cs)
+
+The indexed `niobium-nz` source search for `InvoiceItem` and
+`Niobium.Invoicing.Contracts` identified Store as a separate application
+consumer. At `1e705e5`, Store builds and adjusts invoice lines in memory and
+publishes them in `IssueInvoiceCommand`. Preserve that command and line
+representation through the storage change. Inventory the deployed legacy UI,
+direct Table clients, active grants and cooperating writers before cutover.
+[Store order](https://github.com/niobium-nz/Niobium.Store/blob/1e705e560a40c04aaeef35ed41d292c40800efa0/src/Niobium.Store.Core/Domains/OrderDomain.cs) ·
 [Store producer](https://github.com/niobium-nz/Niobium.Store/blob/1e705e560a40c04aaeef35ed41d292c40800efa0/src/Niobium.Store.Core/Flows/InvoiceFlow.cs)
 
 The current ownership control checks the parent under the authenticated biller
