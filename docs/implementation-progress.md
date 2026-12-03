@@ -1,5 +1,16 @@
 # Research plan implementation
 
+## B10 live ChatGPT TEST read
+
+The ChatGPT TEST connection used the deployed Entra account mapping to read
+the existing approved biller's reference invoice. The read also succeeded
+after TEST deployed `126330b`, confirming that the reviewed deployment path
+preserved the connection. The live draft authorization check reached the
+expected invalid ID response before accessing draft storage. Live acceptance
+of previews and saved drafts requires an approved TEST customer for that biller.
+[ChatGPT configuration](invoice-mcp.md#chatgpt-with-entra-oauth) ·
+[TEST deployment](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47193288730)
+
 ## B07 local Functions HTTP verification
 
 The smoke runner starts Invoicing's compiled Azure Functions worker on
