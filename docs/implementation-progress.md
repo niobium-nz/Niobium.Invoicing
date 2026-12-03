@@ -153,6 +153,21 @@ Invoicing suite uses its disposable synthetic biller to exercise the real
 TEST issue queue and observe the failure on authenticated invoice status.
 [Notification PR #20](https://github.com/niobium-nz/Niobium.Notification/pull/20) · [TEST sender verification](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46584961970)
 
+Invoicing PR #57 verified the live missing-template outcome on a dedicated
+synthetic biller and management group. The exact-head rerun passed 72
+candidate and 71 trusted cases without skips. The test observed the frozen
+invoice's authenticated `TemplateMissing` status before removing its owned
+fixture. The production rollout enables the Invoicing receiver before
+Notification starts publishing to it.
+[Invoicing PR #57](https://github.com/niobium-nz/Niobium.Invoicing/pull/57) ·
+[Azure TEST evidence](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46927099265/attempts/2)
+
+The PR #57 merge `f061575765dc3807d4324853a34e7042c81c66e3` passed all five
+production read-only checks. The package workflow completed and skipped
+publication because Contracts had no changes.
+[Production evidence](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47192034782/artifacts/15768272574) ·
+[Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47192034788)
+
 Invoicing PR #40 passed 61 candidate and 60 trusted deployed TEST cases with
 zero skips. The squash merge `313119033adf91b71c96d627ed41873d3813f83c` passed
 five production read-only checks, including the deployed commit. The package
@@ -169,7 +184,7 @@ The 17 candidate and 15 trusted cases passed. Production verified the running
 merge commit `f61274236449da166a1969aa682c0c9f580da2c2` with a read-only health
 check. The package workflow skipped publication because Contracts had no
 changes. The fixture and its queue belong to Notification TEST. The invoice-
-specific test still needs a dedicated biller fixture without an Invoice template.
+specific verification followed in Invoicing PR #57.
 [Notification PR #19](https://github.com/niobium-nz/Niobium.Notification/pull/19) ·
 [Notification TEST run](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46525286608) ·
 [Notification production run](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46533394745) ·

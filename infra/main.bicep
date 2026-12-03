@@ -176,6 +176,7 @@ var storageSettings = [
 module app 'function-app.bicep' = {
   dependsOn: [
     notificationReceiptReceiver
+    notificationFailureReceiver
   ]
   params: {
     appShortName: appShortName
