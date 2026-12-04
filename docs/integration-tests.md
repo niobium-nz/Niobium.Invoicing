@@ -85,8 +85,11 @@ layout.
 The TEST issuance pilot case starts with a fresh invoice ID and a temporary
 customer for the configured TEST biller. It issues through the regular HTTP
 endpoint and checks the scoped row, committed history and empty legacy
-partition. Local cases exercise a shared bare invoice ID and reject an
-unclaimed row in the prospective scoped partition before recording preparation.
+partition. When both reference settings are absent, the same test verifies
+the first physical line write from a preselected scoped synthetic draft.
+The case records which path ran. Local cases verify a shared bare invoice
+ID, an unclaimed scoped partition and a first-write collision. A collision
+keeps the preparation fenced for recovery.
 [Local cases](../src/Niobium.Invoicing.Integration.Tests/BillerInvoiceItemStorageTests.cs) ·
 [Deployed case](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs)
 

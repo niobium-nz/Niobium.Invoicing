@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using Niobium.Invoicing.Options;
 
@@ -5,9 +6,11 @@ namespace Niobium.Invoicing.Items;
 
 /// <summary>Reads and replaces the lines selected by an invoice's committed layout.</summary>
 public sealed class InvoiceItemStore(IRepository<InvoiceItem> legacy, IRepository<BillerInvoiceItem> scoped,
-    IOptions<BillingOptions>? options = null)
+    IOptions<BillingOptions>? options = null, IConfiguration? configuration = null)
 {
-    internal bool UseBillerScopedItemsForNewInvoices => options?.Value.UseBillerScopedItemsForNewInvoices == true;
+    internal bool UseBillerScopedItemsForNewInvoices
+        => options?.Value.UseBillerScopedItemsForNewInvoices == true
+            && String.Equals(configuration?["AZURE_FUNCTIONS_ENVIRONMENT"], "test", StringComparison.OrdinalIgnoreCase);
 
     internal async Task RequireEmptyBillerPartitionAsync(Invoice invoice, CancellationToken cancellationToken)
     {

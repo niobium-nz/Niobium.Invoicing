@@ -107,10 +107,10 @@ public class UpsertFlow(
             InvoiceItem[] persisted = await itemRepo.ReadAsync(prepared, cancellationToken).ToArrayAsync(cancellationToken);
             await domain.CompletePreparationAsync(persisted, cancellationToken);
         }
-        catch (Exception failure) when (IsDefinitiveStorageFailure(failure))
+        catch (Exception failure) when (CanReleasePreparation(failure, initializeScopedItems))
         {
-            // A timeout/cancellation can leave a writer running remotely. Only an explicit storage
-            // rejection releases the claim; unknown outcomes require operator recovery.
+            // A timeout or first scoped write collision requires recovery. An
+            // ordinary retry can replace only lines held by this preparation.
             try
             {
                 await domain.FailPreparationAsync(cancellationToken);
@@ -123,10 +123,15 @@ public class UpsertFlow(
         }
     }
 
-    private static bool IsDefinitiveStorageFailure(Exception failure) => failure switch
+    private static bool CanReleasePreparation(Exception failure, bool initializeScopedItems)
     {
-        Azure.RequestFailedException error => error.Status is 400 or 404 or 409 or 412 or 413 or 422,
-        HttpRequestException error => (int?)error.StatusCode is 400 or 404 or 409 or 412 or 413 or 422,
-        _ => false
-    };
+        int? status = failure switch
+        {
+            Azure.RequestFailedException error => error.Status,
+            HttpRequestException error => (int?)error.StatusCode,
+            _ => null
+        };
+        return status is 400 or 404 or 413 or 422
+            || (!initializeScopedItems && status is 409 or 412);
+    }
 }

@@ -73,8 +73,9 @@ An earlier lifecycle writer rejects the checkpoint before replacing the
 parent row. The TEST pilot pairs the initial scope selection with the
 first committed preparation proposal, before the first line write.
 It checks that the prospective scoped partition is empty and uses the
-saved checkpoint to complete and retry preparation. Production creates
-new invoices on the legacy layout.
+saved checkpoint to complete and retry preparation. A conflicting line
+on the first write keeps the preparation fenced for recovery. Production
+creates new invoices on the legacy layout.
 [Item store](../src/Niobium.Invoicing.Core/Items/InvoiceItemStore.cs) ·
 [Checkpoint](invoice-lifecycle.md#representation-and-compatibility)
 

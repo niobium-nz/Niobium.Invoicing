@@ -181,7 +181,10 @@ var scopedItemPilotSettings = [
     value: environmentName == 'test' ? 'true' : 'false'
   }
 ]
-var callerAppSettings = filter(appSettings, setting => toLower(setting.name) != toLower(scopedItemPilotSetting))
+var normalizedScopedItemPilotSetting = replace(toLower(scopedItemPilotSetting), '__', ':')
+var reservedScopedItemPilotSettings = [normalizedScopedItemPilotSetting, 'kv_${normalizedScopedItemPilotSetting}']
+var callerAppSettings = filter(appSettings, setting =>
+  !contains(reservedScopedItemPilotSettings, replace(toLower(setting.name), '__', ':')))
 
 module app 'function-app.bicep' = {
   dependsOn: [
