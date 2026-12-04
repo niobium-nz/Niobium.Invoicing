@@ -117,13 +117,15 @@ that still need attribution. Each result is a storage observation. Cutover
 requires independent line ownership evidence and the source writer fence
 described above. [Deployed inventory test](../src/Niobium.Invoicing.Deployment.Tests/LegacyItemInventoryTests.cs)
 
-The configured biller sample also counts single-parent partitions whose
-current lines match a committed biller-attributed preparation. The check
-reads at most 256 lines, 16 committed revisions and 32 revision parts per
+The configured biller sample uses report schema 2 and counts single-parent
+partitions whose current lines match a committed biller-attributed preparation.
+It compares up to 256 lines, with one additional line read to detect a changed
+count. It reads at most 16 committed revisions and 32 revision parts per
 invoice. The invoice row version must still match the sample when the check
 ends. A matching count describes the observed contents at inspection time.
-Larger histories, incomplete evidence, queue-originated preparations and
-later unexplained changes require a separate review.
+An undecodable row remains in the raw inventory. Larger histories, incomplete
+evidence, queue-originated preparations and later unexplained changes require
+a separate review. Fixture discovery retains the schema 1 report.
 
 ### Committed preparation evidence
 

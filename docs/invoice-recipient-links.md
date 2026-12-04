@@ -41,17 +41,18 @@ link in the conditional invoice update. Prior lifecycle writers reject
 schema 5. The legacy public reader requires a Token column, so it denies
 managed rows.
 
-This first increment adds the reader and fixture support for active,
-expired and revoked links. Issuing and replacing managed links follows
-after the lifetime and biller replacement process are confirmed.
+The reader and fixtures cover active, expired and revoked links. Hosted
+verification for biller-managed links requires a TEST signing key.
 [Lifecycle compatibility](invoice-lifecycle.md#representation-and-compatibility) ·
 [Azure TEST coverage](integration-tests.md#managed-recipient-link-verification)
 
-## Proposed policy for new links
+## Policy for new links
 
-Start with a 90-day lifetime for new and replacement links, measured from
-their committed issue time. Use an explicit stored version to select managed
-validation. Existing saved tokens continue through the legacy matcher.
+The owner approved a 90-day lifetime for new and replacement links on
+4 December 2026 (Pacific/Auckland), measured from their committed issue
+time. The owning biller can revoke a link or share a replacement through
+their usual customer channel. Use an explicit stored version to select
+managed validation. Existing saved tokens continue through the legacy matcher.
 For managed links, validation requires the committed generation, a matching
 credential and a time strictly before its expiry. Revoked, superseded and
 expired credentials use the same denial as a mismatch. Cancellation keeps
@@ -79,10 +80,8 @@ owning biller and management group verified against the invoice. Record the
 actor, reason, time, operation identity and expected generation. Commit the
 new generation or revocation with its history reference using the same
 conditional invoice write. A retry of a replacement returns the existing
-result while that generation is current. A retry of an older operation keeps
-its recorded outcome and cannot reactivate an old link. The recommendation
-is to let the authenticated biller share the replacement through their
-established customer channel. Require no-store on responses with a usable
+result while that generation is current. Requests referring to a superseded
+generation conflict. Require no-store on responses with a usable
 URL. Record audit metadata without the credential.
 [History commit model](invoice-history.md#commit-and-failure-behavior)
 
@@ -105,5 +104,5 @@ Cancelled rendering. Exercise tenant and biller ownership, concurrent
 replacement/revocation, exact and conflicting retries, key rotation, and a
 queue acknowledgement racing a committed revocation. Verify the history
 and replay paths contain only their intended credential information.
-Confirm the link lifetime and the biller replacement process before
-enabling managed issuance.
+Verify the TEST signing configuration and the biller replacement flow
+before enabling managed issuance in the pilot.

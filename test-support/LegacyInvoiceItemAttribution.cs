@@ -15,6 +15,21 @@ internal sealed class LegacyInvoiceItemAttribution(IRepository<Invoice> invoices
     {
         if (lineRows is < 1 or > MaximumLines)
             return false;
+        try
+        {
+            return await MatchesReadablePreparationAsync(biller, invoiceID, parentVersion, lineRows, cancellationToken);
+        }
+        catch (Exception error) when (error is ArgumentException or FormatException or InvalidCastException or OverflowException)
+        {
+            // The pinned adapter maps raw keys and scalar fields before returning a typed row.
+            cancellationToken.ThrowIfCancellationRequested();
+            return false;
+        }
+    }
+
+    private async Task<bool> MatchesReadablePreparationAsync(Guid biller, long invoiceID, ETag parentVersion,
+        long lineRows, CancellationToken cancellationToken)
+    {
         Invoice? invoice = await invoices.RetrieveAsync(Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(invoiceID),
             cancellationToken: cancellationToken);
         if (invoice == null || invoice.Biller != biller || invoice.GetID() != invoiceID || invoice.Tenant == Guid.Empty

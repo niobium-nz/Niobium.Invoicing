@@ -209,9 +209,11 @@ the stored lines and exercise a later item-only edit that does not match
 the proposal. A single parent and equivalent lines are inputs to review.
 Attribution still depends on the committed actor and change record for
 each candidate. The material-edit case passed against the deployed
-feature in PR #64.
+feature in PR #64. Squash merge `4ca9902` passed the five production
+read-only checks. The package workflow completed and skipped publication.
 [PR #64](https://github.com/niobium-nz/Niobium.Invoicing/pull/64) ·
 [Candidate evidence](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47276492561/artifacts/15814403445) ·
+[Production evidence](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47281591298/artifacts/15816333046) ·
 [Committed preparation evidence](invoice-item-isolation.md#committed-preparation-evidence)
 
 ## B08 audited invoice soft deletion (1 December 2026, Pacific/Auckland)

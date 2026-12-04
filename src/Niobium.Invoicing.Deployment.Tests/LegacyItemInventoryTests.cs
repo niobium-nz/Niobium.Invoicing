@@ -20,7 +20,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(inventory.ParentRows >= 1, "The inventory must see the configured reference invoice.");
         Dictionary<string, object?> evidence = new()
         {
-            ["schema"] = 2,
+            ["schema"] = configuredReferenceBiller.HasValue ? 2 : 1,
             ["environment"] = "test",
             ["commit"] = verifiedTestCommit,
             ["parentEvidence"] = inventory.ParentEvidence.ToString(),
