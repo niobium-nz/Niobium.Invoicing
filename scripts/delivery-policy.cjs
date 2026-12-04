@@ -3,7 +3,13 @@ const { setTimeout: sleep } = require('node:timers/promises');
 
 const WORKFLOW = 'azure-deploy.yml';
 const WORKFLOW_PATH = `.github/workflows/${WORKFLOW}`;
-const PIPELINE_FILES = [WORKFLOW_PATH, 'azure.yaml', 'scripts/check-coverage.py', 'scripts/test-resources.py'];
+const PIPELINE_FILES = [
+  WORKFLOW_PATH,
+  'azure.yaml',
+  'scripts/check-coverage.py',
+  'scripts/test-resources.py',
+  'scripts/report-storage-recovery.py',
+];
 const REVIEWED_WORKFLOW_PATH = '.github/reviewed-pipelines/azure-deploy.yml';
 const REVIEWED_WORKFLOW_SHA = '839e2858f1ecf944b9584460afb506c1bf86fd27';
 const REVIEWED_PIPELINE_BASE = Object.freeze({
@@ -11,6 +17,7 @@ const REVIEWED_PIPELINE_BASE = Object.freeze({
   'azure.yaml': '0fd9ff346f436cd831d8b07e1707e4f94fc70253',
   'scripts/check-coverage.py': '7c2b6a0502f26d7fd7ab9226a991000f2775cfe5',
   'scripts/test-resources.py': 'fff5459d87802f90683354893415857a51b62a32',
+  'scripts/report-storage-recovery.py': '20b2714270420a13eab9ecb35063dedb73ebbe9e',
 });
 const REQUIRED_JOBS = ['Build and local tests', 'Deploy test and run integration'];
 const REQUIRED_STEP = 'Run deployed integration tests';

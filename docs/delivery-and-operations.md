@@ -76,8 +76,9 @@ receipt remains available in the evidence artifact and Actions summary.
 [Staged workflow](../.github/reviewed-pipelines/azure-deploy.yml) ·
 [PR #31](https://github.com/niobium-nz/Niobium.Invoicing/pull/31)
 
-The readiness controller authenticates the complete predecessor pipeline and
-the staged workflow blob from protected main. Install that exact blob through
+The readiness controller authenticates the complete predecessor pipeline,
+including the storage recovery reporter, and the staged workflow blob from
+protected main. Install that exact blob through
 PR #31 with its own successful TEST deployment, candidate and trusted suites,
 and current-head reviews. Remove the staged file and pins as part of the
 activation. [PR approval handoff](pr-approval-handoff.md)

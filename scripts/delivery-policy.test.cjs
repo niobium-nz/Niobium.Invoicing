@@ -175,6 +175,13 @@ test('the exact staged workflow is read only from the immutable main revision', 
     [{ owner: 'owner', repo: 'repo', path: REVIEWED_WORKFLOW_PATH, ref: trustedSha }]);
 });
 
+test('the staged workflow cannot activate with a modified storage recovery reporter', async () => {
+  const input = stagedActivation();
+  input.state.tamperedPath = 'scripts/report-storage-recovery.py';
+  await assert.rejects(readiness(input), /Untrusted pipeline definition/);
+  assert.deepEqual(input.state.statuses.map(status => status.state), ['failure']);
+});
+
 test('any change to the reviewed predecessor or feature pipeline expires the staged proof', async () => {
   for (const pipeline of PIPELINE_FILES) {
     const predecessor = stagedActivation();
