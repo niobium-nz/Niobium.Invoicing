@@ -1,5 +1,9 @@
 # Niobium.Invoicing: implementation plan for deferred and planned work
 
+This document records the original baseline and delivery sequence. See
+the [implementation progress and verification record](implementation-progress.md)
+for delivered changes and remaining work.
+
 ## Current baseline and what should be treated as authoritative
 
 The repository’s own working instructions now state that `main` is the default branch and normal integration target, while `master` is a legacy branch. I therefore treated the latest GitHub `main` view as the current implementation baseline rather than the legacy branch the request called “master.” The same instructions also explicitly say that Niobium framework source is a read-only reference unless a task authorizes framework changes, and that Codex should match the NuGet versions actually referenced by Niobium.Invoicing to the pinned Niobium source snapshots rather than substituting current Niobium `main` or converting packages to project references. citeturn825261view4

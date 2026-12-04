@@ -46,6 +46,20 @@ the preview amounts.
 [ChatGPT configuration](invoice-mcp.md#chatgpt-with-entra-oauth) ·
 [Azure TEST deployment](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46927099265/attempts/2)
 
+## B07 deployment readiness evidence
+
+PR #63 added a bounded recheck for incomplete GitHub step metadata. The
+controller reads the jobs for the exact workflow attempt and verifies the
+current attempt before publishing a status. Readiness requires completed
+candidate and trusted deployed suites, with the trusted harness from
+protected main.
+
+The verified feature run passed 75 candidate and 75 trusted Azure TEST
+cases with zero skips. Squash merge `849f58e` installed the controller
+change after native reviews and independent approval.
+[PR #63](https://github.com/niobium-nz/Niobium.Invoicing/pull/63) ·
+[Azure TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47268529832)
+
 ## B07 local Functions HTTP verification
 
 The smoke runner starts Invoicing's compiled Azure Functions worker on
@@ -151,6 +165,20 @@ The report distinguishes a full sample with more rows from an exhausted partitio
 and counts invoice keys whose parent version could not be verified. Source
 attribution and writer fencing remain prerequisites for moving rows.
 [Legacy key inventory](invoice-item-isolation.md#read-only-legacy-key-inventory)
+
+The configured TEST biller's sample in PR #62 covered three invoice rows
+and three legacy lines. All three invoice keys had a single stable parent.
+The sample exhausted the configured biller's partition and reported no
+shared keys, malformed keys or unverified parent versions.
+[PR #62](https://github.com/niobium-nz/Niobium.Invoicing/pull/62) ·
+[Azure TEST evidence](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47259040527/artifacts/15807243529)
+
+The history cases compare committed, biller-attributed preparations with
+the stored lines and exercise a later item-only edit that does not match
+the proposal. A single parent and equivalent lines are inputs to review.
+Attribution still depends on the committed actor and change record for
+each candidate.
+[Committed preparation evidence](invoice-item-isolation.md#committed-preparation-evidence)
 
 ## B08 audited invoice soft deletion (1 December 2026, Pacific/Auckland)
 

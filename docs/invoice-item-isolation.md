@@ -117,6 +117,32 @@ that still need attribution. Each result is a storage observation. Cutover
 requires independent line ownership evidence and the source writer fence
 described above. [Deployed inventory test](../src/Niobium.Invoicing.Deployment.Tests/LegacyItemInventoryTests.cs)
 
+### Committed preparation evidence
+
+The service records `PreparationStarted` with the normalized requested
+lines before it changes the item table. `PreparationCompleted` verifies the
+persisted line values. An authenticated HTTP request records the owning
+biller as the actor on both changes. The queue path records the trusted
+consumer's authority.
+[Preparation](../src/Niobium.Invoicing.Core/Domains/InvoicePreparation.cs) ·
+[Authenticated issuance](../src/Niobium.Invoicing.Server/NewInvoice.cs) ·
+[Queue consumer](../src/Niobium.Invoicing.Server/IssueInvoiceCommandConsumer.cs)
+
+Use the parent's committed history to look for a completed preparation and
+its adjoining attributed proposal for the same biller, group and invoice.
+Verify the complete line IDs and business values across both revisions and
+the observed legacy partition. Send unfinished, missing or unattributed
+preparations and later unexplained changes to reconciliation. A later
+observed baseline reflects what the legacy table contained at that time.
+The source-partition check and writer fence remain necessary before a copy.
+
+The deployed history case and loopback Table case compare the attributed
+proposal and completion with the stored lines. Each then changes a line
+without updating the parent and checks that the later observation differs
+from the proposal.
+[Deployed history case](../src/Niobium.Invoicing.Deployment.Tests/InvoiceHistoryTests.cs) ·
+[Loopback history case](../src/Niobium.Invoicing.Integration.Tests/InvoiceHistoryStorageTests.cs)
+
 ## Evidence and acceptance
 
 An isolated check with the installed StorageTable 4.2.66 mapper round-tripped
