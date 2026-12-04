@@ -10,31 +10,35 @@ public sealed partial class DeployedInvoiceTests
     public async Task Deployed_legacy_item_inventory_reports_the_reference_partition()
     {
         const int maximumInvoiceRows = 16;
-        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(60));
+        using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(configuredReferenceBiller.HasValue ? 60 : 30));
         TableClient invoices = tables.GetTableClient(nameof(Invoice));
         TableClient lines = tables.GetTableClient(nameof(InvoiceItem));
         LegacyInvoiceItemInventory inventory = await LegacyInvoiceItemInventory.ReadAsync(invoices, lines,
             referenceInvoice, deadline.Token);
         Assert.IsTrue(inventory.ParentRows >= 1, "The inventory must see the configured reference invoice.");
-        LegacyInvoiceItemBillerSample sample = await LegacyInvoiceItemInventory.ReadBillerSampleAsync(invoices, lines,
-            referenceBiller, maximumInvoiceRows, deadline.Token);
-        Assert.IsTrue(sample.SampledInvoiceRows > 0, "The inventory must see the configured reference biller's partition.");
+        Dictionary<string, object?> evidence = new()
+        {
+            ["schema"] = 1,
+            ["environment"] = "test",
+            ["commit"] = verifiedTestCommit,
+            ["parentEvidence"] = inventory.ParentEvidence.ToString(),
+            ["parentRows"] = inventory.ParentRows,
+            ["lineRows"] = inventory.LineRows,
+            ["noncanonicalParentKeys"] = inventory.NoncanonicalParentKeys,
+            ["noncanonicalLineKeys"] = inventory.NoncanonicalLineKeys,
+        };
+        if (configuredReferenceBiller is Guid sampleBiller)
+        {
+            LegacyInvoiceItemBillerSample sample = await LegacyInvoiceItemInventory.ReadBillerSampleAsync(invoices, lines,
+                sampleBiller, maximumInvoiceRows, deadline.Token);
+            Assert.IsTrue(sample.SampledInvoiceRows > 0, "The inventory must see the configured reference biller's partition.");
+            evidence.Add("billerSample", sample);
+        }
 
         string root = Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory();
         string directory = Path.Combine(root, "artifacts", "deployed");
         Directory.CreateDirectory(directory);
-        string report = JsonSerializer.Serialize(new
-        {
-            schema = 1,
-            environment = "test",
-            commit = verifiedTestCommit,
-            parentEvidence = inventory.ParentEvidence.ToString(),
-            parentRows = inventory.ParentRows,
-            lineRows = inventory.LineRows,
-            noncanonicalParentKeys = inventory.NoncanonicalParentKeys,
-            noncanonicalLineKeys = inventory.NoncanonicalLineKeys,
-            billerSample = sample,
-        }, JsonSerializerOptions.Web);
+        string report = JsonSerializer.Serialize(evidence, JsonSerializerOptions.Web);
         await File.WriteAllTextAsync(Path.Combine(directory, "test-legacy-item-inventory.json"), report, deadline.Token);
     }
 }

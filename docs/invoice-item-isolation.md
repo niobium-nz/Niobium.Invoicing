@@ -102,13 +102,15 @@ whether the parent key is missing, shared or has one candidate that needs
 independent attribution.
 
 `test-legacy-item-inventory.json` contains the verified TEST revision and
-these counts. It also samples up to 16 rows from the configured TEST biller's
-invoice partition in Table key order and checks whether another row exists.
+these counts. With `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` configured,
+it also samples up to 16 rows from that biller's invoice partition in Table
+key order and checks whether another row exists. Fixture discovery keeps the
+report scoped to the single reference partition.
 For each canonical invoice key, it reads the matching parents across all
 billers and the legacy line partition. If the sampled owner's row version
 changes, disappears, or cannot be verified, the report counts that row
 separately. The report contains aggregate counts without biller IDs, invoice
-IDs or line content. Both inventory reads share a 60-second deadline.
+IDs or line content. The configured inventory reads share a 60-second deadline.
 
 The sample records malformed keys, shared keys, and the single-parent cases
 that still need attribution. Each result is a storage observation. Cutover
