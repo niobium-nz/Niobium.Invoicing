@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Azure.Data.Tables;
+using Microsoft.Extensions.DependencyInjection;
+using Niobium.Invoicing.History;
 using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Deployment.Tests;
@@ -18,7 +20,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(inventory.ParentRows >= 1, "The inventory must see the configured reference invoice.");
         Dictionary<string, object?> evidence = new()
         {
-            ["schema"] = 1,
+            ["schema"] = 2,
             ["environment"] = "test",
             ["commit"] = verifiedTestCommit,
             ["parentEvidence"] = inventory.ParentEvidence.ToString(),
@@ -29,8 +31,11 @@ public sealed partial class DeployedInvoiceTests
         };
         if (configuredReferenceBiller is Guid sampleBiller)
         {
+            LegacyInvoiceItemAttribution attribution = new(services.GetRequiredService<IRepository<Invoice>>(),
+                services.GetRequiredService<IRepository<InvoiceItem>>(), services.GetRequiredService<IRepository<InvoiceRevision>>(),
+                services.GetRequiredService<IRepository<InvoiceRevisionPart>>());
             LegacyInvoiceItemBillerSample sample = await LegacyInvoiceItemInventory.ReadBillerSampleAsync(invoices, lines,
-                sampleBiller, maximumInvoiceRows, deadline.Token);
+                sampleBiller, maximumInvoiceRows, deadline.Token, attribution);
             Assert.IsTrue(sample.SampledInvoiceRows > 0, "The inventory must see the configured reference biller's partition.");
             evidence.Add("billerSample", sample);
         }
