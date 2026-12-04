@@ -21,7 +21,7 @@ function fixture() {
         steps: [{ name: 'Run deployed integration tests', status: 'completed', conclusion: 'success' }] },
       { name: 'Verify trusted deployed integration', conclusion: 'success',
         steps: [{ name: `Run trusted deployed integration tests at ${trustedSha}`, status: 'completed', conclusion: 'success' }] }],
-    jobSnapshots: [], jobReads: [], evidenceWaits: [], currentRun: null,
+    jobSnapshots: [], jobReads: [], jobReadError: null, evidenceWaits: [], runReads: [], runSnapshots: [],
     comparison: { status: 'ahead' },
     created: [], statuses: [], notices: [], contentReads: [], tamperedPath: null, missingTrustedPath: null,
   };
@@ -30,6 +30,7 @@ function fixture() {
       if (method === 'runs') assert.equal(args.head_sha, 'head');
       if (method === 'jobs') {
         state.jobReads.push(args);
+        if (state.jobReadError) throw state.jobReadError;
         if (state.jobSnapshots.length) return state.jobSnapshots.shift();
       }
       return state[method];
@@ -37,7 +38,12 @@ function fixture() {
     rest: {
       actions: {
         listWorkflowRuns: 'runs', listJobsForWorkflowRunAttempt: 'jobs',
-        getWorkflowRun: async ({ run_id }) => ({ data: state.currentRun ?? state.runs.find(entry => entry.id === run_id) }),
+        getWorkflowRun: async ({ run_id }) => {
+          state.runReads.push(run_id);
+          const response = state.runSnapshots.length ? state.runSnapshots.shift() : state.runs.find(entry => entry.id === run_id);
+          if (response instanceof Error) throw response;
+          return { data: response };
+        },
       },
       pulls: { get: async () => ({ data: state.pr }), listReviews: 'reviews',
         create: async args => { state.created.push(args); throw new Error('Readiness must never create a PR.'); } },
@@ -176,7 +182,7 @@ test('green candidate tests cannot substitute for the trusted main harness', asy
 test('incomplete exact step metadata is re-read until both tests are verified', async () => {
   const input = fixture();
   const missing = structuredClone(input.state.jobs);
-  missing[1].steps = [];
+  missing[1].steps = [{ name: 'Azure login', status: 'completed', conclusion: 'success' }];
   const stale = structuredClone(input.state.jobs);
   Object.assign(stale[2].steps[0], { status: 'in_progress', conclusion: null });
   input.state.jobSnapshots.push(missing, stale);
@@ -202,13 +208,49 @@ test('persistent incomplete step metadata fails after the bounded recheck', asyn
 
 test('a superseded run attempt leaves readiness for the newer attempt', async () => {
   const input = fixture();
-  input.state.currentRun = { ...run, run_attempt: 2 };
+  input.state.runSnapshots.push(run, { ...run, run_attempt: 2 });
 
   await readiness(input);
 
   assert.equal(input.state.jobReads[0].attempt_number, 1);
   assert.equal(input.state.statuses.length, 0);
   assert.deepEqual(input.state.notices, ['A newer test run attempt is available.']);
+});
+
+test('a delayed notification cannot paint a newer in-progress attempt as failed', async () => {
+  const input = fixture();
+  input.state.runs[0] = { ...run, run_attempt: 2, status: 'in_progress', conclusion: null };
+
+  await readiness(input);
+
+  assert.deepEqual(input.state.runReads, [42]);
+  assert.equal(input.state.jobReads.length, 0);
+  assert.equal(input.state.statuses.length, 0);
+});
+
+test('a job evidence request failure cannot publish after its attempt was superseded', async () => {
+  const input = fixture();
+  input.state.jobReadError = new Error('Job read unavailable');
+  input.state.runSnapshots.push(run, { ...run, run_attempt: 2 });
+
+  await readiness(input);
+
+  assert.deepEqual(input.state.runReads, [42, 42]);
+  assert.equal(input.state.statuses.length, 0);
+});
+
+test('a failure status requires a fresh read of the same attempt', async () => {
+  const confirmed = fixture();
+  confirmed.state.jobReadError = new Error('Job read unavailable');
+  await assert.rejects(readiness(confirmed), /Job read unavailable/);
+  assert.deepEqual(confirmed.state.runReads, [42, 42]);
+  assert.deepEqual(confirmed.state.statuses.map(status => status.state), ['failure']);
+
+  const unconfirmed = fixture();
+  unconfirmed.state.jobReadError = new Error('Job read unavailable');
+  unconfirmed.state.runSnapshots.push(run, new Error('Current attempt unreadable'));
+  await assert.rejects(readiness(unconfirmed), /Current attempt unreadable/);
+  assert.equal(unconfirmed.state.statuses.length, 0);
 });
 
 test('a failed triggering run cannot reuse an older successful run for the same head', async () => {

@@ -71,9 +71,10 @@ Successful authenticated runs publish readiness for their exact feature SHA even
 GitHub can report successful jobs before their final step metadata appears.
 Readiness rechecks the selected workflow attempt for up to 10 minutes and
 45 seconds when the required jobs succeeded and their step evidence is
-incomplete. It requires both exact deployed test steps to be completed
-successfully and checks that the attempt is still current. A superseded
-attempt leaves status publication to the newer attempt.
+incomplete. A successful status requires both exact deployed test steps to
+be completed successfully. Both status writes require a current-attempt
+check. A superseded notification leaves status publication to the newer
+attempt.
 
 Required repository settings are PR-only main updates with no direct-push bypass, **one** required approval, stale-approval dismissal, up-to-date branches, and the required `Test deployment verified` status. Actions does not need permission to create or approve PRs; disable that repository setting to reinforce author-controlled creation. Verify the authenticated author before creating a PR: GitHub cannot request its author as reviewer and normally disallows formal self-approval. The owner has authorized `5he11` as reviewer when `niobium-nz` authors the PR. Check the active connection before submitting a review as either identity; a connected installation alone does not establish that the tool can act as its owner. Do not silently omit the requested reviewer or add a policy exclusion beyond GitHub's own restrictions. No CODEOWNERS approval requirement is introduced.
 

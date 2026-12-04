@@ -7,13 +7,19 @@ const PIPELINE_FILES = [WORKFLOW_PATH, 'azure.yaml', 'scripts/check-coverage.py'
 const REQUIRED_JOBS = ['Build and local tests', 'Deploy test and run integration'];
 const REQUIRED_STEP = 'Run deployed integration tests';
 const TRUSTED_TEST_JOB = 'Verify trusted deployed integration';
+const TRUSTED_TEST_STEP = 'Run trusted deployed integration tests at ';
 const TEST_EVIDENCE_DELAYS = [0, 15_000, 30_000, 60_000, 120_000, 180_000, 240_000];
+const NO_DEPLOYMENT_EVIDENCE = 'This feature commit has no successful authenticated build, test deployment and deployed integration run.';
 
 class SupersededWorkflowAttempt extends Error {}
 
+function matchesFeatureRun(run, sha, repository) {
+  return run?.head_sha === sha && run.event === 'push' && run.head_branch !== 'main' &&
+    run.head_repository?.full_name === repository && run.path === WORKFLOW_PATH;
+}
+
 function eligibleRun(run, sha, repository) {
-  return run.head_sha === sha && run.event === 'push' && run.head_branch !== 'main' &&
-    run.conclusion === 'success' && run.head_repository?.full_name === repository && run.path === WORKFLOW_PATH;
+  return matchesFeatureRun(run, sha, repository) && run.conclusion === 'success';
 }
 
 function approvedHead(reviews, head) {
@@ -42,9 +48,13 @@ async function authenticatePipeline(github, owner, repo, featureSha, trustedSha)
 }
 
 function testStepEvidence(job, name) {
-  if (!job.steps?.length) return 'incomplete';
-  const step = job.steps.find(step => step.name === name);
-  if (!step || (step.conclusion && step.conclusion !== 'success')) return 'rejected';
+  const step = job.steps?.find(step => step.name === name);
+  if (!step) {
+    const wrongBaseline = name.startsWith(TRUSTED_TEST_STEP) && job.steps?.some(candidate =>
+      candidate.status === 'completed' && /^Run trusted deployed integration tests at [a-f0-9]{40}$/.test(candidate.name));
+    return wrongBaseline ? 'rejected' : 'incomplete';
+  }
+  if (step.conclusion && step.conclusion !== 'success') return 'rejected';
   return step.conclusion === 'success' && step.status === 'completed' ? 'verified' : 'incomplete';
 }
 
@@ -61,33 +71,61 @@ async function hasDeploymentEvidence(github, owner, repo, run, trustedSha, pause
     // GitHub can publish completed jobs before it supplies their final step conclusions.
     // Re-read only the selected attempt and require success from both exact test steps.
     const candidate = testStepEvidence(deployment, REQUIRED_STEP);
-    const baseline = testStepEvidence(trusted, `Run trusted deployed integration tests at ${trustedSha}`);
+    const baseline = testStepEvidence(trusted, TRUSTED_TEST_STEP + trustedSha);
     if (candidate === 'verified' && baseline === 'verified') return true;
     if (candidate === 'rejected' || baseline === 'rejected') return false;
   }
   return false;
 }
 
-async function testedRun(github, owner, repo, sha, trustedSha, runId, pause = sleep) {
+async function selectRun(github, owner, repo, sha, runId) {
+  // A workflow_run notification addresses one run. Read its current attempt by ID.
+  if (runId) {
+    const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: runId });
+    if (run?.id !== runId) throw new Error('The deployment run could not be verified.');
+    return run;
+  }
   const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
     owner, repo, workflow_id: WORKFLOW, event: 'push', head_sha: sha, per_page: 100,
   });
-  // A failed triggering run must not borrow success from an older run of the same SHA.
-  const candidates = runId ? runs.filter(run => run.id === runId) :
-    [...runs].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).slice(0, 1);
-  for (const run of candidates) {
-    if (!eligibleRun(run, sha, `${owner}/${repo}`) || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) continue;
-    await authenticatePipeline(github, owner, repo, sha, trustedSha);
-    const verified = await hasDeploymentEvidence(github, owner, repo, run, trustedSha, pause);
-    const { data: current } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: run.id });
-    if (current.id === run.id && current.head_sha === sha && current.run_attempt > run.run_attempt) {
-      throw new SupersededWorkflowAttempt('A newer test run attempt is available.');
-    }
-    if (!verified || current.id !== run.id || current.run_attempt !== run.run_attempt ||
-        !eligibleRun(current, sha, `${owner}/${repo}`)) continue;
-    return run;
+  return [...runs].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))[0];
+}
+
+function assertCurrentAttempt(observed, expected, sha, repository) {
+  if (observed?.id !== expected.id || !matchesFeatureRun(observed, sha, repository) ||
+      !Number.isSafeInteger(observed.run_attempt) || !Number.isSafeInteger(expected.run_attempt) ||
+      observed.run_attempt < 1 || expected.run_attempt < 1) {
+    throw new Error('The current deployment run attempt could not be verified.');
   }
-  throw new Error('This feature commit has no successful authenticated build, test deployment and deployed integration run.');
+  if (observed.run_attempt > expected.run_attempt) {
+    throw new SupersededWorkflowAttempt('A newer test run attempt is available.');
+  }
+  if (observed.run_attempt !== expected.run_attempt) {
+    throw new Error('The current deployment run attempt could not be verified.');
+  }
+}
+
+async function currentAttempt(github, owner, repo, sha, expected) {
+  const { data } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: expected.id });
+  assertCurrentAttempt(data, expected, sha, `${owner}/${repo}`);
+  return data;
+}
+
+async function verifyRun(github, owner, repo, sha, trustedSha, run, pause = sleep) {
+  if (!eligibleRun(run, sha, `${owner}/${repo}`) || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) {
+    throw new Error(NO_DEPLOYMENT_EVIDENCE);
+  }
+  await authenticatePipeline(github, owner, repo, sha, trustedSha);
+  const verified = await hasDeploymentEvidence(github, owner, repo, run, trustedSha, pause);
+  if (!verified) throw new Error(NO_DEPLOYMENT_EVIDENCE);
+}
+
+async function testedRun(github, owner, repo, sha, trustedSha, runId, pause = sleep) {
+  const run = await selectRun(github, owner, repo, sha, runId);
+  await verifyRun(github, owner, repo, sha, trustedSha, run, pause);
+  const current = await currentAttempt(github, owner, repo, sha, run);
+  if (!eligibleRun(current, sha, `${owner}/${repo}`)) throw new Error(NO_DEPLOYMENT_EVIDENCE);
+  return current;
 }
 
 // This is a pre-merge agent check, never a gate between a merged PR and production.
@@ -120,21 +158,36 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
   if (eventRun && (eventRun.head_repository?.full_name !== `${owner}/${repo}` || eventRun.event !== 'push' || eventRun.head_branch === 'main')) return;
   const sha = pr?.head.sha ?? eventRun?.head_sha;
   if (!sha) throw new Error('Missing feature commit.');
-  let run;
+  if (eventRun && (!Number.isSafeInteger(eventRun.id) || eventRun.id < 1)) throw new Error('Missing deployment run ID.');
+  const run = await selectRun(github, owner, repo, sha, eventRun?.id);
+  const expected = eventRun ?? run;
+  let failure;
+  let current;
   try {
-    run = await testedRun(github, owner, repo, sha, trustedSha, eventRun?.id, pause);
+    if (expected) assertCurrentAttempt(run, expected, sha, `${owner}/${repo}`);
+    try {
+      await verifyRun(github, owner, repo, sha, trustedSha, run, pause);
+    } catch (error) {
+      failure = error;
+    }
+    // Confirm attempt identity even when job or pipeline evidence could not be read.
+    if (expected) current = await currentAttempt(github, owner, repo, sha, expected);
+    if (!failure && !eligibleRun(current, sha, `${owner}/${repo}`)) failure = new Error(NO_DEPLOYMENT_EVIDENCE);
   } catch (error) {
     if (error instanceof SupersededWorkflowAttempt) {
       core.notice(error.message);
       return;
     }
-    await github.rest.repos.createCommitStatus({ owner, repo, sha, state: 'failure', context: 'Test deployment verified',
-      description: 'A successful run with the trusted main pipeline definition is required.' });
     throw error;
   }
+  if (failure) {
+    await github.rest.repos.createCommitStatus({ owner, repo, sha, state: 'failure', context: 'Test deployment verified',
+      description: 'A successful run with the trusted main pipeline definition is required.' });
+    throw failure;
+  }
   await github.rest.repos.createCommitStatus({ owner, repo, sha, state: 'success', context: 'Test deployment verified',
-    description: 'This commit passed the authenticated deployed integration workflow.', target_url: run.html_url });
-  core.notice(`Feature commit is eligible for review: ${run.html_url}`);
+    description: 'This commit passed the authenticated deployed integration workflow.', target_url: current.html_url });
+  core.notice(`Feature commit is eligible for review: ${current.html_url}`);
 }
 
 module.exports = { mergeEligibility, readiness, testedRun, eligibleRun, approvedHead, authenticatePipeline, PIPELINE_FILES };
