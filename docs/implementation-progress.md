@@ -32,6 +32,15 @@ includes owned Azure TEST fixtures and conditional cleanup for schema 5.
 Managed link issuance and replacement follow the lifetime and biller
 replacement decision. [Recipient links](invoice-recipient-links.md#managed-link-validation)
 
+PR #61 deployed the reader at `7a6c53f2f21fa9a4db9a5424a282dc416ed6d88f`.
+The released tree passed 75 candidate and 72 trusted Azure TEST cases with
+zero skips. The deployed merge passed all five production read-only checks.
+NuGet published Contracts 2.0.73 with the merge commit in the package manifest.
+[Invoicing PR #61](https://github.com/niobium-nz/Niobium.Invoicing/pull/61) ·
+[Azure TEST](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47250522819) ·
+[Production evidence](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47255324332/artifacts/15803589220) ·
+[NuGet package](https://www.nuget.org/packages/Niobium.Invoicing.Contracts/2.0.73)
+
 ## B06 production submission failure routing
 
 The earlier verified delivery receipt release in PR #36 also has archived
