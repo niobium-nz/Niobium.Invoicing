@@ -41,6 +41,19 @@ The application's default SAS lifetime is one day.
 [Resource-token contract](api-and-messaging.md#resource-token-and-direct-table-contract) ·
 [SignatureService 4.2.80](https://github.com/niobium-nz/Niobium/blob/e82065df679af28d78b02ce1b25d78b970c57172/Niobium.Platform.Identity/SignatureService.cs)
 
+The pinned direct Table repository defaults its table name to its model type.
+It also decodes the legacy item partition as a reverse timestamp. Changing
+only the table in the legacy repository still fails to read a biller-scoped
+line. The loopback storage case proves that boundary and reads both scoped
+partitions with their new model.
+[Table repository 4.2.66](https://github.com/niobium-nz/Niobium/blob/5c527723a607c1d03c002d4aa70531c9a55a767e/Niobium.Database.StorageTable/CloudTableRepository.cs) ·
+[Biller-scoped storage case](../src/Niobium.Invoicing.Integration.Tests/BillerInvoiceItemStorageTests.cs)
+
+The storage case also compares a retained legacy line with its scoped copy
+before a conditional edit. After that edit, the scoped values differ from the
+retained source, and both the source version and the other biller's line version
+remain stable.
+
 ## Proposed key and access
 
 Use a separate internal item table. The storage model derives its partition
