@@ -245,8 +245,11 @@ against the owned parent.
 The loopback Table test enables issuance for one synthetic biller. It reads
 the saved schema-7 checkpoint and committed history independently, verifies
 the 90-day lifetime and public view, and checks that an eligible retry reuses
-the frozen notification. Core cases cover the expiry boundary, a superseded
-link and a revocation racing an already accepted enqueue.
+the frozen notification. The owning biller's replacement uses the Functions
+handler and the real Table adapter. The replacement opens the invoice, the
+original URL is denied, and another issuance retry adds no notification.
+Core cases cover the expiry boundary and a revocation racing an already
+accepted enqueue.
 
 Before enabling issuance for the reference biller in TEST, deploy the
 schema-7-capable trusted harness with issuance disabled. The hosted delivery

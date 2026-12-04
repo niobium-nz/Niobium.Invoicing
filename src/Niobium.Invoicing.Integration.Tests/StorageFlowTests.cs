@@ -1,6 +1,9 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using Azure;
 using Azure.Data.Tables;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -196,7 +199,7 @@ public sealed partial class StorageFlowTests
     }
 
     [TestMethod]
-    public async Task Managed_notification_persists_the_committed_frozen_link_and_renders_the_public_invoice()
+    public async Task Managed_notification_replays_until_the_biller_replaces_the_frozen_link()
     {
         IssueInvoiceRequest request = await NewRequest();
         request.NotifyBillee = true;
@@ -240,6 +243,37 @@ public sealed partial class StorageFlowTests
             Assert.HasCount(2, messages);
             Assert.IsTrue(original == JsonMarshaller.Marshall(messages[1].Value!),
                 "An eligible replay must preserve the frozen notification payload.");
+
+            InvoiceLifecycleFunctions handler = new(host.Services.GetRequiredService<InvoiceLifecycleFlow>());
+            DefaultHttpContext context = new();
+            context.User = await HttpBoundaryTests.Parser().ParseAsync(HttpBoundaryTests.Token(
+                [new Claim(ClaimTypes.Sid, request.BillerID.ToString()), new Claim(ClaimTypes.GroupSid, request.Tenant.ToString())]));
+            ChangeInvoiceRecipientLinkRequest replace = new()
+            {
+                Operation = Guid.NewGuid(),
+                ExpectedGeneration = checkpoint.FrozenRecipientLink.Generation,
+                Reason = "Synthetic replacement after the managed invoice was issued"
+            };
+            IActionResult changed = await handler.ReplaceInvoiceRecipientLink(context.Request,
+                request.BillerID, request.InvoiceID, replace, default);
+            Assert.IsInstanceOfType<OkObjectResult>(changed);
+            InvoiceRecipientLinkResult replacement = (InvoiceRecipientLinkResult)((OkObjectResult)changed).Value!;
+            Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
+            Assert.IsNotNull(replacement.Url);
+            Assert.AreEqual(replacement.Link.IssuedAt.AddDays(90), replacement.Link.ExpiresAt);
+
+            HTMLFlow viewer = host.Services.GetRequiredService<HTMLFlow>();
+            string newToken = QueryHelpers.ParseQuery(new Uri(replacement.Url).Query)["token"].ToString();
+            StringAssert.Contains(await viewer.RunAsync(request.BillerID, request.InvoiceID, newToken, default), "Synthetic customer");
+            ApplicationException denied = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+                viewer.RunAsync(request.BillerID, request.InvoiceID, token, default));
+            Assert.AreEqual(403, denied.ErrorCode);
+            await issue.RunAsync(request, null, CancellationToken.None);
+            Assert.HasCount(2, messages);
+            TableEntity replaced = (await invoices.GetEntityAsync<TableEntity>(saved.PartitionKey, saved.RowKey)).Value;
+            InvoiceLifecycleSnapshot replacedCheckpoint = InvoiceCheckpoint.ReadEvidence(replaced);
+            Assert.AreEqual(checkpoint.FrozenRecipientLink, replacedCheckpoint.FrozenRecipientLink);
+            Assert.AreEqual(replacement.Link.Generation, replacedCheckpoint.RecipientLink!.Generation);
         }
         finally
         {
