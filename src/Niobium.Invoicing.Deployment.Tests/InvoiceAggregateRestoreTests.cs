@@ -7,6 +7,7 @@ using Azure.Data.Tables;
 using Azure.Storage;
 using Azure.Storage.Blobs;
 using Niobium.Invoicing.History;
+using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Deployment.Tests;
@@ -28,7 +29,12 @@ public sealed partial class DeployedInvoiceTests
             ? RestoreRetainedHandoff()
             : RestoreOwnedInvoice(withPayments: true, useRetainedBlob: true);
 
-    private static async Task RestoreOwnedInvoice(bool withPayments, bool useRetainedBlob)
+    [TestMethod]
+    public Task Deployed_retained_blob_restores_the_scoped_item_checkpoint()
+        => RestoreOwnedInvoice(withPayments: true, useRetainedBlob: true, layout: InvoiceItemLayout.BillerScoped);
+
+    private static async Task RestoreOwnedInvoice(bool withPayments, bool useRetainedBlob,
+        InvoiceItemLayout layout = InvoiceItemLayout.Legacy)
     {
         await VerifiedTestFunctionApp();
         long id = await SeedOwnedRestoreInvoice();
@@ -37,6 +43,7 @@ public sealed partial class DeployedInvoiceTests
         request.ChangeReason = "Synthetic initial backup revision";
         using (HttpResponseMessage created = await Post(request, Token(biller, tenant)))
             Assert.AreEqual(HttpStatusCode.OK, created.StatusCode);
+        TableEntity? retainedLegacy = layout == InvoiceItemLayout.BillerScoped ? await ScopeIssuedFixtureItems(id) : null;
         request.InvoiceItems[0].Quantity = 2;
         request.ChangeReason = "Synthetic backup quantity edit";
         using (HttpResponseMessage updated = await Post(request, Token(biller, tenant)))
@@ -56,7 +63,7 @@ public sealed partial class DeployedInvoiceTests
         }
 
         TableEntity owner = await Read(id);
-        VerifyOwnedRestoreInvoice(owner, id);
+        VerifyOwnedRestoreInvoice(owner, id, layout);
         int lifecycleVersion = withPayments ? 3 : 2;
         InvoiceRevision[] revisions = (await ReadHistory(id, expectedLifecycleVersion: lifecycleVersion))
             .Select(entry => entry.Revision).ToArray();
@@ -64,7 +71,7 @@ public sealed partial class DeployedInvoiceTests
             "The fixture must have its committed edits and multipart history.");
 
         RestorePayment? payments = withPayments ? new(receipt, reversal) : null;
-        List<CapturedRestoreRow> captured = await CaptureOwnedRestoreRows(id, owner, revisions, payments);
+        List<CapturedRestoreRow> captured = await CaptureOwnedRestoreRows(id, owner, revisions, payments, layout);
         Assert.IsTrue(owner.ETag == (await Read(id)).ETag, "The captured invoice must retain its observed version.");
 
         DateTimeOffset cutoff = DateTimeOffset.UtcNow;
@@ -97,7 +104,7 @@ public sealed partial class DeployedInvoiceTests
             InvoiceSoftDeletion deletion = await SoftDelete(id, archive, Token(biller, tenant));
             Assert.AreEqual(archive.Operation, deletion.Operation);
             TableEntity archived = await Read(id);
-            VerifyOwnedRestoreInvoice(archived, id);
+            VerifyOwnedRestoreInvoice(archived, id, layout);
             Assert.AreNotEqual(owner.ETag, archived.ETag);
             InvoiceLifecycleSnapshot archivedCheckpoint = InvoiceCheckpoint.ReadEvidence(archived);
             Assert.AreEqual(deletion, archivedCheckpoint.SoftDeletion,
@@ -119,6 +126,8 @@ public sealed partial class DeployedInvoiceTests
 
         RestoreFixture fixture = new(id, cutoff, snapshot, captured, outageRows, revisions,
             payments, useRetainedBlob ? new(functionKey!, expectedHtml!) : null);
+        if (retainedLegacy is not null)
+            await RequireCompleteRecoveryRows(outageRows, id, layout);
         if (blob is not null && recoveryDrill == RecoveryDrillPhase.Capture)
         {
             await WriteRetainedHandoff(fixture, blob.Receipt, archiveOperation);
@@ -128,6 +137,14 @@ public sealed partial class DeployedInvoiceTests
             return;
         }
         RestoreReport report = await RestorePreparedInvoice(fixture, ReadRetained, requireAgedCopy: false);
+        if (retainedLegacy is not null)
+        {
+            TableEntity currentLegacy = (await tables.GetTableClient(nameof(InvoiceItem)).GetEntityAsync<TableEntity>(
+                retainedLegacy.PartitionKey, retainedLegacy.RowKey)).Value;
+            Assert.AreEqual(retainedLegacy.ETag, currentLegacy.ETag,
+                "The retained legacy line must keep its version during scoped recovery.");
+            report = report with { Name = "test-invoice-scoped-item-restore.json" };
+        }
         await WriteRestoreReport(report);
 
         async Task<byte[]> ReadRetained()
@@ -151,13 +168,16 @@ public sealed partial class DeployedInvoiceTests
     }
 
     private static async Task<List<CapturedRestoreRow>> CaptureOwnedRestoreRows(long id, TableEntity owner,
-        IEnumerable<InvoiceRevision> revisions, RestorePayment? operations)
+        IEnumerable<InvoiceRevision> revisions, RestorePayment? operations,
+        InvoiceItemLayout layout = InvoiceItemLayout.Legacy)
     {
         await RequireUnsharedFixtureParent(biller, id, owner.ETag);
         List<CapturedRestoreRow> captured = [CaptureRow(tables.GetTableClient(nameof(Invoice)), owner)];
-        TableClient items = tables.GetTableClient(nameof(InvoiceItem));
-        TableEntity line = (await items.GetEntityAsync<TableEntity>(InvoiceItem.BuildPartitionKey(id), InvoiceItem.BuildRowKey(1))).Value;
-        Assert.IsTrue(line.GetString(nameof(InvoiceItem.Subject)) == itemSubject, "The line must belong to this test.");
+        (string tableName, string partition) = RecoveryItemLocation(id, layout);
+        TableClient items = tables.GetTableClient(tableName);
+        TableEntity line = (await items.GetEntityAsync<TableEntity>(partition, InvoiceItem.BuildRowKey(1))).Value;
+        Assert.IsTrue(line.GetString(nameof(InvoiceItem.Subject)) == itemSubject
+            && line.GetInt32(nameof(InvoiceItem.Quantity)) == 2, "The copy must contain the owned edited line.");
         captured.Add(CaptureRow(items, line));
         foreach (InvoiceRevision revision in revisions)
             await CaptureRevision(revision, captured);
@@ -177,6 +197,11 @@ public sealed partial class DeployedInvoiceTests
         captured.AddRange(evidence.Receipts.Select(row => CaptureRow(payments, row)));
         return captured;
     }
+
+    private static (string Table, string Partition) RecoveryItemLocation(long id, InvoiceItemLayout layout)
+        => layout == InvoiceItemLayout.BillerScoped
+            ? (nameof(BillerInvoiceItem), BillerInvoiceItem.BuildPartitionKey(biller, id))
+            : (nameof(InvoiceItem), InvoiceItem.BuildPartitionKey(id));
 
     private static async Task<RestoreReport> RestorePreparedInvoice(
         RestoreFixture fixture, Func<Task<byte[]>> readRetained, bool requireAgedCopy)
@@ -382,13 +407,14 @@ public sealed partial class DeployedInvoiceTests
         return age;
     }
 
-    private static void VerifyOwnedRestoreInvoice(TableEntity invoice, long id)
+    private static void VerifyOwnedRestoreInvoice(TableEntity invoice, long id,
+        InvoiceItemLayout layout = InvoiceItemLayout.Legacy)
     {
         Assert.IsTrue(invoice.PartitionKey == Invoice.BuildPartitionKey(biller) && invoice.RowKey == Invoice.BuildRowKey(id)
             && invoice.GetGuid(nameof(Invoice.Billee)) == customer && invoice.GetGuid(nameof(Invoice.Tenant)) == tenant
-            && !InvoiceCheckpoint.HasBillerScopedItems(invoice)
+            && InvoiceCheckpoint.HasBillerScopedItems(invoice) == (layout == InvoiceItemLayout.BillerScoped)
             && !invoice.ContainsKey(nameof(Invoice.Token)) && !invoice.ContainsKey(nameof(Invoice.Delivered)),
-            "The drill requires this test's own unsent invoice with legacy items.");
+            "The drill requires this test's own unsent invoice and the expected item layout.");
     }
 
     private static async Task<byte[]> ReadRenderedInvoiceDigest(long id, string functionKey)

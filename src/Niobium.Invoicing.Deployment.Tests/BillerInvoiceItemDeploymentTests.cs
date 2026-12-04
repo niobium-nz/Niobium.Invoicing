@@ -17,29 +17,13 @@ public sealed partial class DeployedInvoiceTests
         using (HttpResponseMessage issued = await Post(request, credential))
             Assert.AreEqual(HttpStatusCode.OK, issued.StatusCode);
 
-        TableEntity parent = await Read(id);
-        VerifyOwnedRestoreInvoice(parent, id);
+        TableEntity retained = await ScopeIssuedFixtureItems(id);
+        TableEntity selected = await Read(id);
+        VerifyOwnedRestoreInvoice(selected, id, InvoiceItemLayout.BillerScoped);
         string invoiceKey = Invoice.BuildRowKey(id);
         string rowKey = InvoiceItem.BuildRowKey(1);
         TableClient legacy = tables.GetTableClient(nameof(InvoiceItem));
-        TableEntity retained = (await legacy.GetEntityAsync<TableEntity>(invoiceKey, rowKey)).Value;
-        Assert.AreEqual(itemSubject, retained.GetString(nameof(InvoiceItem.Subject)));
-        await RequireUnsharedFixtureParent(biller, id, parent.ETag);
-
-        TableClient scoped = tables.GetTableClient(nameof(BillerInvoiceItem));
         string partition = BillerInvoiceItem.BuildPartitionKey(biller, id);
-        TableEntity copy = new(retained.ToDictionary(field => field.Key, field => field.Value))
-        {
-            PartitionKey = partition,
-            RowKey = rowKey,
-            Timestamp = null,
-            ETag = default
-        };
-        await scoped.AddEntityAsync(copy);
-        Assert.IsTrue(scopedItemFixtures.Add((biller, id)));
-        InvoiceCheckpoint.SelectBillerScopedFixtureItems(parent);
-        await tables.GetTableClient(nameof(Invoice)).UpdateEntityAsync(parent, parent.ETag, TableUpdateMode.Merge);
-        Assert.IsTrue(InvoiceCheckpoint.HasBillerScopedItems(await Read(id)));
 
         const string description = "Scoped TEST quantity edit";
         request.InvoiceItems[0].Quantity = 3;
@@ -49,7 +33,7 @@ public sealed partial class DeployedInvoiceTests
 
         TableEntity checkpoint = await Read(id);
         Assert.IsTrue(InvoiceCheckpoint.HasBillerScopedItems(checkpoint));
-        Assert.AreNotEqual(parent.ETag, checkpoint.ETag);
+        Assert.AreNotEqual(selected.ETag, checkpoint.ETag);
         var history = (await ReadHistory(id))[0];
         Assert.AreEqual(InvoiceCheckpoint.ReadHistoryReference(checkpoint), history.Revision.ID);
         InvoiceItem line = history.Snapshot.Lines.Single();
@@ -87,7 +71,8 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(3, editedLine.GetInt32(nameof(InvoiceItem.Quantity)));
         Assert.AreEqual(description, editedLine.GetString(nameof(InvoiceItem.Description)));
         // The row already exists. An unexpectedly writable grant still cannot create a duplicate.
-        Assert.AreEqual(403, await SasInsert(reader, copy));
+        TableEntity duplicate = new(partition, rowKey) { [nameof(InvoiceItem.Subject)] = itemSubject };
+        Assert.AreEqual(403, await SasInsert(reader, duplicate));
 
         using HttpResponseMessage oldGrant = await ItemResourceToken(invoiceKey, credential);
         Assert.AreEqual(HttpStatusCode.Forbidden, oldGrant.StatusCode);
@@ -95,5 +80,28 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(HttpStatusCode.Forbidden, wrongOwner.StatusCode);
         using HttpResponseMessage wrongGroup = await ItemResourceToken(invoiceKey, Token(biller, Guid.NewGuid()), nameof(BillerInvoiceItem));
         Assert.AreEqual(HttpStatusCode.Forbidden, wrongGroup.StatusCode);
+    }
+
+    private static async Task<TableEntity> ScopeIssuedFixtureItems(long id)
+    {
+        Assert.Contains((biller, id), invoices, "The runner must own the seeded invoice.");
+        TableEntity parent = await Read(id);
+        VerifyOwnedRestoreInvoice(parent, id);
+        Assert.IsTrue(String.IsNullOrWhiteSpace(parent.GetString(nameof(Invoice.RecipientEmail))),
+            "The scoped fixture must have a blank recipient.");
+        string invoiceKey = Invoice.BuildRowKey(id);
+        string rowKey = InvoiceItem.BuildRowKey(1);
+        TableClient legacy = tables.GetTableClient(nameof(InvoiceItem));
+        TableEntity retained = (await legacy.GetEntityAsync<TableEntity>(invoiceKey, rowKey)).Value;
+        Assert.AreEqual(itemSubject, retained.GetString(nameof(InvoiceItem.Subject)));
+        await RequireUnsharedFixtureParent(biller, id, parent.ETag);
+
+        string partition = BillerInvoiceItem.BuildPartitionKey(biller, id);
+        TableEntity copy = (Backup(legacy, retained) with { Partition = partition }).BuildEntity();
+        await tables.GetTableClient(nameof(BillerInvoiceItem)).AddEntityAsync(copy);
+        Assert.IsTrue(scopedItemFixtures.Add((biller, id)));
+        InvoiceCheckpoint.SelectBillerScopedFixtureItems(parent);
+        await tables.GetTableClient(nameof(Invoice)).UpdateEntityAsync(parent, parent.ETag, TableUpdateMode.Merge);
+        return retained;
     }
 }

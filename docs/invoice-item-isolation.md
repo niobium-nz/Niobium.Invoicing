@@ -91,8 +91,9 @@ for an owned TEST invoice.
    legacy by default. Inventory clients, credentials and cooperating writers.
    Upgrade direct clients and verify the new grant. Before enabling the new
    location for an invoice, stop issuing legacy grants for it and account for
-   outstanding SAS and external access. Extend the retained-copy drill to
-   capture and restore the selected item table.
+   outstanding SAS and external access. The scoped TEST retained-copy case
+   covers the selected lines, committed history, payments and rendered invoice.
+   Verify backup and recovery at the proposed rollout scope.
 2. Pilot new invoices in TEST. Verify that every line consumer dispatches from
    the parent selection and that a new invoice receives key isolation from
    its first write. Keep the existing issuance checkpoint rules.

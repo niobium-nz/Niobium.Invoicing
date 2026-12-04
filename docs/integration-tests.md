@@ -73,8 +73,14 @@ reject wrong-biller, wrong-group and legacy-layout requests for a scoped invoice
 The candidate deployed case scopes one freshly created synthetic invoice in
 Azure TEST. It verifies an authenticated HTTP edit, unchanged retained legacy
 line, committed history, debug HTML, and a real signed Table read. Cleanup
-requires fixture ownership and concrete parent and line ETags. The retained-copy
-drill continues to verify legacy-layout fixtures.
+requires fixture ownership and concrete parent and line ETags.
+
+The scoped retained-copy case restores the parent, its selected line, committed
+history and payment evidence after removing the owned fixture rows. It verifies
+the rendered invoice and the unchanged ETag of the retained legacy line. The
+inline run writes `test-invoice-scoped-item-restore.json` alongside the legacy
+restore receipts. The separately scheduled aged-copy rehearsal uses the legacy
+layout.
 [Local cases](../src/Niobium.Invoicing.Integration.Tests/BillerInvoiceItemStorageTests.cs) ·
 [Deployed case](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs)
 
