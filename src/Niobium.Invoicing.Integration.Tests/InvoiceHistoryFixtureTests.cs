@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Azure;
 using Azure.Data.Tables;
 using Moq;
@@ -38,13 +39,14 @@ public sealed class InvoiceHistoryFixtureTests
     [TestMethod]
     [DataRow(1)]
     [DataRow(2)]
+    [DataRow(3)]
     public async Task Cleanup_scopes_both_queries_to_the_owned_invoice_and_uses_observed_versions(int version)
     {
         TableEntity root = Row(false), part = Row(true);
         root["Version"] = version;
         Mock<TableClient> roots = Table(root), parts = Table(part);
         bool parentDeleted = false;
-        await InvoiceHistoryFixture.RemoveAsync(roots.Object, parts.Object, Anchored(), biller, invoice, customer, () =>
+        await InvoiceHistoryFixture.RemoveAsync(roots.Object, parts.Object, Anchored(softDeleted: version == 3), biller, invoice, customer, () =>
         {
             roots.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
             parts.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -64,6 +66,7 @@ public sealed class InvoiceHistoryFixtureTests
     [DataRow("invoice")]
     [DataRow("version")]
     [DataRow("root-version")]
+    [DataRow("root-version-mismatch")]
     [DataRow("etag")]
     [DataRow("revision")]
     [DataRow("foreign-revision")]
@@ -79,6 +82,9 @@ public sealed class InvoiceHistoryFixtureTests
                 part["InvoiceCreated"] = Invoice.ParseID(invoice).AddDays(1);
                 break;
             case "root-version":
+                root["Version"] = 4;
+                break;
+            case "root-version-mismatch":
                 root["Version"] = 3;
                 break;
             case "version":
@@ -96,7 +102,8 @@ public sealed class InvoiceHistoryFixtureTests
         }
         Mock<TableClient> roots = Table(root), parts = Table(part);
         bool parentDeleted = false;
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => InvoiceHistoryFixture.RemoveAsync(roots.Object, parts.Object, Owned(), biller, invoice, customer,
+        TableEntity owned = corruption == "root-version-mismatch" ? Anchored() : Owned();
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => InvoiceHistoryFixture.RemoveAsync(roots.Object, parts.Object, owned, biller, invoice, customer,
             () => { parentDeleted = true; return Task.CompletedTask; }));
         Assert.IsFalse(parentDeleted);
         roots.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -117,12 +124,28 @@ public sealed class InvoiceHistoryFixtureTests
         await Assert.ThrowsExactlyAsync<RequestFailedException>(() => InvoiceHistoryFixture.RemoveAsync(absent.Object, absent.Object, versioned, biller, invoice, customer, () => Task.CompletedTask));
     }
 
-    private TableEntity Anchored()
+    private TableEntity Anchored(bool softDeleted = false)
     {
         TableEntity owned = Owned();
         owned[nameof(Invoice.IssuanceState)] = "lifecycle-v1";
-        owned["LifecycleData"] = "{\"Version\":2,\"Preparation\":3,\"WriteID\":\"" + Guid.NewGuid().ToString("N")
-            + "\",\"HistoryRevision\":\"" + revision.ToString() + "\"}";
+        JsonObject lifecycle = new()
+        {
+            ["Version"] = softDeleted ? 4 : 2,
+            ["Preparation"] = 3,
+            ["WriteID"] = Guid.NewGuid().ToString("N"),
+            ["HistoryRevision"] = revision.ToString()
+        };
+        if (softDeleted)
+        {
+            lifecycle["SoftDeletion"] = new JsonObject
+            {
+                ["Operation"] = Guid.NewGuid().ToString(),
+                ["Actor"] = biller.ToString(),
+                ["Reason"] = "Archive the synthetic invoice",
+                ["At"] = DateTimeOffset.UtcNow
+            };
+        }
+        owned[nameof(Invoice.LifecycleData)] = lifecycle.ToJsonString();
         return owned;
     }
 

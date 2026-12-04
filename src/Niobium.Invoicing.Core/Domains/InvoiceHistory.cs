@@ -23,11 +23,15 @@ public partial class InvoiceDomain
     private async Task PersistWithHistoryAsync(Invoice next, InvoiceChangeKind kind, string reason,
         IReadOnlyList<InvoiceItem>? lines = null, InvoiceLineEvidence lineEvidence = InvoiceLineEvidence.Observed,
         InvoiceChangeAuthority authority = InvoiceChangeAuthority.UnattributedCoreCaller, string actor = "InvoiceDomain",
-        InvoicePaymentPosition? payments = null, CancellationToken cancellationToken = default)
+        InvoicePaymentPosition? payments = null, InvoiceSoftDeletion? softDeletion = null,
+        bool initializeScopedItems = false,
+        CancellationToken cancellationToken = default)
     {
         bool paymentChange = kind is InvoiceChangeKind.PaymentReceived or InvoiceChangeKind.PaymentReversed;
         if ((payments != null) != paymentChange)
             throw Conflict("A payment change requires its verified payment position.");
+        if ((softDeletion != null) != (kind == InvoiceChangeKind.SoftDeleted))
+            throw Conflict("Soft deletion requires its operation and audit evidence.");
         if (authority == InvoiceChangeAuthority.UnattributedCoreCaller && historyOrigin != null)
         {
             authority = historyOrigin.Authority;
@@ -49,8 +53,8 @@ public partial class InvoiceDomain
 
         // Observe the actual lines even when invoice fields have not changed.
         // ETags and timestamps do not constitute a business-content change.
-        InvoiceItem[] observed = await historyItems.GetAsync(InvoiceItem.BuildPartitionKey(current.GetID()),
-            cancellationToken: cancellationToken).ToArrayAsync(cancellationToken);
+        InvoiceItem[] observed = initializeScopedItems
+            ? [] : await historyItems.ReadAsync(current, cancellationToken).ToArrayAsync(cancellationToken);
         RequireHistoryCapacity(current, observed);
         if (lines != null)
             RequireHistoryCapacity(next, lines, requested: kind == InvoiceChangeKind.PreparationStarted);
@@ -82,7 +86,7 @@ public partial class InvoiceDomain
         else if (lineEvidence == InvoiceLineEvidence.Verified && !InvoiceRevision.MatchesLines(lines, observed))
             throw Conflict("Invoice lines changed before their history could be verified.");
         InvoiceRevision.Prepared prepared = InvoiceRevision.CaptureWithinCapacity(next, lines, lineEvidence,
-            new(kind, authority, actor, reason, clock.GetUtcNow()), previous, payments)
+            new(kind, authority, actor, reason, softDeletion?.At ?? clock.GetUtcNow()), previous, payments, softDeletion)
             ?? throw (kind == InvoiceChangeKind.PreparationStarted
                 ? BadRequest("Requested invoice history exceeds the supported snapshot size.")
                 : Conflict("Existing invoice history exceeds the supported snapshot size."));
@@ -92,10 +96,14 @@ public partial class InvoiceDomain
             await RecordRevisionAsync(baseline, cancellationToken);
         await RecordRevisionAsync(prepared, cancellationToken);
         next.ReferenceHistory(prepared.Revision.ID);
+        if (initializeScopedItems)
+            next.SelectInitialBillerScopedItems();
         // The proposed payment snapshot was encoded separately. Never make an
         // unanchored schema-3 invoice readable, even during in-memory preparation.
         if (payments != null)
             next.ReferencePayments(payments);
+        if (softDeletion != null)
+            next.ReferenceSoftDeletion(softDeletion);
         // The only commit point: a conditional invoice update references already
         // verified immutable records. Failed competing writes leave unreferenced
         // candidates, which readers never discover by scanning the history table.

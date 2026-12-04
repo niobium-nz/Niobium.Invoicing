@@ -11,6 +11,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Niobium.Database.StorageTable;
+using Niobium.Invoicing.Drafts;
+using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Deployment.Tests;
@@ -24,12 +26,16 @@ public sealed partial class DeployedInvoiceTests
     private static TableServiceClient tables = null!;
     private static ServiceBusClient bus = null!;
     private static ServiceProvider services = null!;
-    private static readonly Guid tenant = Guid.NewGuid();
-    private static readonly Guid biller = Guid.NewGuid();
-    private static readonly Guid customer = Guid.NewGuid();
-    private static readonly string itemSubject = $"Synthetic CI service {biller:N}";
+    private static Guid tenant = Guid.NewGuid();
+    private static Guid biller = Guid.NewGuid();
+    private static Guid customer = Guid.NewGuid();
+    private static string itemSubject => $"Synthetic CI service {biller:N}";
     private static readonly List<(Guid Biller, long ID)> invoices = [];
+    private static readonly HashSet<(Guid Biller, long ID)> notificationFixtures = [];
+    private static readonly HashSet<(Guid Biller, long ID)> scopedItemFixtures = [];
+    private static bool receiptConsumerIndexed;
     private static Guid referenceBiller;
+    private static Guid? configuredReferenceBiller;
     private static long referenceInvoice;
     private const string ReferenceTerms = "Niobium.Invoicing CI reference fixture";
 
@@ -38,6 +44,7 @@ public sealed partial class DeployedInvoiceTests
     {
         diagnosticsStarted = DateTimeOffset.UtcNow;
         Assert.AreEqual("test", Required("TEST_ENVIRONMENT"), "Only the test environment is allowed.");
+        recoveryDrill = ReadRecoveryDrillPhase();
         Uri endpoint = new(Required("TEST_API_URL"));
         Assert.IsTrue(endpoint.Scheme == "https" && endpoint.Host.EndsWith(".azurewebsites.net", StringComparison.Ordinal)
             && endpoint.Host.Contains("test", StringComparison.OrdinalIgnoreCase), "A test Azure Functions hostname is required.");
@@ -49,6 +56,8 @@ public sealed partial class DeployedInvoiceTests
         http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(40) };
         string expected = Required("TEST_EXPECTED_COMMIT");
         Assert.IsTrue(expected.Length == 40 && expected.All(Char.IsAsciiHexDigit), "The exact tested commit is required.");
+        if (recoveryDrill == RecoveryDrillPhase.Inline)
+            await PrepareTelemetryAuthenticationAsync();
         await Eventually(async () =>
         {
             try
@@ -74,7 +83,21 @@ public sealed partial class DeployedInvoiceTests
         _ = Required("TEST_SIGNING_KEY");
         _ = Required("TEST_TOKEN_ISSUER");
         _ = Required("TEST_TOKEN_AUDIENCE");
-        await EnsureReferenceInvoice();
+        if (recoveryDrill == RecoveryDrillPhase.Inline)
+        {
+            receiptConsumerIndexed = await IsNotificationReceiptConsumerIndexed();
+            await EnsureReferenceInvoice();
+        }
+    }
+
+    public TestContext TestContext { get; set; } = null!;
+
+    [TestInitialize]
+    public void RequireRecoveryCase()
+    {
+        if (recoveryDrill != RecoveryDrillPhase.Inline)
+            Assert.AreEqual(nameof(Deployed_retained_blob_restores_the_committed_invoice_cutoff), TestContext.TestName,
+                "A split recovery phase must select the retained-copy case.");
     }
 
     [ClassCleanup]
@@ -96,8 +119,11 @@ public sealed partial class DeployedInvoiceTests
         if (bus != null)
             await bus.DisposeAsync();
         services?.Dispose();
-        await CaptureStorageRecoveryEvidence();
-        await CaptureHostDiagnostics();
+        if (recoveryDrill == RecoveryDrillPhase.Inline)
+        {
+            await CaptureStorageRecoveryEvidence();
+            await CaptureHostDiagnostics();
+        }
         http?.Dispose();
         if (failures.Count > 0)
             throw new AggregateException("Synthetic test fixture cleanup failed.", failures);
@@ -144,6 +170,8 @@ public sealed partial class DeployedInvoiceTests
         using HttpResponseMessage view = await http.GetAsync($"/{biller}/invoices/{id}?token={linkToken}");
         Assert.AreEqual(HttpStatusCode.OK, view.StatusCode);
         Assert.AreEqual("text/html", view.Content.Headers.ContentType?.MediaType);
+        Assert.IsTrue(view.Headers.CacheControl?.NoStore is true);
+        CollectionAssert.AreEqual(new[] { "no-referrer" }, view.Headers.GetValues("Referrer-Policy").ToArray());
         string html = await view.Content.ReadAsStringAsync();
         StringAssert.Contains(html, "Synthetic CI customer");
         StringAssert.Contains(html, "&lt;script&gt;literal&lt;/script&gt;");
@@ -171,20 +199,29 @@ public sealed partial class DeployedInvoiceTests
         };
         await using ServiceBusSender sender = bus.CreateSender("issueinvoicecommand");
         await sender.SendMessageAsync(new ServiceBusMessage(JsonMarshaller.Marshall(command)) { MessageId = Guid.NewGuid().ToString(), ContentType = "application/json" });
-        await Eventually(async () => (await Read(id)).GetInt64(nameof(Invoice.GrandTotalCents)) == 11500L, "The real queue consumer did not persist the invoice.");
-        TableEntity saved = await Read(id);
-        Assert.AreEqual(PreparationCheckpoint.Ready, InvoiceCheckpoint.ReadActive(saved));
+        TableEntity saved = await WaitForPreparedInvoice(11500L);
         Assert.IsFalse(saved.ContainsKey(nameof(Invoice.Token)));
         Assert.IsFalse(saved.ContainsKey(nameof(Invoice.Delivered)));
         // Observe a second completed processing cycle without competing with the real notification consumer.
         command.InvoiceItems[0].Quantity = 2;
         await sender.SendMessageAsync(new ServiceBusMessage(JsonMarshaller.Marshall(command)) { MessageId = Guid.NewGuid().ToString(), ContentType = "application/json" });
-        await Eventually(async () => (await Read(id)).GetInt64(nameof(Invoice.GrandTotalCents)) == 23000L, "The real queue consumer did not persist the update.");
-        Assert.AreEqual(PreparationCheckpoint.Ready, InvoiceCheckpoint.ReadActive(await Read(id)));
+        await WaitForPreparedInvoice(23000L);
+
+        async Task<TableEntity> WaitForPreparedInvoice(long total)
+        {
+            TableEntity? prepared = null;
+            await Eventually(async () =>
+            {
+                prepared = await Read(id);
+                return prepared.GetInt64(nameof(Invoice.GrandTotalCents)) == total
+                    && InvoiceCheckpoint.ReadActive(prepared) == PreparationCheckpoint.Ready;
+            }, "The real queue consumer did not finish preparing the expected invoice.");
+            return prepared!;
+        }
     }
 
     [TestMethod]
-    public async Task Real_test_notification_service_accepts_an_invoice_for_the_approved_mailbox()
+    public async Task Real_test_notification_service_confirms_delivery_for_the_approved_mailbox()
     {
         string recipient = Required("TEST_NOTIFICATION_RECIPIENT");
         Assert.IsTrue(System.Net.Mail.MailAddress.TryCreate(recipient, out _), "A valid approved test mailbox is required.");
@@ -203,6 +240,7 @@ public sealed partial class DeployedInvoiceTests
             NotifyBillee = true
         };
         await using ServiceBusSender incoming = bus.CreateSender("issueinvoicecommand");
+        notificationFixtures.Add((sender, id));
         await incoming.SendMessageAsync(new ServiceBusMessage(JsonMarshaller.Marshall(command))
         {
             MessageId = Guid.NewGuid().ToString(),
@@ -216,7 +254,29 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsFalse(string.IsNullOrWhiteSpace(token));
         using HttpResponseMessage html = await http.GetAsync($"/{sender}/invoices/{id}?token={token}");
         Assert.AreEqual(HttpStatusCode.OK, html.StatusCode);
-        // Delivered is an enqueue acknowledgement, not a provider receipt. Do not steal the real consumer's messages.
+        int? statusCode = null;
+        InvoiceDeliveryState? delivery = null;
+        try
+        {
+            await Eventually(async () =>
+            {
+                using HttpRequestMessage statusRequest = new(HttpMethod.Get, $"/{sender}/invoices/{id}/status");
+                statusRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(sender, group));
+                using HttpResponseMessage statusResponse = await http.SendAsync(statusRequest);
+                statusCode = (int)statusResponse.StatusCode;
+                if (!statusResponse.IsSuccessStatusCode)
+                    return false;
+                InvoiceLifecycleStatus? status = JsonSerializer.Deserialize<InvoiceLifecycleStatus>(
+                    await statusResponse.Content.ReadAsStringAsync(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                delivery = status?.Delivery;
+                return status is { Delivery: InvoiceDeliveryState.Delivered, ConfirmedDeliveredAt: not null, Notification: not null };
+            }, "The owned invoice did not project a verified provider delivery receipt.");
+        }
+        catch (AssertFailedException)
+        {
+            string evidence = await DescribeReceiptBoundaryAsync(sender, id);
+            Assert.Fail($"The owned invoice did not project a verified delivery receipt. HTTP {statusCode}; delivery {delivery}. {evidence}");
+        }
     }
 
     [TestMethod]
@@ -310,6 +370,7 @@ public sealed partial class DeployedInvoiceTests
 
         using HttpRequestMessage request = new(HttpMethod.Get, $"/email/{referenceBiller}/invoices/{id}");
         request.Headers.Add("x-functions-key", await ReadExistingTestFunctionKey());
+        notificationFixtures.Add((referenceBiller, id));
         using HttpResponseMessage response = await http.SendAsync(request);
         Assert.AreEqual(HttpStatusCode.Created, response.StatusCode);
         Assert.AreEqual(0, (await response.Content.ReadAsByteArrayAsync()).Length);
@@ -447,6 +508,16 @@ public sealed partial class DeployedInvoiceTests
         return app;
     }
 
+    private static async Task<bool> IsNotificationReceiptConsumerIndexed()
+    {
+        string app = await VerifiedTestFunctionApp();
+        string count = await ReadAzureValue("functionapp", "function", "list",
+            "--resource-group", Required("AZURE_RESOURCE_GROUP"), "--name", app,
+            "--query", "length([?name=='InvoiceNotificationDeliveryConsumer' || ends_with(name, '/InvoiceNotificationDeliveryConsumer')])");
+        Assert.IsTrue(count is "0" or "1", "An unambiguous test receipt listener result is required.");
+        return count == "1";
+    }
+
     private static async Task<string> ReadExistingTestFunctionKey()
     {
         string app = await VerifiedTestFunctionApp();
@@ -464,7 +535,14 @@ public sealed partial class DeployedInvoiceTests
 
     private static async Task<string> ReadAzureValueAs(string output, CancellationToken cancellationToken, params string[] arguments)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        (int code, string value, string reason) = await QueryAzureAsync(output, cancellationToken, arguments);
+        Assert.AreEqual(0, code, $"Unable to read the existing test app through the workflow Azure identity ({reason}).");
+        return value;
+    }
+
+    private static Task<(int Code, string Value, string Reason)> QueryAzureAsync(string output,
+        CancellationToken cancellationToken, params string[] arguments)
+    {
         ProcessStartInfo start = new("az")
         {
             UseShellExecute = false,
@@ -475,25 +553,73 @@ public sealed partial class DeployedInvoiceTests
             start.ArgumentList.Add(argument);
         foreach (string argument in new[] { "--only-show-errors", "--output", output })
             start.ArgumentList.Add(argument);
+        return RunAzureReadAsync(start, TimeSpan.FromSeconds(60), cancellationToken);
+    }
+
+    internal static async Task<(int Code, string Value, string Reason)> RunAzureReadAsync(ProcessStartInfo start,
+        TimeSpan maximumReadTime, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         using Process process = Process.Start(start) ?? throw new InvalidOperationException("Azure CLI could not start.");
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
-        Task<string> standardOutput = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        timeout.CancelAfter(maximumReadTime);
+        Task<string> result = process.StandardOutput.ReadToEndAsync(timeout.Token);
         Task<string> error = process.StandardError.ReadToEndAsync(timeout.Token);
         try
         {
             await process.WaitForExitAsync(timeout.Token);
-            string value = await standardOutput;
-            _ = await error; // Never include CLI responses, which can contain keys, in test output.
-            Assert.AreEqual(0, process.ExitCode, "Unable to read the existing test app through the workflow Azure identity.");
-            return value.Trim();
+            string value = await result;
+            string detail = await error;
+            // Return only fixed error categories. Azure CLI output can include credentials or test data.
+            return (process.ExitCode, value.Trim(), AzureReadReason(detail));
         }
-        catch
+        catch (Exception failure)
         {
-            if (!process.HasExited)
+            bool hasExited = process.HasExited;
+            if (!hasExited)
                 process.Kill(entireProcessTree: true);
+            if (failure is OperationCanceledException && timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                return (-1, string.Empty, "transport-read-failed");
             throw;
         }
+    }
+
+    private static string AzureReadReason(string detail)
+    {
+        string lower = detail.ToLowerInvariant();
+        if (lower.Contains("authorizationpermissionmismatch", StringComparison.Ordinal)
+            || lower.Contains("authorizationfailed", StringComparison.Ordinal)
+            || lower.Contains("insufficientaccess", StringComparison.Ordinal)
+            || lower.Contains("forbidden", StringComparison.Ordinal)
+            || lower.Contains("unauthorized", StringComparison.Ordinal))
+            return "access-denied";
+        if (lower.Contains("semanticerror", StringComparison.Ordinal)
+            || lower.Contains("badargumenterror", StringComparison.Ordinal))
+            return "query-rejected";
+        if (lower.Contains("resourcenotfound", StringComparison.Ordinal)
+            || lower.Contains("entitynotfound", StringComparison.Ordinal))
+            return "resource-missing";
+        if (lower.Contains("aadsts", StringComparison.Ordinal)
+            || lower.Contains("could not retrieve access token", StringComparison.Ordinal))
+            return "token-read-failed";
+        if (lower.Contains("certificate verify failed", StringComparison.Ordinal)
+            || lower.Contains("sslcertverificationerror", StringComparison.Ordinal))
+            return "tls-read-failed";
+        if (lower.Contains("connection reset", StringComparison.Ordinal)
+            || lower.Contains("name resolution", StringComparison.Ordinal)
+            || lower.Contains("max retries exceeded", StringComparison.Ordinal)
+            || lower.Contains("readtimeout", StringComparison.Ordinal))
+            return "transport-read-failed";
+        if (lower.Contains("serviceunavailable", StringComparison.Ordinal)
+            || lower.Contains("service unavailable", StringComparison.Ordinal)
+            || lower.Contains("gatewaytimeout", StringComparison.Ordinal)
+            || lower.Contains("gateway timeout", StringComparison.Ordinal)
+            || lower.Contains("too many requests", StringComparison.Ordinal))
+            return "service-read-failed";
+        if (lower.Contains("badrequest", StringComparison.Ordinal)
+            || lower.Contains("bad request", StringComparison.Ordinal))
+            return "query-rejected";
+        return "read-failed";
     }
 
     private static async Task VerifyReadOnlyClient(long id, string token)
@@ -529,6 +655,7 @@ public sealed partial class DeployedInvoiceTests
             referenceBiller = Guid.Parse(Required("TEST_INVOICE_BILLER"));
             referenceInvoice = long.Parse(Required("TEST_INVOICE_ID"), System.Globalization.CultureInfo.InvariantCulture);
             _ = await Read(referenceInvoice, referenceBiller);
+            configuredReferenceBiller = referenceBiller;
         }
         else
         {
@@ -603,25 +730,53 @@ public sealed partial class DeployedInvoiceTests
         }
     }
 
-    private static async Task DeleteOwnedInvoice(Guid owningBiller, long id)
+    private static Task DeleteOwnedInvoice(Guid owningBiller, long id)
+        => InvoiceDeliveryFixture.RemoveAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+            Invoice.BuildPartitionKey(owningBiller), Invoice.BuildRowKey(id),
+            notificationFixtures.Contains((owningBiller, id)), receiptConsumerIndexed,
+            condition => Eventually(condition, "The owned notification did not record both expected provider facts before cleanup."),
+            () => DeleteOwnedInvoiceRows(owningBiller, id));
+
+    private static async Task DeleteOwnedInvoiceRows(Guid owningBiller, long id)
     {
         TableEntity owned = await Read(id, owningBiller);
         Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == customer, "Refusing to delete an unrelated invoice.");
+        bool ownsScopedFixture = scopedItemFixtures.Contains((owningBiller, id));
+        bool scoped = InvoiceCheckpoint.HasBillerScopedItems(owned);
+        Assert.IsTrue(ownsScopedFixture || !scoped,
+            "Refusing to remove an invoice with unclaimed scoped items.");
+        Assert.IsTrue(!scoped || InvoiceCheckpoint.ReadEvidence(owned).Preparation != InvoicePreparationStage.Preparing,
+            "Scoped fixture preparation must resolve before cleanup.");
         await InvoicePaymentFixture.RemoveAsync(tables.GetTableClient(InvoicePaymentFixture.PaymentsTable),
             tables.GetTableClient(InvoicePaymentFixture.PostingsTable), tables.GetTableClient(InvoicePaymentIndexFixture.Table),
             owned, owningBiller, id, customer, () => InvoiceHistoryFixture.RemoveAsync(tables.GetTableClient(InvoiceHistoryFixture.RevisionsTable),
             tables.GetTableClient(InvoiceHistoryFixture.PartsTable), owned, owningBiller, id, customer, async () =>
             {
                 TableClient items = tables.GetTableClient(nameof(InvoiceItem));
-                List<TableEntity> ownedItems = [];
+                List<(TableClient Table, TableEntity Row)> ownedItems = [];
                 await foreach (TableEntity item in items.QueryAsync<TableEntity>(TableClient.CreateQueryFilter($"PartitionKey eq {InvoiceItem.BuildPartitionKey(id)}")))
                 {
                     Assert.AreEqual(itemSubject, item.GetString(nameof(InvoiceItem.Subject)), "Refusing to delete an unrelated item.");
-                    ownedItems.Add(item);
+                    ownedItems.Add((items, item));
                 }
-                await tables.GetTableClient(nameof(Invoice)).DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag);
-                foreach (TableEntity item in ownedItems)
-                    await items.DeleteEntityAsync(item.PartitionKey, item.RowKey, item.ETag);
+                if (ownsScopedFixture)
+                {
+                    TableClient scoped = tables.GetTableClient(nameof(BillerInvoiceItem));
+                    string partition = BillerInvoiceItem.BuildPartitionKey(owningBiller, id);
+                    await foreach (TableEntity item in scoped.QueryAsync<TableEntity>(TableClient.CreateQueryFilter($"PartitionKey eq {partition}")))
+                    {
+                        Assert.IsTrue(item.PartitionKey == partition && item.RowKey == InvoiceItem.BuildRowKey(1)
+                            && item.GetString(nameof(InvoiceItem.Subject)) == itemSubject
+                            && item.ETag != ETag.All && !String.IsNullOrWhiteSpace(item.ETag.ToString()),
+                            "Refusing to delete an unrelated scoped fixture item.");
+                        ownedItems.Add((scoped, item));
+                    }
+                }
+                await RequireUnsharedFixtureParent(owningBiller, id, owned.ETag);
+                Response removed = await tables.GetTableClient(nameof(Invoice)).DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag);
+                Assert.AreEqual((int)HttpStatusCode.NoContent, removed.Status, "Fixture cleanup requires an acknowledged parent removal.");
+                foreach ((TableClient table, TableEntity item) in ownedItems)
+                    await table.DeleteEntityAsync(item.PartitionKey, item.RowKey, item.ETag);
             }));
     }
 
@@ -634,6 +789,8 @@ public sealed partial class DeployedInvoiceTests
             Assert.Fail("Generated invoice ID collides with existing items; refusing to modify them.");
         }
         Guid owningBiller = issuer ?? biller;
+        await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+            Invoice.BuildPartitionKey(owningBiller), Invoice.BuildRowKey(id));
         Invoice invoice = Invoice.BuildNew(id, new Biller
         {
             PartitionKey = group ?? tenant,
@@ -656,6 +813,10 @@ public sealed partial class DeployedInvoiceTests
                 line.LineTotalCents = line.FigureLineTotalCents();
             invoice.GrandTotalCents = invoice.FigureGrandTotalCents(lines);
         }
+        // Generated fixtures must check the shared parent key before creation.
+        // Keep the explicit-ID probe on the storage client's conditional create.
+        if (!invoiceID.HasValue)
+            await RequireUnsharedFixtureParent(owningBiller, id, observedVersion: null);
         await services.GetRequiredService<IRepository<Invoice>>().CreateAsync([invoice]);
         // A rejected or uncertain creation must never claim a pre-existing row for cleanup.
         invoices.Add((owningBiller, id));
@@ -685,14 +846,20 @@ public sealed partial class DeployedInvoiceTests
             message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await http.SendAsync(message);
     }
-    private static string Token(Guid user, Guid group) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+    private static string Token(Guid user, Guid group, params string[] roles)
     {
-        Issuer = Required("TEST_TOKEN_ISSUER"),
-        Audience = Required("TEST_TOKEN_AUDIENCE"),
-        Expires = DateTime.UtcNow.AddMinutes(10),
-        Subject = new ClaimsIdentity([new Claim(ClaimTypes.Sid, user.ToString()), new Claim(ClaimTypes.GroupSid, group.ToString())]),
-        SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Required("TEST_SIGNING_KEY"))), SecurityAlgorithms.HmacSha256)
-    });
+        ClaimsIdentity identity = new([new Claim(ClaimTypes.Sid, user.ToString()), new Claim(ClaimTypes.GroupSid, group.ToString())]);
+        foreach (string role in roles)
+            identity.AddClaim(new Claim(ClaimTypes.Role, role));
+        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Required("TEST_TOKEN_ISSUER"),
+            Audience = Required("TEST_TOKEN_AUDIENCE"),
+            Expires = DateTime.UtcNow.AddMinutes(10),
+            Subject = identity,
+            SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Required("TEST_SIGNING_KEY"))), SecurityAlgorithms.HmacSha256)
+        });
+    }
     private static string Required(string key) => Environment.GetEnvironmentVariable(key) is { Length: > 0 } value ? value : throw new InvalidOperationException($"Required deployment test setting is missing: {key}");
     private static async Task Eventually(Func<Task<bool>> condition, string failure)
     {
@@ -709,7 +876,8 @@ public sealed partial class DeployedInvoiceTests
     {
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table, string? partition = null, CancellationToken cancellationToken = default)
         {
-            if (table is not (nameof(Invoice) or nameof(InvoiceItem) or InvoiceHistoryFixture.RevisionsTable or InvoiceHistoryFixture.PartsTable))
+            if (table is not (nameof(Invoice) or nameof(InvoiceItem) or nameof(Billee) or nameof(InvoiceDraft)
+                or InvoiceHistoryFixture.RevisionsTable or InvoiceHistoryFixture.PartsTable))
                 throw new InvalidOperationException("Unexpected test table.");
             return Task.FromResult(client);
         }

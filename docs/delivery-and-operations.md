@@ -35,7 +35,7 @@ The package workflow fetches the merge commit and its first parent, then compare
 
 [`scripts/delivery-policy.cjs`](../scripts/delivery-policy.cjs) implements exact-feature-run evidence, readiness status and pre-merge eligibility. It contains no PR-creation path. Its pre-merge check verifies approval of the current head, successful test deployment and a main ancestor without running as an independent production gate. The branch author owns PR creation and reviewer assignment. The agent must additionally handle review comments, including actionable conversation comments that cannot be classified automatically. It must not submit an approval merely to end its own wait for review.
 
-[`pr-readiness.yml`](../.github/workflows/pr-readiness.yml) owns workflow readiness-status writes. Its token permits contents/actions reads and status writes, with no pull-request permission. Its checkout is pinned to `github.workflow_sha`, the immutable main commit defining that controller. It never executes feature code or downloaded artifacts. Feature deployment jobs have no status/PR write permission. The controller checks the run's repository, SHA, push event and workflow path, then compares the Git blob identities of `azure-deploy.yml`, `azure.yaml`, `check-coverage.py` and `test-resources.py` with its trusted main commit. Only then does it accept successful build/deployment jobs, candidate integration and the separate trusted integration step pinned to that same main SHA. Green feature tests cannot replace the reviewed harness, and a failed triggering run cannot borrow success from an older run. If main advances between harness selection and certification, repeat verification against current main.
+[`pr-readiness.yml`](../.github/workflows/pr-readiness.yml) owns workflow readiness-status writes. Its token permits contents/actions reads and status writes, with no pull-request permission. Its checkout is pinned to `github.workflow_sha`, the immutable main commit defining that controller. It never executes feature code or downloaded artifacts. Feature deployment jobs have no status/PR write permission. The controller checks the run's repository, SHA, push event and workflow path, then compares the Git blob identities of `azure-deploy.yml`, `azure.yaml`, `check-coverage.py` `test-resources.py` and `report-storage-recovery.py` with its trusted main commit. Only then does it accept successful build/deployment jobs, candidate integration and the separate trusted integration step pinned to that same main SHA. Green feature tests cannot replace the reviewed harness, and a failed triggering run cannot borrow success from an older run. If main advances between harness selection and certification, repeat verification against current main.
 
 Keep implementation and formal approval in separate sessions. [Native Codex background reviews](https://learn.chatgpt.com/docs/third-party/github) publish code/security findings; their completion is not GitHub approval. The implementation agent must also invoke the separate `pr_approver` agent under the [versioned handoff procedure](pr-approval-handoff.md). That reviewer independently inspects the current change and evidence, verifies its authorized identity/permission, and submits its own formal decision as `5he11` for `niobium-nz` authorship. The implementation agent fixes findings and verifies the recorded review without submitting its own verdict or directing a rubber stamp. Pending review remains active work, not a reason to mark the goal blocked or request repeated owner authorization.
 
@@ -53,7 +53,43 @@ Observe an automatic review on the exact pushed head before claiming the trigger
 
 The listener becomes active only when installed on the default branch. The initial installation and changes to the protected pipeline definitions therefore require an explicit reviewed activation decision; they cannot certify themselves using branch code. Before main contains the deployed-test project, the candidate suite still runs, but the trusted runner reports the missing baseline and skips its tests. That skipped step cannot produce the required custom status: readiness explicitly requires a successful trusted step at the controller's immutable main SHA. Do not report the initial candidate run as a successful trusted-harness run. An administrator must decide how to install the reviewed controller/harness while retaining actual candidate test evidence and required approval. Do not silently weaken rules, bypass review or post a synthetic success status. This concerns pre-merge verification, not an independent production gate.
 
+### ChatGPT Entra TEST workflow activation
+
+The reviewed workflow links the optional TEST Entra settings bundle to its
+existing Key Vault projection. The first PR stages the definition as data
+and pins its exact Git blob and complete predecessor pipeline. The activation
+PR installs that blob against immutable main with successful feature
+deployment, both deployed suites and its own current-head reviews. The
+activation retires the temporary staged files and pins. Subsequent feature
+runs compare the active pipeline with exact main.
+[Staged workflow](https://github.com/niobium-nz/Niobium.Invoicing/blob/f9503b890ea89532136cab88a77718d1786ecb78/.github/reviewed-pipelines/azure-deploy.yml) ·
+[ChatGPT configuration](invoice-mcp.md#chatgpt-with-entra-oauth) ·
+[PR approval handoff](pr-approval-handoff.md)
+
+### TEST diagnostics workflow activation
+
+The workflow refreshes the TEST runner's Azure login after deployment and
+before preparing fixture credentials. Application Insights token preparation
+runs in the deployed test fixture. The candidate job prints selected storage
+recovery metadata for the exact deployed commit. The evidence artifact and
+Actions summary carry the receipt.
+[Azure deployment workflow](../.github/workflows/azure-deploy.yml) ·
+[PR #31](https://github.com/niobium-nz/Niobium.Invoicing/pull/31)
+
+PR #31 installs the staged workflow blob and retires the staging file and
+pins. The immutable main controller authenticates the agreed predecessor and
+target before certifying the activation run. Later releases authenticate the
+active workflow and helper blobs against main, including the reporter.
+
 Successful authenticated runs publish readiness for their exact feature SHA even when no PR exists. Authors check the latest branch head and its terminal evidence before creating a PR; a successful older commit does not authorize opening a PR for an untested newer head. PR events continue to refresh readiness without creating another PR. GitHub's [workflow_run documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) explains the default-branch requirement and privileged-code boundary; its [concurrency reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency) documents `queue: max`. These source controls do not replace repository administration or establish that every workflow a write-capable collaborator could add is trusted; maintain native review/protection and audit workflow permission changes.
+
+GitHub can report successful jobs before their final step metadata appears.
+Readiness rechecks the selected workflow attempt for up to 10 minutes and
+45 seconds when the required jobs succeeded and their step evidence is
+incomplete. A successful status requires both exact deployed test steps to
+be completed successfully. Both status writes require a current-attempt
+check. A superseded notification leaves status publication to the newer
+attempt.
 
 Required repository settings are PR-only main updates with no direct-push bypass, **one** required approval, stale-approval dismissal, up-to-date branches, and the required `Test deployment verified` status. Actions does not need permission to create or approve PRs; disable that repository setting to reinforce author-controlled creation. Verify the authenticated author before creating a PR: GitHub cannot request its author as reviewer and normally disallows formal self-approval. The owner has authorized `5he11` as reviewer when `niobium-nz` authors the PR. Check the active connection before submitting a review as either identity; a connected installation alone does not establish that the tool can act as its owner. Do not silently omit the requested reviewer or add a policy exclusion beyond GitHub's own restrictions. No CODEOWNERS approval requirement is introduced.
 

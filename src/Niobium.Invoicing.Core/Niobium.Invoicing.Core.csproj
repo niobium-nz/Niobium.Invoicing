@@ -29,7 +29,7 @@
     <PackageReference Include="Niobium.Database.StorageTable" Version="4.2.66" />
     <PackageReference Include="Niobium.Messaging" Version="4.2.66" />
     <PackageReference Include="Niobium.Profile" Version="4.2.66" />
-    <PackageReference Include="Niobium.Notification.Contracts" Version="2.0.23" />
+    <PackageReference Include="Niobium.Notification.Contracts" Version="2.0.26" />
   </ItemGroup>
 
   <ItemGroup>

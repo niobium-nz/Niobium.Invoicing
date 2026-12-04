@@ -83,6 +83,11 @@ accepted requirements.
 | MCP authority and sequence | Deliver read/draft tools first, then privileged actions only with explicit scopes. | Reuse Core flows and identity boundaries. The concrete sending/cancellation/payment permission matrix remains design work; this acceptance does not grant unattended agents blanket authority. |
 | Payment implementation sequence | Establish durable payment records and manual reconciliation before integrating a processor. | Retain manual overpayment and exact outstanding-balance automated collection. The first provider and merchant-account ownership still need a concrete owner decision. |
 
+On 4 December 2026 (Pacific/Auckland), the owner deferred payment processor
+integration for this delivery stage. The delivered payment scope covers manual
+records, reversals and reconciliation. Provider, merchant-account and automated
+collection decisions apply when integration resumes.
+
 The goal is implementation and verified delivery of the approved roadmap, including
 the work explicitly scheduled after MCP. Documents or a completed individual PR
 do not complete that goal. Finish live Notification recovery verification, then
@@ -91,9 +96,9 @@ the standing [delivery and approval process](pr-approval-handoff.md).
 
 Do not ask again about these four recommendations, mandatory durable submission
 for every Notification tenant, the delivery definition, or the approved review/
-merge/deployment process. Bring genuinely unresolved choices with concrete
-recommendations: provider/merchant ownership, recurrence rules, and the validated
-retention clock/holds/privacy policy before destructive retention work. Production
+merge/deployment process. Bring the validated retention clock, holds and privacy
+policy before destructive retention work. Revisit provider, merchant-account and
+recurrence decisions when their deferred work resumes. Production
 migrations, data writes/deletes and notification sends remain outside read-only
 production verification.
 
@@ -107,7 +112,7 @@ Priority below is **Proposed review order**, not a committed delivery schedule. 
 | P1 / B02 | Downstream email idempotency | Q28 #1/#5 settles recovery policy and authorizes Notification delivery prerequisites first, then durable inbox/provider recovery. [Notification evidence](niobium-integration.md#notification-boundary) remains pinned; recheck current source before implementation. |
 | P1 / B03 | Due-date and billing validation | `Invoice.BuildNew`, `InvoiceDomain.UpdateAsync`; prevent null due date, validate currency/ownership/item linkage and appropriate ranges with decided policy. |
 | P1 / B04 | Correct production promotion and debug-route exposure | [Protected delivery](delivery-and-operations.md) verifies feature deployment before reviewed promotion. Q26 restores the manual email route with Function-key protection and explicit deployed authorization tests; production verification must never call that side-effecting route. |
-| After MCP / B05 | Review invoice-item identifier/key assumptions | Q28 #8 retains the Q16 collision-risk deferral until after MCP. Resource registration correction is implemented under Q15; key migration is not. |
+| After MCP / B05 | Review invoice-item identifier/key assumptions | Q28 #8 calls for a compatibility assessment after MCP. The proposed composite key, Azure TEST probe and staged rollout are documented in [item storage isolation](invoice-item-isolation.md). |
 | P2 / B06 | Delivering/Delivered confirmation and cancellation | Q28 #2-#4 settles delivery meaning, cancellation and legacy interpretation. Implement after Notification/B02, with authenticated events and payment-history-aware cancellation. |
 | P2 / B07 | Integration tests before promotion | Q14; isolate resources/data and cover API/storage/messaging failures before adding execution gates. |
 | P2 / B08 | Retention, audit and recoverability | Q28 #6/#7: ten years, material-change history, soft deletion and one-hour RPO/four-hour RTO engineering targets. Validate the retention clock and test actual recovery before claiming controls. |
@@ -120,13 +125,13 @@ There is **no tax-pricing defect recorded solely because current helpers add tax
 
 | ID | Deferred knowledge / decision | Documentation consequence |
 | --- | --- | --- |
-| U01 | Future rounding boundaries, fractional quantities and credit policy | Q28 #10 preserves existing totals now and schedules AU/NZ investigation after MCP. New precision/rounding policy still needs versioned examples. |
-| U02 | New-link expiry/revocation implementation | Q28 #11 schedules versioned new-link policy and replacement links after MCP; Q17's existing emailed-link compatibility remains. |
+| U01 | Future rounding boundaries, fractional quantities and credit policy | The [calculation review](invoice-calculation-policy.md) records the AU and NZ rules, proposed quantity precision and adjustment examples. The new policy still needs a product decision before implementation. |
+| U02 | New-link expiry and revocation | The owner approved 90-day links and owning-biller replacement on 4 December 2026 (Pacific/Auckland). Managed issuance and replacement require TEST signing and hosted verification. [Recipient links](invoice-recipient-links.md) |
 | U03 | Actual deployed revisions, GitHub/Azure approvals and branch restrictions | Source declares eligibility; no claim about external protections or production state. |
 | U04 | Verified backup inventory/restores, retention-clock validation, purge/privacy/holds and operational ownership | Q28 #6/#7 establishes ten years and one-hour RPO/four-hour RTO engineering targets, not proven recovery or statutory compliance. |
 | U05 | Concrete MCP authority, payment/recurrence and confirmation wire contracts | Q28 #2-#4/#12 settles business semantics and starting scope. Additive authenticated events and concrete schemas remain implementation work. |
 | U06 | Operational ownership, capacity/support targets and thresholds | Q28 #7/#13 sets recovery targets and initial measurements; assign ownership and derive remaining thresholds from usage. No advertised SLA. |
-| U07 | Complete isolated application setup and clean-cache restore | Existing-cache diagnostic build, unit tests and local Table/HTTP component integration verified. Complete isolated deployed setup and clean-cache restore remain open. |
-| U08 | Exact runtime behavior of untested framework/host edges | Local tests establish adapter read/write ETag behavior, stale rejection and ASP.NET result execution. Functions middleware/binding and live Azure remain open. |
+| U07 | Complete isolated application setup and clean-cache restore | Linux clean-cache restore and local Functions HTTP startup are verified. Full local issuance and delivery still need isolated Identity, Profile, application Table and Service Bus configuration. [Local smoke test](integration-tests.md#local-functions-http-smoke-test) |
+| U08 | Exact runtime behavior of untested framework/host edges | Local tests cover adapter ETags, HTTP bindings and authorization. The deployed suites cover the configured Azure TEST host and services. [Integration tests](integration-tests.md) |
 
 These entries distinguish remaining implementation or validation work from the business decisions settled by Q28. Do not request those approvals again. Record concrete contracts, operational evidence and any genuinely new material decision with its affected requirement and tests; never replace an unknown with an assumption.

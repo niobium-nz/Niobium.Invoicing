@@ -17,7 +17,7 @@ a named result; do not hide actions inside conditions.
 
 - Read this file and task-specific documents below; linked Markdown is not automatically loaded.
 - Record working directory, branch, commit and `git status --short`. Preserve unrelated changes.
-- The default branch and normal integration target is `main` (owner-confirmed 2026-10-30). Push implementation changes to a feature branch; `main` is only the reviewed PR merge target. `master` is retired.
+- The default branch and normal integration target is `main` (owner-confirmed 2026-10-30). Use the `feature/` prefix for new implementation branches. `main` is the reviewed PR merge target. `master` is retired.
 - Use the analyzed baseline in [docs/README.md](docs/README.md) as a reference, not an assumption about the current checkout.
 - Distinguish observed behavior from owner-confirmed requirements and planned improvements.
 - Do not silently fix a discrepancy while documenting it. Keep changes within the requested scope.
@@ -60,7 +60,7 @@ See [infrastructure composition and settings flow](docs/delivery-and-operations.
 
 | Task | Required reading |
 | --- | --- |
-| Product, MCP or payment scope | [product](docs/product.md), [decisions](docs/decisions-and-risks.md) |
+| Product, MCP or payment scope | [product](docs/product.md), [decisions](docs/decisions-and-risks.md), [MCP](docs/invoice-mcp.md) |
 | Billing, tax, settlement or lifecycle | [domain/data](docs/domain-and-data.md), [product](docs/product.md), [tests](docs/testing-and-conventions.md) |
 | API, authentication or resource access | [API/messaging](docs/api-and-messaging.md), [security](docs/security.md), [framework](docs/niobium-integration.md) |
 | Storage, identifiers or concurrency | [domain/data](docs/domain-and-data.md), [framework](docs/niobium-integration.md), [decisions](docs/decisions-and-risks.md) |
@@ -78,14 +78,14 @@ See [infrastructure composition and settings flow](docs/delivery-and-operations.
 - Invoice IDs are reverse Unix millisecond values through `Invoice.ParseID`, not ordinary Unix timestamps. They are not guaranteed globally unique.
 - Inspect key builders before storage changes. Invoice and invoice-item partitions differ; do not assume tenant is part of a key.
 - Amounts use integer cents; tax rate uses hundredths of one percent (`1500` means 15%). The HTML grand total includes tax. Do not reinterpret this as requiring tax-inclusive unit prices (Q09).
-- Current `Delivered` means the notification was enqueued and the subsequent save completed. Confirmation-based delivery states are planned (Q04/Q10).
+- The legacy stored `Delivered` timestamp records enqueue acknowledgement. Authenticated invoice status reports `Delivered` after verified recipient mail-server acceptance (Q28).
 - Intended retries preserve the invoice and may republish the same message. Downstream email idempotency is separate planned work (Q11).
 - Read [committed invoice history](docs/invoice-history.md) before changing invoice persistence, snapshots or history reads. A revision is committed only through the invoice reference; table scans can include abandoned candidates. Preserve history references and the schema-2 old-writer fence. Do not treat audit snapshots as a restore format or infer completed retention/soft-delete controls.
 - Q28 requires multiple notification retries with exponential backoff and jitter within the provider's 24-hour window, preserving the same key and frozen payload. Hold an uncertain outcome after that window for operator investigation and an explicit resend decision when evidence cannot resolve it. Durable suppression of confirmed submissions outlives that window; a deliberate extra copy needs a separate operation identity. SDK retries do not implement this downstream B02 policy.
 - Q28 supersedes Q08's five-year retention duration with ten years, including the existing history/soft-delete audit requirement. Treat this as a product requirement, not an implemented control or legal-compliance certification.
 - Read [cancellation and historical payment evidence](docs/invoice-lifecycle.md) before changing lifecycle state, audit, cancellation, reconciliation or compatible rollout. The lifecycle codec belongs to Invoice; preserve its old-writer checkpoint fence and immutable payment evidence.
 - Read [manual payment rollout](docs/invoice-payments.md) before changing payment records, indexes or fixtures. Candidate rows do not establish committed membership. Preserve the schema-3 old-writer fence, privately owned key/index representation and bounded reads; distinguish online verification from a complete historical audit. Deliver the independent baseline verifier before activating the application writer.
-- Q28 records all thirteen accepted business recommendations. Delivered requires verified recipient mail-server acceptance; legacy timestamps remain enqueue evidence with unknown confirmation. Cancellation is allowed at any delivery stage before any payment has occurred; refunds/reversals do not reset that rule, and late delivery cannot undo cancellation. Existing links should show Cancelled. Cancellation and historical-payment reconciliation are implemented in this change; authenticated delivery projection remains separate work.
+- Q28 records all thirteen accepted business recommendations. Legacy enqueue timestamps retain unknown delivery confirmation. Cancellation is allowed at any delivery stage before any payment has occurred. Refunds and reversals preserve that history. Late receipts preserve cancellation and saved links show Cancelled. The [lifecycle guide](docs/invoice-lifecycle.md) covers the authenticated receipt projection and remaining definitive failure outcomes.
 - Deliver Notification protections plus B02 before B06. After MCP, revisit invoice-item key migration (#8), investigate calculation/credit policy against AU/NZ requirements (#10), and implement versioned new-link expiry/revocation with replacement links (#11). Keep historical totals and existing links compatible. Do not reopen accepted decisions or silently extend authority for payments/MCP tools.
 - Q28 sets one-hour RPO and four-hour RTO as engineering targets to cost/test, not an SLA. Validate the candidate financial-year retention clock before purging, assign operational ownership and prove restores using existing test resources. No production migration or deletion is authorized.
 - Preserve stored invoice-link tokens on resend; old emailed links must keep working when their token exists in storage (Q17). Public viewing requires a saved matching token.

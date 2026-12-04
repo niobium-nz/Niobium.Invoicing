@@ -6,8 +6,9 @@ implements those rules in `InvoiceDomain`, with authenticated HTTP access throug
 `InvoiceLifecycleFlow` and `InvoiceLifecycleFunctions`. The
 [manual payment candidate](invoice-payments.md) records receipts/reversals and
 preserves permanent payment evidence. [Committed history](invoice-history.md)
-covers material changes and authenticated browsing. Provider-confirmed delivery
-and the remaining retention/restore controls are separate work.
+covers material changes and authenticated browsing. Authenticated provider receipts
+add delivery evidence to the invoice status while the remaining retention and restore
+controls continue under B08.
 The [delivery ledger](implementation-progress.md) records verification;
 source presence alone does not establish a production release.
 
@@ -48,6 +49,61 @@ before enqueue, but a cancellation racing an already-started send cannot recall
 mail or create an atomic transaction with Service Bus. A missing recipient keeps
 the established no-send behavior.
 
+## Provider delivery receipts
+
+Notification validates and persists the signed provider receipt, then publishes
+the invoice channel to its explicitly configured
+`notificationdeliveryevent-invoicing` queue. The Invoicing Functions listener
+reuses the Notification namespace connection and its user-assigned managed
+identity. The Invoicing deployment grants its own receiver role on this queue.
+The framework's typed canonical queue keeps its type-derived name. See the
+[Niobium messaging convention](https://github.com/niobium-nz/Niobium/blob/ba660a5c12ca92ae0026625b368eb03e631a34e3/docs/messaging.md#confirmed-routing-convention).
+
+The consumer checks the Service Bus envelope ID against the event ID. It resolves
+the canonical `invoiceID@biller` reference, requires the `Invoice` channel and
+the exact tenant used by the original notification, and loads that particular
+invoice. The invoice domain requires the saved frozen operation and link context.
+The projected row is keyed by the business properties `Biller` and `InvoiceID`,
+mapped to Table Storage keys with `EntityKey`. It binds the opaque submission
+and provider-message identifiers without knowing their representation.
+
+The domain retains the earliest verified submission and mail-server acceptance,
+and the latest observed delay and provider failure. Delays, bounces, failures,
+suppressions and complaints are additional progress evidence. Received order
+does not override event time. A retry of the same event leaves its evidence
+unchanged. A concurrent stale write is retried through normal broker redelivery
+with a fresh conditional version. Distinct source events remain in Notification's
+receipt history.
+
+A verified Delivered event sets `ConfirmedDeliveredAt` even when enqueue
+acknowledgement is still pending. An older legacy enqueue remains visible as
+`QueuedAt` with Unknown confirmation until there is verified delivery evidence.
+The status retains cancellation, payment history and cancellation eligibility
+from the invoice. The separate projection protects those facts during receipt
+redelivery and lets existing invoice writers retain their current schema.
+
+The authenticated status may include a `notification` object with `submittedAt`,
+`lastDelayedAt`, `lastFailureAt` and `lastFailure`. The existing saved customer
+link and public HTML continue to use the invoice's cancellation and token rules.
+
+Definitive submission failure evidence adds `TemplateMissing` and
+`ProviderRejected` to `lastFailure`. Invoicing checks the envelope ID, channel,
+biller and original frozen operation. Both event types share one conditional
+`InvoiceNotificationDelivery` row and one stored submission ID. A new terminal
+failure uses version 2 of that row. Existing receipt-only rows use version 1.
+Exact failure replays preserve the stored evidence. The status shows the most
+recent failure while retaining delivery confirmation, payment and cancellation
+facts. Keep version 2 read support when disabling the route after activation.
+
+The TEST and production deployment parameters enable the listener and grant
+the existing managed identity receiver access to
+`notificationsubmissionfailureevent-invoicing` in the matching environment.
+Notification provisions that queue before the receiver deployment. The Function
+App settings deploy after the queue role assignment. Notification's explicit
+`Invoice` route controls when events are published. Enable production publishing
+after the receiver deployment succeeds.
+[Queue provisioning](https://github.com/niobium-nz/Niobium.Notification/pull/18)
+
 ## HTTP contracts
 
 All routes use the installed bearer-token middleware and require authenticated GUID
@@ -87,6 +143,14 @@ Unsupported versions, mismatched columns and malformed audit data fail closed.
 Legacy defaults are still captured from the historical invoice when a reconciled
 draft is subsequently prepared.
 
+`lifecycle-biller-lines-v1` selects the biller-scoped item table for an invoice
+with committed history. It shares the bounded lifecycle JSON representation
+and preserves the history reference. Subsequent lifecycle writes retain the
+stored checkpoint. The TEST pilot chooses the scoped layout in an invoice's
+first preparation checkpoint. Production initializes new invoices on the
+legacy layout.
+[Item storage compatibility](invoice-item-isolation.md#compatible-key-and-access)
+
 The old framework adapter uses Replace. An old model can therefore erase a newly
 added column even while preserving the row's original ETag protocol. Reusing an old
 checkpoint for a new-format invoice would be unsafe. The new checkpoint causes
@@ -95,6 +159,13 @@ An old request holding a pre-transition version also loses its ETag precondition
 The integration fixture pins the actual prior model/writer to Invoicing
 `bae20a356dc9c03e89df8c690dcf215b8b5a4825`, proves the unsafe unfenced control, and
 then verifies that the guarded paths preserve the new column and ETag.
+
+Schema 5 adds managed recipient-link metadata to a frozen invoice with committed
+history. The metadata stays in the same conditional invoice write as payments,
+soft deletion and cancellation. Earlier schemas continue to supply their existing
+history and preparation states. Old lifecycle writers reject schema 5. Its
+absent legacy Token also prevents an old public reader from accepting a managed
+credential. [Managed recipient links](invoice-recipient-links.md#managed-link-validation)
 
 Deploy the reviewed trusted-harness compatibility increment before this application
 change. Existing invoice keys, tokens, monetary values, v1 content fingerprints,
@@ -131,7 +202,7 @@ recovery implementation. The manual payment candidate adds schema 3 with real
 history and payment references, fencing prior schema-2 writers before they can
 discard the new representation. Receipt and reversal rules, verification limits
 and delivery state are documented in [manual payments](invoice-payments.md).
-The separate Notification receipt contract
-must be published and consumed before Invoicing can project authenticated recipient
-mail-server acceptance. No provider-submission or enqueue observation is presented
-as that confirmation.
+The existing approved-mailbox test polls the authenticated status of its own
+invoice until the signed provider receipt is reflected as Delivered. Local Azure
+Table tests cover envelope identity, tenant and frozen-operation correlation,
+replays, out-of-order progress and late delivery after cancellation.

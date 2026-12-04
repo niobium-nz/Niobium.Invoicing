@@ -34,6 +34,12 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual("Synthetic quantity correction", updated[0].Revision.Reason);
         Assert.AreEqual(InvoiceChangeAuthority.AuthenticatedBiller, updated[0].Revision.ReadChange().Authority);
         Assert.AreEqual(biller.ToString(), updated[0].Revision.Actor);
+        var proposal = updated[1];
+        Assert.AreEqual(InvoiceChangeKind.PreparationStarted, proposal.Revision.ReadChange().Kind);
+        Assert.AreEqual(InvoiceChangeAuthority.AuthenticatedBiller, proposal.Revision.ReadChange().Authority);
+        Assert.AreEqual(biller.ToString(), proposal.Revision.Actor);
+        Assert.AreEqual(proposal.Revision.ID, updated[0].Revision.Previous);
+        Assert.IsTrue(InvoiceRevision.MatchesLines(proposal.Snapshot.Lines, updated[0].Snapshot.Lines));
         Assert.IsGreaterThan(1, updated[0].Revision.PartCount);
         var retained = updated.Single(entry => entry.Revision.ID == original);
         Assert.AreEqual(11500, retained.Snapshot.Invoice.GrandTotalCents);
@@ -49,6 +55,7 @@ public sealed partial class DeployedInvoiceTests
         // Mutate only this test's owned item, leaving the invoice version intact.
         IRepository<InvoiceItem> items = services.GetRequiredService<IRepository<InvoiceItem>>();
         InvoiceItem[] persisted = await items.GetAsync(InvoiceItem.BuildPartitionKey(id)).ToArrayAsync();
+        Assert.IsTrue(InvoiceRevision.MatchesLines(proposal.Snapshot.Lines, persisted));
         persisted[0].Quantity = 9;
         await items.UpdateAsync(persisted);
         Assert.AreEqual(version, (await Read(id)).ETag.ToString());
@@ -63,6 +70,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(9, observed[1].Snapshot.Lines.Single().Quantity);
         Assert.AreEqual(2, observed[2].Snapshot.Lines.Single().Quantity);
         Assert.AreEqual(InvoiceLineEvidence.Observed, observed[0].Snapshot.LineEvidence);
+        Assert.IsFalse(InvoiceRevision.MatchesLines(proposal.Snapshot.Lines, observed[0].Snapshot.Lines));
     }
 
     [TestMethod]
@@ -131,12 +139,14 @@ public sealed partial class DeployedInvoiceTests
             "The actual freeze and acknowledgement must retain a history snapshot matching the live invoice.");
     }
 
-    private static async Task<List<(InvoiceRevision Revision, InvoiceRevisionSnapshot Snapshot)>> ReadHistory(long id, Guid? issuer = null)
+    private static async Task<List<(InvoiceRevision Revision, InvoiceRevisionSnapshot Snapshot)>> ReadHistory(
+        long id, Guid? issuer = null, int expectedLifecycleVersion = 2)
     {
         Guid owner = issuer ?? biller;
         Invoice invoice = (await services.GetRequiredService<IRepository<Invoice>>().RetrieveAsync(Invoice.BuildPartitionKey(owner), Invoice.BuildRowKey(id)))!;
-        Assert.AreEqual(2, invoice.ReadLifecycle()!.Version);
-        Guid? revisionID = invoice.ReadLifecycle()!.HistoryRevision;
+        InvoiceLifecycleSnapshot? lifecycle = invoice.ReadLifecycle();
+        Assert.IsTrue(lifecycle?.Version == expectedLifecycleVersion, "The invoice history must use the expected lifecycle version.");
+        Guid? revisionID = lifecycle?.HistoryRevision;
         Assert.IsNotNull(revisionID);
         List<(InvoiceRevision, InvoiceRevisionSnapshot)> result = [];
         while (revisionID.HasValue)

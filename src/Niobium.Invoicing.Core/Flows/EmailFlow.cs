@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Niobium.Invoicing.Domains;
+using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Options;
 using Niobium.Messaging;
 using Niobium.Notification;
@@ -18,16 +19,11 @@ namespace Niobium.Invoicing.Flows;
 /// <param name="logger">Logger for missing-recipient skips.</param>
 public class EmailFlow(
     IDomainRepository<InvoiceDomain, Invoice> repo,
-    IRepository<InvoiceItem> itemRepo,
+    InvoiceItemStore itemRepo,
     IMessagingBroker<NotifyCommand> broker,
     IOptions<BillingOptions> config,
     ILogger<EmailFlow> logger) : IFlow
 {
-    /// <summary>
-    /// Channel used to select the downstream sender-specific invoice template.
-    /// </summary>
-    private const string NotificationInvoiceChannel = "Invoice";
-
     /// <summary>
     /// Loads an invoice and queues its notification unless recipient email is blank.
     /// </summary>
@@ -59,7 +55,7 @@ public class EmailFlow(
             return;
         }
 
-        InvoiceItem[] items = await itemRepo.GetAsync(InvoiceItem.BuildPartitionKey(entity.GetID()), cancellationToken: cancellationToken).ToArrayAsync(cancellationToken: cancellationToken);
+        InvoiceItem[] items = await itemRepo.ReadAsync(entity, cancellationToken).ToArrayAsync(cancellationToken);
         items = InvoiceContent.Order(items);
         string token = await domain.FreezeAsync(items, config.Value.InvoiceTokenSecretSalt, cancellationToken);
         entity = await domain.GetEntityAsync(cancellationToken);
@@ -84,7 +80,7 @@ public class EmailFlow(
             {
                 ID = entity.GetFullID(),
                 Tenant = issuer,
-                Channel = NotificationInvoiceChannel,
+                Channel = Constants.InvoiceNotificationChannel,
                 Destination = entity.RecipientEmail,
                 DestinationDisplayName = entity.BilleeName,
                 Parameters = parameters,

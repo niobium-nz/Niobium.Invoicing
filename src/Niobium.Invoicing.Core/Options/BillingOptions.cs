@@ -1,7 +1,7 @@
 namespace Niobium.Invoicing.Options;
 
 /// <summary>
-/// Configuration for public invoice links and their token derivation.
+/// Configuration for invoice persistence and public links.
 /// </summary>
 public class BillingOptions
 {
@@ -18,6 +18,12 @@ public class BillingOptions
     /// Public base URL used to construct invoice links; combined with biller, invoice ID and token.
     /// </summary>
     public required string GetInvoiceEndpoint
+    {
+        get; set;
+    }
+
+    /// <summary>Allows the TEST deployment to select biller-scoped items for new invoices.</summary>
+    public bool UseBillerScopedItemsForNewInvoices
     {
         get; set;
     }

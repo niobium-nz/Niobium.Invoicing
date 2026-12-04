@@ -38,6 +38,20 @@ public sealed partial class InvoiceLifecycleFunctions(InvoiceLifecycleFlow flow)
         return new OkObjectResult(await flow.GetAsync(issuer, invoice, tenant, cancellationToken));
     }
 
+    [Function(nameof(SoftDeleteInvoice))]
+    public async Task<IActionResult> SoftDeleteInvoice(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "{issuer}/invoices/{invoice}/soft-delete")] HttpRequest request,
+        Guid issuer, long invoice, [FromBody] SoftDeleteInvoiceRequest? body, CancellationToken cancellationToken)
+    {
+        request.HttpContext.Response.Headers.CacheControl = "no-store";
+        IActionResult? rejection = Authorize(request, issuer, invoice, out Guid tenant);
+        if (rejection != null)
+            return rejection;
+        if (body == null)
+            return new BadRequestResult();
+        return new OkObjectResult(await flow.SoftDeleteAsync(issuer, invoice, tenant, body, cancellationToken));
+    }
+
     [Function(nameof(CancelInvoice))]
     public async Task<IActionResult> CancelInvoice(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "{issuer}/invoices/{invoice}/cancel")] HttpRequest request,

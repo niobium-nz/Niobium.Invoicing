@@ -1,7 +1,12 @@
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Tokens;
+using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.Protocol;
 using Niobium.Invoicing.Options;
 using Niobium.Messaging.ServiceBus;
 using Niobium.Notification;
@@ -40,9 +45,61 @@ namespace Niobium.Invoicing.Server
             builder.AddDatabase();
             builder.AddDatabaseResourceTokenSupport();
             builder.AddCore();
+            builder.Services.AddInvoiceMcp();
             builder.Services.AddInvoiceQueueTelemetry(builder.Configuration);
             builder.AddInvoicing(builder.Configuration.GetSection(nameof(BillingOptions)).Bind);
             return builder;
+        }
+
+        /// <summary>Registers the authenticated, stateless MCP endpoint and its tools.</summary>
+        public static IServiceCollection AddInvoiceMcp(this IServiceCollection services)
+        {
+            services.AddOptions<InvoiceMcpEntraOptions>()
+                .Configure<IConfiguration>((options, config) => options.Load(config[InvoiceMcpEntraOptions.ConfigurationKey]))
+                .Validate(options => options.IsValid(), "The Invoicing Entra resource or biller mapping is invalid.");
+            services.AddAuthentication().AddJwtBearer(InvoiceMcpEntraOptions.AuthenticationScheme);
+            services.AddOptions<JwtBearerOptions>(InvoiceMcpEntraOptions.AuthenticationScheme)
+                .Configure<IOptions<InvoiceMcpEntraOptions>>((jwt, configured) =>
+                {
+                    InvoiceMcpEntraOptions entra = configured.Value;
+                    if (!entra.Enabled)
+                        return;
+                    jwt.Authority = entra.Authority;
+                    jwt.MapInboundClaims = false;
+                    jwt.IncludeErrorDetails = false;
+                    jwt.TokenValidationParameters = new TokenValidationParameters
+                    {
+                        ValidIssuer = entra.Authority,
+                        ValidAudience = entra.ResourceAppId.ToString("D"),
+                        ValidateIssuer = true,
+                        ValidateAudience = true,
+                        IgnoreTrailingSlashWhenValidatingAudience = false,
+                        RequireSignedTokens = true,
+                        RequireExpirationTime = true,
+                        ValidateLifetime = true,
+                        ClockSkew = TimeSpan.FromMinutes(1),
+                        ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+                    };
+                });
+            services.AddSingleton<InvoiceMcpEndpoint>();
+            services.AddMcpServer(options =>
+            {
+                options.ServerInfo = new Implementation
+                {
+                    Name = "Niobium.Invoicing",
+                    Version = "1.0.0",
+                };
+                options.Filters.Request.ListToolsFilters.Add(next => async (context, cancellationToken) =>
+                {
+                    ListToolsResult result = await next(context, cancellationToken);
+                    if (context.User?.IsInRole(InvoiceMcpTools.DraftRole) != true)
+                        result.Tools = [.. result.Tools.Where(tool => tool.Name != InvoiceMcpTools.CreateDraftTool)];
+                    return result;
+                });
+            })
+                .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
+                .WithTools<InvoiceMcpTools>();
+            return services;
         }
 
         /// <summary>
@@ -93,7 +150,8 @@ namespace Niobium.Invoicing.Server
             loaded = true;
 
             bool isDevelopment = builder.Configuration.IsDevelopmentEnvironment();
-            builder.Services.AddResourceControl<OwnershipControl<InvoiceItem, Invoice>>();
+            // SignatureService stops at the first grant. Check the invoice layout before generic table entitlements.
+            builder.Services.Insert(0, ServiceDescriptor.Transient<IResourceControl, InvoiceItemAccessControl>());
             builder.Services.GrantDatabasePersonalizedEntitlementTo(nameof(Invoice));
             builder.Services.GrantDatabasePersonalizedEntitlementTo(nameof(Billable),
                 DatabasePermissions.Query | DatabasePermissions.Add | DatabasePermissions.Delete);

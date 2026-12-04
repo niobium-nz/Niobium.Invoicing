@@ -7,12 +7,18 @@ namespace Niobium.Invoicing.Domains;
 public partial class InvoiceDomain
 {
     /// <summary>Claims preparation, or recognizes an exact replay without rewriting the aggregate.</summary>
-    public async Task<bool> UpdateAsync(IssueInvoiceRequest update, IEnumerable<InvoiceItem> existingItems,
+    public Task<bool> UpdateAsync(IssueInvoiceRequest update, IEnumerable<InvoiceItem> existingItems,
         CancellationToken cancellationToken, Billee? customer = null, bool newInvoice = false)
+        => UpdateAsync(update, existingItems, customer, newInvoice, initializeScopedItems: false, cancellationToken);
+
+    internal async Task<bool> UpdateAsync(IssueInvoiceRequest update, IEnumerable<InvoiceItem> existingItems,
+        Billee? customer, bool newInvoice, bool initializeScopedItems, CancellationToken cancellationToken)
     {
         Invoice current = await GetEntityAsync(cancellationToken);
         CheckState(current);
         CheckActive(current);
+        if (initializeScopedItems && !newInvoice)
+            throw Conflict("Only a new invoice can select its initial item layout.");
         if (current.GetPreparationStage() == InvoicePreparationStage.Preparing)
         {
             throw Conflict("Invoice preparation is already in progress; a crashed writer requires recovery.");
@@ -104,7 +110,7 @@ public partial class InvoiceDomain
         candidate.IssuanceFingerprint = requested;
         candidate.IssuanceOperation = Guid.NewGuid().ToString("N");
         await PersistWithHistoryAsync(candidate, InvoiceChangeKind.PreparationStarted, "Invoice preparation requested",
-            items, InvoiceLineEvidence.Proposed, cancellationToken: cancellationToken);
+            items, InvoiceLineEvidence.Proposed, initializeScopedItems: initializeScopedItems, cancellationToken: cancellationToken);
         return true;
     }
 
@@ -146,8 +152,8 @@ public partial class InvoiceDomain
     public async Task<string> FreezeAsync(IReadOnlyList<InvoiceItem> items, string salt, CancellationToken cancellationToken)
     {
         Invoice current = await GetEntityAsync(cancellationToken);
-        CheckState(current);
-        CheckActive(current);
+        InvoiceLifecycleSnapshot lifecycle = CheckActive(current);
+        RequireLegacyLinkIssuance(lifecycle);
         if (!InvoiceContent.IsFrozen(current) && current.GetPreparationStage() != InvoicePreparationStage.Ready)
         {
             throw Conflict("Invoice items have not completed preparation.");
@@ -165,7 +171,6 @@ public partial class InvoiceDomain
         }
         Invoice next = InvoiceContent.Copy(current);
         next.Token = string.IsNullOrWhiteSpace(current.Token) ? current.BuildAccessToken(salt) : current.Token;
-        InvoiceLifecycleSnapshot lifecycle = Lifecycle(current);
         next.StoreLifecycle(lifecycle with
         {
             Preparation = InvoicePreparationStage.Frozen,

@@ -1,0 +1,265 @@
+name: TEST invoice recovery rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_run:
+        description: Successful Azure Deployment run ID for the deployed TEST commit
+        required: true
+        type: string
+  push:
+    branches: [main]
+    paths: ['.github/workflows/invoice-recovery-rehearsal.yml']
+
+permissions: {}
+
+# Keep other TEST deployments out until capture and restore have finished.
+concurrency:
+  group: test-deploy
+  cancel-in-progress: false
+  queue: max
+
+env:
+  AZURE_ENV_NAME: test
+  APP_SHORT_NAME: niobiuminvoicing
+  TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
+  TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
+  TEST_RECOVERY_DRILL_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+  RECOVERY_CASE: FullyQualifiedName=Niobium.Invoicing.Deployment.Tests.DeployedInvoiceTests.Deployed_retained_blob_restores_the_committed_invoice_cutoff
+  RECOVERY_PROJECT: src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj
+
+jobs:
+  select:
+    name: Verify the TEST deployment record
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      commit: ${{ steps.deployment.outputs.commit }}
+      harness: ${{ steps.deployment.outputs.harness }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/github-script@v8
+        id: deployment
+        with:
+          script: |
+            const { testedRun } = require('./scripts/delivery-policy.cjs');
+            const repo = context.repo;
+            const repository = `${repo.owner}/${repo.repo}`;
+            const shaFormat = /^[0-9a-f]{40}$/;
+            const idFormat = /^[1-9][0-9]{0,15}$/;
+            const harness = context.sha;
+            if (!shaFormat.test(harness)) throw new Error('A reviewed harness commit is required.');
+
+            let runId;
+            let commit;
+            let trustedMain;
+            if (context.eventName === 'workflow_dispatch') {
+              runId = context.payload.inputs?.deployment_run;
+              if (!idFormat.test(runId) || !Number.isSafeInteger(Number(runId)))
+                throw new Error('Enter a valid Azure Deployment run ID.');
+              const { data: run } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: Number(runId) });
+              commit = run.head_sha;
+            } else {
+              const { data: pulls } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ ...repo, commit_sha: harness });
+              const merged = pulls.find(pr => pr.merge_commit_sha === harness && pr.merged_at &&
+                pr.base.ref === 'main' && pr.head.repo?.full_name === repository);
+              if (!merged) throw new Error('The rehearsal workflow must be installed through a reviewed merge.');
+              commit = merged.head.sha;
+              const { data: merge } = await github.rest.repos.getCommit({ ...repo, ref: harness });
+              if (merge.parents.length !== 1) throw new Error('The reviewed deployment needs a squash merge.');
+              trustedMain = merge.parents[0].sha;
+            }
+            if (!shaFormat.test(commit)) throw new Error('The exact TEST deployment commit is required.');
+
+            const result = await github.rest.repos.getCombinedStatusForRef({ ...repo, ref: commit });
+            const verification = result.data.statuses.find(status => status.context === 'Test deployment verified' && status.state === 'success');
+            const prefix = `https://github.com/${repository}/actions/runs/`;
+            const certified = verification?.target_url?.startsWith(prefix) ? verification.target_url.slice(prefix.length) : '';
+            if (!idFormat.test(certified) || !Number.isSafeInteger(Number(certified)) || (runId && certified !== runId))
+              throw new Error('The selected deployment needs the protected TEST verification result.');
+
+            if (context.eventName === 'workflow_dispatch') {
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+                ...repo, run_id: Number(certified), filter: 'latest', per_page: 100,
+              });
+              const trusted = jobs.find(job => job.name === 'Verify trusted deployed integration' && job.conclusion === 'success');
+              const verifiedSteps = trusted?.steps?.flatMap(step => {
+                const match = /^Run trusted deployed integration tests at ([0-9a-f]{40})$/.exec(step.name);
+                return match && step.conclusion === 'success' ? [match[1]] : [];
+              });
+              if (verifiedSteps?.length !== 1) throw new Error('The deployment needs one exact reviewed TEST harness.');
+              trustedMain = verifiedSteps[0];
+              const comparison = await github.rest.repos.compareCommits({ ...repo, base: trustedMain, head: harness });
+              if (!['ahead', 'identical'].includes(comparison.data.status))
+                throw new Error('The tested harness must be a reviewed main revision.');
+            }
+            await testedRun(github, repo.owner, repo.repo, commit, trustedMain, Number(certified));
+            core.setOutput('commit', commit);
+            core.setOutput('harness', harness);
+
+  capture:
+    name: Capture the owned TEST invoice
+    needs: select
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: test
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+    outputs:
+      cutoff: ${{ steps.cutoff.outputs.utc }}
+      digest: ${{ steps.cutoff.outputs.digest }}
+      run: ${{ steps.cutoff.outputs.run }}
+      invoice: ${{ steps.cutoff.outputs.invoice }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.harness }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Prepare existing TEST fixture access
+        run: python scripts/test-resources.py credentials
+      - name: Capture a private recovery copy and handoff
+        env:
+          RECOVERY_COMMIT: ${{ needs.select.outputs.commit }}
+          TEST_RECOVERY_DRILL_PHASE: capture
+        run: TEST_EXPECTED_COMMIT="$RECOVERY_COMMIT" dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter "$RECOVERY_CASE"
+      - name: Record the verified cutoff time
+        id: cutoff
+        run: |
+          python - <<'PY'
+          from datetime import datetime, timezone
+          import json
+          import os
+          from pathlib import Path
+          import re
+
+          capture = json.loads(Path('artifacts/deployed/test-invoice-retained-capture.json').read_text())
+          cutoff = datetime.fromisoformat(capture['cutoffUtc']).astimezone(timezone.utc)
+          digest = capture['handoffDigest']
+          invoice = capture['invoice']
+          run = os.environ['TEST_RECOVERY_DRILL_RUN']
+          if re.fullmatch('[A-F0-9]{64}', digest) is None:
+              raise ValueError('The verified handoff digest is required.')
+          if re.fullmatch('[0-9]{1,20}-[0-9]{1,20}', run) is None:
+              raise ValueError('The original capture run and attempt are required.')
+          if type(invoice) is not int or not 0 < invoice < 2**63:
+              raise ValueError('The captured TEST invoice ID is required.')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write(f'utc={cutoff.isoformat()}\n')
+              output.write(f'digest={digest}\n')
+              output.write(f'run={run}\n')
+              output.write(f'invoice={invoice}\n')
+          PY
+
+  restore:
+    name: Restore and verify the aged TEST copy
+    needs: [select, capture]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    environment: test
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      TEST_RECOVERY_DRILL_RUN: ${{ needs.capture.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.harness }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - name: Build the reviewed restore harness
+        run: dotnet build "$RECOVERY_PROJECT" --configuration Release
+      - name: Wait for the recovery copy to age
+        env:
+          COPY_CUTOFF_UTC: ${{ needs.capture.outputs.cutoff }}
+        run: |
+          python - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import os
+          import time
+
+          cutoff = datetime.fromisoformat(os.environ['COPY_CUTOFF_UTC'])
+          if cutoff.utcoffset() != timedelta(0) or cutoff > datetime.now(timezone.utc):
+              raise ValueError('The retained copy needs a verified cutoff in the past.')
+          target = cutoff + timedelta(minutes=45)
+          remaining = (target - datetime.now(timezone.utc)).total_seconds()
+          while remaining > 0:
+              time.sleep(min(30, remaining))
+              remaining = (target - datetime.now(timezone.utc)).total_seconds()
+          PY
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Prepare existing TEST fixture access
+        run: python scripts/test-resources.py credentials
+      - name: Exercise the retained TEST invoice
+        env:
+          RECOVERY_COMMIT: ${{ needs.select.outputs.commit }}
+          TEST_RECOVERY_DRILL_PHASE: restore
+          TEST_RECOVERY_DRILL_HANDOFF_DIGEST: ${{ needs.capture.outputs.digest }}
+        run: TEST_EXPECTED_COMMIT="$RECOVERY_COMMIT" dotnet test --project "$RECOVERY_PROJECT" --configuration Release --no-build --no-restore --filter "$RECOVERY_CASE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-aged-invoice-recovery-${{ needs.select.outputs.commit }}-${{ github.run_attempt }}
+          path: artifacts/deployed/test-invoice-retained-restore.json
+          if-no-files-found: error
+
+  cleanup:
+    name: Remove the published rehearsal fixture
+    needs: [select, capture, restore]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: test
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      TEST_RECOVERY_DRILL_RUN: ${{ needs.capture.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.select.outputs.harness }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Prepare existing TEST fixture access
+        run: python scripts/test-resources.py credentials
+      - name: Clean up the verified TEST fixture and private copies
+        env:
+          RECOVERY_COMMIT: ${{ needs.select.outputs.commit }}
+          TEST_RECOVERY_DRILL_PHASE: cleanup
+          TEST_RECOVERY_DRILL_HANDOFF_DIGEST: ${{ needs.capture.outputs.digest }}
+          TEST_RECOVERY_DRILL_INVOICE: ${{ needs.capture.outputs.invoice }}
+        run: TEST_EXPECTED_COMMIT="$RECOVERY_COMMIT" dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter "$RECOVERY_CASE"

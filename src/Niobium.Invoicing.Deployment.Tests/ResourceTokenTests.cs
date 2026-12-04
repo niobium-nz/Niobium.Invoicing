@@ -1,13 +1,17 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Azure;
 using Azure.Data.Tables;
+using Azure.Data.Tables.Sas;
 
 namespace Niobium.Invoicing.Deployment.Tests;
 
 public sealed partial class DeployedInvoiceTests
 {
+    private const string ItemIsolationFixture = "ItemIsolationFixture";
+
     [TestMethod]
     [DataRow("missing", 401)]
     [DataRow("invalid", 401)]
@@ -44,17 +48,7 @@ public sealed partial class DeployedInvoiceTests
 
         using HttpResponseMessage response = await ItemResourceToken(partition, Token(biller, tenant));
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-        StorageSignature? signature;
-        try
-        {
-            signature = JsonSerializer.Deserialize<StorageSignature>(await response.Content.ReadAsStringAsync(), JsonSerializerOptions.Web);
-        }
-        catch (JsonException)
-        {
-            Assert.Fail("The resource-token response was not valid credential JSON; its content is intentionally omitted.");
-            return;
-        }
-        Assert.IsNotNull(signature);
+        StorageSignature signature = await ReadStorageSignature(response);
         Assert.IsFalse(string.IsNullOrWhiteSpace(signature.Signature), "A signed resource credential is required.");
         Assert.AreEqual(nameof(InvoiceItem), signature.Control.Resource);
         Assert.AreEqual((int)DatabasePermissions.Query, signature.Control.Permission);
@@ -85,15 +79,137 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(before.ETag, (await privileged.GetEntityAsync<TableEntity>(partition, row)).Value.ETag);
     }
 
-    private static async Task<HttpResponseMessage> ItemResourceToken(string? partition, string? token)
+    [TestMethod]
+    public async Task Deployed_proposed_item_partitions_isolate_matching_invoice_and_line_ids()
     {
-        string path = $"/{Niobium.Identity.Constants.DefaultResourceTokenEndpoint}?type={(int)ResourceType.AzureStorageTable}&resource={nameof(InvoiceItem)}";
+        await VerifiedTestFunctionApp();
+        long invoiceID = Invoice.ParseID(DateTimeOffset.UtcNow);
+        string invoiceKey = Invoice.BuildRowKey(invoiceID);
+        string[] partitions = [
+            $"{Invoice.BuildPartitionKey(biller)}_{invoiceKey}",
+            $"{Invoice.BuildPartitionKey(Guid.NewGuid())}_{invoiceKey}",
+        ];
+        string[] lines = new[] { Int64.MinValue, -1L, 1L, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Int64.MaxValue }
+            .Select(id => id.ToString(CultureInfo.InvariantCulture)).ToArray();
+        Guid fixture = Guid.NewGuid();
+        string insertProbe = $"isolation-insert-{fixture:N}";
+        TableClient privileged = tables.GetTableClient(nameof(InvoiceItem));
+        List<(string Partition, string Row)> attemptedRows = [];
+        try
+        {
+            foreach (string partition in partitions)
+            {
+                foreach (string line in lines)
+                {
+                    attemptedRows.Add((partition, line));
+                    await privileged.AddEntityAsync(new TableEntity(partition, line) { [ItemIsolationFixture] = fixture });
+                }
+                // Include this probe in cleanup even if an unexpected authorization allows the insert.
+                attemptedRows.Add((partition, insertProbe));
+            }
+
+            await VerifyProposedItemGrant(privileged, partitions[0], partitions[1], lines, fixture, insertProbe);
+            await VerifyProposedItemGrant(privileged, partitions[1], partitions[0], lines, fixture, insertProbe);
+        }
+        finally
+        {
+            int cleanupFailures = 0;
+            foreach ((string partition, string row) in attemptedRows)
+            {
+                try
+                {
+                    NullableResponse<TableEntity> existing = await privileged.GetEntityIfExistsAsync<TableEntity>(partition, row);
+                    if (existing.HasValue && existing.Value!.GetGuid(ItemIsolationFixture) == fixture)
+                    {
+                        ETag version = existing.Value.ETag;
+                        if (version == ETag.All || String.IsNullOrWhiteSpace(version.ToString()))
+                        {
+                            cleanupFailures++;
+                            continue;
+                        }
+                        await privileged.DeleteEntityAsync(partition, row, version);
+                    }
+                }
+                catch (Exception) { cleanupFailures++; }
+            }
+            Assert.AreEqual(0, cleanupFailures, "The test must clean its marked invoice-item probe rows.");
+        }
+    }
+
+    private static async Task VerifyProposedItemGrant(TableClient privileged, string partition, string otherPartition,
+        string[] lines, Guid fixture, string insertProbe)
+    {
+        TableSasBuilder grant = new()
+        {
+            TableName = privileged.Name,
+            PartitionKeyStart = partition,
+            PartitionKeyEnd = partition,
+            Protocol = TableSasProtocol.Https,
+            ExpiresOn = DateTimeOffset.UtcNow.AddMinutes(5),
+        };
+        grant.SetPermissions(TableSasPermissions.Read);
+        TableClientOptions options = new();
+        options.Retry.MaxRetries = 0;
+        TableClient scoped = new(privileged.GenerateSasUri(grant), options);
+
+        string filter = TableClient.CreateQueryFilter($"PartitionKey eq {partition} or PartitionKey eq {otherPartition}");
+        List<TableEntity> results = [];
+        int pages = 0;
+        try
+        {
+            await foreach (Page<TableEntity> page in scoped.QueryAsync<TableEntity>(filter, maxPerPage: 1,
+                select: [nameof(TableEntity.PartitionKey), nameof(TableEntity.RowKey)]).AsPages())
+            {
+                pages++;
+                results.AddRange(page.Values);
+            }
+        }
+        catch (RequestFailedException error) { Assert.Fail($"The scoped item query returned storage status {error.Status}."); }
+        catch (Exception) { Assert.Fail("The scoped item query failed before a storage status was available."); }
+        Assert.IsTrue(pages >= lines.Length, "The exact-range grant must support continuation pages.");
+        Assert.IsTrue(results.All(item => item.PartitionKey == partition), "The grant exposed another probe partition.");
+        CollectionAssert.AreEquivalent(lines, results.Select(item => item.RowKey).ToArray());
+
+        foreach (string line in lines)
+        {
+            (int status, TableEntity? item) = await SasRead(scoped, partition, line);
+            Assert.AreEqual(200, status, "The grant must read every owned line key.");
+            Assert.AreEqual(fixture, item?.GetGuid(ItemIsolationFixture));
+            (int foreignStatus, _) = await SasRead(scoped, otherPartition, line);
+            Assert.AreEqual(404, foreignStatus, "The grant must exclude the same line key in another partition.");
+            TableEntity foreign = (await privileged.GetEntityAsync<TableEntity>(otherPartition, line)).Value;
+            Assert.AreEqual(fixture, foreign.GetGuid(ItemIsolationFixture), "The excluded probe row must exist.");
+        }
+
+        TableEntity attempted = new(partition, insertProbe) { [ItemIsolationFixture] = fixture };
+        Assert.AreEqual(403, await SasInsert(scoped, attempted), "The range grant must be read-only.");
+    }
+
+    private static async Task<HttpResponseMessage> ItemResourceToken(string? partition, string? token,
+        string resource = nameof(InvoiceItem))
+    {
+        string path = $"/{Niobium.Identity.Constants.DefaultResourceTokenEndpoint}?type={(int)ResourceType.AzureStorageTable}&resource={Uri.EscapeDataString(resource)}";
         if (partition != null)
             path += "&partition=" + Uri.EscapeDataString(partition);
         using HttpRequestMessage request = new(HttpMethod.Get, path);
         if (token != null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await http.SendAsync(request);
+    }
+
+    private static async Task<StorageSignature> ReadStorageSignature(HttpResponseMessage response)
+    {
+        StorageSignature? signature = null;
+        try
+        {
+            signature = JsonSerializer.Deserialize<StorageSignature>(await response.Content.ReadAsStringAsync(), JsonSerializerOptions.Web);
+        }
+        catch (JsonException)
+        {
+            Assert.Fail("The resource-token response was not valid credential JSON; its content is intentionally omitted.");
+        }
+        Assert.IsNotNull(signature);
+        return signature;
     }
 
     private static async Task<(int Status, TableEntity? Entity)> SasRead(TableClient client, string partition, string row)

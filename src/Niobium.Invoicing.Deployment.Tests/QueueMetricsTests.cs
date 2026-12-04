@@ -7,6 +7,15 @@ namespace Niobium.Invoicing.Deployment.Tests;
 
 public sealed partial class DeployedInvoiceTests
 {
+    private const string TelemetryQueryResource = "https://api.applicationinsights.io";
+
+    private static async Task PrepareTelemetryAuthenticationAsync()
+    {
+        (int code, _, string reason) = await QueryAzureAsync("none", CancellationToken.None,
+            "account", "get-access-token", "--resource", TelemetryQueryResource);
+        Assert.AreEqual(0, code, $"The test telemetry credential could not be prepared ({reason}).");
+    }
+
     [TestMethod]
     public async Task Deployed_queue_measurements_reach_the_current_test_Application_Insights()
     {
@@ -63,10 +72,19 @@ public sealed partial class DeployedInvoiceTests
             """;
         string url = $"https://api.applicationinsights.io/v1/apps/{insights:D}/query?query={Uri.EscapeDataString(query)}";
         Stopwatch ingestion = Stopwatch.StartNew();
+        int consecutiveReadFailures = 0;
         while (ingestion.Elapsed < TimeSpan.FromMinutes(6))
         {
-            string observed = await ReadAzureValue("rest", "--method", "get", "--resource", "https://api.applicationinsights.io",
-                "--url", url, "--query", "tables[0].rows[0][0]");
+            (int code, string observed, string reason) = await QueryAzureAsync("tsv", CancellationToken.None, "rest", "--method", "get",
+                "--resource", TelemetryQueryResource, "--url", url, "--query", "tables[0].rows[0][0]");
+            if (code != 0)
+            {
+                Assert.IsTrue((reason is "transport-read-failed" or "service-read-failed") && ++consecutiveReadFailures <= 1,
+                    $"The test metrics query failed ({reason}).");
+                await Task.Delay(TimeSpan.FromSeconds(10));
+                continue;
+            }
+            consecutiveReadFailures = 0;
             bool parsed = int.TryParse(observed, out int count);
             Assert.IsTrue(parsed && count is >= 0 and <= 3, "The test metrics query must return an instrument count.");
             if (count == 3)

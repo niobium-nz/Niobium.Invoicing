@@ -1,4 +1,5 @@
 using Niobium.Invoicing.Domains;
+using Niobium.Invoicing.Items;
 using System.Text;
 
 namespace Niobium.Invoicing.Flows;
@@ -7,10 +8,10 @@ namespace Niobium.Invoicing.Flows;
 /// Assembles invoice HTML and all persisted line fragments without writing storage.
 /// </summary>
 /// <param name="invoiceRepo">Repository for invoice domains.</param>
-/// <param name="itemRepo">Repository for enumerating line domains during rendering.</param>
+/// <param name="itemRepo">Repository for enumerating the selected invoice lines.</param>
 public class HTMLFlow(
     IDomainRepository<InvoiceDomain, Invoice> invoiceRepo,
-    IDomainRepository<InvoiceItemDomain, InvoiceItem> itemRepo) : IFlow
+    InvoiceItemStore itemRepo) : IFlow
 {
     /// <summary>
     /// Renders an invoice and replaces the marked template block with all persisted line fragments.
@@ -29,8 +30,8 @@ public class HTMLFlow(
         InvoiceDomain domain = await invoiceRepo.GetAsync(
             Invoice.BuildPartitionKey(issuer),
             Invoice.BuildRowKey(invoice), cancellationToken: cancellationToken);
-        string invoiceHTML = await domain.BuildHTMLAsync(token, cancellationToken);
-        return await RenderItemsAsync(invoice, invoiceHTML, cancellationToken);
+        var (parent, invoiceHTML) = await domain.BuildRecipientHTMLAsync(token, cancellationToken);
+        return await RenderItemsAsync(parent, invoiceHTML, cancellationToken);
     }
 
     /// <summary>Renders persisted invoice data for a caller already authorized with a Functions key.</summary>
@@ -47,22 +48,20 @@ public class HTMLFlow(
         InvoiceDomain domain = await invoiceRepo.GetAsync(
             Invoice.BuildPartitionKey(issuer),
             Invoice.BuildRowKey(invoice), cancellationToken: cancellationToken);
-        string invoiceHTML = await domain.BuildDebugHTMLAsync(cancellationToken);
-        return await RenderItemsAsync(invoice, invoiceHTML, cancellationToken);
+        var (parent, invoiceHTML) = await domain.BuildDebugHTMLAsync(cancellationToken);
+        return await RenderItemsAsync(parent, invoiceHTML, cancellationToken);
     }
 
-    private async Task<string> RenderItemsAsync(long invoice, string invoiceHTML, CancellationToken cancellationToken)
+    private async Task<string> RenderItemsAsync(Invoice invoice, string invoiceHTML, CancellationToken cancellationToken)
     {
-        IAsyncEnumerable<InvoiceItemDomain> items = itemRepo.GetAsync(InvoiceItem.BuildPartitionKey(invoice), cancellationToken: cancellationToken);
+        string template = await InvoiceItemDomain.GetInvoiceLineTemplateAsync(cancellationToken);
+        IAsyncEnumerable<InvoiceItem> items = itemRepo.ReadAsync(invoice, cancellationToken);
         StringBuilder itemsHtml = new();
-        await foreach (InvoiceItemDomain item in items.WithCancellation(cancellationToken))
+        await foreach (InvoiceItem item in items.WithCancellation(cancellationToken))
         {
-            string itemHTML = await item.BuildHTMLAsync(cancellationToken);
-            itemsHtml.Append(itemHTML);
+            itemsHtml.Append(HtmlTemplate.Render(template, item.BuildTemplateParameters()));
         }
 
-        string invoiceItemsPlaceholder = await InvoiceItemDomain.GetInvoiceLineTemplateAsync(cancellationToken);
-        string result = invoiceHTML.Replace(invoiceItemsPlaceholder, itemsHtml.ToString());
-        return result;
+        return invoiceHTML.Replace(template, itemsHtml.ToString());
     }
 }

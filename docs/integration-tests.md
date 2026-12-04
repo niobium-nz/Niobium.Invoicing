@@ -61,6 +61,39 @@ records. No additional notification is sent by these cases. The trusted suite fr
 main retains its reviewed active-invoice checks. Production still uses only its
 five existing GET-only checks; local evidence is not a deployed pass.
 
+## Biller-scoped item layout
+
+Local Table storage cases exercise equal invoice and line IDs under two billers,
+including the full `long` range. They verify persistence, edits, committed
+history, notification replay and both HTML readers. A pinned prior writer must
+reject the scoped checkpoint before changing the invoice. The registered
+resource control must derive a Query-only grant from the owning parent and
+reject wrong-biller, wrong-group and legacy-layout requests for a scoped invoice.
+
+The candidate deployed case scopes one freshly created synthetic invoice in
+Azure TEST. It verifies an authenticated HTTP edit, unchanged retained legacy
+line, committed history, debug HTML, and a real signed Table read. Cleanup
+requires fixture ownership and concrete parent and line ETags.
+
+The scoped retained-copy case restores the parent, its selected line, committed
+history and payment evidence after removing the owned fixture rows. It verifies
+the rendered invoice and the unchanged ETag of the retained legacy line. The
+inline run writes `test-invoice-scoped-item-restore.json` alongside the legacy
+restore receipts. The separately scheduled aged-copy rehearsal uses the legacy
+layout.
+
+The TEST issuance pilot case starts with a fresh invoice ID and a temporary
+customer for the configured TEST biller. It issues through the regular HTTP
+endpoint and checks the scoped row, committed history and empty legacy
+partition. When both reference settings are absent, the same test verifies
+the first physical line write from a preselected scoped synthetic draft.
+The case records which path ran. Local cases verify a shared bare invoice
+ID, an unclaimed scoped partition and first-write collisions for both
+freshly selected invoices and seeded drafts. Scoped write collisions keep
+the preparation fenced for recovery.
+[Local cases](../src/Niobium.Invoicing.Integration.Tests/BillerInvoiceItemStorageTests.cs) ·
+[Deployed case](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs)
+
 ## Run locally
 
 Use a disposable Table-only Azurite process. The task used installed Azurite with
@@ -85,6 +118,32 @@ After abrupt runner termination, cleanup might not execute. Stop the disposable
 in-memory emulator to discard its test data. Do not point this suite at existing
 resources or reuse application credentials. No local settings file is required.
 
+### Local Functions HTTP smoke test
+
+On Linux, put the .NET 10 SDK, Functions Core Tools v4, Azurite, Python 3 and
+OpenSSL on PATH. Run from a clean checkout of the commit to verify.
+
+```sh
+invoicing_commit=$(git rev-parse HEAD)
+dotnet build Niobium.Invoicing.slnx --configuration Release --nologo -p:SourceRevisionId="$invoicing_commit"
+python3 scripts/local-functions-smoke.py "$invoicing_commit"
+```
+
+The build property supplies the commit that `GET /health` reports, as in
+deployment CI. The runner starts the compiled worker and the selected HTTP
+Functions on loopback with host key enforcement enabled. It creates a local
+Azurite account for Functions host storage, generates synthetic Identity
+settings, and removes the processes and temporary directory on exit. Ctrl+C
+and SIGTERM cancellation wait for ongoing process startup or cleanup before
+exiting. The runner uses its own settings and excludes local settings files
+from the build copy.
+
+The 13 checks cover the build commit, public link privacy headers, Functions
+key enforcement, the token and resource-grant authorization boundaries,
+invoice issuance authorization, and MCP discovery for the read and draft
+roles. The MCP checks list tools. The deployed suites exercise application
+Table I/O, Service Bus and Notification receipts in Azure TEST.
+
 ## Deployed test-environment suite
 
 `Niobium.Invoicing.Deployment.Tests` is outside the solution and runs explicitly after test deployment. Missing required configuration fails instead of skipping. It uses the existing MSTest SDK and installed Azure/Niobium versions.
@@ -99,6 +158,11 @@ dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.D
 
 Fifteen cases cover four HTTP authentication/ownership rejection cases; successful issuance with persistence, validation, exact replay and saved-token HTML; ingestion and update through the real incoming queue; enqueue through the real Notification service to the approved mailbox; safe fixture-ID collision rejection; reference retention after successful issuance and cleanup after rejected issuance; and manual email behavior: missing/invalid keys and bearer-only calls rejected, valid-key notification enqueue, and a valid-key missing-recipient skip. The health response must first identify the exact feature commit. Notification tests leave the downstream queue to its real consumer; they do not receive/complete unrelated messages or assert provider delivery from an enqueue acknowledgement.
 
+The queue issuance case waits for both the expected total and the `Ready`
+checkpoint in the same invoice read before checking the result or sending the
+next command. The worker can publish totals during `Preparing` while its item
+writes are still in progress.
+
 Q26 restores the historical key-guarded debug endpoint. The separately reviewed preparatory harness permits 404 or 401 so the absent route can transition to host authorization without changing protection settings. The restoration candidate strictly requires 401 for missing/invalid keys and bearer-only requests to an existing ready invoice, an unchanged invoice ETag on rejection, and 201 for valid-key calls. It uses the workflow's existing Azure CLI identity to read the test app's default host function key after matching its ARM hostname to the verified test endpoint. It does not create/rotate keys or use a master key. Credentials and CLI output are captured without logging; requests carry the key only in a header. The authorized-send case uses the approved mailbox and checks freeze, token, enqueue acknowledgement and public HTML; the empty-recipient case checks the historical skip without a write. Production's GET allowlist remains limited to health and invoice viewing; the manual email route is never part of read-only production tests.
 
 Q27 adds six deployed debug-view cases: missing/invalid keys and bearer-only requests return 401; a valid existing test key renders tokenless drafts and frozen invoices without changing invoice/item ETags, token, issuance state or enqueue acknowledgement; missing invoices return 404. Responses must be HTML with `Cache-Control: no-store` and preserve HTML encoding. Tests verify that public token checks remain mandatory even with a function key, saved links still work, drafts stay editable and frozen updates remain rejected. These cases reuse the test-only key reader and existing resources; they do not send additional notifications. Local component tests also execute the handler results and exercise reads through the pinned Table adapter against disposable Azurite.
@@ -109,7 +173,69 @@ A newly seeded reference is tracked as temporary until HTTP issuance returns suc
 
 Store the approved mailbox in the test environment secret `TEST_NOTIFICATION_RECIPIENT`. `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` can select the existing reference invoice used to identify the test biller. When both are absent, the owner-authorized fixture setup retains a reference invoice in real test storage and writes its IDs to `artifacts/deployed/test-invoice-fixture.json`. It reuses an existing test biller when available, or a synthetic biller snapshot when the test table is empty. A working downstream Invoice template for that biller is still necessary for actual email delivery; this suite does not invent a Notification template. Tests use synthetic recipient/customer data and snapshot fixtures; external profile provisioning and provider receipt handling are not covered.
 
-Cleanup deletes only the suite's temporary invoice/item records; it verifies item ownership markers. It retains the reference fixture requested by the owner and never deletes shared tables. Abrupt termination may leave temporary test records. Credentials, tokens, notification payloads and fixture response bodies must not be logged.
+The suite checks the generated invoice key for existing delivery evidence before
+claiming the test fixture. It records the two cases that attempt an approved
+notification send. When the deployed receipt listener is indexed, cleanup waits
+for both submission and delivery evidence for each notification fixture using
+the existing bounded wait. A fixture that has yet to receive that evidence stays
+in test storage and fails the suite for investigation.
+
+Cleanup checks run-specific ownership and validates the receipt representation
+before conditionally deleting the invoice. It removes the observed projection
+by ETag after the owned invoice and its other related rows are removed, then
+checks for absence. The delivery table may be absent before activation. This
+wait covers the expected provider facts for the fixture. Later provider events
+remain possible. The retained reference invoice and shared tables stay outside
+temporary cleanup. Credentials, tokens, notification payloads and fixture
+response bodies must stay out of logs.
+
+Loopback Table integration cases verify stale-key refusal, validation before
+parent deletion, cleanup after both expected facts, fixture preservation on
+timeout, and refusal to delete a changed receipt using an obsolete ETag.
+
+A missing-template fixture can wait for the version-2 projection at the owned
+invoice key with the expected failure time and no submitted or delivered receipt.
+Cleanup removes that projection with its observed ETag. Loopback tests exercise
+the real failure consumer and preserve the fixture when the recorded failure
+kind or time differs.
+
+The deployed missing-template case creates a disposable synthetic TEST biller
+and management group for one run, separate from the suite's reference biller.
+It submits an owned invoice through the TEST issue queue with the approved
+mailbox as recipient. The new biller has no `Invoice` template. The case
+requires the authenticated status endpoint to show the frozen invoice,
+enqueue acknowledgement and the recorded `TemplateMissing` time, with no
+provider submission, delay or delivery confirmation.
+
+The case preserves the invoice and projection for investigation if it cannot
+confirm the terminal failure. Once it verifies the failure, the normal
+ownership checks protect invoice cleanup and the observed ETag protects
+projection cleanup. The terminal submission record stays in Notification's
+own inbox. [Notification TEST route](https://github.com/niobium-nz/Niobium.Notification/pull/20)
+
+The deployed queue-metrics check reports a fixed diagnostic category if its
+Application Insights read fails. A read that reaches its 60-second CLI
+deadline returns a transport failure with empty output. The check can retry
+one consecutive service or transport error while time remains in the
+six-minute window. It requires all three queue instruments from the current
+deployment. Caller cancellation propagates to the test runner.
+
+TEST setup prepares the Application Insights access token in the Azure CLI
+cache before the suite creates fixtures. The subsequent read uses the same
+runner identity and resource. Setup reports only the command's fixed
+diagnostic category on failure.
+
+## Managed recipient-link verification
+
+Candidate deployment tests arrange fresh, owned TEST invoices with active,
+expired and revoked schema-5 recipient links before exercising the public HTTP
+route. They verify that public reads leave the invoice version intact, and that
+authenticated cancellation preserves a usable link and renders Cancelled.
+Local cases check the exact expiry boundary, replacement observed by a reused
+reader, and compatibility with payment and soft-delete writes. Fixture cleanup
+validates schema 5 independently and follows the observed invoice's committed
+history and conditional version.
+[Managed-link validation](invoice-recipient-links.md#managed-link-validation)
 
 ## Invoice-item resource-token verification (B07)
 
@@ -122,6 +248,17 @@ Six deployed cases exercise `GET /rsas` through the real test host: missing/inva
 The complete resource-token response is a credential. These tests never log it or the SAS, and storage-probe failures report only status codes. They reuse existing signing/storage configuration and synthetic invoices; they create no Azure resources or external entitlements and never call this route in production. Q16's same-ID cross-biller key collision remains deferred: the tests establish the existing ownership boundary for distinct invoice IDs, not a migrated key schema or an audit of historical tokens/external role grants.
 
 The candidate deployed suite now contains 28 cases. Local component/storage integration contains 51 cases, including nine queue-measurement and four Functions resource-identity cases. A successful local build/test run does not establish the deployed result; the exact feature run must pass both candidate and trusted suites before PR creation.
+
+### Proposed biller-scoped item keys (B05)
+
+The Azure TEST probe adds marked rows to two synthetic biller partitions in the
+existing item table. Both use the same invoice and line IDs. Each short-lived
+read-only SAS is bound to one proposed composite partition. The test asks for
+both fixture partitions in the same paged query, verifies all owned keys, checks
+that the sibling point reads return 404 while the marked rows exist, and requires
+403 for an insert. Cleanup uses the observed ETag of each marked row. The
+[assessment](invoice-item-isolation.md#evidence-and-acceptance) describes the
+remaining application and client verification for a rollout.
 
 ## Queue metric export verification (B07)
 
@@ -165,8 +302,9 @@ assumed to land on the same Azure instance. No notification is added by this cas
 
 After verifying the deployed commit through `/health`, the deployed harness
 writes `test-storage-recovery.json` to the deployed evidence artifact and adds
-the same sanitized receipt to the GitHub Actions job summary. The candidate job
-also publishes the selected metadata fields in its job log. The receipt records the
+the same sanitized receipt to the GitHub Actions job summary. The candidate
+job log records selected fields from a receipt that matches the tested commit.
+A missing or invalid receipt produces a fixed diagnostic. The receipt records the
 verified commit, capture time, storage account SKU and kind, and the account's
 Blob versioning, soft-delete and point-in-time recovery settings.
 It also records matching backup instances visible in Data Protection vaults
@@ -185,6 +323,134 @@ separately operated backups unless they are visible within that scope.
 Measure recovered data age and restoration time in the authorized test
 environment before reporting Q28's one-hour RPO and four-hour RTO targets
 as met. The production read-only suite has its own evidence scope.
+
+On 27 November 2026 the deployed inventory reported `Standard_LRS` on the
+`StorageV2` test data account, seven days of Blob soft delete and disabled
+Blob versioning. The test resource-group scan completed with zero visible
+Data Protection vaults and zero matching backup instances. The receipt covers
+that resource group. [Observed test receipt](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46031132024/job/140615711470)
+
+The deployed restore drill captures a serialized copy of one line from a newly
+created synthetic invoice with a blank recipient. It conditionally removes
+that owned line by ETag, confirms the row is missing, and reinserts the copy
+through the StorageTable repository. The test compares the recovered line and
+checks the parent version and committed history chain. The copy stays in the
+runner's memory. `test-invoice-line-restore.json` records the exact commit and the
+elapsed time for insertion and read-back. Account-level recovery, recovery from
+a separately retained backup, and RPO/RTO measurement require a broader drill.
+
+A second drill covers an unpaid synthetic invoice, its line, and every linked
+committed revision and history part. It captures a temporary typed file with
+the original Table keys and values. The drill uses the captured ETags to
+remove the owned rows, confirms their absence, checks the file digest, and
+restores with create-only inserts. The parent row is restored after its
+dependencies. Read-back compares the typed rows and exercises the history
+reader against the restored revision chain. The temporary file is deleted
+when the drill closes. The uploaded `test-invoice-aggregate-restore.json`
+contains the commit, counts and elapsed time.
+
+The payment variant records and fully reverses a synthetic manual receipt through
+the authenticated routes. The typed copy includes the payment records, their
+postings, and the operation index. Before removing any rows, the drill validates
+their ownership and their links to the committed invoice. After restoration, it
+checks the balance and both operations through the API, replays both operations
+against the restored index, and verifies that an additional reversal is refused.
+It checks that the invoice retains its payment history and cancellation guard
+with a zero settled balance. The uploaded `test-invoice-payment-restore.json`
+includes the restored operation and index row counts.
+
+### Recovery from a retained TEST Blob copy (B08)
+
+The paid-invoice drill captures committed Table rows to a private, temporary
+container in the existing TEST data account. It records a verified cutoff and
+digest, reads the Blob back against its ETag, then commits an archive change
+to the synthetic invoice. It verifies ownership, the archive marker and the
+matching committed history reference on the observed parent version.
+Generated fixtures require an empty legacy parent key across billers before
+creation. Before preparing recovery lines, capturing the invoice or removing
+rows, the drill requires the expected parent and observed ETag. A cleanup
+retry checks for an empty parent set once its recorded parent is gone.
+Ordinary fixture cleanup also requires Azure to acknowledge parent removal
+before deleting dependent rows.
+Conditional deletes simulate loss of the owned
+invoice, history and payment rows. The drill restores the Blob checkpoint with
+create-only writes, keeps the parent row last, and compares all serialized
+values and keys. The TEST history, rendering and payment APIs verify the restored
+checkpoint and balance.
+
+The receipt records the fixture and storage account, both observed storage
+versions, the UTC cutoff and the digest. The restore uses a fresh Blob client
+to verify the receipt and private copy. Cleanup deletes the exact Blob version
+and removes the container only when it is empty and still belongs to the run.
+After an upload with an unconfirmed Blob version, the container stays available
+for investigation even if its first listing is empty.
+
+`test-invoice-retained-restore.json` records the verified cutoff, time of the
+simulated outage, measured copy age, outage-to-verified duration, bytes and row
+counts. It also exercises rejection of a cutoff more than one hour before an
+outage. The one-hour recovery point and four-hour restore targets apply to this
+owned invoice scenario. A scheduled capture cadence, retained copy protection
+and recovery from loss of the whole storage account require further validation.
+
+#### Split capture and restore rehearsal
+
+The [TEST recovery rehearsal workflow](../.github/workflows/invoice-recovery-rehearsal.yml)
+uses the existing test resources and keeps the `test-deploy` lock across the
+phases. Start it on `main` with the successful TEST deployment run ID. A
+reviewed merge that changes the rehearsal workflow also exercises it using
+the merge's verified feature deployment. The TEST jobs pin the reviewed harness
+and the same deployed commit. The harness checks that commit at `/health`
+and validates the TEST Function App and storage account. The workflow uses
+the delivery policy to authenticate the exact build, deployment and trusted
+TEST run against its reviewed main revision.
+
+Set `TEST_RECOVERY_DRILL_RUN` to the same unique run ID and attempt, such as
+`123456-1`, in both phases. Run the single retained-copy case with
+`TEST_RECOVERY_DRILL_PHASE=capture` first. It writes a private handoff containing
+the backup receipt and archived-row fingerprint. The workflow keeps the
+handoff and checkpoint in private TEST containers. The capture job passes the
+verified cutoff time, handoff digest and original attempt to the restore job.
+A retried restore reuses the attempt that captured the copy. The restore and
+cleanup jobs use `TEST_RECOVERY_DRILL_HANDOFF_DIGEST` from the same capture.
+Cleanup also uses the captured synthetic ID in `TEST_RECOVERY_DRILL_INVOICE`.
+
+Run `TEST_RECOVERY_DRILL_PHASE=restore` from a fresh process with that handoff
+after at least 45 minutes from the verified cutoff and within one hour. The
+runner verifies the exact copy and the archived row contents and ETags before
+simulating loss. It restores and verifies the invoice, history and payment
+position and saves the original timing report in private TEST storage. The
+restore job publishes the sanitized report. An upload retry reads that
+report and preserves the original measurements even after the capture window
+closes. If saving the private timing report fails, a new capture is required
+for measured timings. The original fixture and copy remain available for
+inspection or explicit cleanup.
+
+The dependent cleanup job starts after publication. It verifies the complete
+archived or restored checkpoint and records the exact observed row versions in
+a private plan before deleting rows. A retry uses that plan to finish the
+same cleanup. Changed rows or an incomplete checkpoint without a plan stay
+available with their private copies. The three jobs use the original
+capture attempt and verify the same deployed TEST commit.
+Cleanup plans use attempt-specific Blob names in one shared private TEST
+container. A retry uses a create-only write for its own plan. Cleanup removes
+the recorded Blob version and preserves the shared container. If the final
+delete succeeds without an acknowledgement, a fresh retry uses the capture's
+synthetic invoice ID to verify absence of the invoice and dependent Table
+rows, and checks that the attempt's private copy containers are gone.
+If a job is cancelled after capture, the original run and attempt identify its
+private handoff for reviewed recovery with the same TEST commit.
+
+The cross-biller scan checks ownership at the time of the read. A storage
+cutover still needs a [writer fence and independent attribution](invoice-item-isolation.md#staged-rollout-and-rollback).
+
+```sh
+dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj \
+  --configuration Release \
+  --filter 'FullyQualifiedName=Niobium.Invoicing.Deployment.Tests.DeployedInvoiceTests.Deployed_retained_blob_restores_the_committed_invoice_cutoff'
+```
+
+The ordinary delivery pipeline exercises the same-run rehearsal. The live
+aged-copy result requires the dedicated runner and its own evidence report.
 
 ## Read-only production suite
 

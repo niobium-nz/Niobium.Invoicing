@@ -6,7 +6,7 @@ using Azure.Data.Tables;
 namespace Niobium.Invoicing.Testing;
 
 // This independent verifier deliberately does not call the candidate's model codec.
-// It accepts only reviewed legacy checkpoints and lifecycle schema versions 1/2/3.
+// It validates reviewed preparation and item-layout checkpoints and lifecycle schemas 1 through 5.
 internal enum PreparationCheckpoint
 {
     Draft = 0, Preparing = 1, Retryable = 2, Ready = 3, Frozen = 4
@@ -16,6 +16,26 @@ internal static class InvoiceCheckpoint
 {
     private const string LifecycleColumn = "LifecycleData";
     private const string LifecycleCheckpoint = "lifecycle-v1";
+    internal const string BillerScopedCheckpoint = "lifecycle-biller-lines-v1";
+
+    private static bool HasLifecycle(TableEntity invoice)
+        => invoice.GetString(nameof(Invoice.IssuanceState)) is LifecycleCheckpoint or BillerScopedCheckpoint;
+
+    internal static bool HasBillerScopedItems(TableEntity invoice)
+    {
+        if (invoice.GetString(nameof(Invoice.IssuanceState)) != BillerScopedCheckpoint)
+            return false;
+        _ = ReadLifecycle(invoice);
+        return true;
+    }
+
+    internal static void SelectBillerScopedFixtureItems(TableEntity invoice)
+    {
+        if (invoice.GetString(nameof(Invoice.IssuanceState)) != LifecycleCheckpoint
+            || !ReadHistoryReference(invoice).HasValue || ReadActive(invoice) != PreparationCheckpoint.Ready)
+            throw Invalid();
+        invoice[nameof(Invoice.IssuanceState)] = BillerScopedCheckpoint;
+    }
 
     // Read-only DTO materialization follows independent representation validation;
     // never invoke a candidate model's codec or use this DTO to rewrite storage.
@@ -24,13 +44,20 @@ internal static class InvoiceCheckpoint
 
     internal static PreparationCheckpoint ReadActive(TableEntity invoice) => ReadPreparation(invoice, true);
 
-    internal static Guid? ReadHistoryReference(TableEntity invoice)
+    internal static Guid? ReadHistoryReference(TableEntity invoice) => ReadHistoryReference(invoice, out _);
+
+    internal static Guid? ReadHistoryReference(TableEntity invoice, out bool softDeleted)
     {
-        _ = ReadPreparation(invoice, false); // Cancelled fixtures still require complete representation validation.
-        if (invoice.GetString(nameof(Invoice.IssuanceState)) != LifecycleCheckpoint)
+        softDeleted = false;
+        if (!HasLifecycle(invoice))
+        {
+            _ = ReadPreparation(invoice, false);
             return null;
+        }
         JsonObject lifecycle = ReadLifecycle(invoice);
-        return lifecycle["Version"]!.GetValue<int>() is 2 or 3
+        int version = lifecycle["Version"]!.GetValue<int>();
+        softDeleted = lifecycle["SoftDeletion"] != null;
+        return version >= 2
             ? Guid.ParseExact(lifecycle["HistoryRevision"]!.GetValue<string>(), "D") : null;
     }
 
@@ -40,10 +67,10 @@ internal static class InvoiceCheckpoint
     internal static PaymentPosition? ReadPaymentPosition(TableEntity invoice)
     {
         _ = ReadHistoryReference(invoice);
-        if (invoice.GetString(nameof(Invoice.IssuanceState)) != LifecycleCheckpoint)
+        if (!HasLifecycle(invoice))
             return null;
         JsonObject lifecycle = ReadLifecycle(invoice);
-        return lifecycle["Version"]!.GetValue<int>() == 3 ? ReadPaymentPosition(invoice, lifecycle) : null;
+        return lifecycle["Payments"] != null ? ReadPaymentPosition(invoice, lifecycle) : null;
     }
 
     private static PaymentPosition ReadPaymentPosition(TableEntity invoice, JsonObject lifecycle)
@@ -68,10 +95,10 @@ internal static class InvoiceCheckpoint
     private static PreparationCheckpoint ReadPreparation(TableEntity invoice, bool requireActive)
     {
         string? checkpoint = invoice.GetString(nameof(Invoice.IssuanceState));
-        if (checkpoint == LifecycleCheckpoint)
+        if (checkpoint is LifecycleCheckpoint or BillerScopedCheckpoint)
         {
             JsonObject lifecycle = ReadLifecycle(invoice);
-            if (requireActive && lifecycle["Cancellation"] != null)
+            if (requireActive && (lifecycle["Cancellation"] != null || lifecycle["SoftDeletion"] != null))
                 throw Invalid();
             return (PreparationCheckpoint)lifecycle["Preparation"]!.GetValue<int>();
         }
@@ -109,7 +136,7 @@ internal static class InvoiceCheckpoint
 
     private static JsonObject ReadLifecycle(TableEntity invoice)
     {
-        if (invoice.GetString(nameof(Invoice.IssuanceState)) != LifecycleCheckpoint)
+        if (!HasLifecycle(invoice))
             throw Invalid();
         string? raw = invoice.GetString(LifecycleColumn);
         if (String.IsNullOrWhiteSpace(raw) || Encoding.UTF8.GetByteCount(raw) > 32 * 1024)
@@ -118,26 +145,67 @@ internal static class InvoiceCheckpoint
         {
             JsonObject? lifecycle = JsonNode.Parse(raw, documentOptions: new JsonDocumentOptions { MaxDepth = 16 }) as JsonObject;
             if (lifecycle == null || lifecycle["Version"] is not JsonValue schema || !schema.TryGetValue<int>(out int version)
-                || version is not (1 or 2 or 3)
+                || version is < 1 or > 5
                 || lifecycle["Preparation"] is not JsonValue stage || !stage.TryGetValue<int>(out int preparation)
                 || !Enum.IsDefined((PreparationCheckpoint)preparation)
                 || !Guid.TryParseExact(lifecycle["WriteID"]?.GetValue<string>(), "N", out Guid write) || write == Guid.Empty)
                 throw Invalid();
-            if (version == 1 && lifecycle["HistoryRevision"] != null)
+            if (version == 1 && (lifecycle["HistoryRevision"] != null
+                || invoice.GetString(nameof(Invoice.IssuanceState)) == BillerScopedCheckpoint))
                 throw Invalid();
-            if (version is 2 or 3 && (!Guid.TryParseExact(lifecycle["HistoryRevision"]?.GetValue<string>(), "D", out Guid revision)
+            if (version >= 2 && (!Guid.TryParseExact(lifecycle["HistoryRevision"]?.GetValue<string>(), "D", out Guid revision)
                 || revision == Guid.Empty))
                 throw Invalid();
             if (version < 3 && lifecycle["Payments"] != null)
                 throw Invalid();
-            if (version == 3)
+            if (version == 3 || lifecycle["Payments"] != null)
                 _ = ReadPaymentPosition(invoice, lifecycle);
+            if (version == 4 || lifecycle["SoftDeletion"] != null)
+            {
+                if (version < 4 || preparation == (int)PreparationCheckpoint.Preparing
+                    || !ValidSoftDeletion(invoice, lifecycle["SoftDeletion"]))
+                    throw Invalid();
+            }
+            if (version == 5)
+            {
+                if (preparation != (int)PreparationCheckpoint.Frozen || invoice.ContainsKey(nameof(Invoice.Token))
+                    || !ValidRecipientLink(lifecycle["RecipientLink"]))
+                    throw Invalid();
+            }
+            else if (lifecycle["RecipientLink"] != null)
+                throw Invalid();
             return lifecycle;
         }
         catch (JsonException) { throw Invalid(); }
         catch (InvalidOperationException) { throw Invalid(); }
         catch (FormatException) { throw Invalid(); }
     }
+
+    private static bool ValidRecipientLink(JsonNode? value)
+        => value is JsonObject link
+            && Guid.TryParseExact(link["Generation"]?.GetValue<string>(), "D", out Guid generation) && generation != Guid.Empty
+            && link["KeyVersion"] is JsonValue key && key.TryGetValue<int>(out int version) && version > 0
+            && link["TokenDigest"] is JsonValue hash && hash.TryGetValue<string>(out string? digest)
+            && digest is { Length: 64 } && digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
+            && ReadUtc(link["IssuedAt"], out DateTimeOffset issued) && issued != default
+            && ReadUtc(link["ExpiresAt"], out DateTimeOffset expires) && expires > issued
+            && (link["RevokedAt"] == null || (ReadUtc(link["RevokedAt"], out DateTimeOffset revoked) && revoked >= issued));
+
+    private static bool ReadUtc(JsonNode? value, out DateTimeOffset timestamp)
+    {
+        timestamp = default;
+        return value is JsonValue date && date.TryGetValue(out timestamp) && timestamp.Offset == TimeSpan.Zero;
+    }
+
+    private static bool ValidSoftDeletion(TableEntity invoice, JsonNode? value)
+        => value is JsonObject deletion
+            && Guid.TryParseExact(deletion["Operation"]?.GetValue<string>(), "D", out Guid operation) && operation != Guid.Empty
+            && Guid.TryParseExact(deletion["Actor"]?.GetValue<string>(), "D", out Guid actor) && actor != Guid.Empty
+            && invoice.PartitionKey == actor.ToString()
+            && deletion["Reason"] is JsonValue reasonValue && reasonValue.TryGetValue<string>(out string? reason)
+            && !String.IsNullOrWhiteSpace(reason) && reason.Length <= 500 && reason == reason.Trim()
+            && deletion["At"] is JsonValue atValue && atValue.TryGetValue<DateTimeOffset>(out DateTimeOffset at)
+            && at != default && at.Offset == TimeSpan.Zero;
 
     private static InvalidOperationException Invalid() => new("Unsupported invoice preparation checkpoint in test storage.");
 }

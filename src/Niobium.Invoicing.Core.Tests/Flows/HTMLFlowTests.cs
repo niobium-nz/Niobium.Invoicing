@@ -1,9 +1,9 @@
 using FluentAssertions;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
+using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Options;
 using System.Text.Encodings.Web;
 using Niobium.Invoicing.Testing;
@@ -29,10 +29,8 @@ namespace Niobium.Invoicing.Core.Tests.Flows
             Invoice Invoice,
             InvoiceItemDomain[] ItemDomains,
             Mock<IDomainRepository<InvoiceDomain, Invoice>> InvoiceDomainRepo,
-            Mock<IDomainRepository<InvoiceItemDomain, InvoiceItem>> ItemDomainRepo,
-            Mock<IRepository<Invoice>> InvoiceRepo,
-            Mock<IRepository<InvoiceItem>>[] ItemRepos,
-            Mock<ILogger<HTMLFlow>> Logger
+            Mock<IRepository<InvoiceItem>> Items,
+            Mock<IRepository<Invoice>> InvoiceRepo
         );
 
         // Factory to create a real domain with mocked infra and return all collaborators
@@ -49,15 +47,14 @@ namespace Niobium.Invoicing.Core.Tests.Flows
 
             Mock<IRepository<Invoice>> invoiceRepo = new(MockBehavior.Strict);
             Mock<IDomainRepository<InvoiceDomain, Invoice>> invoiceDomainRepo = new(MockBehavior.Strict);
-            Mock<IDomainRepository<InvoiceItemDomain, InvoiceItem>> itemDomainRepo = new(MockBehavior.Strict);
-            Mock<ILogger<HTMLFlow>> logger = new();
-            Mock<IRepository<InvoiceItem>> historyItems = new(MockBehavior.Strict);
-            historyItems.Setup(r => r.GetAsync(It.IsAny<string>(), null, It.IsAny<CancellationToken>()))
+            Mock<IRepository<InvoiceItem>> lines = new(MockBehavior.Strict);
+            lines.Setup(r => r.GetAsync(InvoiceItem.BuildPartitionKey(invoice.GetID()), null, It.IsAny<CancellationToken>()))
                 .Returns(() => YieldAsync(items.ToArray()));
+            InvoiceItemStore itemStore = new(lines.Object, Mock.Of<IRepository<BillerInvoiceItem>>(MockBehavior.Strict));
 
             // Real invoice domain with mocked infra
             InvoiceDomain invDomain = new(options, new Lazy<IRepository<Invoice>>(() => invoiceRepo.Object), Enumerable.Empty<IDomainEventHandler<IDomain<Invoice>>>(),
-                new HistoryScenario().Domains(), historyItems.Object, TimeProvider.System, new PaymentScenario().Payments.Object, new PaymentScenario().Postings.Object, new PaymentScenario().Index.Object);
+                new HistoryScenario().Domains(), itemStore, TimeProvider.System, new PaymentScenario().Payments.Object, new PaymentScenario().Postings.Object, new PaymentScenario().Index.Object);
             string pk = Invoice.BuildPartitionKey(invoice.Biller);
             string rk = Invoice.BuildRowKey(invoice.GetID());
             invDomain.Initialize(pk, rk);
@@ -96,7 +93,6 @@ namespace Niobium.Invoicing.Core.Tests.Flows
 
             // Build item domains, each with its own item repository
             List<InvoiceItemDomain> itemDomains = new();
-            List<Mock<IRepository<InvoiceItem>>> itemRepos = new();
             string itemsPk = InvoiceItem.BuildPartitionKey(invoice.GetID());
             foreach (InvoiceItem it in items)
             {
@@ -114,19 +110,10 @@ namespace Niobium.Invoicing.Core.Tests.Flows
                 itemDomain.Initialize(itemPk, itemRk);
 
                 itemDomains.Add(itemDomain);
-                itemRepos.Add(itemRepo);
             }
 
-            // item domain repo returns IAsyncEnumerable of the real item domains for given partition
-            itemDomainRepo
-                .Setup(r => r.GetAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-                .Returns((string part, bool _, CancellationToken __) =>
-                {
-                    return part == itemsPk ? YieldAsync(itemDomains.ToArray()) : YieldAsync(Array.Empty<InvoiceItemDomain>());
-                });
-
-            HTMLFlow flow = new(invoiceDomainRepo.Object, itemDomainRepo.Object);
-            return new Arranged(flow, invDomain, invoice, itemDomains.ToArray(), invoiceDomainRepo, itemDomainRepo, invoiceRepo, itemRepos.ToArray(), logger);
+            HTMLFlow flow = new(invoiceDomainRepo.Object, itemStore);
+            return new Arranged(flow, invDomain, invoice, itemDomains.ToArray(), invoiceDomainRepo, lines, invoiceRepo);
         }
 
         private static Invoice MakeInvoice(Guid biller, Guid billee, string currency = "USD")
@@ -195,7 +182,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
                 It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
             arranged.InvoiceDomainRepo.Verify(r => r.GetAsync(Invoice.BuildPartitionKey(issuer), Invoice.BuildRowKey(invoice.GetID()),
                 false, cancellation.Token), Times.Once);
-            arranged.ItemDomainRepo.Verify(r => r.GetAsync(InvoiceItem.BuildPartitionKey(invoice.GetID()), false, cancellation.Token), Times.Once);
+            arranged.Items.Verify(r => r.GetAsync(InvoiceItem.BuildPartitionKey(invoice.GetID()), null, cancellation.Token), Times.Once);
             if (frozen)
             {
                 (await arranged.Flow.RunAsync(issuer, invoice.GetID(), invoice.Token!, cancellation.Token)).Should().Be(html);
@@ -274,7 +261,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
             Func<Task<string>> act = () => arranged.Flow.RunAsync(issuer, invoice.GetID(), "anything", CancellationToken.None);
 
             (await act.Should().ThrowAsync<Niobium.ApplicationException>()).Which.ErrorCode.Should().Be(InternalError.Forbidden);
-            arranged.ItemDomainRepo.Verify(r => r.GetAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+            arranged.Items.Verify(r => r.GetAsync(It.IsAny<string>(), null, It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [TestMethod]

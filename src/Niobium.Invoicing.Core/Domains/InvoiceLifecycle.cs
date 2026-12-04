@@ -6,9 +6,40 @@ public partial class InvoiceDomain
 {
     public async Task<InvoiceLifecycleStatus> GetLifecycleStatusAsync(Guid tenant, Guid actor, CancellationToken cancellationToken = default)
     {
+        await ReloadAsync(cancellationToken);
         Invoice current = await GetEntityAsync(cancellationToken);
         VerifyOwner(current, tenant, actor);
-        return Status(current);
+        InvoiceLifecycleSnapshot lifecycle = Lifecycle(current);
+        RequireVisible(lifecycle);
+        return Status(current, lifecycle);
+    }
+
+    public async Task<InvoiceSoftDeletion> SoftDeleteAsync(Guid tenant, Guid actor, SoftDeleteInvoiceRequest request,
+        DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        string reason = RequiredEvidence(request.Reason, 500);
+        if (request.Operation == Guid.Empty || now == default)
+            throw BadRequest("A stable soft-deletion operation is required.");
+        Invoice current = await GetEntityAsync(cancellationToken);
+        VerifyOwner(current, tenant, actor);
+        InvoiceLifecycleSnapshot lifecycle = Lifecycle(current);
+        if (lifecycle.SoftDeletion is { } existing)
+        {
+            if (existing.Operation != request.Operation || existing.Actor != actor || existing.Reason != reason)
+                throw Conflict("The invoice is already soft-deleted by another operation.");
+            return existing;
+        }
+        if (lifecycle.Preparation == InvoicePreparationStage.Preparing)
+            throw Conflict("Complete or recover active invoice preparation before soft deletion.");
+
+        RequireConditionalVersion(current);
+        InvoiceSoftDeletion deletion = new(request.Operation, actor, reason, now.ToUniversalTime());
+        Invoice next = InvoiceContent.Copy(current);
+        await PersistWithHistoryAsync(next, InvoiceChangeKind.SoftDeleted, reason,
+            authority: InvoiceChangeAuthority.AuthenticatedBiller, actor: actor.ToString(),
+            softDeletion: deletion, cancellationToken: cancellationToken);
+        return deletion;
     }
 
     public async Task<InvoiceLifecycleStatus> CancelAsync(Guid tenant, Guid actor, CancelInvoiceRequest request,
@@ -88,7 +119,7 @@ public partial class InvoiceDomain
 
     public async Task<bool> CanQueueNotificationAsync(string token, CancellationToken cancellationToken = default)
     {
-        // Re-read after preparing the message so an already committed cancellation
+        // Re-read after preparing the message so a committed cancellation or soft deletion
         // suppresses this enqueue. There is no atomic transaction with Service Bus
         // and no recall promise if cancellation races a send already in progress.
         await ReloadAsync(cancellationToken);
@@ -96,7 +127,7 @@ public partial class InvoiceDomain
         InvoiceLifecycleSnapshot lifecycle = Lifecycle(current);
         if (current.GetPreparationStage() != InvoicePreparationStage.Frozen || current.Token != token)
             throw Conflict("Notification does not match the frozen invoice.");
-        return lifecycle.Cancellation == null;
+        return lifecycle.Cancellation == null && lifecycle.SoftDeletion == null;
     }
 
     private static InvoiceLifecycleSnapshot Lifecycle(Invoice invoice)
@@ -136,9 +167,9 @@ public partial class InvoiceDomain
     private static bool ValidEvidence(string? value, int maximum)
         => !String.IsNullOrWhiteSpace(value) && value.Length <= maximum && value == value.Trim();
 
-    private static InvoiceLifecycleStatus Status(Invoice invoice)
+    private static InvoiceLifecycleStatus Status(Invoice invoice, InvoiceLifecycleSnapshot? lifecycle = null)
     {
-        InvoiceLifecycleSnapshot lifecycle = Lifecycle(invoice);
+        lifecycle ??= Lifecycle(invoice);
         return new(invoice.GetPreparationStage(), lifecycle.Delivery, EffectiveHistory(invoice, lifecycle),
             lifecycle.Cancellation != null, lifecycle.Cancellation?.At, lifecycle.QueuedAt ?? invoice.Delivered,
             lifecycle.ConfirmedDeliveredAt, CancellationBlock(invoice, lifecycle));
@@ -158,10 +189,26 @@ public partial class InvoiceDomain
                 _ => InvoiceCancellationBlock.None,
             };
 
-    private static void CheckActive(Invoice invoice)
+    private static InvoiceLifecycleSnapshot CheckActive(Invoice invoice)
     {
-        if (Lifecycle(invoice).Cancellation != null)
+        InvoiceLifecycleSnapshot lifecycle = Lifecycle(invoice);
+        if (lifecycle.SoftDeletion != null)
+            throw Conflict("A soft-deleted invoice cannot be edited or sent.");
+        if (lifecycle.Cancellation != null)
             throw Conflict("A cancelled invoice cannot be changed or sent.");
+        return lifecycle;
+    }
+
+    private static void RequireLegacyLinkIssuance(InvoiceLifecycleSnapshot lifecycle)
+    {
+        if (lifecycle.RecipientLink != null)
+            throw Conflict("A managed recipient link cannot enter the legacy notification path.");
+    }
+
+    private static void RequireVisible(InvoiceLifecycleSnapshot lifecycle)
+    {
+        if (lifecycle.SoftDeletion != null)
+            throw new ApplicationException(InternalError.NotFound, "Invoice was not found.");
     }
 
     private static void VerifyOwner(Invoice invoice, Guid tenant, Guid actor)

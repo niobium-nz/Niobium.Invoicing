@@ -11,6 +11,7 @@ These names belong to GitHub environments in **`niobium-nz/Niobium.Invoicing`**.
 | `test` | `TEST_INVOICE_BILLER` | Variable | Existing valid test biller GUID, authorized to issue invoices and trigger test notifications. Candidate and trusted deployed suites use it to select the reference invoice's biller. |
 | `test` | `TEST_INVOICE_ID` | Variable | Existing retained reference invoice ID belonging to that biller. The deployed suite reads the pair before creating its own temporary case records. |
 | `test` | `TEST_NOTIFICATION_RECIPIENT` | Secret | Existing owner-approved mailbox for real test notifications. Both deployed suites receive it directly as a runner input; never substitute a template's fallback recipient. |
+| `test` | `APPSETTING_INVOICEMCPENTRACONFIGURATION` | Optional secret | The approved Entra tenant, resource, ChatGPT OAuth client and account-to-biller mapping. The TEST deployment loads this JSON through the existing Key Vault hooks. [ChatGPT settings](invoice-mcp.md#chatgpt-with-entra-oauth) |
 | `prod` | `TEST_INVOICE_BILLER` | Variable | Biller of the designated existing production test invoice. This is production's own fixture, not the test environment's biller. |
 | `prod` | `TEST_INVOICE_ID` | Variable | ID of that existing production test invoice. Production tests never create it. |
 | `prod` | `TEST_INVOICE_TOKEN` | Secret | Saved public invoice-link token for that exact production biller/invoice pair. Required for the positive invoice HTML read in production verification. |
@@ -62,3 +63,31 @@ See the [runtime configuration catalog](configuration-and-development.md#runtime
 5. Verify the latest run's actual deployment, candidate/trusted suites and read-only report. A local pass, an old green run, a skipped suite or configuration confirmation is not current deployment evidence. Use names and sanitized error codes in diagnostics, never credential or mailbox values.
 
 Update this inventory and [agent memory](../AGENTS.md) when a setting's owner, consumer or scope changes. Record verification in the normal PR and delivery checkpoint; retain the [delivery process](delivery-and-operations.md) for documentation changes too.
+
+The application provisioning adds `InvoiceDraft` and `BillerInvoiceItem` when
+composing the storage table list, including deployments with a
+`STORAGE_TABLE_NAMES` override. It sets
+`BillingOptions__UseBillerScopedItemsForNewInvoices` from the deployment
+environment. TEST pilots scoped issuance and production uses the legacy
+layout for new invoices. The deployed pilot uses the configured TEST biller
+and its existing management-group profile with a temporary customer.
+[MCP configuration](invoice-mcp.md) · [Item storage pilot](invoice-item-isolation.md#staged-rollout-and-rollback)
+
+## Notification receipt consumer
+
+The test and production deployments use the existing
+`NotificationQueueOptions__fullyQualifiedNamespace` in each environment.
+`infra/main.bicep` supplies the connection's managed-identity settings and
+provisions the `InvoiceNotificationDelivery` table. Include that table in
+any explicit `STORAGE_TABLE_NAMES` override.
+
+The Notification deployment provisions `notificationdeliveryevent-invoicing`
+before Invoicing enables the listener. Invoicing derives the namespace from its
+existing Notification connection and scopes the managed identity's Service Bus
+Data Receiver assignment to that queue. Its deployment identity needs authority
+to deploy this grant in the Notification resource group.
+See the [delivery contract](invoice-lifecycle.md#provider-delivery-receipts).
+Development deployments without the Notification destination disable the consumer.
+For local Functions startup without that connection, set
+`AzureWebJobs.InvoiceNotificationDeliveryConsumer.Disabled` to `true` in the
+local settings file.

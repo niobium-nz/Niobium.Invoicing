@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.History;
+using Niobium.Invoicing.Items;
 using Niobium.Platform;
 
 namespace Niobium.Invoicing.Integration.Tests;
@@ -72,6 +73,47 @@ public sealed partial class StorageFlowTests
             Assert.IsNull(grant, "No registered control may grant item access to this synthetic principal.");
         }
     }
+
+    [TestMethod]
+    public async Task First_resource_control_fences_scoped_grants_and_derives_the_exact_owner_partition()
+    {
+        IssueInvoiceRequest scoped = await NewRequest();
+        await CreateScopedInvoice(scoped);
+        IssueInvoiceRequest legacy = await NewRequest();
+        await host!.Services.GetRequiredService<UpsertFlow>().RunAsync(legacy, null, default);
+        IResourceControl control = host.Services.GetServices<IResourceControl>().First();
+        const ResourceType table = ResourceType.AzureStorageTable;
+        Assert.IsTrue(control.Grantable(table, nameof(BillerInvoiceItem)));
+        Assert.IsTrue(control.Grantable(table, nameof(InvoiceItem)));
+        string id = Invoice.BuildRowKey(scoped.InvoiceID);
+        string partition = BillerInvoiceItem.BuildPartitionKey(scoped.BillerID, scoped.InvoiceID);
+        ClaimsPrincipal owner = ScopedPrincipal(scoped.BillerID, scoped.Tenant);
+        StorageControl? grant = await control.GrantAsync(owner, table, nameof(BillerInvoiceItem), id, null);
+        Assert.IsNotNull(grant);
+        Assert.AreEqual(nameof(BillerInvoiceItem), grant.Resource);
+        Assert.AreEqual((int)DatabasePermissions.Query, grant.Permission);
+        Assert.AreEqual(partition, grant.StartPartitionKey);
+        Assert.AreEqual(partition, grant.EndPartitionKey);
+
+        await RequireDenied(owner, nameof(InvoiceItem), id);
+        await RequireDenied(owner, nameof(BillerInvoiceItem), partition);
+        await RequireDenied(ResourcePrincipal(scoped.BillerID), nameof(BillerInvoiceItem), id);
+        await RequireDenied(ScopedPrincipal(scoped.BillerID, Guid.NewGuid()), nameof(BillerInvoiceItem), id);
+        await RequireDenied(ScopedPrincipal(Guid.NewGuid(), scoped.Tenant), nameof(BillerInvoiceItem), id);
+        await RequireDenied(ScopedPrincipal(legacy.BillerID, legacy.Tenant), nameof(BillerInvoiceItem),
+            Invoice.BuildRowKey(legacy.InvoiceID));
+
+        async Task RequireDenied(ClaimsPrincipal principal, string resource, string invoiceKey)
+        {
+            ApplicationException denied = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+                control.GrantAsync(principal, table, resource, invoiceKey, null));
+            Assert.AreEqual(InternalError.Forbidden, denied.ErrorCode);
+        }
+    }
+
+    private static ClaimsPrincipal ScopedPrincipal(Guid user, Guid group) => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.Sid, user.ToString()), new Claim(ClaimTypes.GroupSid, group.ToString())],
+        "SyntheticIntegration"));
 
     private static ClaimsPrincipal ResourcePrincipal(Guid user) => new(new ClaimsIdentity(
         [new Claim(ClaimTypes.Sid, user.ToString())], "SyntheticIntegration"));

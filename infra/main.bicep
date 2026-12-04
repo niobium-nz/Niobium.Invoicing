@@ -20,6 +20,12 @@ param customDomainName string = ''
 @description('Name of the Queues, separated by comma.')
 param serviceBusQueueNames string = ''
 
+@description('Resource group that owns the configured Notification receipt destination.')
+param notificationReceiptResourceGroup string = ''
+
+@description('Enable the listener after Notification has provisioned the invoice submission failure queue.')
+param enableNotificationSubmissionFailures bool = false
+
 @description('Names of storage tables, separated by comma.')
 param storageTableNames string = ''
 
@@ -64,7 +70,57 @@ var serviceBusSettings = [
     }
 ]
 
+var useNotificationDeliveryQueue = !empty(notificationReceiptResourceGroup)
+var useNotificationFailureQueue = useNotificationDeliveryQueue && enableNotificationSubmissionFailures
+var notificationNamespaceSettings = filter(appSettings, setting => toLower(setting.name) == 'notificationqueueoptions__fullyqualifiednamespace')
+var notificationNamespaceName = empty(notificationNamespaceSettings) ? '' : first(split(string(notificationNamespaceSettings[0].value), '.'))
+
+module notificationReceiptReceiver 'receipt-reader.bicep' = if (useNotificationDeliveryQueue) {
+  name: 'invoicing-receipt-receiver'
+  scope: resourceGroup(notificationReceiptResourceGroup)
+  params: {
+    serviceBusNamespaceName: notificationNamespaceName
+    queueName: 'notificationdeliveryevent-invoicing'
+    principalId: sharedManagedIdentity.outputs.principalId
+  }
+}
+
+module notificationFailureReceiver 'receipt-reader.bicep' = if (useNotificationFailureQueue) {
+  name: 'invoicing-submission-failure-receiver'
+  scope: resourceGroup(notificationReceiptResourceGroup)
+  params: {
+    serviceBusNamespaceName: notificationNamespaceName
+    queueName: 'notificationsubmissionfailureevent-invoicing'
+    principalId: sharedManagedIdentity.outputs.principalId
+  }
+}
+
+var notificationReceiptSettings = useNotificationDeliveryQueue ? [
+  {
+    name: 'NotificationQueueOptions__credential'
+    value: 'managedidentity'
+  }
+  {
+    name: 'NotificationQueueOptions__clientId'
+    value: sharedManagedIdentity.outputs.clientId
+  }
+] : [
+  {
+    name: 'AzureWebJobs.InvoiceNotificationDeliveryConsumer.Disabled'
+    value: 'true'
+  }
+]
+
+var notificationFailureSettings = useNotificationFailureQueue ? [] : [
+  {
+    name: 'AzureWebJobs.InvoiceNotificationFailureConsumer.Disabled'
+    value: 'true'
+  }
+]
+
 var dataStorageAccountName = replace('${appShortName}-${abbrs.storageStorageAccounts}d${environmentName}', '-', '')
+var configuredStorageTables = filter(split(storageTableNames, ','), tableName =>
+  !empty(tableName) && !contains(['invoicedraft', 'billerinvoiceitem'], toLower(tableName)))
 module dataStorageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {
   params: {
     name: dataStorageAccountName
@@ -86,7 +142,7 @@ module dataStorageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {
       ]
     }
     tableServices: {
-      tables: [for tableName in (empty(storageTableNames) ? [] : split(storageTableNames, ',')): { name: tableName }]
+      tables: [for tableName in concat(configuredStorageTables, ['InvoiceDraft', 'BillerInvoiceItem']): { name: tableName }]
       corsRules: [
         {
           allowedOrigins: ['*']
@@ -118,7 +174,23 @@ var storageSettings = [
     }
 ]
 
+var scopedItemPilotSetting = 'BillingOptions__UseBillerScopedItemsForNewInvoices'
+var scopedItemPilotSettings = [
+  {
+    name: scopedItemPilotSetting
+    value: environmentName == 'test' ? 'true' : 'false'
+  }
+]
+var normalizedScopedItemPilotSetting = replace(toLower(scopedItemPilotSetting), '__', ':')
+var reservedScopedItemPilotSettings = [normalizedScopedItemPilotSetting, 'kv_${normalizedScopedItemPilotSetting}']
+var callerAppSettings = filter(appSettings, setting =>
+  !contains(reservedScopedItemPilotSettings, replace(toLower(setting.name), '__', ':')))
+
 module app 'function-app.bicep' = {
+  dependsOn: [
+    notificationReceiptReceiver
+    notificationFailureReceiver
+  ]
   params: {
     appShortName: appShortName
     // Request binding also allocates in the Functions host before Core validation.
@@ -127,7 +199,7 @@ module app 'function-app.bicep' = {
     httpPerInstanceConcurrency: 2
     userAssignedManagedIdentityName: sharedManagedIdentityName
     environmentName: environmentName
-    appSettings: concat(appSettings, serviceBusSettings, storageSettings)
+    appSettings: concat(callerAppSettings, serviceBusSettings, notificationReceiptSettings, notificationFailureSettings, storageSettings, scopedItemPilotSettings)
     customDomainName: customDomainName
     userIdentityPrincipalId: userIdentityPrincipalId
     isInteractiveDeployer: isInteractiveDeployer

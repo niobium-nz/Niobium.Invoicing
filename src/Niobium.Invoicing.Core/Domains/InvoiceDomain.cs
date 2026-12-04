@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Extensions.Options;
 using Niobium.Invoicing.Options;
 using Niobium.Invoicing.History;
+using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Payments;
 
 namespace Niobium.Invoicing.Domains;
@@ -17,7 +18,7 @@ public partial class InvoiceDomain(
     Lazy<IRepository<Invoice>> repo,
     IEnumerable<IDomainEventHandler<IDomain<Invoice>>> eventHandlers,
     IDomainRepository<InvoiceHistoryDomain, InvoiceRevision> history,
-    IRepository<InvoiceItem> historyItems,
+    InvoiceItemStore historyItems,
     TimeProvider clock,
     IRepository<InvoicePayment> paymentRepository,
     IRepository<InvoicePaymentPosting> paymentPostingRepository, IRepository<InvoicePaymentIndex> paymentIndexRepository)
@@ -35,38 +36,76 @@ public partial class InvoiceDomain(
     /// <param name="cancellationToken">Token forwarded to supported asynchronous operations.</param>
     /// <returns>HTML containing the invoice-item template block for later replacement.</returns>
     /// <remarks>
-    /// Loads and caches the embedded template; the stored Template selector is not used. This method does
-    /// not establish a recipient principal or an expiry policy. A saved token is required, including for
-    /// undelivered invoices. Text is HTML-encoded and URL attributes are prepared separately. Formatting
-    /// failures propagate.
+    /// Loads and caches the embedded template and reads the current saved token before rendering.
+    /// The saved token grants access to undelivered invoices too. Text is HTML-encoded and URL
+    /// attributes are prepared separately. Formatting failures propagate.
     /// </remarks>
     /// <exception cref="Niobium.ApplicationException">A token is missing or does not match, or the embedded template is missing.</exception>
     public async Task<string> BuildHTMLAsync(string token, CancellationToken cancellationToken)
     {
-        Invoice entity = await GetEntityAsync(cancellationToken);
-        if (!entity.MatchesAccessToken(token))
+        var rendered = await BuildRecipientHTMLAsync(token, cancellationToken);
+        return rendered.Html;
+    }
+
+    internal async Task<(Invoice Invoice, string Html)> BuildRecipientHTMLAsync(string token, CancellationToken cancellationToken)
+    {
+        CheckInitialized();
+        Invoice? entity = await Repository.RetrieveAsync(PartitionKey, RowKey, cancellationToken: cancellationToken);
+        if (entity == null)
         {
-            throw new ApplicationException(InternalError.Forbidden, "Invalid token.") { Reference = entity.GetFullID() };
+            throw new ApplicationException(InternalError.NotFound, $"{GetType().Name} not found.")
+            {
+                Reference = new StorageKey(PartitionKey, RowKey).ToString()
+            };
+        }
+        bool hasLegacyToken = entity.Token != null;
+        if (hasLegacyToken && !entity.MatchesAccessToken(token))
+            throw InvalidRecipientToken(entity);
+
+        InvoiceLifecycleSnapshot lifecycle;
+        try
+        {
+            lifecycle = Lifecycle(entity);
+        }
+        catch (ApplicationException error) when (!hasLegacyToken && error.ErrorCode == (int)InternalError.Conflict)
+        {
+            // Without a saved legacy token, invalid state cannot establish a managed credential.
+            throw InvalidRecipientToken(entity);
         }
 
-        return await RenderHTMLAsync(entity, cancellationToken);
+        bool authorized = lifecycle.RecipientLink is { } link ? link.Authorizes(token, clock.GetUtcNow()) : hasLegacyToken;
+        if (!authorized)
+            throw InvalidRecipientToken(entity);
+
+        string html = await RenderHTMLAsync(entity, lifecycle, cancellationToken);
+        return (entity, html);
     }
+
+    private static ApplicationException InvalidRecipientToken(Invoice entity)
+        => new(InternalError.Forbidden, "Invalid token.")
+        {
+            Reference = entity.GetFullID()
+        };
 
     /// <summary>Renders stored data for the key-authorized debug flow without creating a token or saving.</summary>
-    internal async Task<string> BuildDebugHTMLAsync(CancellationToken cancellationToken)
+    internal async Task<(Invoice Invoice, string Html)> BuildDebugHTMLAsync(CancellationToken cancellationToken)
     {
+        await ReloadAsync(cancellationToken);
         Invoice entity = await GetEntityAsync(cancellationToken);
-        return await RenderHTMLAsync(entity, cancellationToken);
+        InvoiceLifecycleSnapshot lifecycle = Lifecycle(entity);
+        RequireVisible(lifecycle);
+        string html = await RenderHTMLAsync(entity, lifecycle, cancellationToken);
+        return (entity, html);
     }
 
-    private static async Task<string> RenderHTMLAsync(Invoice entity, CancellationToken cancellationToken)
+    private static async Task<string> RenderHTMLAsync(Invoice entity, InvoiceLifecycleSnapshot lifecycle,
+        CancellationToken cancellationToken)
     {
         TimeZoneInfo timezone = TimeZoneInfoHelper.ParseTimeZoneFromIANA(entity.TimeZone);
         CultureInfo culture = CultureInfo.GetCultureInfo(entity.Culture, true);
         htmlTemplate ??= await R.GetEmbededResourceAsStringAsync(Constants.InvoiceTemplateResourceName, cancellationToken)
             ?? throw new ApplicationException(InternalError.InternalServerError, "Missing invoice template.");
         Dictionary<string, string> parameters = entity.BuildTemplateParameters(timezone, culture).ToDictionary();
-        InvoiceLifecycleSnapshot lifecycle = Lifecycle(entity);
         if (lifecycle.Payments != null)
         {
             InvoicePaymentBalance balance = PaymentBalance(entity);
@@ -102,8 +141,8 @@ public partial class InvoiceDomain(
     public async Task<string> EnsureAccessTokenAsync(string salt, CancellationToken cancellationToken)
     {
         Invoice entity = await GetEntityAsync(cancellationToken);
-        CheckState(entity);
-        CheckActive(entity);
+        InvoiceLifecycleSnapshot lifecycle = CheckActive(entity);
+        RequireLegacyLinkIssuance(lifecycle);
         if (!string.IsNullOrWhiteSpace(entity.Token))
         {
             return entity.Token;
