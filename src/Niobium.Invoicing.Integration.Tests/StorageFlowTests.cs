@@ -204,8 +204,6 @@ public sealed partial class StorageFlowTests
     public async Task Managed_notification_replays_until_the_biller_replaces_the_frozen_link(bool scopedItems)
     {
         IssueInvoiceRequest request = await NewRequest();
-        if (scopedItems)
-            await CreateScopedInvoice(request);
         request.NotifyBillee = true;
         BillingOptions options = host!.Services.GetRequiredService<IOptions<BillingOptions>>().Value;
         bool enabled = options.ManagedRecipientLinksEnabled;
@@ -220,7 +218,10 @@ public sealed partial class StorageFlowTests
                 [options.RecipientLinkKeyVersion] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             };
             IssueFlow issue = host.Services.GetRequiredService<IssueFlow>();
-            await issue.RunAsync(request, null, CancellationToken.None);
+            if (scopedItems)
+                await RunWithScopedPilot("test", () => issue.RunAsync(request, null, CancellationToken.None));
+            else
+                await issue.RunAsync(request, null, CancellationToken.None);
             TableClient invoices = tableService!.GetTableClient(prefix + nameof(Invoice));
             TableEntity saved = (await invoices.GetEntityAsync<TableEntity>(
                 Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID))).Value;
