@@ -6,7 +6,7 @@ using Azure.Data.Tables;
 namespace Niobium.Invoicing.Testing;
 
 // This independent verifier deliberately does not call the candidate's model codec.
-// It validates reviewed preparation and item-layout checkpoints and lifecycle schemas 1 through 5.
+// It validates reviewed preparation and item-layout checkpoints and lifecycle schemas 1 through 6.
 internal enum PreparationCheckpoint
 {
     Draft = 0, Preparing = 1, Retryable = 2, Ready = 3, Frozen = 4
@@ -47,17 +47,21 @@ internal static class InvoiceCheckpoint
     internal static Guid? ReadHistoryReference(TableEntity invoice) => ReadHistoryReference(invoice, out _);
 
     internal static Guid? ReadHistoryReference(TableEntity invoice, out bool softDeleted)
+        => ReadHistoryReference(invoice, out softDeleted, out _);
+
+    internal static Guid? ReadHistoryReference(TableEntity invoice, out bool softDeleted, out int lifecycleVersion)
     {
         softDeleted = false;
+        lifecycleVersion = 0;
         if (!HasLifecycle(invoice))
         {
             _ = ReadPreparation(invoice, false);
             return null;
         }
         JsonObject lifecycle = ReadLifecycle(invoice);
-        int version = lifecycle["Version"]!.GetValue<int>();
+        lifecycleVersion = lifecycle["Version"]!.GetValue<int>();
         softDeleted = lifecycle["SoftDeletion"] != null;
-        return version >= 2
+        return lifecycleVersion >= 2
             ? Guid.ParseExact(lifecycle["HistoryRevision"]!.GetValue<string>(), "D") : null;
     }
 
@@ -145,7 +149,7 @@ internal static class InvoiceCheckpoint
         {
             JsonObject? lifecycle = JsonNode.Parse(raw, documentOptions: new JsonDocumentOptions { MaxDepth = 16 }) as JsonObject;
             if (lifecycle == null || lifecycle["Version"] is not JsonValue schema || !schema.TryGetValue<int>(out int version)
-                || version is < 1 or > 5
+                || version is < 1 or > 6
                 || lifecycle["Preparation"] is not JsonValue stage || !stage.TryGetValue<int>(out int preparation)
                 || !Enum.IsDefined((PreparationCheckpoint)preparation)
                 || !Guid.TryParseExact(lifecycle["WriteID"]?.GetValue<string>(), "N", out Guid write) || write == Guid.Empty)
@@ -166,13 +170,20 @@ internal static class InvoiceCheckpoint
                     || !ValidSoftDeletion(invoice, lifecycle["SoftDeletion"]))
                     throw Invalid();
             }
-            if (version == 5)
+            if (version >= 5)
             {
                 if (preparation != (int)PreparationCheckpoint.Frozen || invoice.ContainsKey(nameof(Invoice.Token))
                     || !ValidRecipientLink(lifecycle["RecipientLink"]))
                     throw Invalid();
             }
             else if (lifecycle["RecipientLink"] != null)
+                throw Invalid();
+            if (version == 6)
+            {
+                if (!ValidRecipientLinkChange(invoice, lifecycle["RecipientLink"]!.AsObject(), lifecycle["RecipientLinkChange"]))
+                    throw Invalid();
+            }
+            else if (lifecycle["RecipientLinkChange"] != null)
                 throw Invalid();
             return lifecycle;
         }
@@ -190,6 +201,35 @@ internal static class InvoiceCheckpoint
             && ReadUtc(link["IssuedAt"], out DateTimeOffset issued) && issued != default
             && ReadUtc(link["ExpiresAt"], out DateTimeOffset expires) && expires > issued
             && (link["RevokedAt"] == null || (ReadUtc(link["RevokedAt"], out DateTimeOffset revoked) && revoked >= issued));
+
+    private static bool ValidRecipientLinkChange(TableEntity invoice, JsonObject link, JsonNode? value)
+    {
+        if (value is not JsonObject change
+            || !Guid.TryParseExact(change["Operation"]?.GetValue<string>(), "D", out Guid operation) || operation == Guid.Empty
+            || !Guid.TryParseExact(change["ExpectedGeneration"]?.GetValue<string>(), "D", out Guid expected) || expected == Guid.Empty
+            || change["Actor"]?.GetValue<string>() != invoice.PartitionKey
+            || change["Reason"] is not JsonValue reasonValue || !reasonValue.TryGetValue<string>(out string? reason)
+            || String.IsNullOrWhiteSpace(reason) || reason.Length > 500 || reason != reason.Trim()
+            || !ReadUtc(change["At"], out DateTimeOffset at) || at == default
+            || change["Action"] is not JsonValue action || !action.TryGetValue<int>(out int actionCode))
+            return false;
+        Guid generation = Guid.ParseExact(link["Generation"]!.GetValue<string>(), "D");
+        return actionCode switch
+        {
+            1 => generation == expected && ReadUtc(link["RevokedAt"], out DateTimeOffset revoked)
+                && revoked == at && change["Endpoint"] == null,
+            2 => generation != expected && ReadUtc(link["IssuedAt"], out DateTimeOffset issued)
+                && issued == at && link["RevokedAt"] == null && ShareEndpoint(change["Endpoint"]),
+            _ => false
+        };
+    }
+
+    private static bool ShareEndpoint(JsonNode? value)
+        => value is JsonValue endpointValue && endpointValue.TryGetValue<string>(out string? endpoint)
+            && endpoint is { Length: > 0 and <= 512 } && endpoint == endpoint.Trim() && !endpoint.EndsWith('/')
+            && Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps
+            && !String.IsNullOrEmpty(uri.Host) && String.IsNullOrEmpty(uri.UserInfo)
+            && String.IsNullOrEmpty(uri.Query) && String.IsNullOrEmpty(uri.Fragment);
 
     private static bool ReadUtc(JsonNode? value, out DateTimeOffset timestamp)
     {

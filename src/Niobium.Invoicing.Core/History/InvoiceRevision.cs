@@ -11,6 +11,8 @@ namespace Niobium.Invoicing.History;
 /// <summary>An immutable historical revision. Only a reference committed on its invoice makes it history.</summary>
 public sealed class InvoiceRevision
 {
+    private const int ArchivedRecipientLinkVersion = 5;
+    private const int RecipientLinkVersion = 4;
     private const int SoftDeletionVersion = 3;
     private const int PaymentsVersion = 2;
     private const int LegacyVersion = 1;
@@ -120,6 +122,8 @@ public sealed class InvoiceRevision
         InvoiceRevisionLifecycle? historyLifecycle = CopyLifecycle(invoice, payments, softDeletion);
         int version = historyLifecycle switch
         {
+            { RecipientLink: not null, SoftDeletion: not null } => ArchivedRecipientLinkVersion,
+            { RecipientLink: not null } => RecipientLinkVersion,
             { SoftDeletion: not null } => SoftDeletionVersion,
             { Payments: not null } => PaymentsVersion,
             _ => LegacyVersion
@@ -327,13 +331,16 @@ public sealed class InvoiceRevision
         {
             Payments = payments == null ? null : new(payments.Operation, payments.Currency,
                 payments.OpeningSettledCents, payments.SettledCents, payments.Sequence),
-            SoftDeletion = proposedSoftDeletion ?? lifecycle.SoftDeletion
+            SoftDeletion = proposedSoftDeletion ?? lifecycle.SoftDeletion,
+            RecipientLink = lifecycle.RecipientLinkChange != null && lifecycle.RecipientLink is { } link
+                ? new(link.Generation, link.IssuedAt, link.ExpiresAt, link.RevokedAt) : null,
+            RecipientLinkChange = lifecycle.RecipientLinkChange
         };
     }
 
     private void ValidateHeader()
     {
-        if (Version is not (LegacyVersion or PaymentsVersion or SoftDeletionVersion)
+        if (Version is < LegacyVersion or > ArchivedRecipientLinkVersion
             || Biller == Guid.Empty || ID == Guid.Empty || InvoiceCreated == default
             || Previous == Guid.Empty || Previous == ID || PartCount < 1
             || PartCount > (MaximumSnapshotBytes + PartBytes - 1) / PartBytes
@@ -352,12 +359,27 @@ public sealed class InvoiceRevision
             && (deletion == null || change.Authority != InvoiceChangeAuthority.AuthenticatedBiller
                 || change.Actor != deletion.Actor.ToString() || change.Reason != deletion.Reason || change.At != deletion.At))
             return false;
+        InvoiceRecipientLinkDetails? link = lifecycle?.RecipientLink;
+        InvoiceRecipientLinkChange? linkChange = lifecycle?.RecipientLinkChange;
+        bool managed = version is RecipientLinkVersion or ArchivedRecipientLinkVersion;
+        if (managed != (link != null) || managed != (linkChange != null))
+            return false;
+        if (change.Kind is InvoiceChangeKind.RecipientLinkRevoked or InvoiceChangeKind.RecipientLinkReplaced
+            && (linkChange == null || change.Authority != InvoiceChangeAuthority.AuthenticatedBiller
+                || change.Actor != linkChange.Actor.ToString() || change.Reason != linkChange.Reason
+                || change.At != linkChange.At || (change.Kind == InvoiceChangeKind.RecipientLinkReplaced)
+                    != (linkChange.Action == InvoiceRecipientLinkAction.Replace)))
+            return false;
+        if (managed && (link!.Generation == Guid.Empty || link.IssuedAt == default || link.IssuedAt.Offset != TimeSpan.Zero
+            || link.ExpiresAt.Offset != TimeSpan.Zero || link.ExpiresAt <= link.IssuedAt || !linkChange!.Describes(biller, link)))
+            return false;
         return version switch
         {
             LegacyVersion => payments == null && deletion == null,
             PaymentsVersion => ValidPayments(payments) && deletion == null,
-            SoftDeletionVersion => deletion?.IsValid() == true && deletion.Actor == biller
+            SoftDeletionVersion or ArchivedRecipientLinkVersion => deletion?.IsValid() == true && deletion.Actor == biller
                 && (payments == null || ValidPayments(payments)),
+            RecipientLinkVersion => deletion == null && (payments == null || ValidPayments(payments)),
             _ => false
         };
     }

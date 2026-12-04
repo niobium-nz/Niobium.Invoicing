@@ -167,6 +167,12 @@ history and preparation states. Old lifecycle writers reject schema 5. Its
 absent legacy Token also prevents an old public reader from accepting a managed
 credential. [Managed recipient links](invoice-recipient-links.md#managed-link-validation)
 
+Schema 6 records the latest managed-link operation with the current link and
+the verified history reference. History envelopes 4 and 5 contain the
+credential-free operation and link dates for ordinary and soft-deleted invoices
+respectively. Older writers reject the schema-6 snapshot before changing it.
+[Recipient link operations](invoice-recipient-links.md#replacement-revocation-and-notification-replay)
+
 Deploy the reviewed trusted-harness compatibility increment before this application
 change. Existing invoice keys, tokens, monetary values, v1 content fingerprints,
 notification identities and frozen parameters retain their representation. No

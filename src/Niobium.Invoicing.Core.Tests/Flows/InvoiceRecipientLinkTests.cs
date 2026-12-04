@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.Domains;
+using Niobium.Invoicing.History;
 
 namespace Niobium.Invoicing.Core.Tests.Flows;
 
@@ -112,6 +113,101 @@ public sealed class InvoiceRecipientLinkTests
     {
         ApplicationException response = await Assert.ThrowsExactlyAsync<ApplicationException>(() => domain.BuildHTMLAsync(token, default));
         Assert.AreEqual(403, response.ErrorCode);
+    }
+
+    [TestMethod]
+    public async Task Owning_biller_can_replace_for_ninety_days_and_revoke_with_an_exact_audited_replay()
+    {
+        IssuanceScenario scenario = new();
+        await scenario.RunAsync();
+        string firstToken = Credential('a');
+        InvoiceRecipientLink first = Managed(firstToken);
+        scenario.Stored!.SetPreparationStage(InvoicePreparationStage.Frozen);
+        scenario.Stored.ReferenceRecipientLink(first);
+        FixedClock clock = new(Issued.AddMinutes(1));
+        InvoiceDomain domain = scenario.Domain(clock);
+        Guid biller = scenario.Request.BillerID, tenant = scenario.Request.Tenant;
+        ChangeInvoiceRecipientLinkRequest change = new()
+        {
+            Operation = Guid.NewGuid(), ExpectedGeneration = first.Generation, Reason = "Replacement requested"
+        };
+        ApplicationException foreign = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+            domain.ChangeRecipientLinkAsync(Guid.NewGuid(), biller, change, InvoiceRecipientLinkAction.Replace));
+        Assert.AreEqual(403, foreign.ErrorCode);
+        ApplicationException missingSecret = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+            domain.ChangeRecipientLinkAsync(tenant, biller, change, InvoiceRecipientLinkAction.Replace));
+        Assert.AreEqual(409, missingSecret.ErrorCode);
+        Assert.AreEqual(first, scenario.Stored!.ReadLifecycle()!.RecipientLink);
+        scenario.Options.RecipientLinkSigningSecrets[1] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        InvoiceRecipientLinkResult replacement =
+            await domain.ChangeRecipientLinkAsync(tenant, biller, change, InvoiceRecipientLinkAction.Replace);
+        Assert.AreEqual(clock.Now.AddDays(90), replacement.Link.ExpiresAt);
+        Assert.AreNotEqual(first.Generation, replacement.Link.Generation);
+        Assert.IsNotNull(replacement.Url);
+        string secondToken = new Uri(replacement.Url).Query["?token=".Length..];
+        await Denied(domain, firstToken);
+        Assert.Contains("Synthetic customer", await domain.BuildHTMLAsync(secondToken, default));
+        Assert.AreEqual(replacement.Link, await domain.GetRecipientLinkAsync(tenant, biller));
+
+        int writes = scenario.InvoiceWrites;
+        scenario.Options.GetInvoiceEndpoint = "https://different.example.invalid";
+        scenario.Options.RecipientLinkKeyVersion = 2;
+        scenario.Options.RecipientLinkSigningSecrets[2] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        InvoiceRecipientLinkResult replay =
+            await domain.ChangeRecipientLinkAsync(tenant, biller, change, InvoiceRecipientLinkAction.Replace);
+        Assert.IsTrue(replacement == replay, "An exact replay must preserve the approved replacement.");
+        Assert.AreEqual(writes, scenario.InvoiceWrites);
+        InvoiceHistoryPage audited = await domain.ReadHistoryAsync(tenant, biller);
+        Assert.IsNotNull(audited.Entry);
+        Assert.AreEqual(InvoiceChangeKind.RecipientLinkReplaced, audited.Entry.Change.Kind);
+        Assert.AreEqual(change.Operation, audited.Entry.Snapshot.Lifecycle!.RecipientLinkChange!.Operation);
+        Assert.IsFalse(JsonMarshaller.Marshall(audited).Contains(secondToken, StringComparison.Ordinal));
+
+        clock.Now = clock.Now.AddMinutes(1);
+        ChangeInvoiceRecipientLinkRequest revoke = new()
+        {
+            Operation = Guid.NewGuid(), ExpectedGeneration = replacement.Link.Generation, Reason = "Access withdrawn"
+        };
+        InvoiceRecipientLinkResult revoked =
+            await domain.ChangeRecipientLinkAsync(tenant, biller, revoke, InvoiceRecipientLinkAction.Revoke);
+        Assert.IsNull(revoked.Url);
+        Assert.AreEqual(clock.Now, revoked.Link.RevokedAt);
+        Assert.AreEqual(revoked, await domain.ChangeRecipientLinkAsync(tenant, biller, revoke, InvoiceRecipientLinkAction.Revoke));
+        await Denied(domain, secondToken);
+        ApplicationException stale = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+            domain.ChangeRecipientLinkAsync(tenant, biller, change, InvoiceRecipientLinkAction.Replace));
+        Assert.AreEqual(409, stale.ErrorCode);
+        Assert.AreEqual(6, scenario.Stored!.ReadLifecycle()!.Version);
+    }
+
+    [TestMethod]
+    public async Task Conditional_conflict_leaves_the_owning_billers_original_link_available()
+    {
+        IssuanceScenario scenario = new();
+        await scenario.RunAsync();
+        string token = Credential('a');
+        InvoiceRecipientLink original = Managed(token);
+        scenario.Stored!.SetPreparationStage(InvoicePreparationStage.Frozen);
+        scenario.Stored.ReferenceRecipientLink(original);
+        scenario.Options.RecipientLinkSigningSecrets[1] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        scenario.BeforeInvoiceUpdate = () =>
+        {
+            scenario.BeforeInvoiceUpdate = null;
+            scenario.Stored!.ETag = "synthetic-competing-version";
+        };
+        InvoiceDomain domain = scenario.Domain(new FixedClock(Issued.AddMinutes(1)));
+        Guid biller = scenario.Request.BillerID, tenant = scenario.Request.Tenant;
+        ChangeInvoiceRecipientLinkRequest request = new()
+        {
+            Operation = Guid.NewGuid(), ExpectedGeneration = original.Generation, Reason = "Conditional replacement"
+        };
+        ApplicationException conflict = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+            domain.ChangeRecipientLinkAsync(tenant, biller, request, InvoiceRecipientLinkAction.Replace));
+        Assert.AreEqual(409, conflict.ErrorCode);
+        Assert.AreEqual(original, scenario.Stored!.ReadLifecycle()!.RecipientLink);
+        Assert.Contains("Synthetic customer", await domain.BuildHTMLAsync(token, default));
+        InvoiceRecipientLinkResult retry = await domain.ChangeRecipientLinkAsync(tenant, biller, request, InvoiceRecipientLinkAction.Replace);
+        Assert.AreNotEqual(original.Generation, retry.Link.Generation);
     }
 
     private static string Credential(char digit) => "v3." + new string(digit, 64);

@@ -15,6 +15,14 @@
 | U01 | AU and NZ rounding, fractional quantity and credit examples were reviewed. [Calculation review](invoice-calculation-policy.md) | Select a versioned calculation policy before changing totals. |
 | U02 | The managed-link reader shipped with expiry and revocation validation. The owner approved the 90-day lifetime and biller-managed replacement on 4 December 2026 (Pacific/Auckland). [Reader release](https://github.com/niobium-nz/Niobium.Invoicing/pull/61) | Complete hosted verification and rollout of managed issuance and biller actions after TEST signing is configured. |
 
+## U02 owning-biller link operations
+
+The authenticated biller operations verify the expected link generation
+and commit an auditable replacement or revocation with the invoice.
+Hosted verification needs the TEST signing key. The next increment
+adds the issued link to the frozen notification.
+[Recipient-link policy](invoice-recipient-links.md#policy-for-new-links)
+
 ## U02 managed recipient-link reader
 
 The public invoice view understands managed links in lifecycle schema 5.

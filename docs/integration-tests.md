@@ -237,6 +237,11 @@ validates schema 5 independently and follows the observed invoice's committed
 history and conditional version.
 [Managed-link validation](invoice-recipient-links.md#managed-link-validation)
 
+The managed-operation case exercises owner and group authorization, 90-day
+replacement, exact retry, superseded-link denial, revocation and committed
+history. The cleanup verifier checks schema 6 and both managed history
+envelope versions against the owned parent.
+
 ## Invoice-item resource-token verification (B07)
 
 Azure [Table SAS access ranges](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-table-access-ranges) filter queries to the authorized range. The deployed point-read assertion therefore expects 404 for the second, out-of-range invoice and independently checks with the fixture credential that its item still exists with the same ETag. A query-only credential must reject an insert with 403.

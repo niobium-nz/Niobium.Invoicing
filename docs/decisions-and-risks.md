@@ -126,7 +126,7 @@ There is **no tax-pricing defect recorded solely because current helpers add tax
 | ID | Deferred knowledge / decision | Documentation consequence |
 | --- | --- | --- |
 | U01 | Future rounding boundaries, fractional quantities and credit policy | The [calculation review](invoice-calculation-policy.md) records the AU and NZ rules, proposed quantity precision and adjustment examples. The new policy still needs a product decision before implementation. |
-| U02 | New-link expiry and revocation | The owner approved 90-day links and owning-biller replacement on 4 December 2026 (Pacific/Auckland). Managed issuance and replacement require TEST signing and hosted verification. [Recipient links](invoice-recipient-links.md) |
+| U02 | New-link expiry and revocation | The owner approved 90-day links and owning-biller revocation, replacement and sharing on 4 December 2026 (Pacific/Auckland). Managed issuance and replacement require TEST signing and hosted verification. [Recipient links](invoice-recipient-links.md) |
 | U03 | Actual deployed revisions, GitHub/Azure approvals and branch restrictions | Source declares eligibility; no claim about external protections or production state. |
 | U04 | Verified backup inventory/restores, retention-clock validation, purge/privacy/holds and operational ownership | Q28 #6/#7 establishes ten years and one-hour RPO/four-hour RTO engineering targets, not proven recovery or statutory compliance. |
 | U05 | Concrete MCP authority, payment/recurrence and confirmation wire contracts | Q28 #2-#4/#12 settles business semantics and starting scope. Additive authenticated events and concrete schemas remain implementation work. |

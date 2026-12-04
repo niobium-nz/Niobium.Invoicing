@@ -5,6 +5,12 @@ namespace Niobium.Invoicing.Options;
 /// </summary>
 public class BillingOptions
 {
+    /// <summary>Version used when creating a managed link credential.</summary>
+    public int RecipientLinkKeyVersion { get; set; } = 1;
+
+    /// <summary>Versioned secrets used to derive managed-link signing keys.</summary>
+    public Dictionary<int, string> RecipientLinkSigningSecrets { get; set; } = [];
+
     /// <summary>
     /// High-entropy secret used in full for new invoice-link tokens. Existing saved tokens are reused
     /// without this value being involved in validation. History continuations use a separate

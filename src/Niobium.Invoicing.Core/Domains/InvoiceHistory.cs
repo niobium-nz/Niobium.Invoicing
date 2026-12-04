@@ -85,8 +85,10 @@ public partial class InvoiceDomain
         }
         else if (lineEvidence == InvoiceLineEvidence.Verified && !InvoiceRevision.MatchesLines(lines, observed))
             throw Conflict("Invoice lines changed before their history could be verified.");
+        DateTimeOffset? linkChangeAt = kind is InvoiceChangeKind.RecipientLinkRevoked or InvoiceChangeKind.RecipientLinkReplaced
+            ? next.ReadLifecycle()?.RecipientLinkChange?.At : null;
         InvoiceRevision.Prepared prepared = InvoiceRevision.CaptureWithinCapacity(next, lines, lineEvidence,
-            new(kind, authority, actor, reason, softDeletion?.At ?? clock.GetUtcNow()), previous, payments, softDeletion)
+            new(kind, authority, actor, reason, softDeletion?.At ?? linkChangeAt ?? clock.GetUtcNow()), previous, payments, softDeletion)
             ?? throw (kind == InvoiceChangeKind.PreparationStarted
                 ? BadRequest("Requested invoice history exceeds the supported snapshot size.")
                 : Conflict("Existing invoice history exceeds the supported snapshot size."));

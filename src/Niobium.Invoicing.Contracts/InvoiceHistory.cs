@@ -7,7 +7,7 @@ public enum InvoiceChangeKind
     ObservedBaseline = 0, PreparationStarted = 1, PreparationCompleted = 2,
     PreparationFailed = 3, Frozen = 4, Cancelled = 5,
     PaymentHistoryReconciled = 6, NotificationQueued = 7, AccessTokenSaved = 8,
-    PaymentReceived = 9, PaymentReversed = 10, SoftDeleted = 11
+    PaymentReceived = 9, PaymentReversed = 10, SoftDeleted = 11, RecipientLinkRevoked = 12, RecipientLinkReplaced = 13
 }
 
 public enum InvoiceChangeAuthority
@@ -40,6 +40,18 @@ public sealed record InvoiceRevisionLifecycle(InvoicePaymentHistory PaymentHisto
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public InvoiceSoftDeletion? SoftDeletion
+    {
+        get; init;
+    }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InvoiceRecipientLinkDetails? RecipientLink
+    {
+        get; init;
+    }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InvoiceRecipientLinkChange? RecipientLinkChange
     {
         get; init;
     }

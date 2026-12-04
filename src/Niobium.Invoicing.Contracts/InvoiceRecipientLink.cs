@@ -36,3 +36,48 @@ public sealed record InvoiceRecipientLink(Guid Generation, int KeyVersion, strin
         return true;
     }
 }
+
+public enum InvoiceRecipientLinkAction
+{
+    Revoke = 1, Replace = 2
+}
+
+public sealed record InvoiceRecipientLinkChange(Guid Operation, Guid ExpectedGeneration,
+    InvoiceRecipientLinkAction Action, Guid Actor, string Reason, DateTimeOffset At, string? Endpoint)
+{
+    public bool Describes(Guid biller, InvoiceRecipientLinkDetails link) =>
+        biller != Guid.Empty && Actor == biller && Operation != Guid.Empty && ExpectedGeneration != Guid.Empty
+        && At != default && At.Offset == TimeSpan.Zero && !String.IsNullOrWhiteSpace(Reason)
+        && Reason.Length <= 500 && Reason == Reason.Trim()
+        && (Action switch
+        {
+            InvoiceRecipientLinkAction.Revoke => ExpectedGeneration == link.Generation && link.RevokedAt == At && Endpoint == null,
+            InvoiceRecipientLinkAction.Replace => ExpectedGeneration != link.Generation
+                && link.IssuedAt == At && link.RevokedAt == null && IsShareEndpoint(Endpoint),
+            _ => false
+        });
+
+    public static bool IsShareEndpoint(string? endpoint) => endpoint is { Length: > 0 and <= 512 }
+        && endpoint == endpoint.Trim() && !endpoint.EndsWith('/')
+        && Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? uri) && uri.Scheme == Uri.UriSchemeHttps
+        && !String.IsNullOrEmpty(uri.Host) && String.IsNullOrEmpty(uri.UserInfo)
+        && String.IsNullOrEmpty(uri.Query) && String.IsNullOrEmpty(uri.Fragment);
+}
+
+public sealed record InvoiceRecipientLinkDetails(Guid Generation, DateTimeOffset IssuedAt,
+    DateTimeOffset ExpiresAt, DateTimeOffset? RevokedAt);
+
+public sealed record InvoiceRecipientLinkResult(InvoiceRecipientLinkDetails Link, string? Url);
+
+public sealed class ChangeInvoiceRecipientLinkRequest
+{
+    public Guid Operation
+    {
+        get; set;
+    }
+    public Guid ExpectedGeneration
+    {
+        get; set;
+    }
+    public string Reason { get; set; } = String.Empty;
+}

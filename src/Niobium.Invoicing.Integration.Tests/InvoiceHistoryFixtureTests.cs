@@ -40,13 +40,15 @@ public sealed class InvoiceHistoryFixtureTests
     [DataRow(1)]
     [DataRow(2)]
     [DataRow(3)]
+    [DataRow(4)]
+    [DataRow(5)]
     public async Task Cleanup_scopes_both_queries_to_the_owned_invoice_and_uses_observed_versions(int version)
     {
         TableEntity root = Row(false), part = Row(true);
         root["Version"] = version;
         Mock<TableClient> roots = Table(root), parts = Table(part);
         bool parentDeleted = false;
-        await InvoiceHistoryFixture.RemoveAsync(roots.Object, parts.Object, Anchored(softDeleted: version == 3), biller, invoice, customer, () =>
+        await InvoiceHistoryFixture.RemoveAsync(roots.Object, parts.Object, Anchored(softDeleted: version is 3 or 5, managedLinkChange: version >= 4), biller, invoice, customer, () =>
         {
             roots.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
             parts.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -124,14 +126,14 @@ public sealed class InvoiceHistoryFixtureTests
         await Assert.ThrowsExactlyAsync<RequestFailedException>(() => InvoiceHistoryFixture.RemoveAsync(absent.Object, absent.Object, versioned, biller, invoice, customer, () => Task.CompletedTask));
     }
 
-    private TableEntity Anchored(bool softDeleted = false)
+    private TableEntity Anchored(bool softDeleted = false, bool managedLinkChange = false)
     {
         TableEntity owned = Owned();
         owned[nameof(Invoice.IssuanceState)] = "lifecycle-v1";
         JsonObject lifecycle = new()
         {
-            ["Version"] = softDeleted ? 4 : 2,
-            ["Preparation"] = 3,
+            ["Version"] = managedLinkChange ? 6 : softDeleted ? 4 : 2,
+            ["Preparation"] = managedLinkChange ? 4 : 3,
             ["WriteID"] = Guid.NewGuid().ToString("N"),
             ["HistoryRevision"] = revision.ToString()
         };
@@ -143,6 +145,29 @@ public sealed class InvoiceHistoryFixtureTests
                 ["Actor"] = biller.ToString(),
                 ["Reason"] = "Archive the synthetic invoice",
                 ["At"] = DateTimeOffset.UtcNow
+            };
+        }
+        if (managedLinkChange)
+        {
+            Guid generation = Guid.NewGuid();
+            DateTimeOffset at = DateTimeOffset.UtcNow;
+            lifecycle["RecipientLink"] = new JsonObject
+            {
+                ["Generation"] = generation.ToString(),
+                ["KeyVersion"] = 1,
+                ["TokenDigest"] = new string('a', 64),
+                ["IssuedAt"] = at.AddMinutes(-1),
+                ["ExpiresAt"] = at.AddDays(90),
+                ["RevokedAt"] = at,
+            };
+            lifecycle["RecipientLinkChange"] = new JsonObject
+            {
+                ["Operation"] = Guid.NewGuid().ToString(),
+                ["ExpectedGeneration"] = generation.ToString(),
+                ["Action"] = 1,
+                ["Actor"] = biller.ToString(),
+                ["Reason"] = "Synthetic revocation",
+                ["At"] = at,
             };
         }
         owned[nameof(Invoice.LifecycleData)] = lifecycle.ToJsonString();

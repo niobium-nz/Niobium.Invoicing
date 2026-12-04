@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using Azure.Data.Tables;
@@ -51,6 +52,63 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(HttpStatusCode.OK, cancelledView.StatusCode);
         Assert.Contains("Not payable", await cancelledView.Content.ReadAsStringAsync());
         Assert.AreEqual(after.ETag, (await Read(id)).ETag);
+    }
+
+    [TestMethod]
+    public async Task Deployed_owner_can_replace_and_revoke_a_managed_link_with_audit_and_exact_retry()
+    {
+        string originalToken = "v3." + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        InvoiceRecipientLink original = new(Guid.NewGuid(), 1,
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(originalToken))),
+            now.AddMinutes(-1), now.AddHours(1));
+        long id = await SeedManagedLinkFixture(original);
+        ChangeInvoiceRecipientLinkRequest replace = new()
+        {
+            Operation = Guid.NewGuid(), ExpectedGeneration = original.Generation, Reason = "Synthetic customer requests a replacement"
+        };
+        using HttpResponseMessage wrongGroup = await LifecycleRequest(id, "recipient-link/replace", replace, Token(biller, Guid.NewGuid()));
+        Assert.AreEqual(HttpStatusCode.Forbidden, wrongGroup.StatusCode);
+        using HttpResponseMessage applied = await LifecycleRequest(id, "recipient-link/replace", replace, Token(biller, tenant));
+        Assert.AreEqual(HttpStatusCode.OK, applied.StatusCode);
+        Assert.IsTrue(applied.Headers.CacheControl?.NoStore == true);
+        InvoiceRecipientLinkResult? replacement = await applied.Content.ReadFromJsonAsync<InvoiceRecipientLinkResult>();
+        Assert.IsNotNull(replacement);
+        Assert.IsNotNull(replacement.Url);
+        Assert.AreEqual(TimeSpan.FromDays(90), replacement.Link.ExpiresAt - replacement.Link.IssuedAt);
+        string replacementRoute = new Uri(replacement.Url).PathAndQuery;
+        using HttpResponseMessage newView = await http.GetAsync(replacementRoute);
+        Assert.AreEqual(HttpStatusCode.OK, newView.StatusCode);
+        using HttpResponseMessage oldView = await http.GetAsync($"/{biller}/invoices/{id}?token={originalToken}");
+        Assert.AreEqual(HttpStatusCode.Forbidden, oldView.StatusCode);
+
+        TableEntity saved = await Read(id);
+        using HttpResponseMessage retry = await LifecycleRequest(id, "recipient-link/replace", replace, Token(biller, tenant));
+        Assert.AreEqual(HttpStatusCode.OK, retry.StatusCode);
+        InvoiceRecipientLinkResult? replay = await retry.Content.ReadFromJsonAsync<InvoiceRecipientLinkResult>();
+        Assert.IsTrue(replacement == replay, "Exact retry must preserve the replacement response.");
+        Assert.AreEqual(saved.ETag, (await Read(id)).ETag);
+        using HttpResponseMessage status = await LifecycleRequest(id, "recipient-link", null, Token(biller, tenant));
+        Assert.AreEqual(HttpStatusCode.OK, status.StatusCode);
+        Assert.AreEqual(replacement.Link, await status.Content.ReadFromJsonAsync<InvoiceRecipientLinkDetails>());
+
+        ChangeInvoiceRecipientLinkRequest revoke = new()
+        {
+            Operation = Guid.NewGuid(), ExpectedGeneration = replacement.Link.Generation, Reason = "Synthetic access removal"
+        };
+        using HttpResponseMessage removed = await LifecycleRequest(id, "recipient-link/revoke", revoke, Token(biller, tenant));
+        Assert.AreEqual(HttpStatusCode.OK, removed.StatusCode);
+        InvoiceRecipientLinkResult? revoked = await removed.Content.ReadFromJsonAsync<InvoiceRecipientLinkResult>();
+        Assert.IsNotNull(revoked);
+        Assert.IsNull(revoked.Url);
+        Assert.IsNotNull(revoked.Link.RevokedAt);
+        using HttpResponseMessage after = await http.GetAsync(replacementRoute);
+        Assert.AreEqual(HttpStatusCode.Forbidden, after.StatusCode);
+        var history = await ReadHistory(id, expectedLifecycleVersion: 6);
+        Assert.AreEqual(InvoiceChangeKind.RecipientLinkRevoked, history[0].Revision.ReadChange().Kind);
+        Assert.AreEqual(revoke.Operation, history[0].Snapshot.Lifecycle!.RecipientLinkChange!.Operation);
+        Assert.AreEqual(InvoiceChangeKind.RecipientLinkReplaced, history[1].Revision.ReadChange().Kind);
+        Assert.AreEqual(replace.Operation, history[1].Snapshot.Lifecycle!.RecipientLinkChange!.Operation);
     }
 
     private static async Task<long> SeedManagedLinkFixture(InvoiceRecipientLink link)

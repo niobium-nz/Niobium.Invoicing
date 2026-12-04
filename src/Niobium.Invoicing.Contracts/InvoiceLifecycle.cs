@@ -41,7 +41,8 @@ public sealed record InvoicePaymentHistoryDecision(Guid Operation, Guid Actor, I
 // model alone encodes this snapshot into its mapped scalar column.
 public sealed record InvoiceLifecycleSnapshot
 {
-    public const int CurrentVersion = 5;
+    public const int CurrentVersion = 6;
+    private const int ManagedLinkVersion = 5;
     private const int SoftDeletionVersion = 4;
     private const int PaymentVersion = 3;
     private const int HistoryVersion = 2;
@@ -72,6 +73,12 @@ public sealed record InvoiceLifecycleSnapshot
     [JsonInclude]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public InvoiceRecipientLink? RecipientLink
+    {
+        get; private init;
+    }
+    [JsonInclude]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InvoiceRecipientLinkChange? RecipientLinkChange
     {
         get; private init;
     }
@@ -131,8 +138,7 @@ public sealed record InvoiceLifecycleSnapshot
         => HasHistoryRevision() && ValidPaymentPosition(position)
             ? this with
             {
-                Version = RecipientLink != null ? CurrentVersion
-                    : SoftDeletion != null ? SoftDeletionVersion : PaymentVersion,
+                Version = LinkVersion ?? (SoftDeletion != null ? SoftDeletionVersion : PaymentVersion),
                 Payments = position
             }
             : throw new InvalidOperationException("Unsupported invoice payment position.");
@@ -140,20 +146,22 @@ public sealed record InvoiceLifecycleSnapshot
     internal InvoiceLifecycleSnapshot CaptureSoftDeletion(InvoiceSoftDeletion deletion)
         => this with
         {
-            Version = RecipientLink == null ? SoftDeletionVersion : CurrentVersion,
+            Version = LinkVersion ?? SoftDeletionVersion,
             SoftDeletion = deletion
         };
 
-    internal InvoiceLifecycleSnapshot CaptureRecipientLink(InvoiceRecipientLink link)
+    internal InvoiceLifecycleSnapshot CaptureRecipientLink(InvoiceRecipientLink link, InvoiceRecipientLinkChange? change = null)
         => this with
         {
-            Version = CurrentVersion,
-            RecipientLink = link
+            Version = change == null ? ManagedLinkVersion : CurrentVersion,
+            RecipientLink = link,
+            RecipientLinkChange = change
         };
 
     internal bool HasSupportedRepresentation()
     {
-        if ((Version == CurrentVersion) != (RecipientLink != null))
+        if ((Version >= ManagedLinkVersion) != (RecipientLink != null)
+            || (Version == CurrentVersion) != (RecipientLinkChange != null))
             return false;
 
         return Version switch
@@ -163,12 +171,19 @@ public sealed record InvoiceLifecycleSnapshot
             PaymentVersion => HasHistoryRevision() && ValidPaymentPosition(Payments) && SoftDeletion == null,
             SoftDeletionVersion => HasHistoryRevision() && SoftDeletion?.IsValid() == true && Preparation != InvoicePreparationStage.Preparing
                 && (Payments == null || ValidPaymentPosition(Payments)),
-            CurrentVersion => HasHistoryRevision() && RecipientLink?.IsValid() == true
+            ManagedLinkVersion or CurrentVersion => HasHistoryRevision() && RecipientLink?.IsValid() == true
                 && Preparation == InvoicePreparationStage.Frozen
                 && (SoftDeletion == null || SoftDeletion.IsValid()) && (Payments == null || ValidPaymentPosition(Payments)),
             _ => false
         };
     }
+
+    internal bool LinkChangeBelongsTo(Guid biller)
+        => RecipientLinkChange == null || (RecipientLink is { } link && RecipientLinkChange.Describes(biller,
+            new(link.Generation, link.IssuedAt, link.ExpiresAt, link.RevokedAt)));
+
+    private int? LinkVersion => RecipientLinkChange != null ? CurrentVersion
+        : RecipientLink != null ? ManagedLinkVersion : null;
 
     private bool HasHistoryRevision() => HistoryRevision.HasValue && HistoryRevision.Value != Guid.Empty;
 
@@ -212,6 +227,7 @@ public partial class Invoice
                 || (billerScoped && snapshot.HistoryRevision == null)
                 || (snapshot.SoftDeletion is { } deletion && deletion.Actor != Biller)
                 || (snapshot.RecipientLink != null && Token != null)
+                || !snapshot.LinkChangeBelongsTo(Biller)
                 || !Enum.IsDefined(snapshot.Preparation)
                 || !Guid.TryParseExact(snapshot.WriteID, "N", out Guid write) || write == Guid.Empty)
                 throw InvalidLifecycle();
@@ -260,12 +276,13 @@ public partial class Invoice
         ArgumentNullException.ThrowIfNull(snapshot);
         if (!snapshot.HasSupportedRepresentation() || !Enum.IsDefined(snapshot.Preparation)
             || (snapshot.SoftDeletion is { } deletion && deletion.Actor != Biller)
-            || (snapshot.RecipientLink != null && Token != null))
+            || (snapshot.RecipientLink != null && Token != null) || !snapshot.LinkChangeBelongsTo(Biller))
             throw InvalidLifecycle();
         InvoiceLifecycleSnapshot? current = ReadLifecycle();
         if ((current?.HistoryRevision != null && snapshot.HistoryRevision == null)
             || (current?.Payments != null && snapshot.Payments == null)
             || (current?.RecipientLink != null && snapshot.RecipientLink == null)
+            || (current?.RecipientLinkChange != null && snapshot.RecipientLinkChange == null)
             || (current?.SoftDeletion is { } prior && snapshot.SoftDeletion != prior))
             throw InvalidLifecycle();
         string serialized = JsonSerializer.Serialize(snapshot.CaptureWrite(), LifecycleJson);
@@ -311,6 +328,16 @@ public partial class Invoice
         ArgumentNullException.ThrowIfNull(link);
         InvoiceLifecycleSnapshot snapshot = ReadLifecycle() ?? throw InvalidLifecycle();
         StoreLifecycle(snapshot.CaptureRecipientLink(link));
+    }
+
+    public void ReferenceRecipientLinkChange(InvoiceRecipientLink link, InvoiceRecipientLinkChange change)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        ArgumentNullException.ThrowIfNull(change);
+        InvoiceLifecycleSnapshot snapshot = ReadLifecycle() ?? throw InvalidLifecycle();
+        if (snapshot.RecipientLink?.Generation != change.ExpectedGeneration)
+            throw InvalidLifecycle();
+        StoreLifecycle(snapshot.CaptureRecipientLink(link, change));
     }
 
     private static InvalidOperationException InvalidLifecycle() => new("Unsupported invoice lifecycle representation.");
