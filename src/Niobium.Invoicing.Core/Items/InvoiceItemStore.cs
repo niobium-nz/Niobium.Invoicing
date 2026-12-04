@@ -15,7 +15,8 @@ public sealed class InvoiceItemStore(IRepository<InvoiceItem> legacy, IRepositor
     internal async Task RequireEmptyBillerPartitionAsync(Invoice invoice, CancellationToken cancellationToken)
     {
         string partition = BillerInvoiceItem.BuildPartitionKey(invoice.Biller, invoice.GetID());
-        if (await scoped.GetAsync(partition, cancellationToken: cancellationToken).AnyAsync(cancellationToken))
+        bool hasUnclaimedLines = await scoped.GetAsync(partition, cancellationToken: cancellationToken).AnyAsync(cancellationToken);
+        if (hasUnclaimedLines)
             throw new ApplicationException(InternalError.Conflict, "The new biller-scoped item partition already contains lines.");
     }
 
