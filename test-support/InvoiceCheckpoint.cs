@@ -6,7 +6,7 @@ using Azure.Data.Tables;
 namespace Niobium.Invoicing.Testing;
 
 // This independent verifier deliberately does not call the candidate's model codec.
-// It validates reviewed legacy checkpoints and lifecycle schemas 1 through 4.
+// It validates reviewed legacy checkpoints and lifecycle schemas 1 through 5.
 internal enum PreparationCheckpoint
 {
     Draft = 0, Preparing = 1, Retryable = 2, Ready = 3, Frozen = 4
@@ -36,8 +36,8 @@ internal static class InvoiceCheckpoint
         }
         JsonObject lifecycle = ReadLifecycle(invoice);
         int version = lifecycle["Version"]!.GetValue<int>();
-        softDeleted = version == 4;
-        return version is 2 or 3 or 4
+        softDeleted = lifecycle["SoftDeletion"] != null;
+        return version >= 2
             ? Guid.ParseExact(lifecycle["HistoryRevision"]!.GetValue<string>(), "D") : null;
     }
 
@@ -125,32 +125,55 @@ internal static class InvoiceCheckpoint
         {
             JsonObject? lifecycle = JsonNode.Parse(raw, documentOptions: new JsonDocumentOptions { MaxDepth = 16 }) as JsonObject;
             if (lifecycle == null || lifecycle["Version"] is not JsonValue schema || !schema.TryGetValue<int>(out int version)
-                || version is not (1 or 2 or 3 or 4)
+                || version is < 1 or > 5
                 || lifecycle["Preparation"] is not JsonValue stage || !stage.TryGetValue<int>(out int preparation)
                 || !Enum.IsDefined((PreparationCheckpoint)preparation)
                 || !Guid.TryParseExact(lifecycle["WriteID"]?.GetValue<string>(), "N", out Guid write) || write == Guid.Empty)
                 throw Invalid();
             if (version == 1 && lifecycle["HistoryRevision"] != null)
                 throw Invalid();
-            if (version is 2 or 3 or 4 && (!Guid.TryParseExact(lifecycle["HistoryRevision"]?.GetValue<string>(), "D", out Guid revision)
+            if (version >= 2 && (!Guid.TryParseExact(lifecycle["HistoryRevision"]?.GetValue<string>(), "D", out Guid revision)
                 || revision == Guid.Empty))
                 throw Invalid();
             if (version < 3 && lifecycle["Payments"] != null)
                 throw Invalid();
-            if (version == 3 || (version == 4 && lifecycle["Payments"] != null))
+            if (version == 3 || lifecycle["Payments"] != null)
                 _ = ReadPaymentPosition(invoice, lifecycle);
-            if (version == 4)
+            if (version == 4 || lifecycle["SoftDeletion"] != null)
             {
-                if (preparation == (int)PreparationCheckpoint.Preparing || !ValidSoftDeletion(invoice, lifecycle["SoftDeletion"]))
+                if (version < 4 || preparation == (int)PreparationCheckpoint.Preparing
+                    || !ValidSoftDeletion(invoice, lifecycle["SoftDeletion"]))
                     throw Invalid();
             }
-            else if (lifecycle["SoftDeletion"] != null)
+            if (version == 5)
+            {
+                if (preparation != (int)PreparationCheckpoint.Frozen || invoice.ContainsKey(nameof(Invoice.Token))
+                    || !ValidRecipientLink(lifecycle["RecipientLink"]))
+                    throw Invalid();
+            }
+            else if (lifecycle["RecipientLink"] != null)
                 throw Invalid();
             return lifecycle;
         }
         catch (JsonException) { throw Invalid(); }
         catch (InvalidOperationException) { throw Invalid(); }
         catch (FormatException) { throw Invalid(); }
+    }
+
+    private static bool ValidRecipientLink(JsonNode? value)
+        => value is JsonObject link
+            && Guid.TryParseExact(link["Generation"]?.GetValue<string>(), "D", out Guid generation) && generation != Guid.Empty
+            && link["KeyVersion"] is JsonValue key && key.TryGetValue<int>(out int version) && version > 0
+            && link["TokenDigest"] is JsonValue hash && hash.TryGetValue<string>(out string? digest)
+            && digest is { Length: 64 } && digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
+            && ReadUtc(link["IssuedAt"], out DateTimeOffset issued) && issued != default
+            && ReadUtc(link["ExpiresAt"], out DateTimeOffset expires) && expires > issued
+            && (link["RevokedAt"] == null || (ReadUtc(link["RevokedAt"], out DateTimeOffset revoked) && revoked >= issued));
+
+    private static bool ReadUtc(JsonNode? value, out DateTimeOffset timestamp)
+    {
+        timestamp = default;
+        return value is JsonValue date && date.TryGetValue(out timestamp) && timestamp.Offset == TimeSpan.Zero;
     }
 
     private static bool ValidSoftDeletion(TableEntity invoice, JsonNode? value)

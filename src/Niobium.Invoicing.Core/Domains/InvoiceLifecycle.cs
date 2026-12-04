@@ -189,13 +189,20 @@ public partial class InvoiceDomain
                 _ => InvoiceCancellationBlock.None,
             };
 
-    private static void CheckActive(Invoice invoice)
+    private static InvoiceLifecycleSnapshot CheckActive(Invoice invoice)
     {
         InvoiceLifecycleSnapshot lifecycle = Lifecycle(invoice);
         if (lifecycle.SoftDeletion != null)
             throw Conflict("A soft-deleted invoice cannot be edited or sent.");
         if (lifecycle.Cancellation != null)
             throw Conflict("A cancelled invoice cannot be changed or sent.");
+        return lifecycle;
+    }
+
+    private static void RequireLegacyLinkIssuance(InvoiceLifecycleSnapshot lifecycle)
+    {
+        if (lifecycle.RecipientLink != null)
+            throw Conflict("A managed recipient link cannot enter the legacy notification path.");
     }
 
     private static void RequireVisible(InvoiceLifecycleSnapshot lifecycle)

@@ -1,5 +1,14 @@
 # Research plan implementation
 
+## U02 managed recipient-link reader
+
+The public invoice view understands managed links in lifecycle schema 5.
+It reads the committed digest and enforces issue time, expiry and revocation.
+Saved legacy tokens use the existing matcher. The compatibility change
+includes owned Azure TEST fixtures and conditional cleanup for schema 5.
+Managed link issuance and replacement follow the lifetime and biller
+replacement decision. [Recipient links](invoice-recipient-links.md#managed-link-validation)
+
 ## B06 production submission failure routing
 
 Invoicing deployed the dedicated receiver and its queue role in PR #58.

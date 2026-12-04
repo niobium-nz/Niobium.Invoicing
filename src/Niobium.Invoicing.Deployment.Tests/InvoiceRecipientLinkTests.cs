@@ -1,0 +1,92 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Azure.Data.Tables;
+using Microsoft.Extensions.DependencyInjection;
+using Niobium.Invoicing.History;
+using Niobium.Invoicing.Testing;
+
+namespace Niobium.Invoicing.Deployment.Tests;
+
+public sealed partial class DeployedInvoiceTests
+{
+    [TestMethod]
+    [DataRow("active", HttpStatusCode.OK)]
+    [DataRow("expired", HttpStatusCode.Forbidden)]
+    [DataRow("revoked", HttpStatusCode.Forbidden)]
+    public async Task Deployed_public_view_enforces_committed_managed_link_state(string state, HttpStatusCode expected)
+    {
+        string token = "v3." + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        InvoiceRecipientLink link = new(Guid.NewGuid(), 1,
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(token))),
+            now.AddHours(-2), state == "expired" ? now.AddHours(-1) : now.AddHours(1),
+            state == "revoked" ? now.AddMinutes(-1) : null);
+        long id = await SeedManagedLinkFixture(link);
+        string route = $"/{biller}/invoices/{id}";
+        TableEntity before = await Read(id);
+        Assert.AreEqual(link, InvoiceCheckpoint.ReadEvidence(before).RecipientLink);
+
+        using HttpResponseMessage result = await http.GetAsync($"{route}?token={token}");
+        Assert.AreEqual(expected, result.StatusCode);
+        using HttpResponseMessage other = await http.GetAsync($"{route}?token=v3.{new string('0', 64)}");
+        Assert.AreEqual(HttpStatusCode.Forbidden, other.StatusCode);
+        Assert.AreEqual(before.ETag, (await Read(id)).ETag);
+        if (expected != HttpStatusCode.OK)
+            return;
+
+        Assert.IsTrue(result.Headers.CacheControl?.NoStore == true);
+        Assert.IsTrue(result.Headers.TryGetValues("Referrer-Policy", out IEnumerable<string>? policy)
+            && policy.Single() == "no-referrer");
+        Assert.Contains(itemSubject, await result.Content.ReadAsStringAsync());
+
+        using HttpResponseMessage cancelled = await LifecycleRequest(id, "cancel",
+            new CancelInvoiceRequest { Operation = Guid.NewGuid(), Reason = "Cancel synthetic managed-link fixture" },
+            Token(biller, tenant));
+        Assert.AreEqual(HttpStatusCode.OK, cancelled.StatusCode);
+        TableEntity after = await Read(id);
+        Assert.AreEqual(link, InvoiceCheckpoint.ReadEvidence(after).RecipientLink);
+        Assert.IsFalse(after.ContainsKey(nameof(Invoice.Token)));
+        using HttpResponseMessage cancelledView = await http.GetAsync($"{route}?token={token}");
+        Assert.AreEqual(HttpStatusCode.OK, cancelledView.StatusCode);
+        Assert.Contains("Not payable", await cancelledView.Content.ReadAsStringAsync());
+        Assert.AreEqual(after.ETag, (await Read(id)).ETag);
+    }
+
+    private static async Task<long> SeedManagedLinkFixture(InvoiceRecipientLink link)
+    {
+        // Arrange a fresh owned invoice before any HTTP mutation or use of its seed token.
+        long id = await SeedInvoice(recipient: string.Empty, legacyFrozen: true);
+        TableEntity observed = await Read(id);
+        Assert.AreEqual(customer, observed.GetGuid(nameof(Invoice.Billee)));
+        Assert.IsNull(InvoiceCheckpoint.ReadHistoryReference(observed));
+        Assert.AreEqual(PreparationCheckpoint.Frozen, InvoiceCheckpoint.ReadActive(observed));
+        await RequireUnsharedFixtureParent(biller, id, observed.ETag);
+        IRepository<Invoice> invoiceRows = services.GetRequiredService<IRepository<Invoice>>();
+        Invoice? invoice = await invoiceRows.RetrieveAsync(observed.PartitionKey, observed.RowKey);
+        Assert.IsNotNull(invoice);
+        Assert.AreEqual(observed.ETag.ToString(), invoice.ETag);
+        InvoiceItem[] lines = await services.GetRequiredService<IRepository<InvoiceItem>>()
+            .GetAsync(InvoiceItem.BuildPartitionKey(id)).ToArrayAsync();
+        Assert.HasCount(1, lines);
+        Assert.AreEqual(itemSubject, lines[0].Subject);
+
+        invoice.Token = null;
+        invoice.StoreLifecycle(InvoiceLifecycleSnapshot.Create(InvoicePreparationStage.Frozen) with
+        {
+            PaymentHistory = InvoicePaymentHistory.NoPayments,
+            Delivery = InvoiceDeliveryState.NotRequested
+        });
+        InvoiceRevision.Prepared prepared = InvoiceRevision.Capture(invoice, lines, InvoiceLineEvidence.Verified,
+            new(InvoiceChangeKind.ObservedBaseline, InvoiceChangeAuthority.UnattributedCoreCaller,
+                "Synthetic TEST fixture", "Fresh managed recipient link", DateTimeOffset.UtcNow));
+        InvoiceHistoryDomain history = new(new(() => services.GetRequiredService<IRepository<InvoiceRevision>>()),
+            new(() => services.GetRequiredService<IRepository<InvoiceRevisionPart>>()), []);
+        history.Initialize(prepared.Revision);
+        await history.RecordAsync(prepared);
+        invoice.ReferenceHistory(prepared.Revision.ID);
+        invoice.ReferenceRecipientLink(link);
+        await invoiceRows.UpdateAsync([invoice], preconditionCheck: true, mergeIfExists: false);
+        return id;
+    }
+}

@@ -192,6 +192,18 @@ cache before the suite creates fixtures. The subsequent read uses the same
 runner identity and resource. Setup reports only the command's fixed
 diagnostic category on failure.
 
+## Managed recipient-link verification
+
+Candidate deployment tests arrange fresh, owned TEST invoices with active,
+expired and revoked schema-5 recipient links before exercising the public HTTP
+route. They verify that public reads leave the invoice version intact, and that
+authenticated cancellation preserves a usable link and renders Cancelled.
+Local cases check the exact expiry boundary, replacement observed by a reused
+reader, and compatibility with payment and soft-delete writes. Fixture cleanup
+validates schema 5 independently and follows the observed invoice's committed
+history and conditional version.
+[Managed-link validation](invoice-recipient-links.md#managed-link-validation)
+
 ## Invoice-item resource-token verification (B07)
 
 Azure [Table SAS access ranges](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-table-access-ranges) filter queries to the authorized range. The deployed point-read assertion therefore expects 404 for the second, out-of-range invoice and independently checks with the fixture credential that its item still exists with the same ETag. A query-only credential must reject an insert with 403.
