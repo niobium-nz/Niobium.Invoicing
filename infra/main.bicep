@@ -118,6 +118,13 @@ var notificationFailureSettings = useNotificationFailureQueue ? [] : [
   }
 ]
 
+var recipientLinkSigningSettings = environmentName == 'test' ? [
+  {
+    name: 'KV_BILLINGOPTIONS__RECIPIENTLINKSIGNINGSECRETS__1'
+    value: ''
+  }
+] : []
+
 var dataStorageAccountName = replace('${appShortName}-${abbrs.storageStorageAccounts}d${environmentName}', '-', '')
 var configuredStorageTables = filter(split(storageTableNames, ','), tableName =>
   !empty(tableName) && !contains(['invoicedraft', 'billerinvoiceitem'], toLower(tableName)))
@@ -199,7 +206,15 @@ module app 'function-app.bicep' = {
     httpPerInstanceConcurrency: 2
     userAssignedManagedIdentityName: sharedManagedIdentityName
     environmentName: environmentName
-    appSettings: concat(callerAppSettings, serviceBusSettings, notificationReceiptSettings, notificationFailureSettings, storageSettings, scopedItemPilotSettings)
+    appSettings: concat(
+      callerAppSettings,
+      serviceBusSettings,
+      notificationReceiptSettings,
+      notificationFailureSettings,
+      storageSettings,
+      scopedItemPilotSettings,
+      recipientLinkSigningSettings
+    )
     customDomainName: customDomainName
     userIdentityPrincipalId: userIdentityPrincipalId
     isInteractiveDeployer: isInteractiveDeployer

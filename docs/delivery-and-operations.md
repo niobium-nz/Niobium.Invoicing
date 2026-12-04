@@ -143,6 +143,16 @@ For example, the name `APPSETTING_KV_STORAGETABLEOPTIONS__KEY` becomes Bicep inp
 
 Follow generic composition when adding runtime configuration. Inspect the resource owner, workflow `env`, parameter generation, merge precedence, secret-population hook and runtime consumer first. Do not create a test-specific module parameter as a shortcut for a missing application setting. If a value is derived from an application resource, its ownership stays in the application composition layer; any new mechanism must preserve the reusable host boundary.
 
+### Managed recipient-link signing in TEST
+
+The TEST application composition projects `BILLINGOPTIONS__RECIPIENTLINKSIGNINGSECRETS__1`
+through the reusable Function App's Key Vault reference. Before starting the
+managed-operations deployment, provision `BILLINGOPTIONS--RECIPIENTLINKSIGNINGSECRETS--1`
+in the existing Invoicing TEST vault and confirm the app's managed identity can
+read it. The value is 32 cryptographically random bytes encoded as base64.
+The app needs the resolved value to create and replay replacement links.
+Production activation uses an independently provisioned key after the TEST pilot.
+
 ### Table SAS configuration
 
 The owner-requested correction reverts PR #11's test-specific Bicep parameter, secret resource and setting override. Both Bicep modules retain their original generic composition. The test runner's existing configuration step now supplies `APPSETTING_KV_STORAGETABLEOPTIONS__KEY` through the generic hooks. It reads the existing data account's first key, without creating or rotating a key, and masks it before exporting it. Production continues using its existing GitHub environment secret. There is one settings path in both environments; application-specific credential loading stays outside the reusable host module.
