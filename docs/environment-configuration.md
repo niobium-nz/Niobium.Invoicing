@@ -64,9 +64,14 @@ See the [runtime configuration catalog](configuration-and-development.md#runtime
 
 Update this inventory and [agent memory](../AGENTS.md) when a setting's owner, consumer or scope changes. Record verification in the normal PR and delivery checkpoint; retain the [delivery process](delivery-and-operations.md) for documentation changes too.
 
-The application provisioning adds `InvoiceDraft` when composing the storage
-table list, including deployments with a `STORAGE_TABLE_NAMES` override.
-[MCP configuration](invoice-mcp.md)
+The application provisioning adds `InvoiceDraft` and `BillerInvoiceItem` when
+composing the storage table list, including deployments with a
+`STORAGE_TABLE_NAMES` override. It sets
+`BillingOptions__UseBillerScopedItemsForNewInvoices` from the deployment
+environment. TEST pilots scoped issuance and production uses the legacy
+layout for new invoices. The deployed pilot uses the configured TEST biller
+and its existing management-group profile with a temporary customer.
+[MCP configuration](invoice-mcp.md) · [Item storage pilot](invoice-item-isolation.md#staged-rollout-and-rollback)
 
 ## Notification receipt consumer
 

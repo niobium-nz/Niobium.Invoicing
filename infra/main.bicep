@@ -174,6 +174,18 @@ var storageSettings = [
     }
 ]
 
+var scopedItemPilotSetting = 'BillingOptions__UseBillerScopedItemsForNewInvoices'
+var scopedItemPilotSettings = [
+  {
+    name: scopedItemPilotSetting
+    value: environmentName == 'test' ? 'true' : 'false'
+  }
+]
+var normalizedScopedItemPilotSetting = replace(toLower(scopedItemPilotSetting), '__', ':')
+var reservedScopedItemPilotSettings = [normalizedScopedItemPilotSetting, 'kv_${normalizedScopedItemPilotSetting}']
+var callerAppSettings = filter(appSettings, setting =>
+  !contains(reservedScopedItemPilotSettings, replace(toLower(setting.name), '__', ':')))
+
 module app 'function-app.bicep' = {
   dependsOn: [
     notificationReceiptReceiver
@@ -187,7 +199,7 @@ module app 'function-app.bicep' = {
     httpPerInstanceConcurrency: 2
     userAssignedManagedIdentityName: sharedManagedIdentityName
     environmentName: environmentName
-    appSettings: concat(appSettings, serviceBusSettings, notificationReceiptSettings, notificationFailureSettings, storageSettings)
+    appSettings: concat(callerAppSettings, serviceBusSettings, notificationReceiptSettings, notificationFailureSettings, storageSettings, scopedItemPilotSettings)
     customDomainName: customDomainName
     userIdentityPrincipalId: userIdentityPrincipalId
     isInteractiveDeployer: isInteractiveDeployer

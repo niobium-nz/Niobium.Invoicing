@@ -742,8 +742,11 @@ public sealed partial class DeployedInvoiceTests
         TableEntity owned = await Read(id, owningBiller);
         Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == customer, "Refusing to delete an unrelated invoice.");
         bool ownsScopedFixture = scopedItemFixtures.Contains((owningBiller, id));
-        Assert.IsTrue(ownsScopedFixture || !InvoiceCheckpoint.HasBillerScopedItems(owned),
+        bool scoped = InvoiceCheckpoint.HasBillerScopedItems(owned);
+        Assert.IsTrue(ownsScopedFixture || !scoped,
             "Refusing to remove an invoice with unclaimed scoped items.");
+        Assert.IsTrue(!scoped || InvoiceCheckpoint.ReadEvidence(owned).Preparation != InvoicePreparationStage.Preparing,
+            "Scoped fixture preparation must resolve before cleanup.");
         await InvoicePaymentFixture.RemoveAsync(tables.GetTableClient(InvoicePaymentFixture.PaymentsTable),
             tables.GetTableClient(InvoicePaymentFixture.PostingsTable), tables.GetTableClient(InvoicePaymentIndexFixture.Table),
             owned, owningBiller, id, customer, () => InvoiceHistoryFixture.RemoveAsync(tables.GetTableClient(InvoiceHistoryFixture.RevisionsTable),

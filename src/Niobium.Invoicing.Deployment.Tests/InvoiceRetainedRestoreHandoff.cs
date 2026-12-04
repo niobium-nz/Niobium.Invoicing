@@ -276,15 +276,16 @@ public sealed partial class DeployedInvoiceTests
         await RequireCompleteRecoveryRows([], invoice);
     }
 
-    private static async Task RequireCompleteRecoveryRows(List<CapturedRestoreRow> observed, long id)
+    private static async Task RequireCompleteRecoveryRows(List<CapturedRestoreRow> observed, long id,
+        InvoiceItemLayout layout = InvoiceItemLayout.Legacy)
     {
-        string itemPartition = InvoiceItem.BuildPartitionKey(id);
+        (string itemTable, string itemPartition) = RecoveryItemLocation(id, layout);
         string owner = Invoice.BuildPartitionKey(biller);
         DateTimeOffset created = Invoice.ParseID(id);
         await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
             owner, Invoice.BuildRowKey(id));
         string ownedFilter = TableClient.CreateQueryFilter($"PartitionKey eq {owner} and InvoiceCreated eq {created}");
-        await VerifyKeys(nameof(InvoiceItem), TableClient.CreateQueryFilter($"PartitionKey eq {itemPartition}"));
+        await VerifyKeys(itemTable, TableClient.CreateQueryFilter($"PartitionKey eq {itemPartition}"));
         await VerifyKeys(nameof(InvoiceRevision), ownedFilter);
         await VerifyKeys(nameof(InvoiceRevisionPart), ownedFilter);
         await VerifyKeys(InvoicePaymentFixture.PaymentsTable, ownedFilter);
