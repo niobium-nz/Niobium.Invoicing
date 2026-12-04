@@ -12,6 +12,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Niobium.Database.StorageTable;
 using Niobium.Invoicing.Drafts;
+using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Deployment.Tests;
@@ -31,6 +32,7 @@ public sealed partial class DeployedInvoiceTests
     private static string itemSubject => $"Synthetic CI service {biller:N}";
     private static readonly List<(Guid Biller, long ID)> invoices = [];
     private static readonly HashSet<(Guid Biller, long ID)> notificationFixtures = [];
+    private static readonly HashSet<(Guid Biller, long ID)> scopedItemFixtures = [];
     private static bool receiptConsumerIndexed;
     private static Guid referenceBiller;
     private static Guid? configuredReferenceBiller;
@@ -739,23 +741,39 @@ public sealed partial class DeployedInvoiceTests
     {
         TableEntity owned = await Read(id, owningBiller);
         Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == customer, "Refusing to delete an unrelated invoice.");
+        bool ownsScopedFixture = scopedItemFixtures.Contains((owningBiller, id));
+        Assert.IsTrue(ownsScopedFixture || !InvoiceCheckpoint.HasBillerScopedItems(owned),
+            "Refusing to remove an invoice with unclaimed scoped items.");
         await InvoicePaymentFixture.RemoveAsync(tables.GetTableClient(InvoicePaymentFixture.PaymentsTable),
             tables.GetTableClient(InvoicePaymentFixture.PostingsTable), tables.GetTableClient(InvoicePaymentIndexFixture.Table),
             owned, owningBiller, id, customer, () => InvoiceHistoryFixture.RemoveAsync(tables.GetTableClient(InvoiceHistoryFixture.RevisionsTable),
             tables.GetTableClient(InvoiceHistoryFixture.PartsTable), owned, owningBiller, id, customer, async () =>
             {
                 TableClient items = tables.GetTableClient(nameof(InvoiceItem));
-                List<TableEntity> ownedItems = [];
+                List<(TableClient Table, TableEntity Row)> ownedItems = [];
                 await foreach (TableEntity item in items.QueryAsync<TableEntity>(TableClient.CreateQueryFilter($"PartitionKey eq {InvoiceItem.BuildPartitionKey(id)}")))
                 {
                     Assert.AreEqual(itemSubject, item.GetString(nameof(InvoiceItem.Subject)), "Refusing to delete an unrelated item.");
-                    ownedItems.Add(item);
+                    ownedItems.Add((items, item));
+                }
+                if (ownsScopedFixture)
+                {
+                    TableClient scoped = tables.GetTableClient(nameof(BillerInvoiceItem));
+                    string partition = BillerInvoiceItem.BuildPartitionKey(owningBiller, id);
+                    await foreach (TableEntity item in scoped.QueryAsync<TableEntity>(TableClient.CreateQueryFilter($"PartitionKey eq {partition}")))
+                    {
+                        Assert.IsTrue(item.PartitionKey == partition && item.RowKey == InvoiceItem.BuildRowKey(1)
+                            && item.GetString(nameof(InvoiceItem.Subject)) == itemSubject
+                            && item.ETag != ETag.All && !String.IsNullOrWhiteSpace(item.ETag.ToString()),
+                            "Refusing to delete an unrelated scoped fixture item.");
+                        ownedItems.Add((scoped, item));
+                    }
                 }
                 await RequireUnsharedFixtureParent(owningBiller, id, owned.ETag);
                 Response removed = await tables.GetTableClient(nameof(Invoice)).DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag);
                 Assert.AreEqual((int)HttpStatusCode.NoContent, removed.Status, "Fixture cleanup requires an acknowledged parent removal.");
-                foreach (TableEntity item in ownedItems)
-                    await items.DeleteEntityAsync(item.PartitionKey, item.RowKey, item.ETag);
+                foreach ((TableClient table, TableEntity item) in ownedItems)
+                    await table.DeleteEntityAsync(item.PartitionKey, item.RowKey, item.ETag);
             }));
     }
 

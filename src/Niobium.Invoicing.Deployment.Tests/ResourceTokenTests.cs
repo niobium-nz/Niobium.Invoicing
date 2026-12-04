@@ -48,17 +48,7 @@ public sealed partial class DeployedInvoiceTests
 
         using HttpResponseMessage response = await ItemResourceToken(partition, Token(biller, tenant));
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-        StorageSignature? signature;
-        try
-        {
-            signature = JsonSerializer.Deserialize<StorageSignature>(await response.Content.ReadAsStringAsync(), JsonSerializerOptions.Web);
-        }
-        catch (JsonException)
-        {
-            Assert.Fail("The resource-token response was not valid credential JSON; its content is intentionally omitted.");
-            return;
-        }
-        Assert.IsNotNull(signature);
+        StorageSignature signature = await ReadStorageSignature(response);
         Assert.IsFalse(string.IsNullOrWhiteSpace(signature.Signature), "A signed resource credential is required.");
         Assert.AreEqual(nameof(InvoiceItem), signature.Control.Resource);
         Assert.AreEqual((int)DatabasePermissions.Query, signature.Control.Permission);
@@ -195,15 +185,31 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(403, await SasInsert(scoped, attempted), "The range grant must be read-only.");
     }
 
-    private static async Task<HttpResponseMessage> ItemResourceToken(string? partition, string? token)
+    private static async Task<HttpResponseMessage> ItemResourceToken(string? partition, string? token,
+        string resource = nameof(InvoiceItem))
     {
-        string path = $"/{Niobium.Identity.Constants.DefaultResourceTokenEndpoint}?type={(int)ResourceType.AzureStorageTable}&resource={nameof(InvoiceItem)}";
+        string path = $"/{Niobium.Identity.Constants.DefaultResourceTokenEndpoint}?type={(int)ResourceType.AzureStorageTable}&resource={Uri.EscapeDataString(resource)}";
         if (partition != null)
             path += "&partition=" + Uri.EscapeDataString(partition);
         using HttpRequestMessage request = new(HttpMethod.Get, path);
         if (token != null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await http.SendAsync(request);
+    }
+
+    private static async Task<StorageSignature> ReadStorageSignature(HttpResponseMessage response)
+    {
+        StorageSignature? signature = null;
+        try
+        {
+            signature = JsonSerializer.Deserialize<StorageSignature>(await response.Content.ReadAsStringAsync(), JsonSerializerOptions.Web);
+        }
+        catch (JsonException)
+        {
+            Assert.Fail("The resource-token response was not valid credential JSON; its content is intentionally omitted.");
+        }
+        Assert.IsNotNull(signature);
+        return signature;
     }
 
     private static async Task<(int Status, TableEntity? Entity)> SasRead(TableClient client, string partition, string row)

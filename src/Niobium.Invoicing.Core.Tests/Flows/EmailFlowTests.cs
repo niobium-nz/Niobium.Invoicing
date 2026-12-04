@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
+using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Options;
 using Niobium.Messaging;
 using Niobium.Notification;
@@ -46,6 +47,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
             Mock<IRepository<Invoice>> invoiceRepo = new(MockBehavior.Strict);
             Mock<IDomainRepository<InvoiceDomain, Invoice>> domainRepo = new(MockBehavior.Strict);
             Mock<IRepository<InvoiceItem>> itemRepo = new(MockBehavior.Strict);
+            InvoiceItemStore itemStore = new(itemRepo.Object, Mock.Of<IRepository<BillerInvoiceItem>>(MockBehavior.Strict));
             Mock<IMessagingBroker<NotifyCommand>> broker = new(MockBehavior.Loose);
             Mock<ILogger<EmailFlow>> logger = new();
 
@@ -70,7 +72,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
 
             // Real domain with mocked infra
             InvoiceDomain domain = new(options, new Lazy<IRepository<Invoice>>(() => invoiceRepo.Object), Enumerable.Empty<IDomainEventHandler<IDomain<Invoice>>>(),
-                new HistoryScenario().Domains(), itemRepo.Object, TimeProvider.System, new PaymentScenario().Payments.Object, new PaymentScenario().Postings.Object, new PaymentScenario().Index.Object);
+                new HistoryScenario().Domains(), itemStore, TimeProvider.System, new PaymentScenario().Payments.Object, new PaymentScenario().Postings.Object, new PaymentScenario().Index.Object);
 
             // Initialize keys so GenericDomain can load using mocked repo
             string pk = Invoice.BuildPartitionKey(invoice.Biller);
@@ -105,7 +107,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
                 .Setup(r => r.GetAsync(It.IsAny<string>(), It.IsAny<IList<string>?>(), It.IsAny<CancellationToken>()))
                 .Returns(YieldAsync(items.ToArray()));
 
-            EmailFlow flow = new(domainRepo.Object, itemRepo.Object, broker.Object, options, logger.Object);
+            EmailFlow flow = new(domainRepo.Object, itemStore, broker.Object, options, logger.Object);
             return (flow, domain, invoice, domainRepo, invoiceRepo, itemRepo, broker, logger);
         }
 

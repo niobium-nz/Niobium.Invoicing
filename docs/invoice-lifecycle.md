@@ -143,6 +143,12 @@ Unsupported versions, mismatched columns and malformed audit data fail closed.
 Legacy defaults are still captured from the historical invoice when a reconciled
 draft is subsequently prepared.
 
+`lifecycle-biller-lines-v1` selects the biller-scoped item table for an invoice
+with committed history. It shares the bounded lifecycle JSON representation
+and preserves the history reference. Subsequent lifecycle writes retain the
+stored checkpoint. New invoices start with the legacy layout.
+[Item storage compatibility](invoice-item-isolation.md#compatible-key-and-access)
+
 The old framework adapter uses Replace. An old model can therefore erase a newly
 added column even while preserving the row's original ETag protocol. Reusing an old
 checkpoint for a new-format invoice would be unsafe. The new checkpoint causes

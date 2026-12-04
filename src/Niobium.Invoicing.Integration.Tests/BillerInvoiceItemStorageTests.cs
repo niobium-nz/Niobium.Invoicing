@@ -2,8 +2,10 @@ using System.Globalization;
 using Azure.Data.Tables;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Database.StorageTable;
+using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.History;
 using Niobium.Invoicing.Items;
+using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Integration.Tests;
 
@@ -83,5 +85,88 @@ public sealed partial class StorageFlowTests
                 Billee.BuildRowKey(request.BilleeID)))!;
             return Invoice.BuildNew(id, owner, customer);
         }
+    }
+
+    [TestMethod]
+    public async Task Issue_edit_history_and_rendering_use_only_the_parent_selected_line_partition()
+    {
+        IssueInvoiceRequest legacy = await NewRequest();
+        IssueInvoiceRequest scoped = await NewRequest();
+        scoped.InvoiceID = legacy.InvoiceID;
+        InvoiceItem proposed = scoped.InvoiceItems[0];
+        proposed.Invoice = Invoice.ParseID(scoped.InvoiceID);
+        proposed.Subject = "Scoped invoice line";
+        IServiceProvider services = host!.Services;
+        IssueFlow issue = services.GetRequiredService<IssueFlow>();
+        await issue.RunAsync(legacy, null, default);
+        IRepository<InvoiceItem> legacyLines = services.GetRequiredService<IRepository<InvoiceItem>>();
+        string legacyPartition = InvoiceItem.BuildPartitionKey(legacy.InvoiceID);
+        string lineKey = InvoiceItem.BuildRowKey(1);
+        InvoiceItem source = (await legacyLines.RetrieveAsync(legacyPartition, lineKey))!;
+        await CreateScopedInvoice(scoped);
+        TableClient invoiceTable = tableService!.GetTableClient(prefix + nameof(Invoice));
+        string owner = Invoice.BuildPartitionKey(scoped.BillerID);
+        TableEntity before = (await invoiceTable.GetEntityAsync<TableEntity>(owner, legacyPartition)).Value;
+        ApplicationException rejected = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+            LifecycleV2Domain(owner, legacyPartition).UpdateAsync(scoped, [], default));
+        Assert.AreEqual(InternalError.Conflict, rejected.ErrorCode);
+        Assert.AreEqual(before.ETag, (await invoiceTable.GetEntityAsync<TableEntity>(owner, legacyPartition)).Value.ETag);
+        await issue.RunAsync(scoped, null, default);
+
+        proposed.Quantity = 3;
+        scoped.NotifyBillee = true;
+        await issue.RunAsync(scoped, null, default);
+        await issue.RunAsync(scoped, null, default);
+        Assert.HasCount(2, messages);
+        Assert.AreEqual(messages[0].ID, messages[1].ID);
+        string payload = JsonMarshaller.Marshall(messages[0].Value!);
+        Assert.AreEqual(payload, JsonMarshaller.Marshall(messages[1].Value!));
+        StringAssert.Contains(payload, proposed.Subject);
+        Assert.IsFalse(payload.Contains(source.Subject, StringComparison.Ordinal));
+
+        Invoice stored = (await services.GetRequiredService<IRepository<Invoice>>().RetrieveAsync(
+            Invoice.BuildPartitionKey(scoped.BillerID), Invoice.BuildRowKey(scoped.InvoiceID)))!;
+        Assert.AreEqual(InvoiceItemLayout.BillerScoped, stored.GetItemLayout());
+        Assert.AreEqual(InvoicePreparationStage.Frozen, stored.GetPreparationStage());
+        InvoiceItem audited = (await History(stored))[0].Snapshot.Lines.Single();
+        Assert.AreEqual(proposed.Subject, audited.Subject);
+        Assert.AreEqual(3, audited.Quantity);
+        string scopedPartition = BillerInvoiceItem.BuildPartitionKey(scoped.BillerID, scoped.InvoiceID);
+        BillerInvoiceItem persisted = (await services.GetRequiredService<IRepository<BillerInvoiceItem>>()
+            .RetrieveAsync(scopedPartition, lineKey))!;
+        Assert.IsTrue(InvoiceRevision.MatchesLines([audited], [persisted.ReadLine(stored)]));
+        InvoiceItem retained = (await legacyLines.RetrieveAsync(legacyPartition, lineKey))!;
+        Assert.AreEqual(source.ETag, retained.ETag);
+        Assert.IsTrue(InvoiceRevision.MatchesLines([source], [retained]));
+
+        HTMLFlow view = services.GetRequiredService<HTMLFlow>();
+        string debug = await view.RunForDebugAsync(scoped.BillerID, scoped.InvoiceID, default);
+        StringAssert.Contains(debug, proposed.Subject);
+        Assert.IsFalse(debug.Contains(source.Subject, StringComparison.Ordinal));
+        Assert.AreEqual(debug, await view.RunAsync(scoped.BillerID, scoped.InvoiceID, stored.Token!, default));
+        StringAssert.Contains(await view.RunForDebugAsync(legacy.BillerID, legacy.InvoiceID, default), source.Subject);
+    }
+
+    private static async Task CreateScopedInvoice(IssueInvoiceRequest request)
+    {
+        IServiceProvider services = host!.Services;
+        Biller owner = profiles[(request.Tenant, request.BillerID)];
+        Billee customer = (await services.GetRequiredService<IRepository<Billee>>().RetrieveAsync(
+            Billee.BuildPartitionKey(request.BillerID), Billee.BuildRowKey(request.BilleeID)))!;
+        Invoice parent = Invoice.BuildNew(request.InvoiceID, owner, customer);
+        parent.StoreLifecycle(InvoiceLifecycleSnapshot.Create(InvoicePreparationStage.Draft));
+        string? initialCheckpoint = parent.IssuanceState;
+        parent.IssuanceState = InvoiceCheckpoint.BillerScopedCheckpoint;
+        Assert.ThrowsExactly<InvalidOperationException>(() => parent.GetItemLayout());
+        parent.IssuanceState = initialCheckpoint;
+        InvoiceRevision.Prepared baseline = InvoiceRevision.Capture(parent, [], InvoiceLineEvidence.Observed,
+            new(InvoiceChangeKind.ObservedBaseline, InvoiceChangeAuthority.UnattributedCoreCaller,
+                "Synthetic invoice fixture", "Initial empty scoped partition", DateTimeOffset.UtcNow));
+        InvoiceHistoryDomain history = await services.GetRequiredService<IDomainRepository<InvoiceHistoryDomain, InvoiceRevision>>()
+            .BuildAsync(baseline.Revision);
+        await history.RecordAsync(baseline);
+        parent.ReferenceHistory(baseline.Revision.ID);
+        parent.IssuanceState = InvoiceCheckpoint.BillerScopedCheckpoint;
+        await services.GetRequiredService<IRepository<Invoice>>().CreateAsync([parent]);
     }
 }

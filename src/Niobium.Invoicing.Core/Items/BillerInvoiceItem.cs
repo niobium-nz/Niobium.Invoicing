@@ -1,7 +1,7 @@
 namespace Niobium.Invoicing.Items;
 
 /// <summary>A stored line in the biller-specific invoice partition.</summary>
-internal sealed class BillerInvoiceItem
+public sealed class BillerInvoiceItem
 {
     [EntityKey(EntityKeyKind.PartitionKey)]
     public string InvoiceIdentity { get; private init; } = String.Empty;
@@ -47,7 +47,7 @@ internal sealed class BillerInvoiceItem
         get; private init;
     }
 
-    internal static string BuildPartitionKey(Guid biller, long invoiceID)
+    public static string BuildPartitionKey(Guid biller, long invoiceID)
         => $"{Invoice.BuildPartitionKey(biller)}_{Invoice.BuildRowKey(invoiceID)}";
 
     internal static BillerInvoiceItem ForInvoice(Invoice invoice, InvoiceItem line)

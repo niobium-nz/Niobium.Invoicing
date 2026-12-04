@@ -386,8 +386,9 @@ public sealed partial class DeployedInvoiceTests
     {
         Assert.IsTrue(invoice.PartitionKey == Invoice.BuildPartitionKey(biller) && invoice.RowKey == Invoice.BuildRowKey(id)
             && invoice.GetGuid(nameof(Invoice.Billee)) == customer && invoice.GetGuid(nameof(Invoice.Tenant)) == tenant
+            && !InvoiceCheckpoint.HasBillerScopedItems(invoice)
             && !invoice.ContainsKey(nameof(Invoice.Token)) && !invoice.ContainsKey(nameof(Invoice.Delivered)),
-            "The drill requires this test's own unsent invoice.");
+            "The drill requires this test's own unsent invoice with legacy items.");
     }
 
     private static async Task<byte[]> ReadRenderedInvoiceDigest(long id, string functionKey)

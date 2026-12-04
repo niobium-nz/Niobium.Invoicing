@@ -21,6 +21,11 @@ public enum InvoiceCancellationBlock
     None = 0, AlreadyCancelled = 1, PaymentOccurred = 2, PaymentHistoryUnknown = 3
 }
 
+public enum InvoiceItemLayout
+{
+    Legacy = 0, BillerScoped = 1
+}
+
 public sealed record InvoiceCancellation(Guid Operation, Guid Actor, string Reason, DateTimeOffset At);
 
 public sealed record InvoiceSoftDeletion(Guid Operation, Guid Actor, string Reason, DateTimeOffset At)
@@ -177,6 +182,7 @@ public sealed record InvoiceLifecycleSnapshot
 public partial class Invoice
 {
     private const string LifecycleCheckpoint = "lifecycle-v1";
+    private const string BillerScopedLifecycleCheckpoint = "lifecycle-biller-lines-v1";
     private const int MaximumLifecycleBytes = 32 * 1024;
     private static readonly JsonSerializerOptions LifecycleJson = new() { MaxDepth = 16 };
 
@@ -190,7 +196,8 @@ public partial class Invoice
 
     public InvoiceLifecycleSnapshot? ReadLifecycle()
     {
-        if (IssuanceState != LifecycleCheckpoint)
+        bool billerScoped = IssuanceState == BillerScopedLifecycleCheckpoint;
+        if (IssuanceState != LifecycleCheckpoint && !billerScoped)
         {
             if (LifecycleData != null)
                 throw InvalidLifecycle();
@@ -202,6 +209,7 @@ public partial class Invoice
         {
             InvoiceLifecycleSnapshot? snapshot = JsonSerializer.Deserialize<InvoiceLifecycleSnapshot>(LifecycleData, LifecycleJson);
             if (snapshot == null || !snapshot.HasSupportedRepresentation()
+                || (billerScoped && snapshot.HistoryRevision == null)
                 || (snapshot.SoftDeletion is { } deletion && deletion.Actor != Biller)
                 || (snapshot.RecipientLink != null && Token != null)
                 || !Enum.IsDefined(snapshot.Preparation)
@@ -229,6 +237,14 @@ public partial class Invoice
         };
     }
 
+    /// <summary>Returns the line layout selected by the persisted invoice checkpoint.</summary>
+    public InvoiceItemLayout GetItemLayout()
+    {
+        _ = GetPreparationStage();
+        return IssuanceState == BillerScopedLifecycleCheckpoint
+            ? InvoiceItemLayout.BillerScoped : InvoiceItemLayout.Legacy;
+    }
+
     public void StoreLifecycle(InvoiceLifecycleSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -248,7 +264,8 @@ public partial class Invoice
         LifecycleData = serialized;
         // Prior workers reject this checkpoint before their replace-mode write can
         // erase the new lifecycle column. Never downgrade this row for rollback.
-        IssuanceState = LifecycleCheckpoint;
+        if (IssuanceState != BillerScopedLifecycleCheckpoint)
+            IssuanceState = LifecycleCheckpoint;
     }
 
     public void SetPreparationStage(InvoicePreparationStage stage)

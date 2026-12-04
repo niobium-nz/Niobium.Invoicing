@@ -20,7 +20,8 @@ MCP/API-key authentication is a future design, not an alternate credential alrea
 
 ## Direct resource access
 
-The owner intended short-lived biller-partition SAS for the historical UI. The matched framework's actual resource-signature default is one day. Invoice and Billee personalized grants use biller/user identity; InvoiceItem uses a custom ownership control and a different partition construction. Application registration has no general or personalized InvoiceItem entitlement (Q15). The ownership control requires an invoice partition and checks the corresponding Invoice under authenticated Sid before granting that partition. The framework still accepts the first suitable non-null grant; externally managed entitlements or previously issued tokens can add other grants. Inspect [key mappings](domain-and-data.md) and [permission table](api-and-messaging.md#resource-token-and-direct-table-contract) together. The item-key collision risk is explicitly deferred under Q16.
+The matched framework's resource-signature default is one day. Invoice and Billee personalized grants use the biller or user identity. The application has no general entitlement for either item table. The item control checks the owning invoice and stored layout before granting Query access to one partition. Scoped grants also verify the management group and use a server-derived biller and invoice key. The control rejects invalid scoped requests before other controls can grant access. The legacy key collision risk remains relevant to invoices on the legacy layout.
+[Key mappings](domain-and-data.md) · [Permission table](api-and-messaging.md#resource-token-and-direct-table-contract)
 
 Changing registration does not revoke existing access tokens or already-issued SAS credentials. Before an authorized rollout, review outstanding credential lifetimes and external entitlements. No revocation, credential rotation or deployed permission audit was performed here.
 

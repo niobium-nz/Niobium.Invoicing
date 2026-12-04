@@ -1,4 +1,5 @@
 using Niobium.Invoicing.Domains;
+using Niobium.Invoicing.Items;
 using Niobium.Profile;
 using Niobium.Invoicing.History;
 
@@ -13,7 +14,7 @@ namespace Niobium.Invoicing.Flows;
 /// <param name="profileService">External biller profile service.</param>
 public class UpsertFlow(
     IDomainRepository<InvoiceDomain, Invoice> invoiceRepo,
-    IRepository<InvoiceItem> itemRepo,
+    InvoiceItemStore itemRepo,
     IRepository<Billee> billeeRepo,
     IProfileService<Biller> profileService) : IFlow
 {
@@ -26,7 +27,7 @@ public class UpsertFlow(
     /// <returns>A task completing after the separate invoice and item operations.</returns>
     /// <remarks>
     /// Profiles are fetched for a new invoice; existing snapshots are preserved. Conditional checkpoints
-    /// prevent overlapping writers. Item keys remain unchanged. Definite storage failures allow exact
+    /// prevent overlapping writers. The parent selects the item store. Definite storage failures allow exact
     /// retries; interrupted or uncertain writes remain blocked for recovery. This is not a transaction.
     /// </remarks>
     /// <exception cref="Niobium.ApplicationException">The biller or customer cannot be found.</exception>
@@ -41,6 +42,7 @@ public class UpsertFlow(
             Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID),
             forceLoad: true, cancellationToken: cancellationToken);
         Invoice? stored = await domain.TryGetEntityAsync(cancellationToken);
+        Invoice parent;
         if (stored == null)
         {
             Biller biller = await profileService.RetrieveAsync(request.Tenant, request.BillerID, cancellationToken: cancellationToken)
@@ -49,10 +51,12 @@ public class UpsertFlow(
                 Billee.BuildRowKey(request.BilleeID), cancellationToken: cancellationToken)
                 ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
             InvoiceValidation.ValidateParties(request, biller, billee);
-            domain = await invoiceRepo.BuildAsync(Invoice.BuildNew(request.InvoiceID, biller, billee), cancellationToken);
+            parent = Invoice.BuildNew(request.InvoiceID, biller, billee);
+            domain = await invoiceRepo.BuildAsync(parent, cancellationToken);
         }
         else
         {
+            parent = stored;
             if (stored.Tenant != request.Tenant)
             {
                 throw new ApplicationException(InternalError.BadRequest, "Invoice tenant must match the request.");
@@ -78,8 +82,7 @@ public class UpsertFlow(
         {
             Reason = request.ChangeReason?.Trim() ?? caller.Reason
         });
-        InvoiceItem[] existing = await itemRepo.GetAsync(InvoiceItem.BuildPartitionKey(request.InvoiceID),
-            cancellationToken: cancellationToken).ToArrayAsync(cancellationToken);
+        InvoiceItem[] existing = await itemRepo.ReadAsync(parent, cancellationToken).ToArrayAsync(cancellationToken);
         bool changed = await domain.UpdateAsync(request, existing, cancellationToken, billee, newInvoice: stored == null);
         if (!changed)
         {
@@ -88,13 +91,8 @@ public class UpsertFlow(
 
         try
         {
-            if (existing.Length > 0)
-            {
-                await itemRepo.DeleteAsync(existing, preconditionCheck: true, successIfNotExist: true, cancellationToken: cancellationToken);
-            }
-            await itemRepo.CreateAsync(request.InvoiceItems, replaceIfExist: false, cancellationToken: cancellationToken);
-            InvoiceItem[] persisted = await itemRepo.GetAsync(InvoiceItem.BuildPartitionKey(request.InvoiceID),
-                cancellationToken: cancellationToken).ToArrayAsync(cancellationToken);
+            await itemRepo.ReplaceAsync(parent, existing, request.InvoiceItems, cancellationToken);
+            InvoiceItem[] persisted = await itemRepo.ReadAsync(parent, cancellationToken).ToArrayAsync(cancellationToken);
             await domain.CompletePreparationAsync(persisted, cancellationToken);
         }
         catch (Exception failure) when (IsDefinitiveStorageFailure(failure))
