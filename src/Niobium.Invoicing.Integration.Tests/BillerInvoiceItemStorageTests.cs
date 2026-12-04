@@ -1,4 +1,5 @@
 using System.Globalization;
+using Azure;
 using Azure.Data.Tables;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Database.StorageTable;
@@ -145,6 +146,46 @@ public sealed partial class StorageFlowTests
         Assert.IsFalse(debug.Contains(source.Subject, StringComparison.Ordinal));
         Assert.AreEqual(debug, await view.RunAsync(scoped.BillerID, scoped.InvoiceID, stored.Token!, default));
         StringAssert.Contains(await view.RunForDebugAsync(legacy.BillerID, legacy.InvoiceID, default), source.Subject);
+    }
+
+    [TestMethod]
+    public async Task Legacy_attribution_keeps_raw_counts_for_a_matching_retained_copy_of_scoped_items()
+    {
+        IssueInvoiceRequest request = await NewRequest();
+        await CreateScopedInvoice(request);
+        IServiceProvider services = host!.Services;
+        InvoiceChangeOrigin origin = new(InvoiceChangeAuthority.AuthenticatedBiller, request.BillerID.ToString());
+        await services.GetRequiredService<IssueFlow>().RunAsync(request, null, origin, default);
+        IRepository<Invoice> invoices = services.GetRequiredService<IRepository<Invoice>>();
+        IRepository<InvoiceItem> legacy = services.GetRequiredService<IRepository<InvoiceItem>>();
+        string owner = Invoice.BuildPartitionKey(request.BillerID);
+        string invoiceKey = Invoice.BuildRowKey(request.InvoiceID);
+        Invoice parent = (await invoices.RetrieveAsync(owner, invoiceKey))!;
+        var committed = await History(parent);
+        Assert.AreEqual(InvoiceChangeAuthority.AuthenticatedBiller, committed[0].Revision.ReadChange().Authority);
+        Assert.AreEqual(InvoiceLineEvidence.Verified, committed[0].Snapshot.LineEvidence);
+
+        string lineKey = InvoiceItem.BuildRowKey(1);
+        BillerInvoiceItem scoped = (await services.GetRequiredService<IRepository<BillerInvoiceItem>>().RetrieveAsync(
+            BillerInvoiceItem.BuildPartitionKey(request.BillerID, request.InvoiceID), lineKey))!;
+        InvoiceItem retained = scoped.ReadLine(parent);
+        Assert.IsTrue(InvoiceRevision.MatchesLines(committed[0].Snapshot.Lines, [retained]));
+        await legacy.CreateAsync([retained]);
+
+        TableClient invoiceTable = tableService!.GetTableClient(prefix + nameof(Invoice));
+        TableClient itemTable = tableService.GetTableClient(prefix + nameof(InvoiceItem));
+        ETag lineVersion = (await itemTable.GetEntityAsync<TableEntity>(invoiceKey, lineKey)).Value.ETag;
+        LegacyInvoiceItemAttribution attribution = new(invoices, legacy,
+            services.GetRequiredService<IRepository<InvoiceRevision>>(), services.GetRequiredService<IRepository<InvoiceRevisionPart>>());
+        LegacyInvoiceItemBillerSample sample = await LegacyInvoiceItemInventory.ReadBillerSampleAsync(
+            invoiceTable, itemTable, request.BillerID, 1, default, attribution);
+
+        Assert.AreEqual(1, sample.SampledInvoiceRows);
+        Assert.AreEqual(1, sample.SingleParentsRequiringAttribution);
+        Assert.AreEqual(1L, sample.LineRows);
+        Assert.AreEqual(0, sample.MatchingCommittedPreparations);
+        Assert.AreEqual(lineVersion, (await itemTable.GetEntityAsync<TableEntity>(invoiceKey, lineKey)).Value.ETag);
+        Assert.AreEqual(parent.ETag, (await invoiceTable.GetEntityAsync<TableEntity>(owner, invoiceKey)).Value.ETag.ToString());
     }
 
     private static async Task CreateScopedInvoice(IssueInvoiceRequest request)

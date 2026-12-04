@@ -173,6 +173,22 @@ namespace Niobium.Invoicing.Core.Tests.Flows
         }
 
         [TestMethod]
+        public async Task Unsupported_line_layout_returns_conflict_before_reading_lines_or_sending()
+        {
+            Guid issuer = Guid.NewGuid();
+            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), recipientEmail: "owner@example.invalid");
+            var arranged = ArrangeEmailFlow(entity, []);
+            entity.IssuanceState = "unsupported-test-checkpoint";
+
+            Func<Task> send = () => arranged.flow.RunAsync(issuer, entity.GetID(), CancellationToken.None);
+
+            (await send.Should().ThrowAsync<ApplicationException>()).Which.ErrorCode.Should().Be(InternalError.Conflict);
+            arranged.itemRepo.Verify(r => r.GetAsync(It.IsAny<string>(), null, It.IsAny<CancellationToken>()), Times.Never);
+            arranged.broker.VerifyNoOtherCalls();
+            entity.Token.Should().BeNull();
+        }
+
+        [TestMethod]
         public async Task Customer_receives_secure_invoice_link_and_invoice_marked_delivered()
         {
             // Given a normal invoice with a contact email and items

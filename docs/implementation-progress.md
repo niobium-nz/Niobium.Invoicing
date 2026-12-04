@@ -177,8 +177,8 @@ the regular HTTP edit and grant routes for an owned synthetic fixture. Scoped
 rollout requires direct-client and writer inventory, recovery coverage and a
 new-issuance pilot. [Compatibility and rollout](invoice-item-isolation.md)
 
-Local verification passed 320 Core and 230 integration tests with Azurite
-and no skips. Combined application line coverage was 93.38%.
+Local verification passed 321 Core and 231 integration tests with Azurite
+and no skips. Combined application line coverage was 93.42%.
 
 The Azure TEST probe evaluates the candidate biller-plus-invoice partition
 and full `long` line keys in the existing item table. Its two synthetic billers

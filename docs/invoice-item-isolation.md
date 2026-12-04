@@ -155,6 +155,10 @@ a separate review. Fixture discovery retains the schema 1 report.
 
 ### Committed preparation evidence
 
+Preparation attribution uses parents whose current checkpoint selects the
+legacy table. The raw inventory counts physical parents and legacy lines for
+every sampled key, including retained copies under scoped checkpoints.
+
 The service records `PreparationStarted` with the normalized requested
 lines before it changes the item table. `PreparationCompleted` verifies the
 persisted line values. An authenticated HTTP request records the owning

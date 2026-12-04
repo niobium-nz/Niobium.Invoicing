@@ -6,7 +6,7 @@ public sealed class InvoiceItemStore(IRepository<InvoiceItem> legacy, IRepositor
     internal IAsyncEnumerable<InvoiceItem> ReadAsync(Invoice invoice, CancellationToken cancellationToken)
     {
         long id = invoice.GetID();
-        if (invoice.GetItemLayout() == InvoiceItemLayout.BillerScoped)
+        if (Layout(invoice) == InvoiceItemLayout.BillerScoped)
         {
             string partition = BillerInvoiceItem.BuildPartitionKey(invoice.Biller, id);
             return scoped.GetAsync(partition, cancellationToken: cancellationToken).Select(line => line.ReadLine(invoice));
@@ -17,7 +17,7 @@ public sealed class InvoiceItemStore(IRepository<InvoiceItem> legacy, IRepositor
     internal async Task ReplaceAsync(Invoice invoice, IReadOnlyList<InvoiceItem> existing,
         IReadOnlyList<InvoiceItem> proposed, CancellationToken cancellationToken)
     {
-        if (invoice.GetItemLayout() == InvoiceItemLayout.BillerScoped)
+        if (Layout(invoice) == InvoiceItemLayout.BillerScoped)
         {
             BillerInvoiceItem[] currentLines = existing.Select(line => BillerInvoiceItem.ForInvoice(invoice, line)).ToArray();
             BillerInvoiceItem[] proposedLines = proposed.Select(line => BillerInvoiceItem.ForInvoice(invoice, line)).ToArray();
@@ -25,6 +25,18 @@ public sealed class InvoiceItemStore(IRepository<InvoiceItem> legacy, IRepositor
             return;
         }
         await ReplaceRowsAsync(legacy, existing, proposed, cancellationToken);
+    }
+
+    private static InvoiceItemLayout Layout(Invoice invoice)
+    {
+        try
+        {
+            return invoice.GetItemLayout();
+        }
+        catch (InvalidOperationException)
+        {
+            throw new ApplicationException(InternalError.Conflict, "Invoice lifecycle version is not supported.");
+        }
     }
 
     private static async Task ReplaceRowsAsync<T>(IRepository<T> rows, IReadOnlyList<T> existing,
