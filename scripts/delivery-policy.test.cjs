@@ -7,7 +7,7 @@ const { execFileSync } = require('node:child_process');
 const { approvedHead, eligibleRun, testedRun, mergeEligibility, readiness, PIPELINE_FILES } = require('./delivery-policy.cjs');
 const { contractsChanged } = require('./package-policy.cjs');
 const trustedSha = 'a'.repeat(40);
-const run = { id: 42, head_sha: 'head', event: 'push', head_branch: 'feature/test', conclusion: 'success',
+const run = { id: 42, run_attempt: 1, head_sha: 'head', event: 'push', head_branch: 'feature/test', conclusion: 'success',
   head_repository: { full_name: 'owner/repo' }, path: '.github/workflows/azure-deploy.yml',
   updated_at: '2026-10-30T12:00:00Z', html_url: 'https://github.com/owner/repo/actions/runs/42' };
 
@@ -17,16 +17,28 @@ function fixture() {
     reviews: [{ id: 1, state: 'APPROVED', commit_id: 'head', user: { login: 'author' } }],
     runs: [{ ...run }],
     jobs: [{ name: 'Build and local tests', conclusion: 'success' },
-      { name: 'Deploy test and run integration', conclusion: 'success', steps: [{ name: 'Run deployed integration tests', conclusion: 'success' }] },
+      { name: 'Deploy test and run integration', conclusion: 'success',
+        steps: [{ name: 'Run deployed integration tests', status: 'completed', conclusion: 'success' }] },
       { name: 'Verify trusted deployed integration', conclusion: 'success',
-        steps: [{ name: `Run trusted deployed integration tests at ${trustedSha}`, conclusion: 'success' }] }],
+        steps: [{ name: `Run trusted deployed integration tests at ${trustedSha}`, status: 'completed', conclusion: 'success' }] }],
+    jobSnapshots: [], jobReads: [], evidenceWaits: [], currentRun: null,
     comparison: { status: 'ahead' },
     created: [], statuses: [], notices: [], contentReads: [], tamperedPath: null, missingTrustedPath: null,
   };
   const github = {
-    paginate: async (method, args) => { if (method === 'runs') assert.equal(args.head_sha, 'head'); return state[method]; },
+    paginate: async (method, args) => {
+      if (method === 'runs') assert.equal(args.head_sha, 'head');
+      if (method === 'jobs') {
+        state.jobReads.push(args);
+        if (state.jobSnapshots.length) return state.jobSnapshots.shift();
+      }
+      return state[method];
+    },
     rest: {
-      actions: { listWorkflowRuns: 'runs', listJobsForWorkflowRun: 'jobs' },
+      actions: {
+        listWorkflowRuns: 'runs', listJobsForWorkflowRunAttempt: 'jobs',
+        getWorkflowRun: async ({ run_id }) => ({ data: state.currentRun ?? state.runs.find(entry => entry.id === run_id) }),
+      },
       pulls: { get: async () => ({ data: state.pr }), listReviews: 'reviews',
         create: async args => { state.created.push(args); throw new Error('Readiness must never create a PR.'); } },
       repos: {
@@ -41,7 +53,7 @@ function fixture() {
       },
     },
   };
-  return { state, github, pullNumber: 7, trustedSha,
+  return { state, github, pullNumber: 7, trustedSha, pause: async delay => state.evidenceWaits.push(delay),
     workflowRef: 'owner/repo/.github/workflows/pr-readiness.yml@refs/heads/main',
     context: { repo: { owner: 'owner', repo: 'repo' }, sha: trustedSha, ref: 'refs/heads/main', eventName: 'workflow_run', payload: { workflow_run: { ...run } } },
     core: { notice: message => state.notices.push(message) } };
@@ -159,6 +171,44 @@ test('green candidate tests cannot substitute for the trusted main harness', asy
     assert.deepEqual(input.state.statuses.map(status => status.state), ['failure']);
     assert.equal(input.state.created.length, 0);
   }
+});
+
+test('incomplete exact step metadata is re-read until both tests are verified', async () => {
+  const input = fixture();
+  const missing = structuredClone(input.state.jobs);
+  missing[1].steps = [];
+  const stale = structuredClone(input.state.jobs);
+  Object.assign(stale[2].steps[0], { status: 'in_progress', conclusion: null });
+  input.state.jobSnapshots.push(missing, stale);
+
+  await readiness(input);
+
+  assert.deepEqual(input.state.evidenceWaits, [15_000, 30_000]);
+  assert.deepEqual(input.state.jobReads.map(({ run_id, attempt_number }) => [run_id, attempt_number]),
+    [[42, 1], [42, 1], [42, 1]]);
+  assert.deepEqual(input.state.statuses.map(status => status.state), ['success']);
+});
+
+test('persistent incomplete step metadata fails after the bounded recheck', async () => {
+  const input = fixture();
+  input.state.jobs[2].steps = [];
+
+  await assert.rejects(readiness(input), /no successful authenticated/);
+
+  assert.equal(input.state.jobReads.length, 7);
+  assert.equal(input.state.evidenceWaits.reduce((total, delay) => total + delay, 0), 645_000);
+  assert.deepEqual(input.state.statuses.map(status => status.state), ['failure']);
+});
+
+test('a superseded run attempt leaves readiness for the newer attempt', async () => {
+  const input = fixture();
+  input.state.currentRun = { ...run, run_attempt: 2 };
+
+  await readiness(input);
+
+  assert.equal(input.state.jobReads[0].attempt_number, 1);
+  assert.equal(input.state.statuses.length, 0);
+  assert.deepEqual(input.state.notices, ['A newer test run attempt is available.']);
 });
 
 test('a failed triggering run cannot reuse an older successful run for the same head', async () => {
