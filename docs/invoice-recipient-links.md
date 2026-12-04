@@ -31,7 +31,9 @@ SHA-256 token digest, UTC issue and expiry times, and optional revocation
 time. A managed row requires the legacy Token column to be absent. The
 public reader accepts the exact credential from issue time up to the expiry
 boundary. Revoked, expired and superseded credentials get the same denial
-as a mismatch. Rendering and authorization read the current invoice row.
+as a mismatch. Saved-token requests verify their credential before lifecycle
+validation. A tokenless row with unreadable lifecycle state returns the same
+credential denial. Rendering and authorization read the current invoice row.
 
 Cancellation keeps the managed representation and shows Cancelled through
 a usable link. Payment, history and soft-delete writes carry the managed

@@ -51,17 +51,33 @@ public partial class InvoiceDomain(
                 Reference = new StorageKey(PartitionKey, RowKey).ToString()
             };
         }
-        InvoiceLifecycleSnapshot lifecycle = Lifecycle(entity);
-        bool authorized = lifecycle.RecipientLink is { } link
-            ? link.Authorizes(token, clock.GetUtcNow())
-            : entity.MatchesAccessToken(token);
-        if (!authorized)
+        bool hasLegacyToken = entity.Token != null;
+        if (hasLegacyToken && !entity.MatchesAccessToken(token))
+            throw InvalidRecipientToken(entity);
+
+        InvoiceLifecycleSnapshot lifecycle;
+        try
         {
-            throw new ApplicationException(InternalError.Forbidden, "Invalid token.") { Reference = entity.GetFullID() };
+            lifecycle = Lifecycle(entity);
         }
+        catch (ApplicationException error) when (!hasLegacyToken && error.ErrorCode == (int)InternalError.Conflict)
+        {
+            // Without a saved legacy token, invalid state cannot establish a managed credential.
+            throw InvalidRecipientToken(entity);
+        }
+
+        bool authorized = lifecycle.RecipientLink is { } link ? link.Authorizes(token, clock.GetUtcNow()) : hasLegacyToken;
+        if (!authorized)
+            throw InvalidRecipientToken(entity);
 
         return await RenderHTMLAsync(entity, lifecycle, cancellationToken);
     }
+
+    private static ApplicationException InvalidRecipientToken(Invoice entity)
+        => new(InternalError.Forbidden, "Invalid token.")
+        {
+            Reference = entity.GetFullID()
+        };
 
     /// <summary>Renders stored data for the key-authorized debug flow without creating a token or saving.</summary>
     internal async Task<string> BuildDebugHTMLAsync(CancellationToken cancellationToken)

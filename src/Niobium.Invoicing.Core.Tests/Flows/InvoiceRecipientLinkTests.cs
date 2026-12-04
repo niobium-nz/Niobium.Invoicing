@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.Domains;
 
@@ -81,6 +82,30 @@ public sealed class InvoiceRecipientLinkTests
         Assert.IsNull(archived.Token);
         string rendered = await domain.BuildHTMLAsync(token, default);
         Assert.Contains("Synthetic customer", rendered);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Public_reader_hides_unsupported_lifecycle_from_unverified_credentials(bool savedLegacyToken)
+    {
+        IssuanceScenario scenario = new();
+        await scenario.RunAsync();
+        Invoice stored = scenario.Stored!;
+        const string saved = "synthetic-saved-legacy-token";
+        stored.Token = savedLegacyToken ? saved : null;
+        JsonObject unsupported = JsonNode.Parse(stored.LifecycleData!)!.AsObject();
+        unsupported["Version"] = InvoiceLifecycleSnapshot.CurrentVersion + 1;
+        typeof(Invoice).GetProperty(nameof(Invoice.LifecycleData))!.SetValue(stored, unsupported.ToJsonString());
+        InvoiceDomain domain = scenario.Domain();
+
+        await Denied(domain, Credential('a'));
+        if (savedLegacyToken)
+        {
+            ApplicationException error = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+                domain.BuildHTMLAsync(saved, default));
+            Assert.AreEqual(409, error.ErrorCode);
+        }
     }
 
     private static async Task Denied(InvoiceDomain domain, string token)
