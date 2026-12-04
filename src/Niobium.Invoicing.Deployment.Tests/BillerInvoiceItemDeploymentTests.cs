@@ -146,6 +146,9 @@ public sealed partial class DeployedInvoiceTests
                 {
                     invoices.Add((owner, id));
                     Assert.IsTrue(scopedItemFixtures.Add((owner, id)));
+                    await DeleteOwnedInvoice(owner, id);
+                    Assert.IsTrue(invoices.Remove((owner, id)));
+                    Assert.IsTrue(scopedItemFixtures.Remove((owner, id)));
                     mayRemoveCustomer = true;
                 }
             }

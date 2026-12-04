@@ -100,16 +100,17 @@ public class UpsertFlow(
             return;
         }
 
+        Invoice prepared = await domain.GetEntityAsync(cancellationToken);
+        bool scopedItems = InvoiceItemStore.GetLayout(prepared) == InvoiceItemLayout.BillerScoped;
         try
         {
-            Invoice prepared = await domain.GetEntityAsync(cancellationToken);
             await itemRepo.ReplaceAsync(prepared, existing, request.InvoiceItems, cancellationToken);
             InvoiceItem[] persisted = await itemRepo.ReadAsync(prepared, cancellationToken).ToArrayAsync(cancellationToken);
             await domain.CompletePreparationAsync(persisted, cancellationToken);
         }
-        catch (Exception failure) when (CanReleasePreparation(failure, initializeScopedItems))
+        catch (Exception failure) when (CanReleasePreparation(failure, scopedItems))
         {
-            // A timeout or first scoped write collision requires recovery. An
+            // A timeout or scoped write collision requires recovery. An
             // ordinary retry can replace only lines held by this preparation.
             try
             {
@@ -123,7 +124,7 @@ public class UpsertFlow(
         }
     }
 
-    private static bool CanReleasePreparation(Exception failure, bool initializeScopedItems)
+    private static bool CanReleasePreparation(Exception failure, bool scopedItems)
     {
         int? status = failure switch
         {
@@ -132,6 +133,6 @@ public class UpsertFlow(
             _ => null
         };
         return status is 400 or 404 or 413 or 422
-            || (!initializeScopedItems && status is 409 or 412);
+            || (!scopedItems && status is 409 or 412);
     }
 }

@@ -183,7 +183,7 @@ and no skips. Combined application line coverage was 93.42%.
 The TEST issuance pilot selects the scoped table on the first preparation
 of a new invoice. The retained-copy case captures and restores the selected
 line table along with committed history and payments. Local verification of
-the pilot and recovery branch passed 321 Core tests and 234 integration
+the pilot and recovery branch passed 321 Core tests and 235 integration
 tests with no skips and 93.42% combined application line coverage. The hosted
 cases verify fresh issuance for the configured TEST biller and recovery from
 the scoped copy. [TEST pilot and recovery cases](integration-tests.md#biller-scoped-item-layout)

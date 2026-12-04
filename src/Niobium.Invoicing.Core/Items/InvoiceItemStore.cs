@@ -22,7 +22,7 @@ public sealed class InvoiceItemStore(IRepository<InvoiceItem> legacy, IRepositor
     internal IAsyncEnumerable<InvoiceItem> ReadAsync(Invoice invoice, CancellationToken cancellationToken)
     {
         long id = invoice.GetID();
-        if (Layout(invoice) == InvoiceItemLayout.BillerScoped)
+        if (GetLayout(invoice) == InvoiceItemLayout.BillerScoped)
         {
             string partition = BillerInvoiceItem.BuildPartitionKey(invoice.Biller, id);
             return scoped.GetAsync(partition, cancellationToken: cancellationToken).Select(line => line.ReadLine(invoice));
@@ -33,7 +33,7 @@ public sealed class InvoiceItemStore(IRepository<InvoiceItem> legacy, IRepositor
     internal async Task ReplaceAsync(Invoice invoice, IReadOnlyList<InvoiceItem> existing,
         IReadOnlyList<InvoiceItem> proposed, CancellationToken cancellationToken)
     {
-        if (Layout(invoice) == InvoiceItemLayout.BillerScoped)
+        if (GetLayout(invoice) == InvoiceItemLayout.BillerScoped)
         {
             BillerInvoiceItem[] currentLines = existing.Select(line => BillerInvoiceItem.ForInvoice(invoice, line)).ToArray();
             BillerInvoiceItem[] proposedLines = proposed.Select(line => BillerInvoiceItem.ForInvoice(invoice, line)).ToArray();
@@ -43,7 +43,7 @@ public sealed class InvoiceItemStore(IRepository<InvoiceItem> legacy, IRepositor
         await ReplaceRowsAsync(legacy, existing, proposed, cancellationToken);
     }
 
-    private static InvoiceItemLayout Layout(Invoice invoice)
+    internal static InvoiceItemLayout GetLayout(Invoice invoice)
     {
         try
         {

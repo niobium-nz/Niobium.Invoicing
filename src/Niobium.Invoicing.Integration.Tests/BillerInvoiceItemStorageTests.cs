@@ -218,9 +218,13 @@ public sealed partial class StorageFlowTests
     }
 
     [TestMethod]
-    public async Task A_first_scoped_line_collision_fences_retry_and_preserves_the_unclaimed_line()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task A_first_scoped_line_collision_fences_retry_and_preserves_the_unclaimed_line(bool seededDraft)
     {
         IssueInvoiceRequest request = await NewRequest();
+        if (seededDraft)
+            await CreateScopedInvoice(request);
         IServiceProvider services = host!.Services;
         IRepository<Billee> customers = services.GetRequiredService<IRepository<Billee>>();
         Billee customer = (await customers.RetrieveAsync(

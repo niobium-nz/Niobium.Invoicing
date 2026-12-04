@@ -88,8 +88,9 @@ endpoint and checks the scoped row, committed history and empty legacy
 partition. When both reference settings are absent, the same test verifies
 the first physical line write from a preselected scoped synthetic draft.
 The case records which path ran. Local cases verify a shared bare invoice
-ID, an unclaimed scoped partition and a first-write collision. A collision
-keeps the preparation fenced for recovery.
+ID, an unclaimed scoped partition and first-write collisions for both
+freshly selected invoices and seeded drafts. Scoped write collisions keep
+the preparation fenced for recovery.
 [Local cases](../src/Niobium.Invoicing.Integration.Tests/BillerInvoiceItemStorageTests.cs) ·
 [Deployed case](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs)
 
