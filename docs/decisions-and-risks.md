@@ -83,6 +83,11 @@ accepted requirements.
 | MCP authority and sequence | Deliver read/draft tools first, then privileged actions only with explicit scopes. | Reuse Core flows and identity boundaries. The concrete sending/cancellation/payment permission matrix remains design work; this acceptance does not grant unattended agents blanket authority. |
 | Payment implementation sequence | Establish durable payment records and manual reconciliation before integrating a processor. | Retain manual overpayment and exact outstanding-balance automated collection. The first provider and merchant-account ownership still need a concrete owner decision. |
 
+On 4 December 2026 (Pacific/Auckland), the owner deferred payment processor
+integration for this delivery stage. The delivered payment scope covers manual
+records, reversals and reconciliation. Provider, merchant-account and automated
+collection decisions apply when integration resumes.
+
 The goal is implementation and verified delivery of the approved roadmap, including
 the work explicitly scheduled after MCP. Documents or a completed individual PR
 do not complete that goal. Finish live Notification recovery verification, then
@@ -91,9 +96,9 @@ the standing [delivery and approval process](pr-approval-handoff.md).
 
 Do not ask again about these four recommendations, mandatory durable submission
 for every Notification tenant, the delivery definition, or the approved review/
-merge/deployment process. Bring genuinely unresolved choices with concrete
-recommendations: provider/merchant ownership, recurrence rules, and the validated
-retention clock/holds/privacy policy before destructive retention work. Production
+merge/deployment process. Bring the validated retention clock, holds and privacy
+policy before destructive retention work. Revisit provider, merchant-account and
+recurrence decisions when their deferred work resumes. Production
 migrations, data writes/deletes and notification sends remain outside read-only
 production verification.
 
