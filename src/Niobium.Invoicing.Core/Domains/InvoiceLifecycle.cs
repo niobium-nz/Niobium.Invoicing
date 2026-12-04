@@ -125,9 +125,10 @@ public partial class InvoiceDomain
         await ReloadAsync(cancellationToken);
         Invoice current = await GetEntityAsync(cancellationToken);
         InvoiceLifecycleSnapshot lifecycle = Lifecycle(current);
-        if (current.GetPreparationStage() != InvoicePreparationStage.Frozen || current.Token != token)
+        if (lifecycle.Preparation != InvoicePreparationStage.Frozen || !MatchesFrozenNotificationToken(current, lifecycle, token))
             throw Conflict("Notification does not match the frozen invoice.");
-        return lifecycle.Cancellation == null && lifecycle.SoftDeletion == null;
+        return lifecycle.Cancellation == null && lifecycle.SoftDeletion == null
+            && (lifecycle.RecipientLink == null || NotificationLinkIsEligible(lifecycle, clock.GetUtcNow()));
     }
 
     private static InvoiceLifecycleSnapshot Lifecycle(Invoice invoice)

@@ -17,10 +17,12 @@
 
 ## U02 owning-biller link operations
 
-The authenticated biller operations verify the expected link generation
-and commit an auditable replacement or revocation with the invoice.
-Hosted verification needs the TEST signing key. The next increment
-adds the issued link to the frozen notification.
+The owner selected a 90-day lifetime and owning-biller revocation,
+replacement and sharing on 4 December 2026 (Pacific/Auckland). The
+authenticated link operations record the expected generation and
+commit an auditable replacement or revocation. Managed issuance freezes
+the original generation for notification replay. The controlled Azure TEST
+rollout needs the dedicated signing secret and biller settings.
 [Recipient-link policy](invoice-recipient-links.md#policy-for-new-links)
 
 ## U02 managed recipient-link reader

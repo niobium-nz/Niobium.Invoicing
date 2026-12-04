@@ -1,9 +1,12 @@
+using System.Security.Cryptography;
 using Azure;
 using Azure.Data.Tables;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Moq;
 using Niobium.Database.StorageTable;
 using Niobium.Invoicing.Delivery;
@@ -11,6 +14,7 @@ using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Items;
+using Niobium.Invoicing.Options;
 using Niobium.Invoicing.Server;
 using Niobium.Messaging;
 using Niobium.Notification;
@@ -189,6 +193,60 @@ public sealed partial class StorageFlowTests
         ApplicationException denied = await Assert.ThrowsAsync<ApplicationException>(() => host.Services.GetRequiredService<HTMLFlow>()
             .RunAsync(request.BillerID, request.InvoiceID, "wrong-synthetic-token", CancellationToken.None));
         Assert.AreEqual(403, denied.ErrorCode);
+    }
+
+    [TestMethod]
+    public async Task Managed_notification_persists_the_committed_frozen_link_and_renders_the_public_invoice()
+    {
+        IssueInvoiceRequest request = await NewRequest();
+        request.NotifyBillee = true;
+        BillingOptions options = host!.Services.GetRequiredService<IOptions<BillingOptions>>().Value;
+        bool enabled = options.ManagedRecipientLinksEnabled;
+        Guid[] allowlist = options.ManagedRecipientLinkBillerAllowlist;
+        Dictionary<int, string> keys = options.RecipientLinkSigningSecrets;
+        try
+        {
+            options.ManagedRecipientLinksEnabled = true;
+            options.ManagedRecipientLinkBillerAllowlist = [request.BillerID];
+            options.RecipientLinkSigningSecrets = new(keys)
+            {
+                [options.RecipientLinkKeyVersion] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            };
+            IssueFlow issue = host.Services.GetRequiredService<IssueFlow>();
+            await issue.RunAsync(request, null, CancellationToken.None);
+            TableClient invoices = tableService!.GetTableClient(prefix + nameof(Invoice));
+            TableEntity saved = (await invoices.GetEntityAsync<TableEntity>(
+                Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID))).Value;
+            InvoiceLifecycleSnapshot checkpoint = InvoiceCheckpoint.ReadEvidence(saved);
+            Assert.AreEqual(7, checkpoint.Version);
+            Assert.AreEqual(PreparationCheckpoint.Frozen, InvoiceCheckpoint.ReadActive(saved));
+            Assert.IsNotNull(checkpoint.FrozenRecipientLink);
+            Assert.AreEqual(checkpoint.FrozenRecipientLink, checkpoint.RecipientLink);
+            Assert.AreEqual(checkpoint.FrozenRecipientLink.IssuedAt.AddDays(90), checkpoint.FrozenRecipientLink.ExpiresAt);
+            Assert.IsFalse(saved.ContainsKey(nameof(Invoice.Token)));
+            Guid? history = InvoiceCheckpoint.ReadHistoryReference(saved);
+            Assert.IsNotNull(history);
+            TableClient revisions = tableService.GetTableClient(prefix + InvoiceHistoryFixture.RevisionsTable);
+            TableEntity revision = (await revisions.GetEntityAsync<TableEntity>(saved.PartitionKey, history.Value.ToString("D"))).Value;
+            Assert.AreEqual(6, revision.GetInt32("Version"));
+
+            string original = JsonMarshaller.Marshall(messages.Single().Value!);
+            Uri endpoint = new(messages[0].Value!.Parameters["INVOICE_URL"].ToString()!);
+            string token = QueryHelpers.ParseQuery(endpoint.Query)["token"].ToString();
+            string html = await host.Services.GetRequiredService<HTMLFlow>().RunAsync(
+                request.BillerID, request.InvoiceID, token, CancellationToken.None);
+            StringAssert.Contains(html, "Synthetic customer");
+            await issue.RunAsync(request, null, CancellationToken.None);
+            Assert.HasCount(2, messages);
+            Assert.IsTrue(original == JsonMarshaller.Marshall(messages[1].Value!),
+                "An eligible replay must preserve the frozen notification payload.");
+        }
+        finally
+        {
+            options.ManagedRecipientLinksEnabled = enabled;
+            options.ManagedRecipientLinkBillerAllowlist = allowlist;
+            options.RecipientLinkSigningSecrets = keys;
+        }
     }
 
     [TestMethod]

@@ -87,12 +87,26 @@ public partial class InvoiceDomain
     {
         if (change.Action == InvoiceRecipientLinkAction.Revoke)
             return new(LinkDetails(link), null);
-        string token = DeriveRecipientLinkToken(invoice, link.Generation, link.KeyVersion);
-        if (!link.Authorizes(token, link.IssuedAt))
-            throw Conflict("The signing secret for this recipient link generation is unavailable.");
+        string token = VerifyRecipientLinkToken(invoice, link);
         string url = FormattableString.Invariant($"{change.Endpoint}/{invoice.Biller}/invoices/{invoice.GetID()}?token={token}");
         return new(LinkDetails(link), url);
     }
+
+    private string VerifyRecipientLinkToken(Invoice invoice, InvoiceRecipientLink link)
+    {
+        string token = DeriveRecipientLinkToken(invoice, link.Generation, link.KeyVersion);
+        if (!link.Authorizes(token, link.IssuedAt))
+            throw Conflict("The signing secret for this recipient link generation is unavailable.");
+        return token;
+    }
+
+    private static bool NotificationLinkIsEligible(InvoiceLifecycleSnapshot lifecycle, DateTimeOffset now)
+        => lifecycle.FrozenRecipientLink is { } frozen && lifecycle.RecipientLink == frozen
+            && now >= frozen.IssuedAt && now < frozen.ExpiresAt;
+
+    private static bool MatchesFrozenNotificationToken(Invoice invoice, InvoiceLifecycleSnapshot lifecycle, string token)
+        => lifecycle.FrozenRecipientLink is { } frozen ? frozen.Authorizes(token, frozen.IssuedAt)
+            : invoice.Token != null && invoice.Token == token;
 
     private string DeriveRecipientLinkToken(Invoice invoice, Guid generation, int keyVersion)
     {

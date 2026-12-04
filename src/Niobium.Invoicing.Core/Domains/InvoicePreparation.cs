@@ -150,10 +150,19 @@ public partial class InvoiceDomain
 
     /// <summary>Freezes verified persisted content and saves its link before any enqueue attempt.</summary>
     public async Task<string> FreezeAsync(IReadOnlyList<InvoiceItem> items, string salt, CancellationToken cancellationToken)
+        => await FreezeNotificationLinkAsync(items, salt, allowManaged: false, cancellationToken)
+            ?? throw Conflict("A legacy recipient link is required.");
+
+    internal Task<string?> FreezeForEmailAsync(IReadOnlyList<InvoiceItem> items, string salt, CancellationToken cancellationToken)
+        => FreezeNotificationLinkAsync(items, salt, allowManaged: true, cancellationToken);
+
+    private async Task<string?> FreezeNotificationLinkAsync(IReadOnlyList<InvoiceItem> items, string salt,
+        bool allowManaged, CancellationToken cancellationToken)
     {
         Invoice current = await GetEntityAsync(cancellationToken);
         InvoiceLifecycleSnapshot lifecycle = CheckActive(current);
-        RequireLegacyLinkIssuance(lifecycle);
+        if (!allowManaged)
+            RequireLegacyLinkIssuance(lifecycle);
         if (!InvoiceContent.IsFrozen(current) && current.GetPreparationStage() != InvoicePreparationStage.Ready)
         {
             throw Conflict("Invoice items have not completed preparation.");
@@ -164,13 +173,26 @@ public partial class InvoiceDomain
         {
             throw Conflict("Persisted invoice items do not match the prepared content.");
         }
+        if (lifecycle.RecipientLink != null)
+        {
+            InvoiceRecipientLink? frozenLink = lifecycle.FrozenRecipientLink;
+            return frozenLink != null && NotificationLinkIsEligible(lifecycle, clock.GetUtcNow())
+                ? VerifyRecipientLinkToken(current, frozenLink) : null;
+        }
         if (current.GetPreparationStage() == InvoicePreparationStage.Frozen && !string.IsNullOrWhiteSpace(current.Token) &&
             !string.IsNullOrWhiteSpace(current.IssuanceNotificationEndpoint))
         {
             return current.Token;
         }
+        bool useManaged = allowManaged && current.Token == null && lifecycle.Preparation == InvoicePreparationStage.Ready
+            && config.Value.ManagedRecipientLinksEnabled
+            && (config.Value.ManagedRecipientLinkBillerAllowlist.Length == 0
+                || config.Value.ManagedRecipientLinkBillerAllowlist.Contains(current.Biller));
+        InvoiceRecipientLink? newLink = useManaged ? CreateManagedRecipientLink(current, clock.GetUtcNow().ToUniversalTime()) : null;
+        string token = newLink != null ? VerifyRecipientLinkToken(current, newLink)
+            : string.IsNullOrWhiteSpace(current.Token) ? current.BuildAccessToken(salt) : current.Token;
         Invoice next = InvoiceContent.Copy(current);
-        next.Token = string.IsNullOrWhiteSpace(current.Token) ? current.BuildAccessToken(salt) : current.Token;
+        next.Token = newLink == null ? token : null;
         next.StoreLifecycle(lifecycle with
         {
             Preparation = InvoicePreparationStage.Frozen,
@@ -190,9 +212,15 @@ public partial class InvoiceDomain
         {
             throw new InvalidOperationException("An invoice link endpoint is required before freezing notification content.");
         }
+        if (newLink != null)
+        {
+            next.IssuanceNotificationEndpoint = next.IssuanceNotificationEndpoint.TrimEnd('/');
+            if (!InvoiceRecipientLinkChange.IsShareEndpoint(next.IssuanceNotificationEndpoint))
+                throw Conflict("An HTTPS invoice link endpoint is required.");
+        }
         await PersistWithHistoryAsync(next, InvoiceChangeKind.Frozen, "Invoice content frozen for notification",
-            items, InvoiceLineEvidence.Verified, cancellationToken: cancellationToken);
-        return next.Token;
+            items, InvoiceLineEvidence.Verified, frozenRecipientLink: newLink, cancellationToken: cancellationToken);
+        return token;
     }
 
     private async Task PersistInvoiceAsync(Invoice next, CancellationToken cancellationToken)

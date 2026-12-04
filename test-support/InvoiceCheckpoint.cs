@@ -6,7 +6,7 @@ using Azure.Data.Tables;
 namespace Niobium.Invoicing.Testing;
 
 // This independent verifier deliberately does not call the candidate's model codec.
-// It validates reviewed preparation and item-layout checkpoints and lifecycle schemas 1 through 6.
+// It validates reviewed preparation and item-layout checkpoints and lifecycle schemas 1 through 7.
 internal enum PreparationCheckpoint
 {
     Draft = 0, Preparing = 1, Retryable = 2, Ready = 3, Frozen = 4
@@ -149,7 +149,7 @@ internal static class InvoiceCheckpoint
         {
             JsonObject? lifecycle = JsonNode.Parse(raw, documentOptions: new JsonDocumentOptions { MaxDepth = 16 }) as JsonObject;
             if (lifecycle == null || lifecycle["Version"] is not JsonValue schema || !schema.TryGetValue<int>(out int version)
-                || version is < 1 or > 6
+                || version is < 1 or > 7
                 || lifecycle["Preparation"] is not JsonValue stage || !stage.TryGetValue<int>(out int preparation)
                 || !Enum.IsDefined((PreparationCheckpoint)preparation)
                 || !Guid.TryParseExact(lifecycle["WriteID"]?.GetValue<string>(), "N", out Guid write) || write == Guid.Empty)
@@ -178,12 +178,17 @@ internal static class InvoiceCheckpoint
             }
             else if (lifecycle["RecipientLink"] != null)
                 throw Invalid();
-            if (version == 6)
+            JsonNode? change = lifecycle["RecipientLinkChange"];
+            JsonNode? frozenLink = lifecycle["FrozenRecipientLink"];
+            if (version >= 6)
             {
-                if (!ValidRecipientLinkChange(invoice, lifecycle["RecipientLink"]!.AsObject(), lifecycle["RecipientLinkChange"]))
+                JsonObject current = lifecycle["RecipientLink"]!.AsObject();
+                if ((version == 6 && (change == null || frozenLink != null))
+                    || (version == 7 && !ValidFrozenRecipientLink(current, frozenLink, change != null))
+                    || (change != null && !ValidRecipientLinkChange(invoice, current, change)))
                     throw Invalid();
             }
-            else if (lifecycle["RecipientLinkChange"] != null)
+            else if (change != null || frozenLink != null)
                 throw Invalid();
             return lifecycle;
         }
@@ -201,6 +206,22 @@ internal static class InvoiceCheckpoint
             && ReadUtc(link["IssuedAt"], out DateTimeOffset issued) && issued != default
             && ReadUtc(link["ExpiresAt"], out DateTimeOffset expires) && expires > issued
             && (link["RevokedAt"] == null || (ReadUtc(link["RevokedAt"], out DateTimeOffset revoked) && revoked >= issued));
+
+    private static bool ValidFrozenRecipientLink(JsonObject current, JsonNode? frozenValue, bool hasChange)
+    {
+        if (frozenValue is not JsonObject frozen || !ValidRecipientLink(frozen) || frozen["RevokedAt"] != null)
+            return false;
+        if (!hasChange)
+            return JsonNode.DeepEquals(current, frozen);
+        if (frozen["Generation"]!.GetValue<string>() != current["Generation"]!.GetValue<string>())
+            return true;
+
+        JsonObject original = frozen.DeepClone().AsObject();
+        JsonObject active = current.DeepClone().AsObject();
+        original["RevokedAt"] = null;
+        active["RevokedAt"] = null;
+        return JsonNode.DeepEquals(original, active);
+    }
 
     private static bool ValidRecipientLinkChange(TableEntity invoice, JsonObject link, JsonNode? value)
     {

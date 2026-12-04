@@ -11,6 +11,8 @@ namespace Niobium.Invoicing.History;
 /// <summary>An immutable historical revision. Only a reference committed on its invoice makes it history.</summary>
 public sealed class InvoiceRevision
 {
+    private const int ArchivedFrozenRecipientLinkVersion = 7;
+    private const int FrozenRecipientLinkVersion = 6;
     private const int ArchivedRecipientLinkVersion = 5;
     private const int RecipientLinkVersion = 4;
     private const int SoftDeletionVersion = 3;
@@ -100,7 +102,7 @@ public sealed class InvoiceRevision
     // response for an oversized request or an existing row that cannot be captured.
     internal static Prepared? CaptureWithinCapacity(Invoice invoice, IReadOnlyList<InvoiceItem> lines,
         InvoiceLineEvidence lineEvidence, InvoiceChange change, Guid? previous = null, InvoicePaymentPosition? payments = null,
-        InvoiceSoftDeletion? softDeletion = null)
+        InvoiceSoftDeletion? softDeletion = null, InvoiceRecipientLink? frozenRecipientLink = null)
     {
         ArgumentNullException.ThrowIfNull(invoice);
         ArgumentNullException.ThrowIfNull(lines);
@@ -119,9 +121,11 @@ public sealed class InvoiceRevision
         // credentials/transport metadata. The original aggregate is never mutated.
         Invoice copy = CopyBusiness(invoice);
         InvoiceItem[] itemCopies = CopyLines(lines);
-        InvoiceRevisionLifecycle? historyLifecycle = CopyLifecycle(invoice, payments, softDeletion);
+        InvoiceRevisionLifecycle? historyLifecycle = CopyLifecycle(invoice, payments, softDeletion, frozenRecipientLink);
         int version = historyLifecycle switch
         {
+            { FrozenRecipientLink: not null, SoftDeletion: not null } => ArchivedFrozenRecipientLinkVersion,
+            { FrozenRecipientLink: not null } => FrozenRecipientLinkVersion,
             { RecipientLink: not null, SoftDeletion: not null } => ArchivedRecipientLinkVersion,
             { RecipientLink: not null } => RecipientLinkVersion,
             { SoftDeletion: not null } => SoftDeletionVersion,
@@ -319,12 +323,14 @@ public sealed class InvoiceRevision
     }
 
     private static InvoiceRevisionLifecycle? CopyLifecycle(Invoice invoice, InvoicePaymentPosition? proposedPayments = null,
-        InvoiceSoftDeletion? proposedSoftDeletion = null)
+        InvoiceSoftDeletion? proposedSoftDeletion = null, InvoiceRecipientLink? proposedFrozenLink = null)
     {
         InvoiceLifecycleSnapshot? lifecycle = invoice.ReadLifecycle();
-        if ((proposedPayments != null || proposedSoftDeletion != null) && lifecycle == null)
+        if ((proposedPayments != null || proposedSoftDeletion != null || proposedFrozenLink != null) && lifecycle == null)
             throw InvalidRepresentation();
         InvoicePaymentPosition? payments = proposedPayments ?? lifecycle?.Payments;
+        InvoiceRecipientLink? frozenLink = proposedFrozenLink ?? lifecycle?.FrozenRecipientLink;
+        InvoiceRecipientLink? currentLink = proposedFrozenLink ?? lifecycle?.RecipientLink;
         return lifecycle == null ? null : new(lifecycle.PaymentHistory, lifecycle.PaymentObservedAt,
             lifecycle.Reconciliations, lifecycle.Cancellation, lifecycle.Delivery, lifecycle.NotificationRequestedAt,
             lifecycle.QueuedAt, lifecycle.ConfirmedDeliveredAt)
@@ -332,15 +338,18 @@ public sealed class InvoiceRevision
             Payments = payments == null ? null : new(payments.Operation, payments.Currency,
                 payments.OpeningSettledCents, payments.SettledCents, payments.Sequence),
             SoftDeletion = proposedSoftDeletion ?? lifecycle.SoftDeletion,
-            RecipientLink = lifecycle.RecipientLinkChange != null && lifecycle.RecipientLink is { } link
-                ? new(link.Generation, link.IssuedAt, link.ExpiresAt, link.RevokedAt) : null,
-            RecipientLinkChange = lifecycle.RecipientLinkChange
+            RecipientLink = frozenLink != null || lifecycle.RecipientLinkChange != null ? DescribeLink(currentLink) : null,
+            RecipientLinkChange = lifecycle.RecipientLinkChange,
+            FrozenRecipientLink = DescribeLink(frozenLink)
         };
     }
 
+    private static InvoiceRecipientLinkDetails? DescribeLink(InvoiceRecipientLink? link)
+        => link == null ? null : new(link.Generation, link.IssuedAt, link.ExpiresAt, link.RevokedAt);
+
     private void ValidateHeader()
     {
-        if (Version is < LegacyVersion or > ArchivedRecipientLinkVersion
+        if (Version is < LegacyVersion or > ArchivedFrozenRecipientLinkVersion
             || Biller == Guid.Empty || ID == Guid.Empty || InvoiceCreated == default
             || Previous == Guid.Empty || Previous == ID || PartCount < 1
             || PartCount > (MaximumSnapshotBytes + PartBytes - 1) / PartBytes
@@ -361,8 +370,11 @@ public sealed class InvoiceRevision
             return false;
         InvoiceRecipientLinkDetails? link = lifecycle?.RecipientLink;
         InvoiceRecipientLinkChange? linkChange = lifecycle?.RecipientLinkChange;
-        bool managed = version is RecipientLinkVersion or ArchivedRecipientLinkVersion;
-        if (managed != (link != null) || managed != (linkChange != null))
+        InvoiceRecipientLinkDetails? frozenLink = lifecycle?.FrozenRecipientLink;
+        bool hasFrozenLink = version is FrozenRecipientLinkVersion or ArchivedFrozenRecipientLinkVersion;
+        bool managed = hasFrozenLink || version is RecipientLinkVersion or ArchivedRecipientLinkVersion;
+        if (managed != (link != null) || managed != (linkChange != null || frozenLink != null)
+            || hasFrozenLink != (frozenLink != null))
             return false;
         if (change.Kind is InvoiceChangeKind.RecipientLinkRevoked or InvoiceChangeKind.RecipientLinkReplaced
             && (linkChange == null || change.Authority != InvoiceChangeAuthority.AuthenticatedBiller
@@ -370,19 +382,29 @@ public sealed class InvoiceRevision
                 || change.At != linkChange.At || (change.Kind == InvoiceChangeKind.RecipientLinkReplaced)
                     != (linkChange.Action == InvoiceRecipientLinkAction.Replace)))
             return false;
-        if (managed && (link!.Generation == Guid.Empty || link.IssuedAt == default || link.IssuedAt.Offset != TimeSpan.Zero
-            || link.ExpiresAt.Offset != TimeSpan.Zero || link.ExpiresAt <= link.IssuedAt || !linkChange!.Describes(biller, link)))
+        if (managed && (!ValidLinkDetails(link!) || (linkChange != null && !linkChange.Describes(biller, link!))))
+            return false;
+        if (frozenLink != null && (!ValidLinkDetails(frozenLink) || frozenLink.RevokedAt.HasValue
+            || (linkChange == null && link != frozenLink)
+            || (frozenLink.Generation == link!.Generation
+                && (frozenLink.IssuedAt != link.IssuedAt || frozenLink.ExpiresAt != link.ExpiresAt))))
             return false;
         return version switch
         {
             LegacyVersion => payments == null && deletion == null,
             PaymentsVersion => ValidPayments(payments) && deletion == null,
-            SoftDeletionVersion or ArchivedRecipientLinkVersion => deletion?.IsValid() == true && deletion.Actor == biller
+            SoftDeletionVersion or ArchivedRecipientLinkVersion or ArchivedFrozenRecipientLinkVersion
+                => deletion?.IsValid() == true && deletion.Actor == biller
                 && (payments == null || ValidPayments(payments)),
-            RecipientLinkVersion => deletion == null && (payments == null || ValidPayments(payments)),
+            RecipientLinkVersion or FrozenRecipientLinkVersion => deletion == null && (payments == null || ValidPayments(payments)),
             _ => false
         };
     }
+
+    private static bool ValidLinkDetails(InvoiceRecipientLinkDetails link)
+        => link.Generation != Guid.Empty && link.IssuedAt != default && link.IssuedAt.Offset == TimeSpan.Zero
+            && link.ExpiresAt.Offset == TimeSpan.Zero && link.ExpiresAt > link.IssuedAt
+            && (link.RevokedAt is not { } revoked || (revoked.Offset == TimeSpan.Zero && revoked >= link.IssuedAt));
 
     private static bool ValidPayments(InvoiceRevisionPayments? payments)
         => payments != null && payments.Operation != Guid.Empty && payments.Entries > 0

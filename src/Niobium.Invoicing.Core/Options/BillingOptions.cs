@@ -5,6 +5,15 @@ namespace Niobium.Invoicing.Options;
 /// </summary>
 public class BillingOptions
 {
+    /// <summary>Enables managed link issuance for newly prepared invoices.</summary>
+    public bool ManagedRecipientLinksEnabled
+    {
+        get; set;
+    }
+
+    /// <summary>Restricts an enabled rollout to these billers when the list is populated.</summary>
+    public Guid[] ManagedRecipientLinkBillerAllowlist { get; set; } = [];
+
     /// <summary>Version used when creating a managed link credential.</summary>
     public int RecipientLinkKeyVersion { get; set; } = 1;
 

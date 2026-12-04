@@ -239,8 +239,14 @@ history and conditional version.
 
 The managed-operation case exercises owner and group authorization, 90-day
 replacement, exact retry, superseded-link denial, revocation and committed
-history. The cleanup verifier checks schema 6 and both managed history
-envelope versions against the owned parent.
+history. The cleanup verifier checks schema 6 and its history envelopes
+against the owned parent.
+
+The loopback Table test enables issuance for one synthetic biller. It reads
+the saved schema-7 checkpoint and committed history independently, verifies
+the 90-day lifetime and public view, and checks that an eligible retry reuses
+the frozen notification. Core cases cover the expiry boundary, a superseded
+link and a revocation racing an already accepted enqueue.
 
 ## Invoice-item resource-token verification (B07)
 

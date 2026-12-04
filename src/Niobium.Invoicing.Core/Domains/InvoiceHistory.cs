@@ -24,7 +24,7 @@ public partial class InvoiceDomain
         IReadOnlyList<InvoiceItem>? lines = null, InvoiceLineEvidence lineEvidence = InvoiceLineEvidence.Observed,
         InvoiceChangeAuthority authority = InvoiceChangeAuthority.UnattributedCoreCaller, string actor = "InvoiceDomain",
         InvoicePaymentPosition? payments = null, InvoiceSoftDeletion? softDeletion = null,
-        bool initializeScopedItems = false,
+        InvoiceRecipientLink? frozenRecipientLink = null, bool initializeScopedItems = false,
         CancellationToken cancellationToken = default)
     {
         bool paymentChange = kind is InvoiceChangeKind.PaymentReceived or InvoiceChangeKind.PaymentReversed;
@@ -88,7 +88,8 @@ public partial class InvoiceDomain
         DateTimeOffset? linkChangeAt = kind is InvoiceChangeKind.RecipientLinkRevoked or InvoiceChangeKind.RecipientLinkReplaced
             ? next.ReadLifecycle()?.RecipientLinkChange?.At : null;
         InvoiceRevision.Prepared prepared = InvoiceRevision.CaptureWithinCapacity(next, lines, lineEvidence,
-            new(kind, authority, actor, reason, softDeletion?.At ?? linkChangeAt ?? clock.GetUtcNow()), previous, payments, softDeletion)
+            new(kind, authority, actor, reason, softDeletion?.At ?? linkChangeAt ?? clock.GetUtcNow()), previous,
+            payments, softDeletion, frozenRecipientLink)
             ?? throw (kind == InvoiceChangeKind.PreparationStarted
                 ? BadRequest("Requested invoice history exceeds the supported snapshot size.")
                 : Conflict("Existing invoice history exceeds the supported snapshot size."));
@@ -106,6 +107,8 @@ public partial class InvoiceDomain
             next.ReferencePayments(payments);
         if (softDeletion != null)
             next.ReferenceSoftDeletion(softDeletion);
+        if (frozenRecipientLink != null)
+            next.ReferenceFrozenRecipientLink(frozenRecipientLink);
         // The only commit point: a conditional invoice update references already
         // verified immutable records. Failed competing writes leave unreferenced
         // candidates, which readers never discover by scanning the history table.

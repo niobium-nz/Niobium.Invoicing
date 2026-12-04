@@ -55,6 +55,12 @@ public sealed record InvoiceRevisionLifecycle(InvoicePaymentHistory PaymentHisto
     {
         get; init;
     }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InvoiceRecipientLinkDetails? FrozenRecipientLink
+    {
+        get; init;
+    }
 }
 
 public sealed record InvoiceRevisionPayments(Guid Operation, string Currency,
