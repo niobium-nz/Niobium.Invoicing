@@ -124,6 +124,12 @@ jobs:
           azd package --no-prompt
           azd provision --no-state --no-prompt
           azd deploy --no-prompt
+      - name: Refresh Azure login for deployed verification
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Prepare deployed integration credentials
         run: python scripts/test-resources.py credentials
       - name: Run deployed integration tests
@@ -148,6 +154,10 @@ jobs:
               print('TEST_INVOICE_BILLER=' + fixture['biller'])
               print('TEST_INVOICE_ID=' + str(fixture['invoice']))
           PYREPORT
+      - name: Report test storage recovery evidence
+        if: always()
+        timeout-minutes: 1
+        run: python scripts/report-storage-recovery.py
       - name: Upload deployed test results
         if: always()
         uses: actions/upload-artifact@v4

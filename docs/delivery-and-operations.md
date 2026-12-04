@@ -35,7 +35,7 @@ The package workflow fetches the merge commit and its first parent, then compare
 
 [`scripts/delivery-policy.cjs`](../scripts/delivery-policy.cjs) implements exact-feature-run evidence, readiness status and pre-merge eligibility. It contains no PR-creation path. Its pre-merge check verifies approval of the current head, successful test deployment and a main ancestor without running as an independent production gate. The branch author owns PR creation and reviewer assignment. The agent must additionally handle review comments, including actionable conversation comments that cannot be classified automatically. It must not submit an approval merely to end its own wait for review.
 
-[`pr-readiness.yml`](../.github/workflows/pr-readiness.yml) owns workflow readiness-status writes. Its token permits contents/actions reads and status writes, with no pull-request permission. Its checkout is pinned to `github.workflow_sha`, the immutable main commit defining that controller. It never executes feature code or downloaded artifacts. Feature deployment jobs have no status/PR write permission. The controller checks the run's repository, SHA, push event and workflow path, then compares the Git blob identities of `azure-deploy.yml`, `azure.yaml`, `check-coverage.py` and `test-resources.py` with its trusted main commit. Only then does it accept successful build/deployment jobs, candidate integration and the separate trusted integration step pinned to that same main SHA. Green feature tests cannot replace the reviewed harness, and a failed triggering run cannot borrow success from an older run. If main advances between harness selection and certification, repeat verification against current main.
+[`pr-readiness.yml`](../.github/workflows/pr-readiness.yml) owns workflow readiness-status writes. Its token permits contents/actions reads and status writes, with no pull-request permission. Its checkout is pinned to `github.workflow_sha`, the immutable main commit defining that controller. It never executes feature code or downloaded artifacts. Feature deployment jobs have no status/PR write permission. The controller checks the run's repository, SHA, push event and workflow path, then compares the Git blob identities of `azure-deploy.yml`, `azure.yaml`, `check-coverage.py` `test-resources.py` and `report-storage-recovery.py` with its trusted main commit. Only then does it accept successful build/deployment jobs, candidate integration and the separate trusted integration step pinned to that same main SHA. Green feature tests cannot replace the reviewed harness, and a failed triggering run cannot borrow success from an older run. If main advances between harness selection and certification, repeat verification against current main.
 
 Keep implementation and formal approval in separate sessions. [Native Codex background reviews](https://learn.chatgpt.com/docs/third-party/github) publish code/security findings; their completion is not GitHub approval. The implementation agent must also invoke the separate `pr_approver` agent under the [versioned handoff procedure](pr-approval-handoff.md). That reviewer independently inspects the current change and evidence, verifies its authorized identity/permission, and submits its own formal decision as `5he11` for `niobium-nz` authorship. The implementation agent fixes findings and verifies the recorded review without submitting its own verdict or directing a rubber stamp. Pending review remains active work, not a reason to mark the goal blocked or request repeated owner authorization.
 
@@ -68,20 +68,18 @@ runs compare the active pipeline with exact main.
 
 ### TEST diagnostics workflow activation
 
-The staged Azure deployment workflow for PR #31 refreshes the existing TEST
-runner's Azure login after deployment. Application Insights token preparation
-runs in the deployed test fixture. A separate TEST step reports the approved
-storage recovery metadata for the exact deployed commit in the job log. The
-receipt remains available in the evidence artifact and Actions summary.
-[Staged workflow](../.github/reviewed-pipelines/azure-deploy.yml) ·
+The workflow refreshes the TEST runner's Azure login after deployment and
+before preparing fixture credentials. Application Insights token preparation
+runs in the deployed test fixture. The candidate job prints selected storage
+recovery metadata for the exact deployed commit. The evidence artifact and
+Actions summary carry the receipt.
+[Azure deployment workflow](../.github/workflows/azure-deploy.yml) ·
 [PR #31](https://github.com/niobium-nz/Niobium.Invoicing/pull/31)
 
-The readiness controller authenticates the complete predecessor pipeline,
-including the storage recovery reporter, and the staged workflow blob from
-protected main. Install that exact blob through
-PR #31 with its own successful TEST deployment, candidate and trusted suites,
-and current-head reviews. Remove the staged file and pins as part of the
-activation. [PR approval handoff](pr-approval-handoff.md)
+PR #31 installs the staged workflow blob and retires the staging file and
+pins. The immutable main controller authenticates the agreed predecessor and
+target before certifying the activation run. Later releases authenticate the
+active workflow and helper blobs against main, including the reporter.
 
 Successful authenticated runs publish readiness for their exact feature SHA even when no PR exists. Authors check the latest branch head and its terminal evidence before creating a PR; a successful older commit does not authorize opening a PR for an untested newer head. PR events continue to refresh readiness without creating another PR. GitHub's [workflow_run documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) explains the default-branch requirement and privileged-code boundary; its [concurrency reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency) documents `queue: max`. These source controls do not replace repository administration or establish that every workflow a write-capable collaborator could add is trusted; maintain native review/protection and audit workflow permission changes.
 
