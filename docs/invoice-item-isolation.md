@@ -102,8 +102,18 @@ whether the parent key is missing, shared or has one candidate that needs
 independent attribution.
 
 `test-legacy-item-inventory.json` contains the verified TEST revision and
-these counts. The reader exhausts both queries under a 30-second deadline
-before writing the report. Each result is a storage observation. Cutover
+these counts. With `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` configured,
+it also samples up to 16 rows from that biller's invoice partition in Table
+key order and checks whether another row exists. Fixture discovery keeps the
+report scoped to the single reference partition.
+For each canonical invoice key, it reads the matching parents across all
+billers and the legacy line partition. If the sampled owner's row version
+changes, disappears, or cannot be verified, the report counts that row
+separately. The report contains aggregate counts without biller IDs, invoice
+IDs or line content. The configured inventory reads share a 60-second deadline.
+
+The sample records malformed keys, shared keys, and the single-parent cases
+that still need attribution. Each result is a storage observation. Cutover
 requires independent line ownership evidence and the source writer fence
 described above. [Deployed inventory test](../src/Niobium.Invoicing.Deployment.Tests/LegacyItemInventoryTests.cs)
 

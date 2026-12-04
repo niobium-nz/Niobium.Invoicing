@@ -145,8 +145,11 @@ completed and skipped publication. [Production run](https://github.com/niobium-n
 The TEST inventory classifies the configured reference invoice's legacy item
 partition using all exact-key parent rows and the full decimal line keys.
 Its loopback storage cases cover missing, single and shared parents, malformed
-keys, and preservation of the observed row version. Source attribution and
-writer fencing remain prerequisites for moving rows.
+keys, and preservation of the observed row version. The broader inventory
+samples up to 16 invoice rows when the TEST reference pair is configured.
+The report distinguishes a full sample with more rows from an exhausted partition
+and counts invoice keys whose parent version could not be verified. Source
+attribution and writer fencing remain prerequisites for moving rows.
 [Legacy key inventory](invoice-item-isolation.md#read-only-legacy-key-inventory)
 
 ## B08 audited invoice soft deletion (1 December 2026, Pacific/Auckland)

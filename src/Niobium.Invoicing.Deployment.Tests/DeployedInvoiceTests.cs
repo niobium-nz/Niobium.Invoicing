@@ -33,6 +33,7 @@ public sealed partial class DeployedInvoiceTests
     private static readonly HashSet<(Guid Biller, long ID)> notificationFixtures = [];
     private static bool receiptConsumerIndexed;
     private static Guid referenceBiller;
+    private static Guid? configuredReferenceBiller;
     private static long referenceInvoice;
     private const string ReferenceTerms = "Niobium.Invoicing CI reference fixture";
 
@@ -652,6 +653,7 @@ public sealed partial class DeployedInvoiceTests
             referenceBiller = Guid.Parse(Required("TEST_INVOICE_BILLER"));
             referenceInvoice = long.Parse(Required("TEST_INVOICE_ID"), System.Globalization.CultureInfo.InvariantCulture);
             _ = await Read(referenceInvoice, referenceBiller);
+            configuredReferenceBiller = referenceBiller;
         }
         else
         {
