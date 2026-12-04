@@ -199,9 +199,13 @@ public sealed partial class StorageFlowTests
     }
 
     [TestMethod]
-    public async Task Managed_notification_replays_until_the_biller_replaces_the_frozen_link()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Managed_notification_replays_until_the_biller_replaces_the_frozen_link(bool scopedItems)
     {
         IssueInvoiceRequest request = await NewRequest();
+        if (scopedItems)
+            await CreateScopedInvoice(request);
         request.NotifyBillee = true;
         BillingOptions options = host!.Services.GetRequiredService<IOptions<BillingOptions>>().Value;
         bool enabled = options.ManagedRecipientLinksEnabled;
@@ -220,6 +224,7 @@ public sealed partial class StorageFlowTests
             TableClient invoices = tableService!.GetTableClient(prefix + nameof(Invoice));
             TableEntity saved = (await invoices.GetEntityAsync<TableEntity>(
                 Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID))).Value;
+            Assert.AreEqual(scopedItems, InvoiceCheckpoint.HasBillerScopedItems(saved));
             InvoiceLifecycleSnapshot checkpoint = InvoiceCheckpoint.ReadEvidence(saved);
             Assert.AreEqual(7, checkpoint.Version);
             Assert.AreEqual(PreparationCheckpoint.Frozen, InvoiceCheckpoint.ReadActive(saved));
@@ -271,6 +276,7 @@ public sealed partial class StorageFlowTests
             await issue.RunAsync(request, null, CancellationToken.None);
             Assert.HasCount(2, messages);
             TableEntity replaced = (await invoices.GetEntityAsync<TableEntity>(saved.PartitionKey, saved.RowKey)).Value;
+            Assert.AreEqual(scopedItems, InvoiceCheckpoint.HasBillerScopedItems(replaced));
             InvoiceLifecycleSnapshot replacedCheckpoint = InvoiceCheckpoint.ReadEvidence(replaced);
             Assert.AreEqual(checkpoint.FrozenRecipientLink, replacedCheckpoint.FrozenRecipientLink);
             Assert.AreEqual(replacement.Link.Generation, replacedCheckpoint.RecipientLink!.Generation);
