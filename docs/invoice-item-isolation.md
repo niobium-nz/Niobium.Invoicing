@@ -18,7 +18,8 @@ It has no persisted biller or management group to attribute the row.
 [Table adapter 4.2.66](https://github.com/niobium-nz/Niobium/blob/5c527723a607c1d03c002d4aa70531c9a55a767e/Niobium.Database.StorageTable/DBEntityHelper.cs)
 
 Upsert and repair, email, public and diagnostic HTML, and history capture
-all read that item partition.
+use the invoice's selected item partition. Legacy invoices use the bare
+invoice key.
 [Upsert](../src/Niobium.Invoicing.Core/Flows/UpsertFlow.cs) ·
 [Email](../src/Niobium.Invoicing.Core/Flows/EmailFlow.cs) ·
 [HTML](../src/Niobium.Invoicing.Core/Flows/HTMLFlow.cs) ·
@@ -41,24 +42,48 @@ The application's default SAS lifetime is one day.
 [Resource-token contract](api-and-messaging.md#resource-token-and-direct-table-contract) ·
 [SignatureService 4.2.80](https://github.com/niobium-nz/Niobium/blob/e82065df679af28d78b02ce1b25d78b970c57172/Niobium.Platform.Identity/SignatureService.cs)
 
-## Proposed key and access
+The pinned direct Table repository defaults its table name to its model type.
+It also decodes the legacy item partition as a reverse timestamp. Changing
+only the table in the legacy repository still fails to read a biller-scoped
+line. The loopback storage case proves that boundary and reads both scoped
+partitions with their new model.
+[Table repository 4.2.66](https://github.com/niobium-nz/Niobium/blob/5c527723a607c1d03c002d4aa70531c9a55a767e/Niobium.Database.StorageTable/CloudTableRepository.cs) ·
+[Biller-scoped storage case](../src/Niobium.Invoicing.Integration.Tests/BillerInvoiceItemStorageTests.cs)
 
-Use a separate internal item table. The storage model derives its partition
+The storage case also compares a retained legacy line with its scoped copy
+before a conditional edit. After that edit, the scoped values differ from the
+retained source, and both the source version and the other biller's line version
+remain stable.
+
+## Compatible key and access
+
+The separate `BillerInvoiceItem` table uses a partition derived
 from the canonical biller GUID, an underscore, and the canonical invoice row
-key. Preserve the decimal line ID and verify the raw source row key before
-copying. Require reconciliation for rows whose keys cannot round-trip
-losslessly. Keep `InvoiceItem` and its command JSON, the full invoice ID,
+key. The decimal line ID, the `InvoiceItem` command JSON, full invoice ID,
 saved-link URLs, monetary values, frozen notification payloads and committed
-history formats compatible.
+history formats are independent of the line layout. Before copying, verify
+the raw source row key and reconcile keys that cannot round-trip losslessly.
+[Storage model](../src/Niobium.Invoicing.Core/Items/BillerInvoiceItem.cs) ·
 [Model contract rules](model-contracts.md)
 
-Resolve the item store from the loaded parent invoice for every read and write
-path. A versioned grant checks the biller and management group against that
-invoice and derives the table and exact partition on the server. Return a
-Query-only SAS for that partition. Test that alternate token controls and
-entitlements cannot issue a broader grant. The client uses the table and
-partition returned by the grant, including when paging. Legacy grants remain
-available only for eligible legacy invoices during the reviewed transition.
+The invoice's saved `IssuanceState` selects the line store. The scoped
+`lifecycle-biller-lines-v1` checkpoint requires a valid lifecycle snapshot
+with a committed history reference. Lifecycle writes preserve that selection.
+An earlier lifecycle writer rejects the checkpoint before replacing the
+parent row. Ordinary issuance starts new invoices on the legacy layout.
+Only owned test fixtures select the scoped layout in this increment.
+[Item store](../src/Niobium.Invoicing.Core/Items/InvoiceItemStore.cs) ·
+[Checkpoint](invoice-lifecycle.md#representation-and-compatibility)
+
+The application resource control checks the owning biller and management
+group and derives the exact partition on the server. It grants Query only.
+The control runs first and rejects unauthorized scoped requests and legacy
+requests from an owner whose invoice uses the scoped layout. Clients use
+the table and partition returned by the grant, including when paging. The
+deployed case exercises the grant, HTTP edit, history, and rendered response
+for an owned TEST invoice.
+[Client request and permissions](api-and-messaging.md#resource-token-and-direct-table-contract) ·
+[Deployed case](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs)
 
 ## Staged rollout and rollback
 
@@ -66,7 +91,8 @@ available only for eligible legacy invoices during the reviewed transition.
    legacy by default. Inventory clients, credentials and cooperating writers.
    Upgrade direct clients and verify the new grant. Before enabling the new
    location for an invoice, stop issuing legacy grants for it and account for
-   outstanding SAS and external access.
+   outstanding SAS and external access. Extend the retained-copy drill to
+   capture and restore the selected item table.
 2. Pilot new invoices in TEST. Verify that every line consumer dispatches from
    the parent selection and that a new invoice receives key isolation from
    its first write. Keep the existing issuance checkpoint rules.
@@ -128,6 +154,10 @@ evidence, queue-originated preparations and later unexplained changes require
 a separate review. Fixture discovery retains the schema 1 report.
 
 ### Committed preparation evidence
+
+Preparation attribution uses parents whose current checkpoint selects the
+legacy table. The raw inventory counts physical parents and legacy lines for
+every sampled key, including retained copies under scoped checkpoints.
 
 The service records `PreparationStarted` with the normalized requested
 lines before it changes the item table. `PreparationCompleted` verifies the

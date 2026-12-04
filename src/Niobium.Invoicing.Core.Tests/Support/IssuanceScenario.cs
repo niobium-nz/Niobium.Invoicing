@@ -5,6 +5,7 @@ using Moq;
 using Niobium.Finance;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
+using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Options;
 using Niobium.Messaging;
 using Niobium.Notification;
@@ -39,6 +40,10 @@ internal sealed class IssuanceScenario
     internal bool LoseInvoiceWriteResponse { get; set; }
     internal Mock<IRepository<Invoice>> InvoiceRepo { get; } = new(MockBehavior.Strict);
     internal Mock<IRepository<InvoiceItem>> ItemRepo { get; } = new(MockBehavior.Strict);
+    internal InvoiceItemStore ItemStore
+    {
+        get;
+    }
     internal Mock<IRepository<Billee>> BilleeRepo { get; } = new(MockBehavior.Strict);
     internal Mock<IProfileService<Biller>> Profiles { get; } = new(MockBehavior.Strict);
     internal int InvoiceWrites
@@ -94,6 +99,7 @@ internal sealed class IssuanceScenario
 
     internal IssuanceScenario()
     {
+        ItemStore = new(ItemRepo.Object, Mock.Of<IRepository<BillerInvoiceItem>>(MockBehavior.Strict));
         Guid tenant = Guid.NewGuid();
         Guid biller = Guid.NewGuid();
         Guid billee = Guid.NewGuid();
@@ -181,14 +187,14 @@ internal sealed class IssuanceScenario
         IOptions<BillingOptions> options = Microsoft.Extensions.Options.Options.Create(Options);
         GenericDomainRepository<InvoiceDomain, Invoice> domains = new(
             () => new InvoiceDomain(options, new Lazy<IRepository<Invoice>>(() => InvoiceRepo.Object), [],
-                History.Domains(), ItemRepo.Object, TimeProvider.System, PaymentRecords.Payments.Object, PaymentRecords.Postings.Object, PaymentRecords.Index.Object),
+                History.Domains(), ItemStore, TimeProvider.System, PaymentRecords.Payments.Object, PaymentRecords.Postings.Object, PaymentRecords.Index.Object),
             new Lazy<IRepository<Invoice>>(() => InvoiceRepo.Object));
         Mock<IMessagingBroker<NotifyCommand>> broker = new(MockBehavior.Strict);
         broker.Setup(b => b.EnqueueAsync(It.IsAny<IEnumerable<MessagingEntry<NotifyCommand>>>(), It.IsAny<CancellationToken>()))
             .Callback<IEnumerable<MessagingEntry<NotifyCommand>>, CancellationToken>((messages, token) => { Seen(token); Messages.AddRange(messages); if (FailEnqueue) { throw new TimeoutException("Synthetic uncertain enqueue"); } })
             .Returns(() => AfterEnqueue?.Invoke() ?? Task.CompletedTask);
-        return new IssueFlow(new UpsertFlow(domains, ItemRepo.Object, BilleeRepo.Object, Profiles.Object),
-            new EmailFlow(domains, ItemRepo.Object, broker.Object, options, NullLogger<EmailFlow>.Instance));
+        return new IssueFlow(new UpsertFlow(domains, ItemStore, BilleeRepo.Object, Profiles.Object),
+            new EmailFlow(domains, ItemStore, broker.Object, options, NullLogger<EmailFlow>.Instance));
     }
 
     internal Task RunAsync(Billee? embedded = null, CancellationToken cancellationToken = default) => CreateFlow().RunAsync(Request, embedded, cancellationToken);
@@ -196,7 +202,7 @@ internal sealed class IssuanceScenario
     internal InvoiceDomain Domain(TimeProvider? clock = null)
     {
         InvoiceDomain domain = new(Microsoft.Extensions.Options.Options.Create(Options), new(() => InvoiceRepo.Object), [],
-            History.Domains(), ItemRepo.Object, clock ?? TimeProvider.System, PaymentRecords.Payments.Object, PaymentRecords.Postings.Object, PaymentRecords.Index.Object);
+            History.Domains(), ItemStore, clock ?? TimeProvider.System, PaymentRecords.Payments.Object, PaymentRecords.Postings.Object, PaymentRecords.Index.Object);
         domain.Initialize(Invoice.BuildPartitionKey(Request.BillerID), Invoice.BuildRowKey(Request.InvoiceID));
         return domain;
     }

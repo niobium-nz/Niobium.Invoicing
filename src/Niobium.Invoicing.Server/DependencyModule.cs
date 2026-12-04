@@ -150,7 +150,8 @@ namespace Niobium.Invoicing.Server
             loaded = true;
 
             bool isDevelopment = builder.Configuration.IsDevelopmentEnvironment();
-            builder.Services.AddResourceControl<OwnershipControl<InvoiceItem, Invoice>>();
+            // SignatureService stops at the first grant. Check the invoice layout before generic table entitlements.
+            builder.Services.Insert(0, ServiceDescriptor.Transient<IResourceControl, InvoiceItemAccessControl>());
             builder.Services.GrantDatabasePersonalizedEntitlementTo(nameof(Invoice));
             builder.Services.GrantDatabasePersonalizedEntitlementTo(nameof(Billable),
                 DatabasePermissions.Query | DatabasePermissions.Add | DatabasePermissions.Delete);

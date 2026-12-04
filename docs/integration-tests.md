@@ -61,6 +61,23 @@ records. No additional notification is sent by these cases. The trusted suite fr
 main retains its reviewed active-invoice checks. Production still uses only its
 five existing GET-only checks; local evidence is not a deployed pass.
 
+## Biller-scoped item layout
+
+Local Table storage cases exercise equal invoice and line IDs under two billers,
+including the full `long` range. They verify persistence, edits, committed
+history, notification replay and both HTML readers. A pinned prior writer must
+reject the scoped checkpoint before changing the invoice. The registered
+resource control must derive a Query-only grant from the owning parent and
+reject wrong-biller, wrong-group and legacy-layout requests for a scoped invoice.
+
+The candidate deployed case scopes one freshly created synthetic invoice in
+Azure TEST. It verifies an authenticated HTTP edit, unchanged retained legacy
+line, committed history, debug HTML, and a real signed Table read. Cleanup
+requires fixture ownership and concrete parent and line ETags. The retained-copy
+drill continues to verify legacy-layout fixtures.
+[Local cases](../src/Niobium.Invoicing.Integration.Tests/BillerInvoiceItemStorageTests.cs) ·
+[Deployed case](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs)
+
 ## Run locally
 
 Use a disposable Table-only Azurite process. The task used installed Azurite with

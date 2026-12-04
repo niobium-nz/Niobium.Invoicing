@@ -10,6 +10,7 @@ using Niobium.Invoicing.Delivery;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
+using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Server;
 using Niobium.Messaging;
 using Niobium.Notification;
@@ -30,7 +31,7 @@ public sealed partial class StorageFlowTests
     private static readonly string prefix = "Inv" + Guid.NewGuid().ToString("N");
     private static readonly string[] IntegrationTables =
     [
-        nameof(Invoice), nameof(InvoiceItem), nameof(Billee), nameof(InvoiceDraft),
+        nameof(Invoice), nameof(InvoiceItem), nameof(BillerInvoiceItem), nameof(Billee), nameof(InvoiceDraft),
         InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable,
         nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table,
         LegacyInventoryParents, LegacyInventoryLines,

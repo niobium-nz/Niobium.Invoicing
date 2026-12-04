@@ -52,8 +52,7 @@ public partial class InvoiceDomain
 
         // Observe the actual lines even when invoice fields have not changed.
         // ETags and timestamps do not constitute a business-content change.
-        InvoiceItem[] observed = await historyItems.GetAsync(InvoiceItem.BuildPartitionKey(current.GetID()),
-            cancellationToken: cancellationToken).ToArrayAsync(cancellationToken);
+        InvoiceItem[] observed = await historyItems.ReadAsync(current, cancellationToken).ToArrayAsync(cancellationToken);
         RequireHistoryCapacity(current, observed);
         if (lines != null)
             RequireHistoryCapacity(next, lines, requested: kind == InvoiceChangeKind.PreparationStarted);

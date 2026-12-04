@@ -36,8 +36,16 @@ internal sealed class LegacyInvoiceItemAttribution(IRepository<Invoice> invoices
             || invoice.ETag != parentVersion.ToString())
             return false;
         Guid? revisionID;
-        try { revisionID = invoice.ReadLifecycle()?.HistoryRevision; }
-        catch (InvalidOperationException) { return false; }
+        try
+        {
+            if (invoice.GetItemLayout() != InvoiceItemLayout.Legacy)
+                return false;
+            revisionID = invoice.ReadLifecycle()?.HistoryRevision;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
         if (!revisionID.HasValue)
             return false;
         InvoiceItem[] current = await items.GetAsync(InvoiceItem.BuildPartitionKey(invoiceID), cancellationToken: cancellationToken)

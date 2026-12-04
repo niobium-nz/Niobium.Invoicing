@@ -104,13 +104,15 @@ Default Server registrations ([DependencyModule](../src/Niobium.Invoicing.Server
 | Resource | Default entitlement | Additional scope/control |
 | --- | --- | --- |
 | Invoice | Query | Personalized to user/biller partition |
-| InvoiceItem | No table entitlement descriptor | Custom OwnershipControl grants Query for a specified item partition after checking Invoice existence under Sid |
+| InvoiceItem | No table entitlement descriptor | Query for the specified legacy partition after checking the invoice under Sid and verifying its legacy layout |
+| BillerInvoiceItem | No table entitlement descriptor | Query for the server-derived biller-scoped partition after checking the invoice under Sid and GroupSid and verifying its scoped layout |
 | Billee | Query, Add, Delete, Update | Personalized user/biller partition |
 | Billable | Query, Add, Delete | Personalized user/biller partition |
 
 SignatureService evaluates suitable controls in registration order and accepts the first non-null grant. Default table control and custom ownership control are alternative grant providers, not automatically cumulative checks. Role/Entitlement data can add externally managed grants; this table is the source registration, not an inventory of deployed permissions. Resource SAS defaults to one day in matched SignatureService, while access tokens default to eight hours. Intended link-token lifetime is a separate deferred policy. The direct-table client's query/paging implementation is outside this repository.
 
-Q15 removes the application's general InvoiceItem entitlement. For newly described application permissions, item access uses the ownership check; an omitted partition produces no ownership grant. Existing access tokens/SAS and external entitlements are separate rollout considerations. Q16 defers the item-key uniqueness risk.
+For the scoped layout, request `GET /rsas?type=1&resource=BillerInvoiceItem&partition=<INVOICE_ID>` with the canonical invoice row key in `partition`. Use the returned table and its exact `startPartitionKey` for queries. The application checks item layout before evaluating general grants. It returns 403 for missing or mismatched scoped ownership and for requests on an owned scoped invoice through the legacy layout. Legacy grant requests retain the existing owner and invoice-key inputs. Current SAS credentials and external permissions require inventory before a wider rollout.
+[Item storage compatibility](invoice-item-isolation.md#compatible-key-and-access)
 
 ## Incoming command
 

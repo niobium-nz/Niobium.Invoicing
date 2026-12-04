@@ -7,6 +7,7 @@ using Niobium.Invoicing.Delivery;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.History;
+using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Options;
 using Niobium.Invoicing.Server;
 using Niobium.Invoicing.Testing;
@@ -70,8 +71,9 @@ public sealed class InvoiceLifecycleHttpTests
         HistoryScenario history = new();
         Mock<IRepository<InvoiceItem>> items = new(MockBehavior.Strict);
         items.Setup(r => r.GetAsync(It.IsAny<string>(), null, It.IsAny<CancellationToken>())).Returns(EmptyLines());
+        InvoiceItemStore itemStore = new(items.Object, Mock.Of<IRepository<BillerInvoiceItem>>(MockBehavior.Strict));
         GenericDomainRepository<InvoiceDomain, Invoice> domains = new(() => new(Microsoft.Extensions.Options.Options.Create(new BillingOptions { InvoiceTokenSecretSalt = "synthetic-test-salt", GetInvoiceEndpoint = "https://invoice.example.test" }), lazy, [],
-            history.Domains(), items.Object, TimeProvider.System, new PaymentScenario().Payments.Object, new PaymentScenario().Postings.Object, new PaymentScenario().Index.Object), lazy);
+            history.Domains(), itemStore, TimeProvider.System, new PaymentScenario().Payments.Object, new PaymentScenario().Postings.Object, new PaymentScenario().Index.Object), lazy);
         InvoiceLifecycleFunctions handler = new(new(domains, TimeProvider.System,
             Mock.Of<IDomainRepository<InvoiceNotificationDeliveryDomain, InvoiceNotificationDelivery>>()));
         HttpRequest request = await Request(biller, tenant);

@@ -6,7 +6,7 @@ using Azure.Data.Tables;
 namespace Niobium.Invoicing.Testing;
 
 // This independent verifier deliberately does not call the candidate's model codec.
-// It validates reviewed legacy checkpoints and lifecycle schemas 1 through 5.
+// It validates reviewed preparation and item-layout checkpoints and lifecycle schemas 1 through 5.
 internal enum PreparationCheckpoint
 {
     Draft = 0, Preparing = 1, Retryable = 2, Ready = 3, Frozen = 4
@@ -16,6 +16,26 @@ internal static class InvoiceCheckpoint
 {
     private const string LifecycleColumn = "LifecycleData";
     private const string LifecycleCheckpoint = "lifecycle-v1";
+    internal const string BillerScopedCheckpoint = "lifecycle-biller-lines-v1";
+
+    private static bool HasLifecycle(TableEntity invoice)
+        => invoice.GetString(nameof(Invoice.IssuanceState)) is LifecycleCheckpoint or BillerScopedCheckpoint;
+
+    internal static bool HasBillerScopedItems(TableEntity invoice)
+    {
+        if (invoice.GetString(nameof(Invoice.IssuanceState)) != BillerScopedCheckpoint)
+            return false;
+        _ = ReadLifecycle(invoice);
+        return true;
+    }
+
+    internal static void SelectBillerScopedFixtureItems(TableEntity invoice)
+    {
+        if (invoice.GetString(nameof(Invoice.IssuanceState)) != LifecycleCheckpoint
+            || !ReadHistoryReference(invoice).HasValue || ReadActive(invoice) != PreparationCheckpoint.Ready)
+            throw Invalid();
+        invoice[nameof(Invoice.IssuanceState)] = BillerScopedCheckpoint;
+    }
 
     // Read-only DTO materialization follows independent representation validation;
     // never invoke a candidate model's codec or use this DTO to rewrite storage.
@@ -29,7 +49,7 @@ internal static class InvoiceCheckpoint
     internal static Guid? ReadHistoryReference(TableEntity invoice, out bool softDeleted)
     {
         softDeleted = false;
-        if (invoice.GetString(nameof(Invoice.IssuanceState)) != LifecycleCheckpoint)
+        if (!HasLifecycle(invoice))
         {
             _ = ReadPreparation(invoice, false);
             return null;
@@ -47,7 +67,7 @@ internal static class InvoiceCheckpoint
     internal static PaymentPosition? ReadPaymentPosition(TableEntity invoice)
     {
         _ = ReadHistoryReference(invoice);
-        if (invoice.GetString(nameof(Invoice.IssuanceState)) != LifecycleCheckpoint)
+        if (!HasLifecycle(invoice))
             return null;
         JsonObject lifecycle = ReadLifecycle(invoice);
         return lifecycle["Payments"] != null ? ReadPaymentPosition(invoice, lifecycle) : null;
@@ -75,7 +95,7 @@ internal static class InvoiceCheckpoint
     private static PreparationCheckpoint ReadPreparation(TableEntity invoice, bool requireActive)
     {
         string? checkpoint = invoice.GetString(nameof(Invoice.IssuanceState));
-        if (checkpoint == LifecycleCheckpoint)
+        if (checkpoint is LifecycleCheckpoint or BillerScopedCheckpoint)
         {
             JsonObject lifecycle = ReadLifecycle(invoice);
             if (requireActive && (lifecycle["Cancellation"] != null || lifecycle["SoftDeletion"] != null))
@@ -116,7 +136,7 @@ internal static class InvoiceCheckpoint
 
     private static JsonObject ReadLifecycle(TableEntity invoice)
     {
-        if (invoice.GetString(nameof(Invoice.IssuanceState)) != LifecycleCheckpoint)
+        if (!HasLifecycle(invoice))
             throw Invalid();
         string? raw = invoice.GetString(LifecycleColumn);
         if (String.IsNullOrWhiteSpace(raw) || Encoding.UTF8.GetByteCount(raw) > 32 * 1024)
@@ -130,7 +150,8 @@ internal static class InvoiceCheckpoint
                 || !Enum.IsDefined((PreparationCheckpoint)preparation)
                 || !Guid.TryParseExact(lifecycle["WriteID"]?.GetValue<string>(), "N", out Guid write) || write == Guid.Empty)
                 throw Invalid();
-            if (version == 1 && lifecycle["HistoryRevision"] != null)
+            if (version == 1 && (lifecycle["HistoryRevision"] != null
+                || invoice.GetString(nameof(Invoice.IssuanceState)) == BillerScopedCheckpoint))
                 throw Invalid();
             if (version >= 2 && (!Guid.TryParseExact(lifecycle["HistoryRevision"]?.GetValue<string>(), "D", out Guid revision)
                 || revision == Guid.Empty))

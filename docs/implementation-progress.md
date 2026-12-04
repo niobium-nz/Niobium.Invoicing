@@ -7,7 +7,7 @@
 | B01 and B03 | Conditional invoice preparation, exact replay, freeze and shared HTTP/queue validation. [Reliability release](https://github.com/niobium-nz/Niobium.Invoicing/pull/4) | Legacy direct Table writers are a constraint on B05. |
 | B02 | Durable Notification recovery, bounded retry and replay suppression. [Live recovery](https://github.com/niobium-nz/Niobium.Notification/pull/9) | Audited operator actions and deliberate copies are deferred. [Operator decision](https://github.com/niobium-nz/Niobium.Notification/blob/main/docs/operator-recovery.md) |
 | B04 and B07 | Protected merge after candidate and trusted Azure TEST suites, then read-only production verification. The readiness controller rechecks incomplete metadata for the exact workflow attempt. [Readiness release](https://github.com/niobium-nz/Niobium.Invoicing/pull/63) | Continue focused integration coverage as new contracts are delivered. |
-| B05 | The biller-scoped partition and read-only grant were exercised in real TEST storage. The configured legacy sample found three stable single-parent invoice keys. [Item storage evidence](#b05-invoice-item-storage-isolation) | Complete the client and writer inventory and verify a staged cutover and rollback. |
+| B05 | The application selects the item layout for each invoice. The configured TEST legacy sample found three stable single-parent invoice keys. [Item storage evidence](#b05-invoice-item-storage-isolation) | Complete the client and writer inventory, pilot new scoped invoices in TEST, and verify cutover and rollback. |
 | B06 | Verified mail-server acceptance, definitive submission failure and cancellation when evidence confirms no payment ever occurred. [Lifecycle](invoice-lifecycle.md) | Legacy cancellation cases with uncertain payment evidence require reconciliation. |
 | B08 | Committed history, audited soft deletion and a scoped TEST restore from a retained copy. [Recovery drill](#b08-retained-copy-recovery-drill) | Confirm the ten-year retention clock, holds, backup destination and recovery ownership. |
 | B09 | Request and display precedence follows Q20. [Original implementation](#b03-and-b09-changes) | Versioned templates remain deferred. |
@@ -169,6 +169,16 @@ publication.
 [Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46674849237)
 
 ## B05 invoice-item storage isolation
+
+The compatibility increment adds the biller-scoped line table and uses the
+parent checkpoint to route issuance edits, history, notification and HTML.
+New invoices start on the legacy layout. The candidate deployed case exercises
+the regular HTTP edit and grant routes for an owned synthetic fixture. Scoped
+rollout requires direct-client and writer inventory, recovery coverage and a
+new-issuance pilot. [Compatibility and rollout](invoice-item-isolation.md)
+
+Local verification passed 321 Core and 231 integration tests with Azurite
+and no skips. Combined application line coverage was 93.42%.
 
 The Azure TEST probe evaluates the candidate biller-plus-invoice partition
 and full `long` line keys in the existing item table. Its two synthetic billers
