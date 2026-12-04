@@ -250,10 +250,7 @@ public sealed partial class DeployedInvoiceTests
         TableEntity saved = await Read(id, sender);
         Assert.AreEqual(PreparationCheckpoint.Frozen, InvoiceCheckpoint.ReadActive(saved));
         Assert.IsTrue(saved.GetString(nameof(Invoice.RecipientEmail)) == recipient, "The stored recipient must match the approved test mailbox.");
-        string? token = saved.GetString(nameof(Invoice.Token));
-        Assert.IsFalse(string.IsNullOrWhiteSpace(token));
-        using HttpResponseMessage html = await http.GetAsync($"/{sender}/invoices/{id}?token={token}");
-        Assert.AreEqual(HttpStatusCode.OK, html.StatusCode);
+        await AssertFrozenPublicNotificationLink(saved, sender, id);
         int? statusCode = null;
         InvoiceDeliveryState? delivery = null;
         try
@@ -380,11 +377,32 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(saved.ContainsKey(nameof(Invoice.Delivered)), "Manual sending must persist its enqueue acknowledgement.");
         await AssertNotificationHistory(referenceBiller, id);
         Assert.IsTrue(saved.GetString(nameof(Invoice.RecipientEmail)) == recipient, "Only the approved test mailbox may receive this notification.");
-        string? token = saved.GetString(nameof(Invoice.Token));
-        Assert.IsFalse(string.IsNullOrWhiteSpace(token));
-        using HttpResponseMessage html = await http.GetAsync($"/{referenceBiller}/invoices/{id}?token={token}");
-        Assert.AreEqual(HttpStatusCode.OK, html.StatusCode);
+        await AssertFrozenPublicNotificationLink(saved, referenceBiller, id);
         // This is an enqueue acknowledgement, not proof of downstream provider delivery.
+    }
+
+    private static async Task AssertFrozenPublicNotificationLink(TableEntity invoice, Guid owner, long id)
+    {
+        string? token = invoice.GetString(nameof(Invoice.Token));
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            using HttpResponseMessage html = await http.GetAsync($"/{owner}/invoices/{id}?token={Uri.EscapeDataString(token)}");
+            Assert.AreEqual(HttpStatusCode.OK, html.StatusCode);
+            return;
+        }
+
+        Assert.IsFalse(invoice.ContainsKey(nameof(Invoice.Token)));
+        InvoiceLifecycleSnapshot checkpoint = InvoiceCheckpoint.ReadEvidence(invoice);
+        Assert.AreEqual(7, checkpoint.Version);
+        InvoiceRecipientLink? frozen = checkpoint.FrozenRecipientLink;
+        Assert.IsNotNull(frozen);
+        Assert.AreEqual(frozen, checkpoint.RecipientLink);
+        Assert.AreEqual(frozen.IssuedAt.AddDays(90), frozen.ExpiresAt);
+        Assert.IsTrue(DateTimeOffset.UtcNow < frozen.ExpiresAt);
+
+        string wrongToken = "v3." + new string('0', 64);
+        using HttpResponseMessage denied = await http.GetAsync($"/{owner}/invoices/{id}?token={wrongToken}");
+        Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
     }
 
     [TestMethod]

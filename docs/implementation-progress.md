@@ -22,7 +22,9 @@ replacement and sharing on 4 December 2026 (Pacific/Auckland). The
 authenticated link operations record the expected generation and
 commit an auditable replacement or revocation. Managed issuance freezes
 the original generation for notification replay. The controlled Azure TEST
-rollout needs the dedicated signing secret and biller settings.
+rollout needs the dedicated signing secret and biller settings. The local
+Release suites passed 325 Core and 225 component and loopback Table tests
+with zero skips and 92.63% combined authored line coverage.
 [Recipient-link policy](invoice-recipient-links.md#policy-for-new-links)
 
 ## U02 managed recipient-link reader

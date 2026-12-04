@@ -248,6 +248,14 @@ the 90-day lifetime and public view, and checks that an eligible retry reuses
 the frozen notification. Core cases cover the expiry boundary, a superseded
 link and a revocation racing an already accepted enqueue.
 
+Before enabling issuance for the reference biller in TEST, deploy the
+schema-7-capable trusted harness with issuance disabled. The hosted delivery
+and manual email tests continue to render legacy links using the saved
+credential. With managed issuance enabled, they verify the committed original
+generation, lifetime and rejection of a mismatched credential. Verify the
+original URL from the approved TEST mailbox against the deployed public route
+before extending issuance beyond the pilot.
+
 ## Invoice-item resource-token verification (B07)
 
 Azure [Table SAS access ranges](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-table-access-ranges) filter queries to the authorized range. The deployed point-read assertion therefore expects 404 for the second, out-of-range invoice and independently checks with the fixture credential that its item still exists with the same ETag. A query-only credential must reject an insert with 403.
