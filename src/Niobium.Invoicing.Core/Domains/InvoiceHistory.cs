@@ -24,6 +24,7 @@ public partial class InvoiceDomain
         IReadOnlyList<InvoiceItem>? lines = null, InvoiceLineEvidence lineEvidence = InvoiceLineEvidence.Observed,
         InvoiceChangeAuthority authority = InvoiceChangeAuthority.UnattributedCoreCaller, string actor = "InvoiceDomain",
         InvoicePaymentPosition? payments = null, InvoiceSoftDeletion? softDeletion = null,
+        bool initializeScopedItems = false,
         CancellationToken cancellationToken = default)
     {
         bool paymentChange = kind is InvoiceChangeKind.PaymentReceived or InvoiceChangeKind.PaymentReversed;
@@ -52,7 +53,8 @@ public partial class InvoiceDomain
 
         // Observe the actual lines even when invoice fields have not changed.
         // ETags and timestamps do not constitute a business-content change.
-        InvoiceItem[] observed = await historyItems.ReadAsync(current, cancellationToken).ToArrayAsync(cancellationToken);
+        InvoiceItem[] observed = initializeScopedItems
+            ? [] : await historyItems.ReadAsync(current, cancellationToken).ToArrayAsync(cancellationToken);
         RequireHistoryCapacity(current, observed);
         if (lines != null)
             RequireHistoryCapacity(next, lines, requested: kind == InvoiceChangeKind.PreparationStarted);
@@ -94,6 +96,8 @@ public partial class InvoiceDomain
             await RecordRevisionAsync(baseline, cancellationToken);
         await RecordRevisionAsync(prepared, cancellationToken);
         next.ReferenceHistory(prepared.Revision.ID);
+        if (initializeScopedItems)
+            next.SelectInitialBillerScopedItems();
         // The proposed payment snapshot was encoded separately. Never make an
         // unanchored schema-3 invoice readable, even during in-memory preparation.
         if (payments != null)

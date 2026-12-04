@@ -82,8 +82,19 @@ public class UpsertFlow(
         {
             Reason = request.ChangeReason?.Trim() ?? caller.Reason
         });
-        InvoiceItem[] existing = await itemRepo.ReadAsync(parent, cancellationToken).ToArrayAsync(cancellationToken);
-        bool changed = await domain.UpdateAsync(request, existing, cancellationToken, billee, newInvoice: stored == null);
+        bool initializeScopedItems = stored == null && itemRepo.UseBillerScopedItemsForNewInvoices;
+        InvoiceItem[] existing;
+        if (initializeScopedItems)
+        {
+            await itemRepo.RequireEmptyBillerPartitionAsync(parent, cancellationToken);
+            existing = [];
+        }
+        else
+        {
+            existing = await itemRepo.ReadAsync(parent, cancellationToken).ToArrayAsync(cancellationToken);
+        }
+        bool changed = await domain.UpdateAsync(request, existing, billee,
+            newInvoice: stored == null, initializeScopedItems: initializeScopedItems, cancellationToken);
         if (!changed)
         {
             return;
@@ -91,8 +102,9 @@ public class UpsertFlow(
 
         try
         {
-            await itemRepo.ReplaceAsync(parent, existing, request.InvoiceItems, cancellationToken);
-            InvoiceItem[] persisted = await itemRepo.ReadAsync(parent, cancellationToken).ToArrayAsync(cancellationToken);
+            Invoice prepared = await domain.GetEntityAsync(cancellationToken);
+            await itemRepo.ReplaceAsync(prepared, existing, request.InvoiceItems, cancellationToken);
+            InvoiceItem[] persisted = await itemRepo.ReadAsync(prepared, cancellationToken).ToArrayAsync(cancellationToken);
             await domain.CompletePreparationAsync(persisted, cancellationToken);
         }
         catch (Exception failure) when (IsDefinitiveStorageFailure(failure))

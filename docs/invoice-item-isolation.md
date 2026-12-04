@@ -70,8 +70,11 @@ The invoice's saved `IssuanceState` selects the line store. The scoped
 `lifecycle-biller-lines-v1` checkpoint requires a valid lifecycle snapshot
 with a committed history reference. Lifecycle writes preserve that selection.
 An earlier lifecycle writer rejects the checkpoint before replacing the
-parent row. Ordinary issuance starts new invoices on the legacy layout.
-Only owned test fixtures select the scoped layout in this increment.
+parent row. The TEST pilot pairs the initial scope selection with the
+first committed preparation proposal, before the first line write.
+It checks that the prospective scoped partition is empty and uses the
+saved checkpoint to complete and retry preparation. Production creates
+new invoices on the legacy layout.
 [Item store](../src/Niobium.Invoicing.Core/Items/InvoiceItemStore.cs) ·
 [Checkpoint](invoice-lifecycle.md#representation-and-compatibility)
 
@@ -94,9 +97,11 @@ for an owned TEST invoice.
    outstanding SAS and external access. The scoped TEST retained-copy case
    covers the selected lines, committed history, payments and rendered invoice.
    Verify backup and recovery at the proposed rollout scope.
-2. Pilot new invoices in TEST. Verify that every line consumer dispatches from
-   the parent selection and that a new invoice receives key isolation from
-   its first write. Keep the existing issuance checkpoint rules.
+2. Use the TEST deployment's scoped-issuance pilot to verify key isolation
+   from the first line write. The case issues an invoice for the configured
+   TEST biller with a synthetic customer and verifies the committed checkpoint,
+   scoped line, and initial history.
+   [Pilot case](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs)
 3. Before moving existing invoices, enumerate candidate parents by legacy
    partition across billers, including retained archived parents. Require
    attributable source evidence even when the inventory lists one parent.

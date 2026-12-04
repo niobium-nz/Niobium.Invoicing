@@ -174,6 +174,15 @@ var storageSettings = [
     }
 ]
 
+var scopedItemPilotSetting = 'BillingOptions__UseBillerScopedItemsForNewInvoices'
+var scopedItemPilotSettings = [
+  {
+    name: scopedItemPilotSetting
+    value: environmentName == 'test' ? 'true' : 'false'
+  }
+]
+var callerAppSettings = filter(appSettings, setting => toLower(setting.name) != toLower(scopedItemPilotSetting))
+
 module app 'function-app.bicep' = {
   dependsOn: [
     notificationReceiptReceiver
@@ -187,7 +196,7 @@ module app 'function-app.bicep' = {
     httpPerInstanceConcurrency: 2
     userAssignedManagedIdentityName: sharedManagedIdentityName
     environmentName: environmentName
-    appSettings: concat(appSettings, serviceBusSettings, notificationReceiptSettings, notificationFailureSettings, storageSettings)
+    appSettings: concat(callerAppSettings, serviceBusSettings, notificationReceiptSettings, notificationFailureSettings, storageSettings, scopedItemPilotSettings)
     customDomainName: customDomainName
     userIdentityPrincipalId: userIdentityPrincipalId
     isInteractiveDeployer: isInteractiveDeployer

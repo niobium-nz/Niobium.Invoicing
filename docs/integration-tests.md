@@ -81,6 +81,12 @@ the rendered invoice and the unchanged ETag of the retained legacy line. The
 inline run writes `test-invoice-scoped-item-restore.json` alongside the legacy
 restore receipts. The separately scheduled aged-copy rehearsal uses the legacy
 layout.
+
+The TEST issuance pilot case starts with a fresh invoice ID and a temporary
+customer for the configured TEST biller. It issues through the regular HTTP
+endpoint and checks the scoped row, committed history and empty legacy
+partition. Local cases exercise a shared bare invoice ID and reject an
+unclaimed row in the prospective scoped partition before recording preparation.
 [Local cases](../src/Niobium.Invoicing.Integration.Tests/BillerInvoiceItemStorageTests.cs) ·
 [Deployed case](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs)
 

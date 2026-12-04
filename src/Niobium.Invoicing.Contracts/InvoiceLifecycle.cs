@@ -245,6 +245,16 @@ public partial class Invoice
             ? InvoiceItemLayout.BillerScoped : InvoiceItemLayout.Legacy;
     }
 
+    /// <summary>Selects biller-scoped lines for a first preparation with a recorded history proposal.</summary>
+    public void SelectInitialBillerScopedItems()
+    {
+        if (IssuanceState != LifecycleCheckpoint || !String.IsNullOrWhiteSpace(ETag) || Timestamp != null
+            || String.IsNullOrWhiteSpace(IssuanceOperation)
+            || ReadLifecycle() is not { Preparation: InvoicePreparationStage.Preparing, HistoryRevision: not null })
+            throw InvalidLifecycle();
+        IssuanceState = BillerScopedLifecycleCheckpoint;
+    }
+
     public void StoreLifecycle(InvoiceLifecycleSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);

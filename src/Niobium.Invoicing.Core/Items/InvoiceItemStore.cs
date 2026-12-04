@@ -1,8 +1,21 @@
+using Microsoft.Extensions.Options;
+using Niobium.Invoicing.Options;
+
 namespace Niobium.Invoicing.Items;
 
 /// <summary>Reads and replaces the lines selected by an invoice's committed layout.</summary>
-public sealed class InvoiceItemStore(IRepository<InvoiceItem> legacy, IRepository<BillerInvoiceItem> scoped)
+public sealed class InvoiceItemStore(IRepository<InvoiceItem> legacy, IRepository<BillerInvoiceItem> scoped,
+    IOptions<BillingOptions>? options = null)
 {
+    internal bool UseBillerScopedItemsForNewInvoices => options?.Value.UseBillerScopedItemsForNewInvoices == true;
+
+    internal async Task RequireEmptyBillerPartitionAsync(Invoice invoice, CancellationToken cancellationToken)
+    {
+        string partition = BillerInvoiceItem.BuildPartitionKey(invoice.Biller, invoice.GetID());
+        if (await scoped.GetAsync(partition, cancellationToken: cancellationToken).AnyAsync(cancellationToken))
+            throw new ApplicationException(InternalError.Conflict, "The new biller-scoped item partition already contains lines.");
+    }
+
     internal IAsyncEnumerable<InvoiceItem> ReadAsync(Invoice invoice, CancellationToken cancellationToken)
     {
         long id = invoice.GetID();

@@ -2,10 +2,12 @@ using System.Globalization;
 using Azure;
 using Azure.Data.Tables;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Niobium.Database.StorageTable;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.History;
 using Niobium.Invoicing.Items;
+using Niobium.Invoicing.Options;
 using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Integration.Tests;
@@ -146,6 +148,86 @@ public sealed partial class StorageFlowTests
         Assert.IsFalse(debug.Contains(source.Subject, StringComparison.Ordinal));
         Assert.AreEqual(debug, await view.RunAsync(scoped.BillerID, scoped.InvoiceID, stored.Token!, default));
         StringAssert.Contains(await view.RunForDebugAsync(legacy.BillerID, legacy.InvoiceID, default), source.Subject);
+    }
+
+    [TestMethod]
+    public async Task New_pilot_invoice_uses_scoped_items_from_first_write_when_a_biller_shares_its_id()
+    {
+        IssueInvoiceRequest legacy = await NewRequest();
+        IssueInvoiceRequest scoped = await NewRequest();
+        scoped.InvoiceID = legacy.InvoiceID;
+        scoped.InvoiceItems[0].Invoice = Invoice.ParseID(scoped.InvoiceID);
+        scoped.InvoiceItems[0].Subject = "Pilot scoped line";
+        IServiceProvider services = host!.Services;
+        IssueFlow issue = services.GetRequiredService<IssueFlow>();
+        await issue.RunAsync(legacy, null, default);
+        string invoiceKey = Invoice.BuildRowKey(legacy.InvoiceID);
+        string lineKey = InvoiceItem.BuildRowKey(1);
+        TableClient legacyLines = tableService!.GetTableClient(prefix + nameof(InvoiceItem));
+        TableEntity first = (await legacyLines.GetEntityAsync<TableEntity>(invoiceKey, lineKey)).Value;
+
+        BillingOptions options = services.GetRequiredService<IOptions<BillingOptions>>().Value;
+        bool previous = options.UseBillerScopedItemsForNewInvoices;
+        try
+        {
+            options.UseBillerScopedItemsForNewInvoices = true;
+            await issue.RunAsync(scoped, null, default);
+        }
+        finally
+        {
+            options.UseBillerScopedItemsForNewInvoices = previous;
+        }
+
+        IRepository<Invoice> invoices = services.GetRequiredService<IRepository<Invoice>>();
+        Invoice saved = (await invoices.RetrieveAsync(Invoice.BuildPartitionKey(scoped.BillerID), invoiceKey))!;
+        Assert.AreEqual(InvoiceItemLayout.BillerScoped, saved.GetItemLayout());
+        Assert.AreEqual(InvoicePreparationStage.Ready, saved.GetPreparationStage());
+        var history = await History(saved);
+        Assert.HasCount(2, history);
+        Assert.AreEqual(InvoiceChangeKind.PreparationStarted, history[1].Revision.ReadChange().Kind);
+        Assert.AreEqual("Pilot scoped line", history[0].Snapshot.Lines.Single().Subject);
+        TableClient pilot = tableService.GetTableClient(prefix + nameof(BillerInvoiceItem));
+        TableEntity scopedLine = (await pilot.GetEntityAsync<TableEntity>(
+            BillerInvoiceItem.BuildPartitionKey(scoped.BillerID, scoped.InvoiceID), lineKey)).Value;
+        Assert.AreEqual("Pilot scoped line", scopedLine.GetString(nameof(InvoiceItem.Subject)));
+        Assert.AreEqual(first.ETag, (await legacyLines.GetEntityAsync<TableEntity>(invoiceKey, lineKey)).Value.ETag);
+    }
+
+    [TestMethod]
+    public async Task New_pilot_invoice_rejects_unclaimed_scoped_lines_before_recording_preparation()
+    {
+        IssueInvoiceRequest request = await NewRequest();
+        IServiceProvider services = host!.Services;
+        Biller owner = profiles[(request.Tenant, request.BillerID)];
+        Billee customer = (await services.GetRequiredService<IRepository<Billee>>().RetrieveAsync(
+            Billee.BuildPartitionKey(request.BillerID), Billee.BuildRowKey(request.BilleeID)))!;
+        Invoice unpublished = Invoice.BuildNew(request.InvoiceID, owner, customer);
+        IRepository<BillerInvoiceItem> items = services.GetRequiredService<IRepository<BillerInvoiceItem>>();
+        await items.CreateAsync([BillerInvoiceItem.ForInvoice(unpublished, request.InvoiceItems.Single())]);
+        string partition = BillerInvoiceItem.BuildPartitionKey(request.BillerID, request.InvoiceID);
+        string lineKey = InvoiceItem.BuildRowKey(1);
+        string? version = (await items.RetrieveAsync(partition, lineKey))!.ETag;
+
+        BillingOptions options = services.GetRequiredService<IOptions<BillingOptions>>().Value;
+        bool previous = options.UseBillerScopedItemsForNewInvoices;
+        try
+        {
+            options.UseBillerScopedItemsForNewInvoices = true;
+            IssueFlow issue = services.GetRequiredService<IssueFlow>();
+            ApplicationException conflict = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+                issue.RunAsync(request, null, default));
+            Assert.AreEqual(InternalError.Conflict, conflict.ErrorCode);
+        }
+        finally
+        {
+            options.UseBillerScopedItemsForNewInvoices = previous;
+        }
+
+        string ownerKey = Invoice.BuildPartitionKey(request.BillerID);
+        Assert.IsFalse(await services.GetRequiredService<IRepository<Invoice>>()
+            .ExistsAsync(ownerKey, Invoice.BuildRowKey(request.InvoiceID)));
+        Assert.IsFalse(await services.GetRequiredService<IRepository<InvoiceRevision>>().GetAsync(ownerKey).AnyAsync());
+        Assert.AreEqual(version, (await items.RetrieveAsync(partition, lineKey))!.ETag);
     }
 
     [TestMethod]
