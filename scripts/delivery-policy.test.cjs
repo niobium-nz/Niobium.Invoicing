@@ -299,6 +299,18 @@ test('PR events update readiness without opening another PR', async () => {
   assert.equal(input.state.statuses[0].state, 'success'); assert.equal(input.state.created.length, 0);
 });
 
+test('a PR refresh with an empty run list cannot overwrite readiness', async () => {
+  const input = fixture();
+  input.context.eventName = 'pull_request_target';
+  input.context.payload = { pull_request: input.state.pr };
+  input.state.runs = [];
+
+  await assert.rejects(readiness(input), /no successful authenticated/);
+
+  assert.equal(input.state.runReads.length, 0);
+  assert.equal(input.state.statuses.length, 0);
+});
+
 test('untrusted repository and non-feature events cannot mint status', async () => {
   for (const payload of [
     { workflow_run: { ...run, head_repository: { full_name: 'fork/repo' } } },

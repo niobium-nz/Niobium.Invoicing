@@ -14,7 +14,7 @@ const NO_DEPLOYMENT_EVIDENCE = 'This feature commit has no successful authentica
 class SupersededWorkflowAttempt extends Error {}
 
 function matchesFeatureRun(run, sha, repository) {
-  return run?.head_sha === sha && run.event === 'push' && run.head_branch !== 'main' &&
+  return run != null && run.head_sha === sha && run.event === 'push' && run.head_branch !== 'main' &&
     run.head_repository?.full_name === repository && run.path === WORKFLOW_PATH;
 }
 
@@ -160,18 +160,19 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
   if (!sha) throw new Error('Missing feature commit.');
   if (eventRun && (!Number.isSafeInteger(eventRun.id) || eventRun.id < 1)) throw new Error('Missing deployment run ID.');
   const run = await selectRun(github, owner, repo, sha, eventRun?.id);
+  if (!run) throw new Error(NO_DEPLOYMENT_EVIDENCE);
   const expected = eventRun ?? run;
   let failure;
   let current;
   try {
-    if (expected) assertCurrentAttempt(run, expected, sha, `${owner}/${repo}`);
+    assertCurrentAttempt(run, expected, sha, `${owner}/${repo}`);
     try {
       await verifyRun(github, owner, repo, sha, trustedSha, run, pause);
     } catch (error) {
       failure = error;
     }
     // Confirm attempt identity even when job or pipeline evidence could not be read.
-    if (expected) current = await currentAttempt(github, owner, repo, sha, expected);
+    current = await currentAttempt(github, owner, repo, sha, expected);
     if (!failure && !eligibleRun(current, sha, `${owner}/${repo}`)) failure = new Error(NO_DEPLOYMENT_EVIDENCE);
   } catch (error) {
     if (error instanceof SupersededWorkflowAttempt) {
