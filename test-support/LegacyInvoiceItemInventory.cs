@@ -15,7 +15,10 @@ internal sealed record LegacyInvoiceItemBillerSample(
     int MaximumInvoiceRows, int SampledInvoiceRows, bool HasMoreInvoiceRows,
     int NoncanonicalInvoiceKeys, int UnverifiedParents, int MissingParents,
     int SingleParentsRequiringAttribution, int SharedParentKeys, int EmptyLinePartitions,
-    long LineRows, long NoncanonicalParentKeys, long NoncanonicalLineKeys);
+    long LineRows, long NoncanonicalParentKeys, long NoncanonicalLineKeys)
+{
+    public int? MatchingCommittedPreparations { get; init; }
+}
 
 internal sealed record LegacyInvoiceItemInventory(
     long ParentRows, long LineRows, long NoncanonicalParentKeys, long NoncanonicalLineKeys)
@@ -58,7 +61,8 @@ internal sealed record LegacyInvoiceItemInventory(
     }
 
     internal static async Task<LegacyInvoiceItemBillerSample> ReadBillerSampleAsync(TableClient invoices,
-        TableClient lines, Guid biller, int maximumInvoiceRows, CancellationToken cancellationToken)
+        TableClient lines, Guid biller, int maximumInvoiceRows, CancellationToken cancellationToken,
+        LegacyInvoiceItemAttribution? attribution = null)
     {
         if (biller == Guid.Empty)
             throw new ArgumentException("The biller must be identified.", nameof(biller));
@@ -82,6 +86,7 @@ internal sealed record LegacyInvoiceItemInventory(
 
         int noncanonicalInvoiceKeys = 0;
         int unverifiedParents = 0;
+        int matchingCommittedPreparations = 0;
         List<LegacyInvoiceItemInventory> observed = [];
         foreach (TableEntity invoice in sampled)
         {
@@ -94,14 +99,21 @@ internal sealed record LegacyInvoiceItemInventory(
 
             // The same legacy line partition may appear under another biller's parent.
             LegacyInvoiceItemInventory inventory = await ReadAsync(invoices, lines, invoiceID, cancellationToken);
+            bool hasObservedVersion = invoice.ETag != ETag.All && !String.IsNullOrWhiteSpace(invoice.ETag.ToString());
+            bool matchesPreparation = false;
+            if (attribution != null && hasObservedVersion && inventory.ParentEvidence == LegacyInvoiceParentEvidence.SingleParentRequiresAttribution
+                && inventory.NoncanonicalParentKeys == 0 && inventory.NoncanonicalLineKeys == 0)
+                matchesPreparation = await attribution.MatchesCommittedPreparationAsync(biller, invoiceID, invoice.ETag,
+                    inventory.LineRows, cancellationToken);
             NullableResponse<TableEntity> current = await invoices.GetEntityIfExistsAsync<TableEntity>(owner, invoice.RowKey,
                 select: keys, cancellationToken: cancellationToken);
-            bool hasObservedVersion = invoice.ETag != ETag.All && !String.IsNullOrWhiteSpace(invoice.ETag.ToString());
             if (!hasObservedVersion || !current.HasValue || current.Value is not { } parent || parent.ETag != invoice.ETag)
             {
                 unverifiedParents++;
                 continue;
             }
+            if (matchesPreparation)
+                matchingCommittedPreparations++;
             observed.Add(inventory);
         }
 
@@ -111,7 +123,10 @@ internal sealed record LegacyInvoiceItemInventory(
             observed.Count(i => i.ParentEvidence == LegacyInvoiceParentEvidence.SingleParentRequiresAttribution),
             observed.Count(i => i.ParentEvidence == LegacyInvoiceParentEvidence.SharedParentKey),
             observed.Count(i => i.LineRows == 0), observed.Sum(i => i.LineRows),
-            observed.Sum(i => i.NoncanonicalParentKeys), observed.Sum(i => i.NoncanonicalLineKeys));
+            observed.Sum(i => i.NoncanonicalParentKeys), observed.Sum(i => i.NoncanonicalLineKeys))
+        {
+            MatchingCommittedPreparations = attribution != null ? matchingCommittedPreparations : null
+        };
     }
 
     internal static async Task RequireOnlyObservedParentAsync(TableClient invoices, Guid biller, long invoiceID,

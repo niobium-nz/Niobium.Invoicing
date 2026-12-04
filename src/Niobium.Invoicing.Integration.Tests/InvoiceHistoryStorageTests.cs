@@ -66,11 +66,18 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(proposal.Revision.ID, completion.Revision.Previous);
         Assert.IsTrue(InvoiceRevision.MatchesLines(proposal.Snapshot.Lines, completion.Snapshot.Lines));
         Assert.IsTrue(InvoiceRevision.MatchesLines(proposal.Snapshot.Lines, rows));
+        LegacyInvoiceItemAttribution attribution = new(invoices, items,
+            host.Services.GetRequiredService<IRepository<InvoiceRevision>>(),
+            host.Services.GetRequiredService<IRepository<InvoiceRevisionPart>>());
+        LegacyInvoiceItemBillerSample beforeChange = await SampleEvidence();
+        Assert.AreEqual(1, beforeChange.MatchingCommittedPreparations);
 
         rows[0].Quantity = 9;
         await items.UpdateAsync(rows);
         Invoice untouched = (await invoices.RetrieveAsync(Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID)))!;
         Assert.AreEqual(before.ETag, untouched.ETag);
+        LegacyInvoiceItemBillerSample itemOnlyChange = await SampleEvidence();
+        Assert.AreEqual(0, itemOnlyChange.MatchingCommittedPreparations);
         await host.Services.GetRequiredService<InvoiceLifecycleFlow>().CancelAsync(request.BillerID, request.InvoiceID, request.Tenant,
             new() { Operation = Guid.NewGuid(), Reason = "Synthetic cancellation after external line edit" });
         Invoice after = (await invoices.RetrieveAsync(Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID)))!;
@@ -84,6 +91,17 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(1, entries[2].Snapshot.Lines[0].Quantity);
         Assert.IsFalse(InvoiceRevision.MatchesLines(proposal.Snapshot.Lines, entries[1].Snapshot.Lines));
         Assert.AreEqual(before.ReadLifecycle()!.HistoryRevision, entries[1].Revision.Previous);
+
+        rows = await items.GetAsync(InvoiceItem.BuildPartitionKey(request.InvoiceID)).ToArrayAsync();
+        rows[0].Quantity = 1;
+        await items.UpdateAsync(rows);
+        LegacyInvoiceItemBillerSample restoredQuantity = await SampleEvidence();
+        Assert.AreEqual(0, restoredQuantity.MatchingCommittedPreparations);
+
+        Task<LegacyInvoiceItemBillerSample> SampleEvidence() => LegacyInvoiceItemInventory.ReadBillerSampleAsync(
+            tableService!.GetTableClient(prefix + nameof(Invoice)),
+            tableService.GetTableClient(prefix + nameof(InvoiceItem)), request.BillerID, 1,
+            CancellationToken.None, attribution);
     }
 
     [TestMethod]

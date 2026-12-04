@@ -1,5 +1,7 @@
 using Azure;
 using Azure.Data.Tables;
+using Microsoft.Extensions.DependencyInjection;
+using Niobium.Invoicing.History;
 using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Integration.Tests;
@@ -84,6 +86,39 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(expected, sample);
         Assert.AreEqual(otherVersion, (await parents.GetEntityAsync<TableEntity>(other, shared)).Value.ETag);
         Assert.AreEqual(lineVersion, (await lines.GetEntityAsync<TableEntity>(sharedItems, "1")).Value.ETag);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Legacy_biller_sample_retains_raw_counts_when_typed_parent_cannot_be_read(bool invalidIssueTime)
+    {
+        Guid biller = Guid.NewGuid();
+        long id = invalidIssueTime ? long.MaxValue : Invoice.ParseID(DateTimeOffset.UtcNow.AddDays(-1));
+        string owner = Invoice.BuildPartitionKey(biller);
+        string key = Invoice.BuildRowKey(id);
+        TableClient invoices = tableService!.GetTableClient(prefix + nameof(Invoice));
+        TableClient lines = tableService.GetTableClient(prefix + nameof(InvoiceItem));
+        TableEntity parent = new(owner, key)
+        {
+            [nameof(Invoice.Tenant)] = invalidIssueTime ? Guid.NewGuid() : "Malformed group"
+        };
+        await invoices.AddEntityAsync(parent);
+        await lines.AddEntityAsync(new TableEntity(InvoiceItem.BuildPartitionKey(id), "1"));
+        ETag original = (await invoices.GetEntityAsync<TableEntity>(owner, key)).Value.ETag;
+
+        IServiceProvider services = host!.Services;
+        LegacyInvoiceItemAttribution attribution = new(services.GetRequiredService<IRepository<Invoice>>(),
+            services.GetRequiredService<IRepository<InvoiceItem>>(), services.GetRequiredService<IRepository<InvoiceRevision>>(),
+            services.GetRequiredService<IRepository<InvoiceRevisionPart>>());
+        LegacyInvoiceItemBillerSample sample = await LegacyInvoiceItemInventory.ReadBillerSampleAsync(invoices, lines,
+            biller, 1, CancellationToken.None, attribution);
+
+        Assert.AreEqual(1, sample.SampledInvoiceRows);
+        Assert.AreEqual(1, sample.SingleParentsRequiringAttribution);
+        Assert.AreEqual(1L, sample.LineRows);
+        Assert.AreEqual(0, sample.MatchingCommittedPreparations);
+        Assert.AreEqual(original, (await invoices.GetEntityAsync<TableEntity>(owner, key)).Value.ETag);
     }
 
     [TestMethod]
