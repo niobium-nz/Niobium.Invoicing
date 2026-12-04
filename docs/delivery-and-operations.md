@@ -66,6 +66,23 @@ runs compare the active pipeline with exact main.
 [ChatGPT configuration](invoice-mcp.md#chatgpt-with-entra-oauth) ·
 [PR approval handoff](pr-approval-handoff.md)
 
+### TEST diagnostics workflow activation
+
+The staged Azure deployment workflow for PR #31 refreshes the existing TEST
+runner's Azure login after deployment. Application Insights token preparation
+runs in the deployed test fixture. A separate TEST step reports the approved
+storage recovery metadata for the exact deployed commit in the job log. The
+receipt remains available in the evidence artifact and Actions summary.
+[Staged workflow](../.github/reviewed-pipelines/azure-deploy.yml) ·
+[PR #31](https://github.com/niobium-nz/Niobium.Invoicing/pull/31)
+
+The readiness controller authenticates the complete predecessor pipeline,
+including the storage recovery reporter, and the staged workflow blob from
+protected main. Install that exact blob through
+PR #31 with its own successful TEST deployment, candidate and trusted suites,
+and current-head reviews. Remove the staged file and pins as part of the
+activation. [PR approval handoff](pr-approval-handoff.md)
+
 Successful authenticated runs publish readiness for their exact feature SHA even when no PR exists. Authors check the latest branch head and its terminal evidence before creating a PR; a successful older commit does not authorize opening a PR for an untested newer head. PR events continue to refresh readiness without creating another PR. GitHub's [workflow_run documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run) explains the default-branch requirement and privileged-code boundary; its [concurrency reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency) documents `queue: max`. These source controls do not replace repository administration or establish that every workflow a write-capable collaborator could add is trusted; maintain native review/protection and audit workflow permission changes.
 
 GitHub can report successful jobs before their final step metadata appears.
