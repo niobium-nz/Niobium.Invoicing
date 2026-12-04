@@ -193,10 +193,10 @@ internal sealed class IssuanceScenario
 
     internal Task RunAsync(Billee? embedded = null, CancellationToken cancellationToken = default) => CreateFlow().RunAsync(Request, embedded, cancellationToken);
 
-    internal InvoiceDomain Domain()
+    internal InvoiceDomain Domain(TimeProvider? clock = null)
     {
         InvoiceDomain domain = new(Microsoft.Extensions.Options.Options.Create(Options), new(() => InvoiceRepo.Object), [],
-            History.Domains(), ItemRepo.Object, TimeProvider.System, PaymentRecords.Payments.Object, PaymentRecords.Postings.Object, PaymentRecords.Index.Object);
+            History.Domains(), ItemRepo.Object, clock ?? TimeProvider.System, PaymentRecords.Payments.Object, PaymentRecords.Postings.Object, PaymentRecords.Index.Object);
         domain.Initialize(Invoice.BuildPartitionKey(Request.BillerID), Invoice.BuildRowKey(Request.InvoiceID));
         return domain;
     }

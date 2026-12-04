@@ -23,6 +23,28 @@ Table cases with zero skips. The reused-viewer case reads a replacement
 token and denies the old token, then returns 404 after the test row is
 removed. The deployed TEST suite checks both response headers.
 
+## Managed-link validation
+
+Lifecycle schema 5 represents a managed link on a frozen invoice with
+committed history. Its metadata includes a generation, signing-key version,
+SHA-256 token digest, UTC issue and expiry times, and optional revocation
+time. A managed row requires the legacy Token column to be absent. The
+public reader accepts the exact credential from issue time up to the expiry
+boundary. Revoked, expired and superseded credentials get the same denial
+as a mismatch. Rendering and authorization read the current invoice row.
+
+Cancellation keeps the managed representation and shows Cancelled through
+a usable link. Payment, history and soft-delete writes carry the managed
+link in the conditional invoice update. Prior lifecycle writers reject
+schema 5. The legacy public reader requires a Token column, so it denies
+managed rows.
+
+This first increment adds the reader and fixture support for active,
+expired and revoked links. Issuing and replacing managed links follows
+after the lifetime and biller replacement process are confirmed.
+[Lifecycle compatibility](invoice-lifecycle.md#representation-and-compatibility) ·
+[Azure TEST coverage](integration-tests.md#managed-recipient-link-verification)
+
 ## Proposed policy for new links
 
 Start with a 90-day lifetime for new and replacement links, measured from

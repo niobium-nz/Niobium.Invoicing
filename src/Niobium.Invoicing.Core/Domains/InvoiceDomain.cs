@@ -51,12 +51,16 @@ public partial class InvoiceDomain(
                 Reference = new StorageKey(PartitionKey, RowKey).ToString()
             };
         }
-        if (!entity.MatchesAccessToken(token))
+        InvoiceLifecycleSnapshot lifecycle = Lifecycle(entity);
+        bool authorized = lifecycle.RecipientLink is { } link
+            ? link.Authorizes(token, clock.GetUtcNow())
+            : entity.MatchesAccessToken(token);
+        if (!authorized)
         {
             throw new ApplicationException(InternalError.Forbidden, "Invalid token.") { Reference = entity.GetFullID() };
         }
 
-        return await RenderHTMLAsync(entity, Lifecycle(entity), cancellationToken);
+        return await RenderHTMLAsync(entity, lifecycle, cancellationToken);
     }
 
     /// <summary>Renders stored data for the key-authorized debug flow without creating a token or saving.</summary>
@@ -112,8 +116,8 @@ public partial class InvoiceDomain(
     public async Task<string> EnsureAccessTokenAsync(string salt, CancellationToken cancellationToken)
     {
         Invoice entity = await GetEntityAsync(cancellationToken);
-        CheckState(entity);
-        CheckActive(entity);
+        InvoiceLifecycleSnapshot lifecycle = CheckActive(entity);
+        RequireLegacyLinkIssuance(lifecycle);
         if (!string.IsNullOrWhiteSpace(entity.Token))
         {
             return entity.Token;

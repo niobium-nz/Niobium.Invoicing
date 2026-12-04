@@ -163,6 +163,45 @@ public sealed class InvoiceCheckpointTests
         Assert.ThrowsExactly<InvalidOperationException>(() => InvoiceCheckpoint.FreezeOwnedFixture(invoice, "synthetic-token"));
     }
 
+    [TestMethod]
+    [DataRow("valid")]
+    [DataRow("legacy-token")]
+    [DataRow("older-version")]
+    [DataRow("missing-link")]
+    [DataRow("invalid-digest")]
+    [DataRow("invalid-time")]
+    [DataRow("unfrozen")]
+    public void Managed_checkpoint_requires_anchored_frozen_state_and_a_separate_link(string state)
+    {
+        TableEntity invoice = Fixture(true);
+        JsonObject lifecycle = JsonNode.Parse(invoice.GetString("LifecycleData")!)!.AsObject();
+        Guid revision = Guid.NewGuid();
+        lifecycle["Version"] = state == "older-version" ? 2 : 5;
+        lifecycle["HistoryRevision"] = revision.ToString();
+        lifecycle["Preparation"] = state == "unfrozen" ? 3 : 4;
+        if (state != "missing-link")
+            lifecycle["RecipientLink"] = new JsonObject
+            {
+                ["Generation"] = Guid.NewGuid().ToString(),
+                ["KeyVersion"] = 1,
+                ["TokenDigest"] = state == "invalid-digest" ? new string('z', 64) : new string('a', 64),
+                ["IssuedAt"] = "2026-12-04T00:00:00+00:00",
+                ["ExpiresAt"] = state == "invalid-time" ? "2026-12-04T00:00:00+00:00" : "2026-12-04T01:00:00+00:00"
+            };
+        if (state == "legacy-token")
+            invoice[nameof(Invoice.Token)] = "synthetic-saved-token";
+        invoice["LifecycleData"] = lifecycle.ToJsonString();
+
+        if (state == "valid")
+        {
+            Assert.AreEqual(revision, InvoiceCheckpoint.ReadHistoryReference(invoice));
+            Assert.AreEqual(PreparationCheckpoint.Frozen, InvoiceCheckpoint.ReadActive(invoice));
+        }
+        else
+            Assert.ThrowsExactly<InvalidOperationException>(() => InvoiceCheckpoint.ReadHistoryReference(invoice));
+        Assert.ThrowsExactly<InvalidOperationException>(() => InvoiceCheckpoint.FreezeOwnedFixture(invoice, "synthetic-token"));
+    }
+
     private static TableEntity Fixture(bool lifecycle)
     {
         TableEntity invoice = new("synthetic-biller", "synthetic-invoice")

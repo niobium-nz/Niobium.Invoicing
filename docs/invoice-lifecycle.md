@@ -152,6 +152,13 @@ The integration fixture pins the actual prior model/writer to Invoicing
 `bae20a356dc9c03e89df8c690dcf215b8b5a4825`, proves the unsafe unfenced control, and
 then verifies that the guarded paths preserve the new column and ETag.
 
+Schema 5 adds managed recipient-link metadata to a frozen invoice with committed
+history. The metadata stays in the same conditional invoice write as payments,
+soft deletion and cancellation. Earlier schemas continue to supply their existing
+history and preparation states. Old lifecycle writers reject schema 5. Its
+absent legacy Token also prevents an old public reader from accepting a managed
+credential. [Managed recipient links](invoice-recipient-links.md#managed-link-validation)
+
 Deploy the reviewed trusted-harness compatibility increment before this application
 change. Existing invoice keys, tokens, monetary values, v1 content fingerprints,
 notification identities and frozen parameters retain their representation. No

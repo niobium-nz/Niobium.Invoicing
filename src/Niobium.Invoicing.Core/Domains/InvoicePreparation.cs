@@ -146,8 +146,8 @@ public partial class InvoiceDomain
     public async Task<string> FreezeAsync(IReadOnlyList<InvoiceItem> items, string salt, CancellationToken cancellationToken)
     {
         Invoice current = await GetEntityAsync(cancellationToken);
-        CheckState(current);
-        CheckActive(current);
+        InvoiceLifecycleSnapshot lifecycle = CheckActive(current);
+        RequireLegacyLinkIssuance(lifecycle);
         if (!InvoiceContent.IsFrozen(current) && current.GetPreparationStage() != InvoicePreparationStage.Ready)
         {
             throw Conflict("Invoice items have not completed preparation.");
@@ -165,7 +165,6 @@ public partial class InvoiceDomain
         }
         Invoice next = InvoiceContent.Copy(current);
         next.Token = string.IsNullOrWhiteSpace(current.Token) ? current.BuildAccessToken(salt) : current.Token;
-        InvoiceLifecycleSnapshot lifecycle = Lifecycle(current);
         next.StoreLifecycle(lifecycle with
         {
             Preparation = InvoicePreparationStage.Frozen,
