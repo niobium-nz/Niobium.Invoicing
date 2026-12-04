@@ -44,6 +44,49 @@ public sealed partial class StorageFlowTests
     }
 
     [TestMethod]
+    [DataRow(3, true, 1, 0)]
+    [DataRow(4, false, 2, 1)]
+    public async Task Legacy_biller_sample_reports_scope_shared_keys_and_malformed_rows_without_writes(
+        int maximumRows, bool hasMore, int singleParents, int emptyPartitions)
+    {
+        long id = Invoice.ParseID(new DateTimeOffset(2022, 1, 1, 0, 0, 0, TimeSpan.Zero).AddDays(maximumRows));
+        Guid biller = Guid.NewGuid();
+        string owner = Invoice.BuildPartitionKey(biller);
+        string other = Invoice.BuildPartitionKey(Guid.NewGuid());
+        string single = Invoice.BuildRowKey(id);
+        string shared = Invoice.BuildRowKey(id + 1);
+        string empty = Invoice.BuildRowKey(id + 2);
+        TableClient parents = tableService!.GetTableClient(prefix + LegacyInventoryParents);
+        TableClient lines = tableService.GetTableClient(prefix + LegacyInventoryLines);
+        await parents.AddEntityAsync(new TableEntity(owner, "!invalid"));
+        await parents.AddEntityAsync(new TableEntity(owner, single));
+        await parents.AddEntityAsync(new TableEntity(owner, shared));
+        await parents.AddEntityAsync(new TableEntity(owner, empty));
+        await parents.AddEntityAsync(new TableEntity(other, shared));
+        await parents.AddEntityAsync(new TableEntity(other, Invoice.BuildRowKey(id + 3)));
+
+        string firstItems = InvoiceItem.BuildPartitionKey(id);
+        string sharedItems = InvoiceItem.BuildPartitionKey(id + 1);
+        await lines.AddEntityAsync(new TableEntity(firstItems, "9223372036854775807"));
+        await lines.AddEntityAsync(new TableEntity(firstItems, "001"));
+        await lines.AddEntityAsync(new TableEntity(sharedItems, "1"));
+        await lines.AddEntityAsync(new TableEntity(InvoiceItem.BuildPartitionKey(id + 3), "1"));
+
+        ETag otherVersion = (await parents.GetEntityAsync<TableEntity>(other, shared)).Value.ETag;
+        ETag lineVersion = (await lines.GetEntityAsync<TableEntity>(sharedItems, "1")).Value.ETag;
+        LegacyInvoiceItemBillerSample sample = await LegacyInvoiceItemInventory.ReadBillerSampleAsync(parents, lines,
+            biller, maximumRows, CancellationToken.None);
+
+        LegacyInvoiceItemBillerSample expected = new(MaximumInvoiceRows: maximumRows, SampledInvoiceRows: maximumRows,
+            HasMoreInvoiceRows: hasMore, NoncanonicalInvoiceKeys: 1, UnverifiedParents: 0, MissingParents: 0,
+            SingleParentsRequiringAttribution: singleParents, SharedParentKeys: 1, EmptyLinePartitions: emptyPartitions,
+            LineRows: 3, NoncanonicalParentKeys: 0, NoncanonicalLineKeys: 1);
+        Assert.AreEqual(expected, sample);
+        Assert.AreEqual(otherVersion, (await parents.GetEntityAsync<TableEntity>(other, shared)).Value.ETag);
+        Assert.AreEqual(lineVersion, (await lines.GetEntityAsync<TableEntity>(sharedItems, "1")).Value.ETag);
+    }
+
+    [TestMethod]
     public async Task Legacy_fixture_parent_check_requires_the_observed_version_or_confirmed_absence()
     {
         long id = Invoice.ParseID(new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero));

@@ -11,6 +11,12 @@ internal enum LegacyInvoiceParentEvidence
     SharedParentKey,
 }
 
+internal sealed record LegacyInvoiceItemBillerSample(
+    int MaximumInvoiceRows, int SampledInvoiceRows, bool HasMoreInvoiceRows,
+    int NoncanonicalInvoiceKeys, int UnverifiedParents, int MissingParents,
+    int SingleParentsRequiringAttribution, int SharedParentKeys, int EmptyLinePartitions,
+    long LineRows, long NoncanonicalParentKeys, long NoncanonicalLineKeys);
+
 internal sealed record LegacyInvoiceItemInventory(
     long ParentRows, long LineRows, long NoncanonicalParentKeys, long NoncanonicalLineKeys)
 {
@@ -49,6 +55,63 @@ internal sealed record LegacyInvoiceItemInventory(
         }
         cancellationToken.ThrowIfCancellationRequested();
         return new(parentRows, lineRows, noncanonicalParentKeys, noncanonicalLineKeys);
+    }
+
+    internal static async Task<LegacyInvoiceItemBillerSample> ReadBillerSampleAsync(TableClient invoices,
+        TableClient lines, Guid biller, int maximumInvoiceRows, CancellationToken cancellationToken)
+    {
+        if (biller == Guid.Empty)
+            throw new ArgumentException("The biller must be identified.", nameof(biller));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumInvoiceRows);
+
+        string owner = Invoice.BuildPartitionKey(biller);
+        string filter = TableClient.CreateQueryFilter($"PartitionKey eq {owner}");
+        string[] keys = [nameof(TableEntity.PartitionKey), nameof(TableEntity.RowKey)];
+        List<TableEntity> sampled = [];
+        bool hasMore = false;
+        await foreach (TableEntity invoice in invoices.QueryAsync<TableEntity>(filter,
+            maxPerPage: Math.Min(maximumInvoiceRows, 1000), select: keys, cancellationToken: cancellationToken))
+        {
+            if (sampled.Count == maximumInvoiceRows)
+            {
+                hasMore = true;
+                break;
+            }
+            sampled.Add(invoice);
+        }
+
+        int noncanonicalInvoiceKeys = 0;
+        int unverifiedParents = 0;
+        List<LegacyInvoiceItemInventory> observed = [];
+        foreach (TableEntity invoice in sampled)
+        {
+            if (!long.TryParse(invoice.RowKey, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long invoiceID)
+                || invoice.RowKey != Invoice.BuildRowKey(invoiceID))
+            {
+                noncanonicalInvoiceKeys++;
+                continue;
+            }
+
+            // The same legacy line partition may appear under another biller's parent.
+            LegacyInvoiceItemInventory inventory = await ReadAsync(invoices, lines, invoiceID, cancellationToken);
+            NullableResponse<TableEntity> current = await invoices.GetEntityIfExistsAsync<TableEntity>(owner, invoice.RowKey,
+                select: keys, cancellationToken: cancellationToken);
+            bool hasObservedVersion = invoice.ETag != ETag.All && !String.IsNullOrWhiteSpace(invoice.ETag.ToString());
+            if (!hasObservedVersion || !current.HasValue || current.Value is not { } parent || parent.ETag != invoice.ETag)
+            {
+                unverifiedParents++;
+                continue;
+            }
+            observed.Add(inventory);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return new(maximumInvoiceRows, sampled.Count, hasMore, noncanonicalInvoiceKeys, unverifiedParents,
+            observed.Count(i => i.ParentEvidence == LegacyInvoiceParentEvidence.MissingParent),
+            observed.Count(i => i.ParentEvidence == LegacyInvoiceParentEvidence.SingleParentRequiresAttribution),
+            observed.Count(i => i.ParentEvidence == LegacyInvoiceParentEvidence.SharedParentKey),
+            observed.Count(i => i.LineRows == 0), observed.Sum(i => i.LineRows),
+            observed.Sum(i => i.NoncanonicalParentKeys), observed.Sum(i => i.NoncanonicalLineKeys));
     }
 
     internal static async Task RequireOnlyObservedParentAsync(TableClient invoices, Guid biller, long invoiceID,
