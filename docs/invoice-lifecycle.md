@@ -62,7 +62,10 @@ The framework's typed canonical queue keeps its type-derived name. See the
 The consumer checks the Service Bus envelope ID against the event ID. It resolves
 the canonical `invoiceID@biller` reference, requires the `Invoice` channel and
 the exact tenant used by the original notification, and loads that particular
-invoice. The invoice domain requires the saved frozen operation and link context.
+invoice. The invoice domain requires the saved frozen operation and endpoint.
+For managed notifications, receipts and submission failures correlate with the
+original frozen link generation, including after expiry, replacement or
+revocation. Legacy notifications correlate with the saved token.
 The projected row is keyed by the business properties `Biller` and `InvoiceID`,
 mapped to Table Storage keys with `EntityKey`. It binds the opaque submission
 and provider-message identifiers without knowing their representation.

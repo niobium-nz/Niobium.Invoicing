@@ -205,19 +205,9 @@ public sealed partial class StorageFlowTests
     {
         IssueInvoiceRequest request = await NewRequest();
         request.NotifyBillee = true;
-        BillingOptions options = host!.Services.GetRequiredService<IOptions<BillingOptions>>().Value;
-        bool enabled = options.ManagedRecipientLinksEnabled;
-        Guid[] allowlist = options.ManagedRecipientLinkBillerAllowlist;
-        Dictionary<int, string> keys = options.RecipientLinkSigningSecrets;
-        try
+        await RunWithManagedRecipientLinks(request.BillerID, async () =>
         {
-            options.ManagedRecipientLinksEnabled = true;
-            options.ManagedRecipientLinkBillerAllowlist = [request.BillerID];
-            options.RecipientLinkSigningSecrets = new(keys)
-            {
-                [options.RecipientLinkKeyVersion] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
-            };
-            IssueFlow issue = host.Services.GetRequiredService<IssueFlow>();
+            IssueFlow issue = host!.Services.GetRequiredService<IssueFlow>();
             if (scopedItems)
                 await RunWithScopedPilot("test", () => issue.RunAsync(request, null, CancellationToken.None));
             else
@@ -281,6 +271,24 @@ public sealed partial class StorageFlowTests
             InvoiceLifecycleSnapshot replacedCheckpoint = InvoiceCheckpoint.ReadEvidence(replaced);
             Assert.AreEqual(checkpoint.FrozenRecipientLink, replacedCheckpoint.FrozenRecipientLink);
             Assert.AreEqual(replacement.Link.Generation, replacedCheckpoint.RecipientLink!.Generation);
+        });
+    }
+
+    private static async Task RunWithManagedRecipientLinks(Guid biller, Func<Task> run)
+    {
+        BillingOptions options = host!.Services.GetRequiredService<IOptions<BillingOptions>>().Value;
+        bool enabled = options.ManagedRecipientLinksEnabled;
+        Guid[] allowlist = options.ManagedRecipientLinkBillerAllowlist;
+        Dictionary<int, string> keys = options.RecipientLinkSigningSecrets;
+        try
+        {
+            options.ManagedRecipientLinksEnabled = true;
+            options.ManagedRecipientLinkBillerAllowlist = [biller];
+            options.RecipientLinkSigningSecrets = new(keys)
+            {
+                [options.RecipientLinkKeyVersion] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            };
+            await run();
         }
         finally
         {

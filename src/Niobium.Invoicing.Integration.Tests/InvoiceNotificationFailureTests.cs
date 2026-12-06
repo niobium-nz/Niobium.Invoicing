@@ -15,10 +15,12 @@ namespace Niobium.Invoicing.Integration.Tests;
 public sealed partial class StorageFlowTests
 {
     [TestMethod]
-    [DataRow(NotificationSubmissionFailureKind.TemplateMissing, InvoiceNotificationFailure.TemplateMissing)]
-    [DataRow(NotificationSubmissionFailureKind.ProviderRejected, InvoiceNotificationFailure.ProviderRejected)]
+    [DataRow(NotificationSubmissionFailureKind.TemplateMissing, InvoiceNotificationFailure.TemplateMissing, false)]
+    [DataRow(NotificationSubmissionFailureKind.ProviderRejected, InvoiceNotificationFailure.ProviderRejected, false)]
+    [DataRow(NotificationSubmissionFailureKind.TemplateMissing, InvoiceNotificationFailure.TemplateMissing, true)]
+    [DataRow(NotificationSubmissionFailureKind.ProviderRejected, InvoiceNotificationFailure.ProviderRejected, true)]
     public async Task SubmissionFailure_ProjectsOnceForTheFrozenInvoiceAndPreservesItsLifecycle(
-        NotificationSubmissionFailureKind outcome, InvoiceNotificationFailure expected)
+        NotificationSubmissionFailureKind outcome, InvoiceNotificationFailure expected, bool managedLink)
     {
         IssueInvoiceRequest request = await NewRequest();
         await host!.Services.GetRequiredService<IssueFlow>().RunAsync(request, null, default);
@@ -33,7 +35,33 @@ public sealed partial class StorageFlowTests
 
         var invoices = host.Services.GetRequiredService<IDomainRepository<InvoiceDomain, Invoice>>();
         InvoiceDomain owner = await invoices.GetAsync(biller, invoice, forceLoad: true);
-        await owner.FreezeAsync(request.InvoiceItems.ToArray(), "synthetic-integration-salt", default);
+        if (managedLink)
+        {
+            await RunWithManagedRecipientLinks(request.BillerID, async () =>
+            {
+                string? token = await owner.FreezeForEmailAsync(request.InvoiceItems.ToArray(), "synthetic-integration-salt", default);
+                Assert.IsNotNull(token);
+                Invoice frozen = await owner.GetEntityAsync();
+                Assert.IsNull(frozen.Token);
+                InvoiceRecipientLink? issued = frozen.ReadLifecycle()?.FrozenRecipientLink;
+                Assert.IsNotNull(issued);
+                at = issued.IssuedAt.AddSeconds(1);
+                failure.OccurredAt = at;
+                await owner.ChangeRecipientLinkAsync(request.Tenant, request.BillerID, new()
+                {
+                    Operation = Guid.NewGuid(), ExpectedGeneration = issued.Generation, Reason = "Owned failure test replacement"
+                }, InvoiceRecipientLinkAction.Replace);
+                InvoiceLifecycleSnapshot? replaced = (await owner.GetEntityAsync()).ReadLifecycle();
+                Assert.IsNotNull(replaced?.RecipientLink);
+                Assert.AreNotEqual(issued.Generation, replaced.RecipientLink.Generation);
+                Assert.AreEqual(issued, replaced.FrozenRecipientLink);
+            });
+        }
+        else
+        {
+            await owner.FreezeAsync(request.InvoiceItems.ToArray(), "synthetic-integration-salt", default);
+        }
+
         InvoiceLifecycleFlow lifecycle = host.Services.GetRequiredService<InvoiceLifecycleFlow>();
         InvoiceLifecycleStatus cancelled = await lifecycle.CancelAsync(request.BillerID, request.InvoiceID,
             request.Tenant, new() { Operation = Guid.NewGuid(), Reason = "Owned failure test cancellation" });
