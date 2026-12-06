@@ -74,21 +74,8 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(applied.Headers.CacheControl?.NoStore == true);
         InvoiceRecipientLinkResult? replacement = await applied.Content.ReadFromJsonAsync<InvoiceRecipientLinkResult>();
         Assert.IsNotNull(replacement);
-        Assert.IsNotNull(replacement.Url);
         Assert.AreEqual(TimeSpan.FromDays(90), replacement.Link.ExpiresAt - replacement.Link.IssuedAt);
-        bool parsed = Uri.TryCreate(replacement.Url, UriKind.Absolute, out Uri? replacementUri);
-        Assert.IsTrue(parsed, "A replacement must include an absolute public URL.");
-        Assert.IsNotNull(replacementUri);
-        string app = await VerifiedTestFunctionApp();
-        string hosts = await ReadAzureValue("resource", "show", "--resource-group", Required("AZURE_RESOURCE_GROUP"),
-            "--name", app, "--resource-type", "Microsoft.Web/sites", "--api-version", "2024-11-01",
-            "--query", "properties.hostNames");
-        Assert.IsTrue(replacementUri.Scheme == Uri.UriSchemeHttps && replacementUri.IsDefaultPort
-            && replacementUri.UserInfo.Length == 0 && replacementUri.Fragment.Length == 0
-            && replacementUri.AbsolutePath == $"/{biller}/invoices/{id}"
-            && hosts.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                .Contains(replacementUri.Host, StringComparer.OrdinalIgnoreCase),
-            "The replacement must address the owned invoice on a verified TEST hostname.");
+        Uri replacementUri = await VerifiedPublicRecipientLink(replacement.Url, biller, id);
         HttpStatusCode replacementView = await ReadManagedPublicLinkStatus(replacementUri);
         Assert.AreEqual(HttpStatusCode.OK, replacementView);
         using HttpResponseMessage oldView = await http.GetAsync($"/{biller}/invoices/{id}?token={originalToken}");
@@ -121,6 +108,24 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(revoke.Operation, history[0].Snapshot.Lifecycle!.RecipientLinkChange!.Operation);
         Assert.AreEqual(InvoiceChangeKind.RecipientLinkReplaced, history[1].Revision.ReadChange().Kind);
         Assert.AreEqual(replace.Operation, history[1].Snapshot.Lifecycle!.RecipientLinkChange!.Operation);
+    }
+
+    private static async Task<Uri> VerifiedPublicRecipientLink(string? url, Guid owner, long id)
+    {
+        bool parsed = Uri.TryCreate(url, UriKind.Absolute, out Uri? link);
+        Assert.IsTrue(parsed, "A replacement must include an absolute public URL.");
+        Assert.IsNotNull(link);
+        string app = await VerifiedTestFunctionApp();
+        string hosts = await ReadAzureValue("resource", "show", "--resource-group", Required("AZURE_RESOURCE_GROUP"),
+            "--name", app, "--resource-type", "Microsoft.Web/sites", "--api-version", "2024-11-01",
+            "--query", "properties.hostNames");
+        Assert.IsTrue(link.Scheme == Uri.UriSchemeHttps && link.IsDefaultPort
+            && link.UserInfo.Length == 0 && link.Fragment.Length == 0
+            && link.AbsolutePath == $"/{owner}/invoices/{id}"
+            && hosts.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Contains(link.Host, StringComparer.OrdinalIgnoreCase),
+            "The replacement must address the owned invoice on a verified TEST hostname.");
+        return link;
     }
 
     private static async Task<HttpStatusCode> ReadManagedPublicLinkStatus(Uri link)

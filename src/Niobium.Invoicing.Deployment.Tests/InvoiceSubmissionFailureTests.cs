@@ -100,5 +100,7 @@ public sealed partial class DeployedInvoiceTests
             Invoice.BuildPartitionKey(failureBiller), Invoice.BuildRowKey(id), failedAt,
             condition => Eventually(condition, "The cleanup could not verify the expected missing-template projection."),
             () => DeleteOwnedInvoiceRows(failureBiller, id));
+        Assert.IsNotNull(InvoiceCheckpoint.ReadEvidence(owned).FrozenRecipientLink,
+            "The missing-template evidence must correlate to a newly issued managed link.");
     }
 }

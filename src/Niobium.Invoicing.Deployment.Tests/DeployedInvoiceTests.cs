@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
@@ -250,7 +251,7 @@ public sealed partial class DeployedInvoiceTests
         TableEntity saved = await Read(id, sender);
         Assert.AreEqual(PreparationCheckpoint.Frozen, InvoiceCheckpoint.ReadActive(saved));
         Assert.IsTrue(saved.GetString(nameof(Invoice.RecipientEmail)) == recipient, "The stored recipient must match the approved test mailbox.");
-        await AssertFrozenPublicNotificationLink(saved, sender, id);
+        await AssertFrozenManagedNotificationLink(saved, sender, id);
         int? statusCode = null;
         InvoiceDeliveryState? delivery = null;
         try
@@ -377,21 +378,34 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(saved.ContainsKey(nameof(Invoice.Delivered)), "Manual sending must persist its enqueue acknowledgement.");
         await AssertNotificationHistory(referenceBiller, id, saved);
         Assert.IsTrue(saved.GetString(nameof(Invoice.RecipientEmail)) == recipient, "Only the approved test mailbox may receive this notification.");
-        await AssertFrozenPublicNotificationLink(saved, referenceBiller, id);
-        // This is an enqueue acknowledgement, not proof of downstream provider delivery.
+        InvoiceRecipientLink initial = await AssertFrozenManagedNotificationLink(saved, referenceBiller, id);
+        ChangeInvoiceRecipientLinkRequest change = new()
+        {
+            Operation = Guid.NewGuid(),
+            ExpectedGeneration = initial.Generation,
+            Reason = "Synthetic replacement after the first managed notification"
+        };
+        using HttpResponseMessage changed = await LifecycleRequest(id, "recipient-link/replace", change,
+            Token(referenceBiller, group), referenceBiller);
+        Assert.AreEqual(HttpStatusCode.OK, changed.StatusCode);
+        InvoiceRecipientLinkResult? replacement = await changed.Content.ReadFromJsonAsync<InvoiceRecipientLinkResult>();
+        Assert.IsNotNull(replacement);
+        Assert.AreNotEqual(initial.Generation, replacement.Link.Generation);
+        Assert.AreEqual(replacement.Link.IssuedAt.AddDays(90), replacement.Link.ExpiresAt);
+        Uri link = await VerifiedPublicRecipientLink(replacement.Url, referenceBiller, id);
+        HttpStatusCode view = await ReadManagedPublicLinkStatus(link);
+        Assert.AreEqual(HttpStatusCode.OK, view);
+
+        TableEntity replaced = await Read(id, referenceBiller);
+        InvoiceLifecycleSnapshot checkpoint = InvoiceCheckpoint.ReadEvidence(replaced);
+        Assert.IsTrue(checkpoint.FrozenRecipientLink == initial,
+            "Replacement must preserve the link generation frozen for notification.");
+        Assert.AreEqual(replacement.Link.Generation, checkpoint.RecipientLink?.Generation);
     }
 
-    private static async Task AssertFrozenPublicNotificationLink(TableEntity invoice, Guid owner, long id)
+    private static async Task<InvoiceRecipientLink> AssertFrozenManagedNotificationLink(TableEntity invoice, Guid owner, long id)
     {
-        string? token = invoice.GetString(nameof(Invoice.Token));
-        if (!string.IsNullOrWhiteSpace(token))
-        {
-            using HttpResponseMessage html = await http.GetAsync($"/{owner}/invoices/{id}?token={Uri.EscapeDataString(token)}");
-            Assert.AreEqual(HttpStatusCode.OK, html.StatusCode);
-            return;
-        }
-
-        Assert.IsFalse(invoice.ContainsKey(nameof(Invoice.Token)));
+        Assert.IsFalse(invoice.ContainsKey(nameof(Invoice.Token)), "New TEST notifications must use a managed recipient link.");
         InvoiceLifecycleSnapshot checkpoint = InvoiceCheckpoint.ReadEvidence(invoice);
         Assert.AreEqual(7, checkpoint.Version);
         InvoiceRecipientLink? frozen = checkpoint.FrozenRecipientLink;
@@ -403,6 +417,7 @@ public sealed partial class DeployedInvoiceTests
         string wrongToken = "v3." + new string('0', 64);
         using HttpResponseMessage denied = await http.GetAsync($"/{owner}/invoices/{id}?token={wrongToken}");
         Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+        return frozen;
     }
 
     [TestMethod]

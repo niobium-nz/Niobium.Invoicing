@@ -13,7 +13,7 @@
 | B09 | Request and display precedence follows Q20. [Original implementation](#b03-and-b09-changes) | Versioned templates remain deferred. |
 | B10 | ChatGPT read and draft tools worked with the approved Entra TEST account. Manual payment records, reversals and balances shipped. [ChatGPT verification](#b10-live-chatgpt-test-access) · [Manual payment release](https://github.com/niobium-nz/Niobium.Invoicing/pull/28) | Payment processor integration is deferred for this stage by owner decision. Privileged MCP scopes require a separate decision. [Decision record](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations) |
 | U01 | AU and NZ rounding, fractional quantity and credit examples were reviewed. [Calculation review](invoice-calculation-policy.md) | Select a versioned calculation policy before changing totals. |
-| U02 | The managed-link reader enforces expiry and revocation. The owning-biller operations support audited replacement and revocation against the TEST signing reference. [Recipient links](invoice-recipient-links.md) | Enable and verify managed issuance with the updated TEST harness. Production activation requires independent signing configuration. |
+| U02 | The managed-link reader enforces expiry and revocation. Azure TEST exercises 90-day issuance, audited replacement and revocation using the dedicated signing reference. [Recipient links](invoice-recipient-links.md) | Production activation requires independent signing configuration. |
 
 ## U02 owning-biller link operations
 
@@ -23,8 +23,9 @@ authenticated link operations record the expected generation and commit
 an auditable replacement or revocation. Azure TEST uses the dedicated
 Key Vault signing reference and verifies the full replacement URL.
 Managed issuance freezes the original generation for notification replay
-when enabled. The deployed harness understands both managed and legacy
-notification links before issuance is enabled.
+when enabled. The TEST notification checks require that initial generation,
+and the manual-email case replaces it and opens the returned public link.
+The invoice retains the first generation after replacement.
 [Recipient-link policy](invoice-recipient-links.md#policy-for-new-links)
 
 ## U02 managed recipient-link reader

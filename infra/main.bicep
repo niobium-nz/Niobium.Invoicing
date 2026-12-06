@@ -118,10 +118,14 @@ var notificationFailureSettings = useNotificationFailureQueue ? [] : [
   }
 ]
 
-var recipientLinkSigningSettings = environmentName == 'test' ? [
+var testRecipientLinkSettings = environmentName == 'test' ? [
   {
     name: 'KV_BILLINGOPTIONS__RECIPIENTLINKSIGNINGSECRETS__1'
     value: ''
+  }
+  {
+    name: 'BILLINGOPTIONS__MANAGEDRECIPIENTLINKSENABLED'
+    value: 'true'
   }
 ] : []
 
@@ -195,7 +199,7 @@ var scopedItemPilotSettings = [
     value: environmentName == 'test' ? 'true' : 'false'
   }
 ]
-var deploymentSettings = concat(scopedItemPilotSettings, recipientLinkSigningSettings, publicBillingEndpointSettings)
+var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings)
 var normalizedDeploymentSettingNames = map(deploymentSettings, setting => replace(toLower(setting.name), '__', ':'))
 var reservedDeploymentSettingNames = flatten(map(normalizedDeploymentSettingNames, settingName => [
   settingName
