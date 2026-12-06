@@ -151,6 +151,9 @@ managed-operations deployment, provision `BILLINGOPTIONS--RECIPIENTLINKSIGNINGSE
 in the existing Invoicing TEST vault and confirm the app's managed identity can
 read it. The value is 32 cryptographically random bytes encoded as base64.
 The app needs the resolved value to create and replay replacement links.
+The TEST public billing endpoint uses the Function App's configured custom
+hostname when it is bound, so the replacement URL addresses the public host
+directly.
 Production activation uses an independently provisioned key after the TEST pilot.
 
 ### Table SAS configuration

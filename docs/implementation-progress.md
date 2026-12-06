@@ -13,18 +13,18 @@
 | B09 | Request and display precedence follows Q20. [Original implementation](#b03-and-b09-changes) | Versioned templates remain deferred. |
 | B10 | ChatGPT read and draft tools worked with the approved Entra TEST account. Manual payment records, reversals and balances shipped. [ChatGPT verification](#b10-live-chatgpt-test-access) · [Manual payment release](https://github.com/niobium-nz/Niobium.Invoicing/pull/28) | Payment processor integration is deferred for this stage by owner decision. Privileged MCP scopes require a separate decision. [Decision record](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations) |
 | U01 | AU and NZ rounding, fractional quantity and credit examples were reviewed. [Calculation review](invoice-calculation-policy.md) | Select a versioned calculation policy before changing totals. |
-| U02 | The managed-link reader shipped with expiry and revocation validation. The owner approved the 90-day lifetime and biller-managed replacement on 4 December 2026 (Pacific/Auckland). [Reader release](https://github.com/niobium-nz/Niobium.Invoicing/pull/61) | Complete hosted verification and rollout of managed issuance and biller actions after TEST signing is configured. |
+| U02 | The managed-link reader enforces expiry and revocation. The owning-biller operations support audited replacement and revocation against the TEST signing reference. [Recipient links](invoice-recipient-links.md) | Enable and verify managed issuance with the updated TEST harness. Production activation requires independent signing configuration. |
 
 ## U02 owning-biller link operations
 
 The owner selected a 90-day lifetime and owning-biller revocation,
 replacement and sharing on 4 December 2026 (Pacific/Auckland). The
-authenticated link operations record the expected generation and
-commit an auditable replacement or revocation. Managed issuance freezes
-the original generation for notification replay. The controlled Azure TEST
-rollout needs the dedicated signing secret and biller settings. The local
-Release suites passed 325 Core and 225 component and loopback Table tests
-with zero skips and 92.63% combined authored line coverage.
+authenticated link operations record the expected generation and commit
+an auditable replacement or revocation. Azure TEST uses the dedicated
+Key Vault signing reference and verifies the full replacement URL.
+Managed issuance freezes the original generation for notification replay
+when enabled. The deployed harness understands both managed and legacy
+notification links before issuance is enabled.
 [Recipient-link policy](invoice-recipient-links.md#policy-for-new-links)
 
 ## U02 managed recipient-link reader

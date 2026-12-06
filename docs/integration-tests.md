@@ -239,8 +239,9 @@ history and conditional version.
 
 The managed-operation case exercises owner and group authorization, 90-day
 replacement, exact retry, superseded-link denial, revocation and committed
-history. The cleanup verifier checks schema 6 and its history envelopes
-against the owned parent.
+history. It opens the returned HTTPS URL on a hostname bound to the verified
+TEST Function App and checks the same URL after revocation. The cleanup
+verifier checks schema 6 and its history envelopes against the owned parent.
 
 The loopback Table test enables issuance for one synthetic biller. It reads
 the saved schema-7 checkpoint and committed history independently, verifies

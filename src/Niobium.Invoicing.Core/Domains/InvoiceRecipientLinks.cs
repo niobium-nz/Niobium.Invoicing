@@ -41,6 +41,8 @@ public partial class InvoiceDomain
         }
         if (link.Generation != request.ExpectedGeneration)
             throw Conflict("The current recipient link generation has changed.");
+        if (action == InvoiceRecipientLinkAction.Replace && lifecycle.SoftDeletion != null)
+            throw Conflict("A soft-deleted invoice cannot receive a new recipient link.");
         if (action == InvoiceRecipientLinkAction.Revoke && link.RevokedAt.HasValue)
             throw Conflict("The current recipient link is already revoked.");
         RequireConditionalVersion(current);

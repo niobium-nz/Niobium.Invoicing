@@ -181,6 +181,44 @@ public sealed class InvoiceRecipientLinkTests
     }
 
     [TestMethod]
+    public async Task Archived_invoice_keeps_its_existing_link_and_allows_revocation()
+    {
+        IssuanceScenario scenario = new();
+        await scenario.RunAsync();
+        string token = Credential('a');
+        InvoiceRecipientLink original = Managed(token);
+        scenario.Stored!.SetPreparationStage(InvoicePreparationStage.Frozen);
+        scenario.Stored.ReferenceRecipientLink(original);
+        scenario.Options.RecipientLinkSigningSecrets[1] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        FixedClock clock = new(Issued.AddMinutes(1));
+        InvoiceDomain domain = scenario.Domain(clock);
+        Guid biller = scenario.Request.BillerID, tenant = scenario.Request.Tenant;
+        InvoiceSoftDeletion archive = await domain.SoftDeleteAsync(tenant, biller,
+            new() { Operation = Guid.NewGuid(), Reason = "Archive test invoice" }, clock.Now);
+        Assert.Contains("Synthetic customer", await domain.BuildHTMLAsync(token, default));
+
+        int writes = scenario.InvoiceWrites;
+        ChangeInvoiceRecipientLinkRequest replace = new()
+        {
+            Operation = Guid.NewGuid(), ExpectedGeneration = original.Generation, Reason = "Request a new link after archival"
+        };
+        ApplicationException rejected = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+            domain.ChangeRecipientLinkAsync(tenant, biller, replace, InvoiceRecipientLinkAction.Replace));
+        Assert.AreEqual(409, rejected.ErrorCode);
+        Assert.AreEqual(writes, scenario.InvoiceWrites);
+        Assert.AreEqual(original, scenario.Stored!.ReadLifecycle()!.RecipientLink);
+
+        ChangeInvoiceRecipientLinkRequest revoke = new()
+        {
+            Operation = Guid.NewGuid(), ExpectedGeneration = original.Generation, Reason = "Withdraw archived invoice access"
+        };
+        InvoiceRecipientLinkResult revoked = await domain.ChangeRecipientLinkAsync(tenant, biller, revoke, InvoiceRecipientLinkAction.Revoke);
+        Assert.AreEqual(clock.Now, revoked.Link.RevokedAt);
+        Assert.AreEqual(archive, scenario.Stored!.ReadLifecycle()!.SoftDeletion);
+        await Denied(domain, token);
+    }
+
+    [TestMethod]
     public async Task Conditional_conflict_leaves_the_owning_billers_original_link_available()
     {
         IssuanceScenario scenario = new();

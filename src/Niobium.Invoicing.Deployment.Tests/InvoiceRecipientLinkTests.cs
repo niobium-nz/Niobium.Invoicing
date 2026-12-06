@@ -76,9 +76,21 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsNotNull(replacement);
         Assert.IsNotNull(replacement.Url);
         Assert.AreEqual(TimeSpan.FromDays(90), replacement.Link.ExpiresAt - replacement.Link.IssuedAt);
-        string replacementRoute = new Uri(replacement.Url).PathAndQuery;
-        using HttpResponseMessage newView = await http.GetAsync(replacementRoute);
-        Assert.AreEqual(HttpStatusCode.OK, newView.StatusCode);
+        bool parsed = Uri.TryCreate(replacement.Url, UriKind.Absolute, out Uri? replacementUri);
+        Assert.IsTrue(parsed, "A replacement must include an absolute public URL.");
+        Assert.IsNotNull(replacementUri);
+        string app = await VerifiedTestFunctionApp();
+        string hosts = await ReadAzureValue("resource", "show", "--resource-group", Required("AZURE_RESOURCE_GROUP"),
+            "--name", app, "--resource-type", "Microsoft.Web/sites", "--api-version", "2024-11-01",
+            "--query", "properties.hostNames");
+        Assert.IsTrue(replacementUri.Scheme == Uri.UriSchemeHttps && replacementUri.IsDefaultPort
+            && replacementUri.UserInfo.Length == 0 && replacementUri.Fragment.Length == 0
+            && replacementUri.AbsolutePath == $"/{biller}/invoices/{id}"
+            && hosts.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Contains(replacementUri.Host, StringComparer.OrdinalIgnoreCase),
+            "The replacement must address the owned invoice on a verified TEST hostname.");
+        HttpStatusCode replacementView = await ReadManagedPublicLinkStatus(replacementUri);
+        Assert.AreEqual(HttpStatusCode.OK, replacementView);
         using HttpResponseMessage oldView = await http.GetAsync($"/{biller}/invoices/{id}?token={originalToken}");
         Assert.AreEqual(HttpStatusCode.Forbidden, oldView.StatusCode);
 
@@ -102,13 +114,26 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsNotNull(revoked);
         Assert.IsNull(revoked.Url);
         Assert.IsNotNull(revoked.Link.RevokedAt);
-        using HttpResponseMessage after = await http.GetAsync(replacementRoute);
-        Assert.AreEqual(HttpStatusCode.Forbidden, after.StatusCode);
+        HttpStatusCode revokedView = await ReadManagedPublicLinkStatus(replacementUri);
+        Assert.AreEqual(HttpStatusCode.Forbidden, revokedView);
         var history = await ReadHistory(id, expectedLifecycleVersion: 6);
         Assert.AreEqual(InvoiceChangeKind.RecipientLinkRevoked, history[0].Revision.ReadChange().Kind);
         Assert.AreEqual(revoke.Operation, history[0].Snapshot.Lifecycle!.RecipientLinkChange!.Operation);
         Assert.AreEqual(InvoiceChangeKind.RecipientLinkReplaced, history[1].Revision.ReadChange().Kind);
         Assert.AreEqual(replace.Operation, history[1].Snapshot.Lifecycle!.RecipientLinkChange!.Operation);
+    }
+
+    private static async Task<HttpStatusCode> ReadManagedPublicLinkStatus(Uri link)
+    {
+        try
+        {
+            using HttpResponseMessage response = await http.GetAsync(link);
+            return response.StatusCode;
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
+        {
+            throw new AssertFailedException("The TEST public recipient link could not be read.");
+        }
     }
 
     private static async Task<long> SeedManagedLinkFixture(InvoiceRecipientLink link)
