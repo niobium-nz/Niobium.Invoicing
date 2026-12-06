@@ -375,7 +375,7 @@ public sealed partial class DeployedInvoiceTests
         TableEntity saved = await Read(id, referenceBiller);
         Assert.AreEqual(PreparationCheckpoint.Frozen, InvoiceCheckpoint.ReadActive(saved));
         Assert.IsTrue(saved.ContainsKey(nameof(Invoice.Delivered)), "Manual sending must persist its enqueue acknowledgement.");
-        await AssertNotificationHistory(referenceBiller, id);
+        await AssertNotificationHistory(referenceBiller, id, saved);
         Assert.IsTrue(saved.GetString(nameof(Invoice.RecipientEmail)) == recipient, "Only the approved test mailbox may receive this notification.");
         await AssertFrozenPublicNotificationLink(saved, referenceBiller, id);
         // This is an enqueue acknowledgement, not proof of downstream provider delivery.
