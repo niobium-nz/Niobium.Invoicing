@@ -249,6 +249,13 @@ the 90-day lifetime and public view, and checks that an eligible retry reuses
 the frozen notification. The owning biller's replacement uses the Functions
 handler and the real Table adapter. The replacement opens the invoice, the
 original URL is denied, and another issuance retry adds no notification.
+
+The TEST deployment enables managed issuance after the compatible harness
+is released. Both notification cases require a fresh 90-day schema-7 link.
+The manual-email case replaces that link as the owning biller, opens the
+replacement URL and verifies the original frozen generation in the invoice.
+The missing-template case checks the definitive failure projection for a newly
+issued managed link and cleans up its owned fixture.
 Core cases cover the expiry boundary and a revocation racing an already
 accepted enqueue.
 

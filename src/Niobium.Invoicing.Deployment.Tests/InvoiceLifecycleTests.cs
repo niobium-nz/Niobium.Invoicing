@@ -183,9 +183,10 @@ public sealed partial class DeployedInvoiceTests
             ?? throw new InvalidOperationException("Invoice lifecycle status was missing.");
     }
 
-    private static async Task<HttpResponseMessage> LifecycleRequest(long id, string suffix, object? body, string? credential)
+    private static async Task<HttpResponseMessage> LifecycleRequest(long id, string suffix, object? body, string? credential,
+        Guid? issuer = null)
     {
-        using HttpRequestMessage request = new(body == null ? HttpMethod.Get : HttpMethod.Post, $"/{biller}/invoices/{id}/{suffix}");
+        using HttpRequestMessage request = new(body == null ? HttpMethod.Get : HttpMethod.Post, $"/{issuer ?? biller}/invoices/{id}/{suffix}");
         if (body != null)
             request.Content = new StringContent(JsonMarshaller.Marshall(body), Encoding.UTF8, "application/json");
         if (credential != null)
