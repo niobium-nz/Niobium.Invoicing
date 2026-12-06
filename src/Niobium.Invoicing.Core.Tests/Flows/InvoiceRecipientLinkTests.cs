@@ -13,6 +13,29 @@ public sealed class InvoiceRecipientLinkTests
     private static readonly DateTimeOffset Issued = new(2026, 12, 4, 0, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
+    public void Managed_link_model_preserves_the_original_v3_credential()
+    {
+        const long invoiceId = 2300000000000;
+        const int keyVersion = 4;
+        // Fixed synthetic vector from the original v3 encoder.
+        string signingSecret = Convert.ToBase64String(Enumerable.Range(0, 32).Select(value => (byte)value).ToArray());
+        const string token = "v3.361ebe3dc83b709606d5354cc980d7264059bc9ac0a1e329b521a1325f0b6389";
+        const string digest = "1ebdf05800ca1eabf3c7f785f383413e40e628d1a580595e9956456a23c6df11";
+        Guid generation = Guid.Parse("33333333-3333-3333-3333-333333333333");
+        IssuanceScenario scenario = new();
+        Invoice invoice = Invoice.BuildNew(invoiceId, scenario.Biller, scenario.Billee);
+        invoice.Tenant = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        invoice.Biller = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        InvoiceRecipientLink committed = new(generation, keyVersion, digest, Issued, Issued.AddDays(90));
+
+        Assert.AreEqual(committed,
+            InvoiceRecipientLink.Create(invoice, generation, keyVersion, signingSecret, committed.IssuedAt, committed.ExpiresAt));
+        Assert.AreEqual(token, committed.RecreateToken(invoice, signingSecret));
+        Assert.IsTrue(committed.Authorizes(token, Issued));
+        Assert.IsNull(committed.RecreateToken(invoice, Convert.ToBase64String(new byte[32])));
+    }
+
+    [TestMethod]
     public async Task Public_reader_applies_the_current_link_and_exact_utc_boundaries_without_writing()
     {
         IssuanceScenario scenario = new();

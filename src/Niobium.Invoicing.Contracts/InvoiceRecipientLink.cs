@@ -7,8 +7,29 @@ namespace Niobium.Invoicing;
 public sealed record InvoiceRecipientLink(Guid Generation, int KeyVersion, string TokenDigest,
     DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt, DateTimeOffset? RevokedAt = null)
 {
-    private const string TokenPrefix = "v3.";
+    private const string CredentialVersion = "v3";
+    private const string TokenPrefix = CredentialVersion + ".";
     private const int HexDigestLength = 64;
+    private const int SigningKeyLength = 32;
+
+    /// <summary>Creates link metadata from the invoice identity and the selected signing secret.</summary>
+    public static InvoiceRecipientLink? Create(Invoice invoice, Guid generation, int keyVersion, string? signingSecret,
+        DateTimeOffset issuedAt, DateTimeOffset expiresAt)
+    {
+        string? token = EncodeToken(invoice, generation, keyVersion, signingSecret);
+        if (token == null)
+            return null;
+
+        InvoiceRecipientLink link = new(generation, keyVersion, Convert.ToHexStringLower(HashToken(token)), issuedAt, expiresAt);
+        return link.IsValid() ? link : null;
+    }
+
+    /// <summary>Recreates the original token when the signing secret matches the committed digest.</summary>
+    public string? RecreateToken(Invoice invoice, string? signingSecret)
+    {
+        string? token = EncodeToken(invoice, Generation, KeyVersion, signingSecret);
+        return Authorizes(token, IssuedAt) ? token : null;
+    }
 
     internal bool IsValid() => Generation != Guid.Empty && KeyVersion > 0
         && TokenDigest is { Length: HexDigestLength } && IsLowerHex(TokenDigest)
@@ -24,9 +45,29 @@ public sealed record InvoiceRecipientLink(Guid Generation, int KeyVersion, strin
             || !IsLowerHex(token.AsSpan(TokenPrefix.Length)))
             return false;
 
-        byte[] supplied = SHA256.HashData(Encoding.ASCII.GetBytes(token));
-        return CryptographicOperations.FixedTimeEquals(supplied, Convert.FromHexString(TokenDigest));
+        return CryptographicOperations.FixedTimeEquals(HashToken(token), Convert.FromHexString(TokenDigest));
     }
+
+    private static string? EncodeToken(Invoice invoice, Guid generation, int keyVersion, string? signingSecret)
+    {
+        Span<byte> secretBytes = stackalloc byte[SigningKeyLength];
+        try
+        {
+            if (keyVersion <= 0 || signingSecret is not { Length: 44 }
+                || !Convert.TryFromBase64String(signingSecret, secretBytes, out int length) || length != secretBytes.Length)
+                return null;
+
+            string identity = FormattableString.Invariant(
+                $"Niobium.Invoicing:managed-recipient-link:{CredentialVersion}|{keyVersion}|{invoice.Tenant:D}|{invoice.Biller:D}|{invoice.GetID()}|{generation:D}");
+            return TokenPrefix + Convert.ToHexStringLower(HMACSHA256.HashData(secretBytes, Encoding.UTF8.GetBytes(identity)));
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(secretBytes);
+        }
+    }
+
+    private static byte[] HashToken(string token) => SHA256.HashData(Encoding.ASCII.GetBytes(token));
 
     private static bool IsLowerHex(ReadOnlySpan<char> text)
     {
@@ -56,6 +97,10 @@ public sealed record InvoiceRecipientLinkChange(Guid Operation, Guid ExpectedGen
                 && link.IssuedAt == At && link.RevokedAt == null && IsShareEndpoint(Endpoint),
             _ => false
         });
+
+    /// <summary>Formats a verified replacement token with the recorded share endpoint.</summary>
+    public string BuildShareUrl(Invoice invoice, string token)
+        => FormattableString.Invariant($"{Endpoint}/{invoice.Biller}/invoices/{invoice.GetID()}?token={Uri.EscapeDataString(token)}");
 
     public static bool IsShareEndpoint(string? endpoint) => endpoint is { Length: > 0 and <= 512 }
         && endpoint == endpoint.Trim() && !endpoint.EndsWith('/')

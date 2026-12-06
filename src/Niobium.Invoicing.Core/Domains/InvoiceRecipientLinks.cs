@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using Niobium.Invoicing.History;
 
 namespace Niobium.Invoicing.Domains;
@@ -77,11 +75,11 @@ public partial class InvoiceDomain
 
     private InvoiceRecipientLink CreateManagedRecipientLink(Invoice invoice, DateTimeOffset now)
     {
-        Guid generation = Guid.NewGuid();
         int keyVersion = config.Value.RecipientLinkKeyVersion;
-        string token = DeriveRecipientLinkToken(invoice, generation, keyVersion);
-        string digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
-        return new(generation, keyVersion, digest, now, now.AddDays(RecipientLinkLifetimeDays));
+        string? signingSecret = config.Value.RecipientLinkSigningSecrets.GetValueOrDefault(keyVersion);
+        return InvoiceRecipientLink.Create(invoice, Guid.NewGuid(), keyVersion, signingSecret, now,
+                now.AddDays(RecipientLinkLifetimeDays))
+            ?? throw Conflict("A 256-bit signing secret for the recipient link key version is required.");
     }
 
     private InvoiceRecipientLinkResult RecipientLinkResult(Invoice invoice,
@@ -90,16 +88,14 @@ public partial class InvoiceDomain
         if (change.Action == InvoiceRecipientLinkAction.Revoke)
             return new(LinkDetails(link), null);
         string token = VerifyRecipientLinkToken(invoice, link);
-        string url = FormattableString.Invariant($"{change.Endpoint}/{invoice.Biller}/invoices/{invoice.GetID()}?token={token}");
-        return new(LinkDetails(link), url);
+        return new(LinkDetails(link), change.BuildShareUrl(invoice, token));
     }
 
     private string VerifyRecipientLinkToken(Invoice invoice, InvoiceRecipientLink link)
     {
-        string token = DeriveRecipientLinkToken(invoice, link.Generation, link.KeyVersion);
-        if (!link.Authorizes(token, link.IssuedAt))
-            throw Conflict("The signing secret for this recipient link generation is unavailable.");
-        return token;
+        string? signingSecret = config.Value.RecipientLinkSigningSecrets.GetValueOrDefault(link.KeyVersion);
+        return link.RecreateToken(invoice, signingSecret)
+            ?? throw Conflict("The signing secret for this recipient link generation is unavailable.");
     }
 
     private static bool NotificationLinkIsEligible(InvoiceLifecycleSnapshot lifecycle, DateTimeOffset now)
@@ -109,26 +105,6 @@ public partial class InvoiceDomain
     private static bool MatchesFrozenNotificationToken(Invoice invoice, InvoiceLifecycleSnapshot lifecycle, string token)
         => lifecycle.FrozenRecipientLink is { } frozen ? frozen.Authorizes(token, frozen.IssuedAt)
             : invoice.Token != null && invoice.Token == token;
-
-    private string DeriveRecipientLinkToken(Invoice invoice, Guid generation, int keyVersion)
-    {
-        string? secret = config.Value.RecipientLinkSigningSecrets.GetValueOrDefault(keyVersion);
-        Span<byte> secretBytes = stackalloc byte[32];
-        try
-        {
-            if (keyVersion <= 0 || secret is not { Length: 44 }
-                || !Convert.TryFromBase64String(secret, secretBytes, out int length) || length != secretBytes.Length)
-                throw Conflict("A 256-bit signing secret for the recipient link key version is required.");
-
-            string identity = FormattableString.Invariant(
-                $"Niobium.Invoicing:managed-recipient-link:v3|{keyVersion}|{invoice.Tenant:D}|{invoice.Biller:D}|{invoice.GetID()}|{generation:D}");
-            return "v3." + Convert.ToHexStringLower(HMACSHA256.HashData(secretBytes, Encoding.UTF8.GetBytes(identity)));
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(secretBytes);
-        }
-    }
 
     private static InvoiceRecipientLink RequireManagedLink(InvoiceLifecycleSnapshot lifecycle)
         => lifecycle.RecipientLink ?? throw Conflict("This invoice does not have a managed recipient link.");
