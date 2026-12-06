@@ -1,9 +1,15 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
 using Azure;
 using Azure.Data.Tables;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Moq;
 using Niobium.Database.StorageTable;
 using Niobium.Invoicing.Delivery;
@@ -11,6 +17,7 @@ using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Items;
+using Niobium.Invoicing.Options;
 using Niobium.Invoicing.Server;
 using Niobium.Messaging;
 using Niobium.Notification;
@@ -189,6 +196,106 @@ public sealed partial class StorageFlowTests
         ApplicationException denied = await Assert.ThrowsAsync<ApplicationException>(() => host.Services.GetRequiredService<HTMLFlow>()
             .RunAsync(request.BillerID, request.InvoiceID, "wrong-synthetic-token", CancellationToken.None));
         Assert.AreEqual(403, denied.ErrorCode);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Managed_notification_replays_until_the_biller_replaces_the_frozen_link(bool scopedItems)
+    {
+        IssueInvoiceRequest request = await NewRequest();
+        request.NotifyBillee = true;
+        await RunWithManagedRecipientLinks(request.BillerID, async () =>
+        {
+            IssueFlow issue = host!.Services.GetRequiredService<IssueFlow>();
+            if (scopedItems)
+                await RunWithScopedPilot("test", () => issue.RunAsync(request, null, CancellationToken.None));
+            else
+                await issue.RunAsync(request, null, CancellationToken.None);
+            TableClient invoices = tableService!.GetTableClient(prefix + nameof(Invoice));
+            TableEntity saved = (await invoices.GetEntityAsync<TableEntity>(
+                Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID))).Value;
+            Assert.AreEqual(scopedItems, InvoiceCheckpoint.HasBillerScopedItems(saved));
+            InvoiceLifecycleSnapshot checkpoint = InvoiceCheckpoint.ReadEvidence(saved);
+            Assert.AreEqual(7, checkpoint.Version);
+            Assert.AreEqual(PreparationCheckpoint.Frozen, InvoiceCheckpoint.ReadActive(saved));
+            Assert.IsNotNull(checkpoint.FrozenRecipientLink);
+            Assert.AreEqual(checkpoint.FrozenRecipientLink, checkpoint.RecipientLink);
+            Assert.AreEqual(checkpoint.FrozenRecipientLink.IssuedAt.AddDays(90), checkpoint.FrozenRecipientLink.ExpiresAt);
+            Assert.IsFalse(saved.ContainsKey(nameof(Invoice.Token)));
+            Guid? history = InvoiceCheckpoint.ReadHistoryReference(saved);
+            Assert.IsNotNull(history);
+            TableClient revisions = tableService.GetTableClient(prefix + InvoiceHistoryFixture.RevisionsTable);
+            TableEntity revision = (await revisions.GetEntityAsync<TableEntity>(saved.PartitionKey, history.Value.ToString("D"))).Value;
+            Assert.AreEqual(6, revision.GetInt32("Version"));
+
+            string original = JsonMarshaller.Marshall(messages.Single().Value!);
+            Uri endpoint = new(messages[0].Value!.Parameters["INVOICE_URL"].ToString()!);
+            string token = QueryHelpers.ParseQuery(endpoint.Query)["token"].ToString();
+            string html = await host.Services.GetRequiredService<HTMLFlow>().RunAsync(
+                request.BillerID, request.InvoiceID, token, CancellationToken.None);
+            StringAssert.Contains(html, "Synthetic customer");
+            await issue.RunAsync(request, null, CancellationToken.None);
+            Assert.HasCount(2, messages);
+            Assert.IsTrue(original == JsonMarshaller.Marshall(messages[1].Value!),
+                "An eligible replay must preserve the frozen notification payload.");
+
+            InvoiceLifecycleFunctions handler = new(host.Services.GetRequiredService<InvoiceLifecycleFlow>());
+            DefaultHttpContext context = new();
+            context.User = await HttpBoundaryTests.Parser().ParseAsync(HttpBoundaryTests.Token(
+                [new Claim(ClaimTypes.Sid, request.BillerID.ToString()), new Claim(ClaimTypes.GroupSid, request.Tenant.ToString())]));
+            ChangeInvoiceRecipientLinkRequest replace = new()
+            {
+                Operation = Guid.NewGuid(),
+                ExpectedGeneration = checkpoint.FrozenRecipientLink.Generation,
+                Reason = "Synthetic replacement after the managed invoice was issued"
+            };
+            IActionResult changed = await handler.ReplaceInvoiceRecipientLink(context.Request,
+                request.BillerID, request.InvoiceID, replace, default);
+            Assert.IsInstanceOfType<OkObjectResult>(changed);
+            InvoiceRecipientLinkResult replacement = (InvoiceRecipientLinkResult)((OkObjectResult)changed).Value!;
+            Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
+            Assert.IsNotNull(replacement.Url);
+            Assert.AreEqual(replacement.Link.IssuedAt.AddDays(90), replacement.Link.ExpiresAt);
+
+            HTMLFlow viewer = host.Services.GetRequiredService<HTMLFlow>();
+            string newToken = QueryHelpers.ParseQuery(new Uri(replacement.Url).Query)["token"].ToString();
+            StringAssert.Contains(await viewer.RunAsync(request.BillerID, request.InvoiceID, newToken, default), "Synthetic customer");
+            ApplicationException denied = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+                viewer.RunAsync(request.BillerID, request.InvoiceID, token, default));
+            Assert.AreEqual(403, denied.ErrorCode);
+            await issue.RunAsync(request, null, CancellationToken.None);
+            Assert.HasCount(2, messages);
+            TableEntity replaced = (await invoices.GetEntityAsync<TableEntity>(saved.PartitionKey, saved.RowKey)).Value;
+            Assert.AreEqual(scopedItems, InvoiceCheckpoint.HasBillerScopedItems(replaced));
+            InvoiceLifecycleSnapshot replacedCheckpoint = InvoiceCheckpoint.ReadEvidence(replaced);
+            Assert.AreEqual(checkpoint.FrozenRecipientLink, replacedCheckpoint.FrozenRecipientLink);
+            Assert.AreEqual(replacement.Link.Generation, replacedCheckpoint.RecipientLink!.Generation);
+        });
+    }
+
+    private static async Task RunWithManagedRecipientLinks(Guid biller, Func<Task> run)
+    {
+        BillingOptions options = host!.Services.GetRequiredService<IOptions<BillingOptions>>().Value;
+        bool enabled = options.ManagedRecipientLinksEnabled;
+        Guid[] allowlist = options.ManagedRecipientLinkBillerAllowlist;
+        Dictionary<int, string> keys = options.RecipientLinkSigningSecrets;
+        try
+        {
+            options.ManagedRecipientLinksEnabled = true;
+            options.ManagedRecipientLinkBillerAllowlist = [biller];
+            options.RecipientLinkSigningSecrets = new(keys)
+            {
+                [options.RecipientLinkKeyVersion] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            };
+            await run();
+        }
+        finally
+        {
+            options.ManagedRecipientLinksEnabled = enabled;
+            options.ManagedRecipientLinkBillerAllowlist = allowlist;
+            options.RecipientLinkSigningSecrets = keys;
+        }
     }
 
     [TestMethod]

@@ -237,6 +237,29 @@ validates schema 5 independently and follows the observed invoice's committed
 history and conditional version.
 [Managed-link validation](invoice-recipient-links.md#managed-link-validation)
 
+The managed-operation case exercises owner and group authorization, 90-day
+replacement, exact retry, superseded-link denial, revocation and committed
+history. It opens the returned HTTPS URL on a hostname bound to the verified
+TEST Function App and checks the same URL after revocation. The cleanup
+verifier checks schema 6 and its history envelopes against the owned parent.
+
+The loopback Table test enables issuance for one synthetic biller. It reads
+the saved schema-7 checkpoint and committed history independently, verifies
+the 90-day lifetime and public view, and checks that an eligible retry reuses
+the frozen notification. The owning biller's replacement uses the Functions
+handler and the real Table adapter. The replacement opens the invoice, the
+original URL is denied, and another issuance retry adds no notification.
+Core cases cover the expiry boundary and a revocation racing an already
+accepted enqueue.
+
+Before enabling issuance for the reference biller in TEST, deploy the
+schema-7-capable trusted harness with issuance disabled. The hosted delivery
+and manual email tests continue to render legacy links using the saved
+credential. With managed issuance enabled, they verify the committed original
+generation, lifetime and rejection of a mismatched credential. Verify the
+original URL from the approved TEST mailbox against the deployed public route
+before extending issuance beyond the pilot.
+
 ## Invoice-item resource-token verification (B07)
 
 Azure [Table SAS access ranges](https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas#specify-table-access-ranges) filter queries to the authorized range. The deployed point-read assertion therefore expects 404 for the second, out-of-range invoice and independently checks with the fixture credential that its item still exists with the same ETag. A query-only credential must reject an insert with 403.

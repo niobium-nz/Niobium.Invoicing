@@ -20,6 +20,8 @@ Later payments, cancellation and notification acknowledgement retain that
 revision in the history chain. Status and debug reads return 404 for a soft-deleted invoice.
 Issuance edits and new sends are blocked. Existing recipient links still show
 the original invoice obligation, including cancellation if it has occurred.
+The owning biller may revoke a managed link after archival. New replacements
+are available before soft deletion.
 The owning biller can browse history or record payment and cancellation evidence
 through the existing authenticated routes.
 

@@ -58,6 +58,7 @@ internal sealed class IssuanceScenario
     {
         get; set;
     }
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
     internal BillingOptions Options { get; } = new() { GetInvoiceEndpoint = "https://invoice.example.invalid", InvoiceTokenSecretSalt = "synthetic-test-secret-not-for-production" };
     internal bool FailDelete
     {
@@ -187,7 +188,7 @@ internal sealed class IssuanceScenario
         IOptions<BillingOptions> options = Microsoft.Extensions.Options.Options.Create(Options);
         GenericDomainRepository<InvoiceDomain, Invoice> domains = new(
             () => new InvoiceDomain(options, new Lazy<IRepository<Invoice>>(() => InvoiceRepo.Object), [],
-                History.Domains(), ItemStore, TimeProvider.System, PaymentRecords.Payments.Object, PaymentRecords.Postings.Object, PaymentRecords.Index.Object),
+                History.Domains(), ItemStore, Clock, PaymentRecords.Payments.Object, PaymentRecords.Postings.Object, PaymentRecords.Index.Object),
             new Lazy<IRepository<Invoice>>(() => InvoiceRepo.Object));
         Mock<IMessagingBroker<NotifyCommand>> broker = new(MockBehavior.Strict);
         broker.Setup(b => b.EnqueueAsync(It.IsAny<IEnumerable<MessagingEntry<NotifyCommand>>>(), It.IsAny<CancellationToken>()))
@@ -202,7 +203,7 @@ internal sealed class IssuanceScenario
     internal InvoiceDomain Domain(TimeProvider? clock = null)
     {
         InvoiceDomain domain = new(Microsoft.Extensions.Options.Options.Create(Options), new(() => InvoiceRepo.Object), [],
-            History.Domains(), ItemStore, clock ?? TimeProvider.System, PaymentRecords.Payments.Object, PaymentRecords.Postings.Object, PaymentRecords.Index.Object);
+            History.Domains(), ItemStore, clock ?? Clock, PaymentRecords.Payments.Object, PaymentRecords.Postings.Object, PaymentRecords.Index.Object);
         domain.Initialize(Invoice.BuildPartitionKey(Request.BillerID), Invoice.BuildRowKey(Request.InvoiceID));
         return domain;
     }

@@ -20,14 +20,19 @@ internal static class InvoiceHistoryFixture
             || !Conditional(owned))
             throw Invalid();
         ArgumentNullException.ThrowIfNull(deleteOwnedInvoice);
-        Guid? referenced = InvoiceCheckpoint.ReadHistoryReference(owned, out bool softDeleted);
+        Guid? referenced = InvoiceCheckpoint.ReadHistoryReference(owned, out bool softDeleted, out int lifecycleVersion);
         bool expected = referenced.HasValue;
         DateTimeOffset created = Invoice.ParseID(invoice);
         List<TableEntity> revisionRows = await ReadAsync(revisions, owned.PartitionKey, created, false, expected, cancellationToken);
         List<TableEntity> partRows = await ReadAsync(parts, owned.PartitionKey, created, true, expected || revisionRows.Count > 0, cancellationToken);
 
         Dictionary<Guid, int?> selected = revisionRows.ToDictionary(row => Guid.ParseExact(row.RowKey, "D"), row => row.GetInt32("Version"));
-        if ((referenced.HasValue && (!selected.TryGetValue(referenced.Value, out int? version) || (version == 3) != softDeleted))
+        // A frozen-link history candidate may be written before its parent commits lifecycle schema 7.
+        if ((referenced.HasValue && (!selected.TryGetValue(referenced.Value, out int? version)
+                || (version is 3 or 5 or 7) != softDeleted || (version is 4 or 5) != (lifecycleVersion == 6)
+                || (version is 6 or 7) != (lifecycleVersion == 7)))
+            || (lifecycleVersion < 5 && selected.Values.Any(version => version is 4 or 5))
+            || (lifecycleVersion < 7 && selected.Values.Contains(7))
             || partRows.Any(row => !selected.ContainsKey(row.GetGuid("Revision")!.Value)))
             throw Invalid();
 
@@ -54,7 +59,7 @@ internal static class InvoiceHistoryFixture
                 cancellationToken: cancellationToken))
             {
                 if (result.Count >= 10000 || row.PartitionKey != biller || row.GetDateTimeOffset("InvoiceCreated") != invoice
-                    || (part ? row.GetInt32("Version") != 1 : row.GetInt32("Version") is not (1 or 2 or 3))
+                    || (part ? row.GetInt32("Version") != 1 : row.GetInt32("Version") is not (1 or 2 or 3 or 4 or 5 or 6 or 7))
                     || !Conditional(row) || String.IsNullOrWhiteSpace(row.RowKey))
                     throw Invalid();
                 if (part)

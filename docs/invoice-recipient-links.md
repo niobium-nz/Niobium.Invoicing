@@ -50,9 +50,10 @@ verification for biller-managed links requires a TEST signing key.
 
 The owner approved a 90-day lifetime for new and replacement links on
 4 December 2026 (Pacific/Auckland), measured from their committed issue
-time. The owning biller can revoke a link or share a replacement through
-their usual customer channel. Use an explicit stored version to select
-managed validation. Existing saved tokens continue through the legacy matcher.
+time. The owning biller can revoke or replace a managed link and share
+the replacement through their usual customer channel. An explicit
+stored version selects managed validation. Existing saved tokens
+continue through the legacy matcher.
 For managed links, validation requires the committed generation, a matching
 credential and a time strictly before its expiry. Revoked, superseded and
 expired credentials use the same denial as a mismatch. Cancellation keeps
@@ -67,28 +68,45 @@ while that generation is eligible. The older public path sees an empty
 legacy token on managed rows. Commit the link state under the invoice ETag
 and a lifecycle version that fences older writers.
 
-Enable issuance only after compatible readers and writers are deployed.
-After the first managed link is committed, rollback pauses new issuance and
-retains a release that reads and enforces managed state. The legacy reader
-continues to serve invoices with saved legacy tokens.
+After the signing secret is configured, use
+`BillingOptions:ManagedRecipientLinksEnabled` to enable issuance. Populate
+`BillingOptions:ManagedRecipientLinkBillerAllowlist` to limit an enabled
+deployment to specified billers during the staged rollout. The issuer selects
+a managed link when freezing a prepared, tokenless invoice for notification.
+Previously saved legacy tokens are reused for their existing notifications.
+Pausing issuance keeps managed readers and the configured signing versions
+available for eligible replays. After issuance creates a schema-7 invoice,
+recovery needs a host that supports schema 7.
 [Lifecycle compatibility](invoice-lifecycle.md)
 
-## Replacement and notification replay
+## Replacement, revocation and notification replay
 
-Use an explicit biller action for replacement or revocation, with the
-owning biller and management group verified against the invoice. Record the
-actor, reason, time, operation identity and expected generation. Commit the
-new generation or revocation with its history reference using the same
-conditional invoice write. A retry of a replacement returns the existing
-result while that generation is current. Requests referring to a superseded
-generation conflict. Require no-store on responses with a usable
-URL. Record audit metadata without the credential.
+The owner-only recipient-link routes verify the biller and management group
+against the invoice. Use the current generation, a stable operation UUID
+and a reason to revoke or replace it. The latest operation and generation
+commit in the same conditional invoice write as the immutable history
+reference. Schema 7 also retains the original notification generation.
+Those history snapshots contain
+operation metadata and public link dates. The response to a successful
+replacement carries the URL and no-store headers for the biller to share.
+An exact retry returns the same result while its change is current.
+Requests referring to a superseded generation conflict. Revocation
+takes effect when its conditional write commits.
+
+Managed signing uses an independent, randomly generated 32-byte secret
+per environment, stored as base64 in a Key Vault reference under
+`BillingOptions:RecipientLinkSigningSecrets:<version>`. The first key
+version is 1. Select a new number to rotate keys and retain prior keys to
+reproduce eligible replacements on exact retries. Replacement requires a
+configured signing version. Revocation and public validation use the
+committed link metadata.
 [History commit model](invoice-history.md#commit-and-failure-behavior)
 
-Keep the original link generation and endpoint in the frozen notification
-identity. Exact eligible replays use the original link and message body.
-If the original generation is expired or revoked, hold new enqueues using
-it and surface the state for recovery. An acknowledgement for an already
+The invoice commits the original link generation and endpoint alongside
+its frozen notification identity. Exact eligible replays use the original
+link and message body.
+If the original generation has expired, was revoked, or was superseded,
+the notification flow holds new enqueues. An acknowledgement for an already
 accepted enqueue still records that fact against the original generation.
 An email already queued can still contain the old URL. The current public
 view enforces its revoked or expired state. A separate deliberate resend

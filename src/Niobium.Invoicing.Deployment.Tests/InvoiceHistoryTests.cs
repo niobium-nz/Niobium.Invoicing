@@ -2,6 +2,7 @@ using System.Net;
 using Azure.Data.Tables;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.History;
+using Niobium.Invoicing.Testing;
 
 namespace Niobium.Invoicing.Deployment.Tests;
 
@@ -120,9 +121,10 @@ public sealed partial class DeployedInvoiceTests
                 Assert.Fail("Rejected oversized input must not leave any history revision or part.");
     }
 
-    private static async Task AssertNotificationHistory(Guid owner, long id)
+    private static async Task AssertNotificationHistory(Guid owner, long id, TableEntity saved)
     {
-        var entries = await ReadHistory(id, owner);
+        bool usesLegacyLink = !string.IsNullOrWhiteSpace(saved.GetString(nameof(Invoice.Token)));
+        var entries = await ReadHistory(id, owner, expectedLifecycleVersion: usesLegacyLink ? 2 : 7);
         Assert.AreEqual(InvoiceChangeKind.NotificationQueued, entries[0].Revision.ReadChange().Kind);
         var frozen = entries.Single(entry => entry.Revision.ReadChange().Kind == InvoiceChangeKind.Frozen);
         Assert.AreEqual(InvoicePreparationStage.Frozen, frozen.Snapshot.Preparation);
@@ -133,6 +135,14 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(InvoiceDeliveryState.Delivering, entries[0].Snapshot.Lifecycle!.Delivery);
         Assert.IsNull(entries[0].Snapshot.Lifecycle!.ConfirmedDeliveredAt);
         Assert.IsTrue(entries.All(entry => entry.Snapshot.Invoice.Token == null));
+        if (!usesLegacyLink)
+        {
+            InvoiceRecipientLink? recorded = InvoiceCheckpoint.ReadEvidence(saved).FrozenRecipientLink;
+            Assert.IsNotNull(recorded);
+            InvoiceRecipientLinkDetails expected = new(recorded.Generation, recorded.IssuedAt, recorded.ExpiresAt, recorded.RevokedAt);
+            Assert.AreEqual(expected, frozen.Snapshot.Lifecycle!.FrozenRecipientLink);
+            Assert.AreEqual(expected, entries[0].Snapshot.Lifecycle!.FrozenRecipientLink);
+        }
         Invoice current = (await services.GetRequiredService<IRepository<Invoice>>().RetrieveAsync(
             Invoice.BuildPartitionKey(owner), Invoice.BuildRowKey(id)))!;
         Assert.IsTrue(InvoiceRevision.MatchesInvoice(entries[0].Snapshot, current),

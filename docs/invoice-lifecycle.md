@@ -62,7 +62,10 @@ The framework's typed canonical queue keeps its type-derived name. See the
 The consumer checks the Service Bus envelope ID against the event ID. It resolves
 the canonical `invoiceID@biller` reference, requires the `Invoice` channel and
 the exact tenant used by the original notification, and loads that particular
-invoice. The invoice domain requires the saved frozen operation and link context.
+invoice. The invoice domain requires the saved frozen operation and endpoint.
+For managed notifications, receipts and submission failures correlate with the
+original frozen link generation, including after expiry, replacement or
+revocation. Legacy notifications correlate with the saved token.
 The projected row is keyed by the business properties `Biller` and `InvoiceID`,
 mapped to Table Storage keys with `EntityKey`. It binds the opaque submission
 and provider-message identifiers without knowing their representation.
@@ -166,6 +169,15 @@ soft deletion and cancellation. Earlier schemas continue to supply their existin
 history and preparation states. Old lifecycle writers reject schema 5. Its
 absent legacy Token also prevents an old public reader from accepting a managed
 credential. [Managed recipient links](invoice-recipient-links.md#managed-link-validation)
+
+Schema 6 records the latest link operation with the current link and verified
+history reference. Schema 7 also retains the original managed notification link
+through later changes to the current link. History envelopes 4 and 5 cover link
+operations without the original link. Envelopes 6 and 7 include its issue and
+expiry dates and generation for ordinary and soft-deleted invoices respectively.
+All four omit the credential and digest. Writers that support only schema 6
+reject schema 7 before they can erase the original link.
+[Recipient link operations](invoice-recipient-links.md#replacement-revocation-and-notification-replay)
 
 Deploy the reviewed trusted-harness compatibility increment before this application
 change. Existing invoice keys, tokens, monetary values, v1 content fingerprints,

@@ -188,6 +188,7 @@ public partial class InvoiceDomain(
     public async Task OnDeliveredAsync(string token, CancellationToken cancellationToken)
     {
         Invoice sent = await GetEntityAsync(cancellationToken);
+        InvoiceRecipientLink? sentLink = Lifecycle(sent).FrozenRecipientLink;
         DateTimeOffset acknowledgedAt = DateTimeOffset.UtcNow;
         for (int attempt = 0; attempt < 3; attempt++)
         {
@@ -196,11 +197,12 @@ public partial class InvoiceDomain(
             // cancellation/payment finding. Retry only conditional conflicts.
             await ReloadAsync(cancellationToken);
             Invoice current = await GetEntityAsync(cancellationToken);
-            if (current.GetPreparationStage() != InvoicePreparationStage.Frozen || current.Token != token
+            InvoiceLifecycleSnapshot lifecycle = Lifecycle(current);
+            if (lifecycle.Preparation != InvoicePreparationStage.Frozen || lifecycle.FrozenRecipientLink != sentLink
+                || !MatchesFrozenNotificationToken(current, lifecycle, token)
                 || current.IssuanceFingerprint != sent.IssuanceFingerprint
                 || current.IssuanceNotificationEndpoint != sent.IssuanceNotificationEndpoint)
                 throw Conflict("Notification does not match the frozen invoice.");
-            InvoiceLifecycleSnapshot lifecycle = Lifecycle(current);
             if (current.Delivered.HasValue)
                 return;
             RequireConditionalVersion(current);

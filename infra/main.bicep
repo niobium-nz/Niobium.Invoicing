@@ -118,6 +118,20 @@ var notificationFailureSettings = useNotificationFailureQueue ? [] : [
   }
 ]
 
+var recipientLinkSigningSettings = environmentName == 'test' ? [
+  {
+    name: 'KV_BILLINGOPTIONS__RECIPIENTLINKSIGNINGSECRETS__1'
+    value: ''
+  }
+] : []
+
+var publicBillingEndpointSettings = environmentName == 'test' && !empty(customDomainName) ? [
+  {
+    name: 'BILLINGOPTIONS__GETINVOICEENDPOINT'
+    value: 'https://${customDomainName}'
+  }
+] : []
+
 var dataStorageAccountName = replace('${appShortName}-${abbrs.storageStorageAccounts}d${environmentName}', '-', '')
 var configuredStorageTables = filter(split(storageTableNames, ','), tableName =>
   !empty(tableName) && !contains(['invoicedraft', 'billerinvoiceitem'], toLower(tableName)))
@@ -181,10 +195,14 @@ var scopedItemPilotSettings = [
     value: environmentName == 'test' ? 'true' : 'false'
   }
 ]
-var normalizedScopedItemPilotSetting = replace(toLower(scopedItemPilotSetting), '__', ':')
-var reservedScopedItemPilotSettings = [normalizedScopedItemPilotSetting, 'kv_${normalizedScopedItemPilotSetting}']
+var deploymentSettings = concat(scopedItemPilotSettings, recipientLinkSigningSettings, publicBillingEndpointSettings)
+var normalizedDeploymentSettingNames = map(deploymentSettings, setting => replace(toLower(setting.name), '__', ':'))
+var reservedDeploymentSettingNames = flatten(map(normalizedDeploymentSettingNames, settingName => [
+  settingName
+  startsWith(settingName, 'kv_') ? substring(settingName, 3) : 'kv_${settingName}'
+]))
 var callerAppSettings = filter(appSettings, setting =>
-  !contains(reservedScopedItemPilotSettings, replace(toLower(setting.name), '__', ':')))
+  !contains(reservedDeploymentSettingNames, replace(toLower(setting.name), '__', ':')))
 
 module app 'function-app.bicep' = {
   dependsOn: [
@@ -199,7 +217,14 @@ module app 'function-app.bicep' = {
     httpPerInstanceConcurrency: 2
     userAssignedManagedIdentityName: sharedManagedIdentityName
     environmentName: environmentName
-    appSettings: concat(callerAppSettings, serviceBusSettings, notificationReceiptSettings, notificationFailureSettings, storageSettings, scopedItemPilotSettings)
+    appSettings: concat(
+      callerAppSettings,
+      serviceBusSettings,
+      notificationReceiptSettings,
+      notificationFailureSettings,
+      storageSettings,
+      deploymentSettings
+    )
     customDomainName: customDomainName
     userIdentityPrincipalId: userIdentityPrincipalId
     isInteractiveDeployer: isInteractiveDeployer
