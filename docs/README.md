@@ -48,6 +48,7 @@ The later [Q28 business-decision follow-up](decisions-and-risks.md#q28-business-
 | [Authentication and MCP OAuth](authentication-and-mcp-oauth.md) | Approved service OAuth design, static clients, scopes, identity mapping and diagrams | OAuth implementation, business mapping or metadata changes |
 | [Authentication rollout](authentication-rollout.md) | Coordinated package adoption, security tests and customer Entra cutover | Implementation and verified deployment evidence changes |
 | [API and messaging](api-and-messaging.md) | Routes, authorization, wire contracts, retries | Triggers, middleware, DTOs or messages change |
+| [Identity Profile environments](identity-profile-environments.md) | Same-environment routing, controls, fixture and deployment checks | Identity dependency or environment wiring changes |
 | [Security](security.md) | Controls, assumptions, data handling | Identity, permissions or rendering changes |
 | [Configuration and development](configuration-and-development.md) | Settings and safe commands | SDK, options, setup or tooling changes |
 | [GitHub environment configuration](environment-configuration.md) | Existing fixture settings, repository scope, biller mapping and production token use | Fixture consumers, environment bindings or onboarding requirements change |
