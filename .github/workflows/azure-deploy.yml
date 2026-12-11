@@ -110,14 +110,32 @@ jobs:
           APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT: 'https://staging.api.invoicing.niobium.co.nz'
           APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENAUDIENCE: 'Niobium.Invoicing.Client.Test'
           APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENISSUER: 'Niobium.Invoicing.Server.Test'
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: '95b52e52-dc79-4ac0-a53f-1acb10238888'
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: '-----BEGIN PUBLIC KEY-----MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlmuIHhRUT+IvTdTajuOEdPZ75pqJrajOyDdJqf42siofTKHCPCZqtWaftL8Jae5VMHUNCflXzm9aKTLgerAxrGyCL3BkZj/dj4KjbeFoY1Akz5EJd5qjRNtzdoqUkDsuaigJTDDhyHvdVKRHzYAJSKgiw9CLRkzyKDZAp1Fxm2xICzRoF9OfH0jv5Qn11gkMHrkVkB6nv7QD3EGS2rnDwKudjnlsvgjpoNMMNvY7EHqkuxjHdGh4Hy7M3UXl50Bft9ky3gKeCgpvVYRPXHdT6k3e+81J7liEJYdVb5taPeNf3wB8WCP8Xc7FO6vod9ziDIkJv+xqUWYtlyGZBGTBrQIDAQAB-----END PUBLIC KEY-----'
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.TEST_IDENTITY_APPLICATION_ID }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
           APPSETTING_PROFILEOPTIONS__PROFILEAPPID: 'e514f381-77cd-4ce9-ab6c-1a960fc7d9ed'
-          APPSETTING_PROFILEOPTIONS__PROFILESERVICEHOST: 'https://api.identity.niobium.co.nz'
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.TEST_IDENTITY_ASSERTION_ISSUER }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENENDPOINT: 'token'
+          APPSETTING_IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__0: ${{ vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
+          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__EXCHANGERESOURCE: ${{ vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
+          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYAPPLICATIONID: ${{ vars.TEST_IDENTITY_APPLICATION_ID }}
+          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYSUBJECTID: ${{ vars.TEST_IDENTITY_MAPPED_SUBJECT_ID }}
+          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__BILLERID: ${{ vars.TEST_INVOICE_BILLER }}
+          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MANAGEMENTGROUPID: ${{ vars.TEST_REFERENCE_MANAGEMENT_GROUP_ID }}
           APPSETTING_NOTIFICATIONQUEUEOPTIONS__FULLYQUALIFIEDNAMESPACE: 'niobiumnotify-sb-test.servicebus.windows.net'
           APPSETTING_BILLINGOPTIONS__INVOICETOKENSECRETSALT: '1234567890'
           APPSETTING_KV_INVOICEMCPENTRACONFIGURATION: ${{ secrets.APPSETTING_INVOICEMCPENTRACONFIGURATION }}
         run: |
+          for setting in APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER \
+            APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY \
+            APPSETTING_IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__0 APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__EXCHANGERESOURCE \
+            APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYSUBJECTID \
+            APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__BILLERID \
+            APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MANAGEMENTGROUPID; do
+            if [[ -z "${!setting}" ]]; then
+              echo "Missing approved TEST exchange configuration: $setting" >&2
+              exit 1
+            fi
+          done
           if [[ -z "$APPSETTING_KV_INVOICEMCPENTRACONFIGURATION" ]]; then
             unset APPSETTING_KV_INVOICEMCPENTRACONFIGURATION
           fi
@@ -135,13 +153,68 @@ jobs:
       - name: Run deployed integration tests
         # The asynchronous/read-only waits alone can consume 15 minutes; leave time for cleanup.
         timeout-minutes: 30
-        env:
+        env: &deployed_test_env
           TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
           TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
           TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}
           TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
           TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
-        run: dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --report-trx --results-directory artifacts/deployed
+          TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
+          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.TEST_IDENTITY_ASSERTION_ISSUER }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.TEST_IDENTITY_APPLICATION_ID }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
+        run: &run_deployed_tests |
+          python3 - <<'PYTEST'
+          import base64
+          import json
+          import os
+          import re
+          import subprocess
+          from urllib.error import URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, request, response, code, message, headers, location):
+                  return None
+
+          def issue(opener, application, fixture):
+              login = f"{application}|{fixture['username']}:PIN:{fixture['password']}".encode('ascii')
+              header = 'Basic ' + base64.b64encode(login).decode('ascii')
+              request = Request('https://test.api.identity.niobium.co.nz/auth',
+                                headers={'Authorization': header})
+              try:
+                  with opener.open(request, timeout=25) as response:
+                      scheme, _, token = response.headers.get('Authorization', '').partition(' ')
+              except URLError as error:
+                  raise SystemExit(f'Identity TEST login failed (HTTP {getattr(error, "code", "unavailable")}).') from None
+              if scheme.lower() != 'bearer' or not re.fullmatch(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2}', token):
+                  raise SystemExit('Identity TEST login did not return a bearer assertion.')
+              print(f'::add-mask::{token}', flush=True)
+              return token
+
+          source = subprocess.run(['az', 'keyvault', 'secret', 'show',
+                                   '--vault-name', 'niobiuminvoicing-kv-test',
+                                   '--name', 'INVOICING-EXCHANGE-TEST-SIGN-INS',
+                                   '--query', 'value', '--output', 'tsv', '--only-show-errors'],
+                                  capture_output=True, text=True, timeout=45)
+          if source.returncode:
+              raise SystemExit('The TEST runner could not read the approved fixture credentials.')
+          try:
+              fixtures = json.loads(source.stdout)
+              application = os.environ['APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE']
+              if fixtures['applicationId'] != application:
+                  raise SystemExit('The TEST sign-ins are registered to a different application.')
+              opener = build_opener(NoRedirect())
+              environment = os.environ.copy()
+              for kind in ('mapped', 'unmapped'):
+                  environment[f'TEST_IDENTITY_{kind.upper()}_ASSERTION'] = issue(opener, application, fixtures[kind])
+          except (KeyError, TypeError, ValueError):
+              raise SystemExit('The approved TEST sign-in configuration has an invalid format.') from None
+          raise SystemExit(subprocess.call(['dotnet', 'test', '--project',
+              'src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj',
+              '--configuration', 'Release', '--report-trx', '--results-directory', 'artifacts/deployed'], env=environment))
+          PYTEST
       - name: Report generated test fixture identifiers
         if: always()
         run: |
@@ -220,13 +293,8 @@ jobs:
       - name: Run trusted deployed integration tests at ${{ steps.source.outputs.sha }}
         if: steps.source.outputs.available == 'true'
         timeout-minutes: 30
-        env:
-          TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
-          TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
-          TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}
-          TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
-          TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
-        run: dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --report-trx --results-directory artifacts/deployed
+        env: *deployed_test_env
+        run: *run_deployed_tests
       - name: Upload trusted deployed test results
         if: always() && steps.source.outputs.available == 'true'
         uses: actions/upload-artifact@v4
