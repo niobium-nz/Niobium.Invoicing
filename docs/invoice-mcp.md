@@ -1,5 +1,7 @@
 # Invoice MCP
 
+> **Authentication redesign approved 11 December 2026:** use the [Invoicing OAuth design](authentication-and-mcp-oauth.md) and [migration checklist](authentication-rollout.md) for new authentication work. Invoicing owns its MCP authorization server; Identity remains headless; clients are statically registered and no separate scope-consent page is required. The Entra customer setup below documents the existing implementation pending verified cutover, not the target architecture. Entra workload authentication for Profile remains separate and must be preserved.
+
 The Invoicing MCP endpoint lets a signed-in biller inspect invoice status,
 preview totals and save and retrieve drafts. The stateless Streamable HTTP
 endpoint is `/mcp`. The Azure Functions route delegates protocol handling to the
@@ -39,10 +41,11 @@ carrying both `invoicing.mcp.read` and `invoicing.mcp.draft`. Sending,
 cancellation and payment tools require their own approved scopes under Q29.
 [Business decisions](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations)
 
-## ChatGPT with Entra OAuth
+## Existing ChatGPT with Entra OAuth - superseded target
 
-The owner selected ChatGPT with Entra OAuth on 1 December 2026. The MCP endpoint
-can validate Entra v2 access tokens for a dedicated Invoicing resource app. This
+The owner selected ChatGPT with Entra OAuth on 1 December 2026. That target was superseded by the 11 December redesign linked above; this section is retained to describe the pre-cutover implementation, not as new onboarding guidance.
+
+The MCP endpoint can validate Entra v2 access tokens for a dedicated Invoicing resource app. This
 path uses a single authorized Entra tenant and ChatGPT OAuth client, the
 delegated `Invoicing.Read` scope, and an explicit mapping from each approved
 Entra object ID to a biller and management group. The mapping is applied after

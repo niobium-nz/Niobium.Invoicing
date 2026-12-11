@@ -11,6 +11,9 @@ param appShortName string
 @description('App settings to project into the container app environment.')
 param appSettings array = []
 
+@description('Identity Profile origin supplied by the Invoicing deployment environment.')
+param profileServiceHost string = ''
+
 @description('Automatically set by azd. True if the app already exists.')
 param appExists bool = false
 
@@ -199,7 +202,17 @@ var scopedItemPilotSettings = [
     value: environmentName == 'test' ? 'true' : 'false'
   }
 ]
-var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings)
+var profileSettings = empty(profileServiceHost) ? [] : [
+  {
+    name: 'ProfileOptions__ProfileServiceHost'
+    value: profileServiceHost
+  }
+  {
+    name: 'AZURE_CLIENT_ID'
+    value: sharedManagedIdentity.outputs.clientId
+  }
+]
+var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, profileSettings)
 var normalizedDeploymentSettingNames = map(deploymentSettings, setting => replace(toLower(setting.name), '__', ':'))
 var reservedDeploymentSettingNames = flatten(map(normalizedDeploymentSettingNames, settingName => [
   settingName

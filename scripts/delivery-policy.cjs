@@ -10,6 +10,15 @@ const PIPELINE_FILES = [
   'scripts/test-resources.py',
   'scripts/report-storage-recovery.py',
 ];
+const REVIEWED_WORKFLOW_PATH = '.github/reviewed-pipelines/azure-deploy.yml';
+const REVIEWED_WORKFLOW_SHA = 'a06fda47a47fdf0f9a039ea5cc60183e16ddd3f9';
+const REVIEWED_PIPELINE_BASE = Object.freeze({
+  [WORKFLOW_PATH]: '839e2858f1ecf944b9584460afb506c1bf86fd27',
+  'azure.yaml': '0fd9ff346f436cd831d8b07e1707e4f94fc70253',
+  'scripts/check-coverage.py': '7c2b6a0502f26d7fd7ab9226a991000f2775cfe5',
+  'scripts/test-resources.py': 'fff5459d87802f90683354893415857a51b62a32',
+  'scripts/report-storage-recovery.py': '20b2714270420a13eab9ecb35063dedb73ebbe9e',
+});
 const REQUIRED_JOBS = ['Build and local tests', 'Deploy test and run integration'];
 const REQUIRED_STEP = 'Run deployed integration tests';
 const TRUSTED_TEST_JOB = 'Verify trusted deployed integration';
@@ -40,16 +49,30 @@ function approvedHead(reviews, head) {
 
 async function authenticatePipeline(github, owner, repo, featureSha, trustedSha) {
   if (!/^[0-9a-f]{40}$/.test(trustedSha ?? '')) throw new Error('An immutable trusted main commit is required.');
+  const observed = new Map();
   for (const path of PIPELINE_FILES) {
     // Read Git blob identities through the API. Never download or execute feature policy code.
     const [feature, trusted] = await Promise.all([
       github.rest.repos.getContent({ owner, repo, path, ref: featureSha }),
       github.rest.repos.getContent({ owner, repo, path, ref: trustedSha }),
     ]);
-    if (feature.data.type !== 'file' || trusted.data.type !== 'file' ||
-        !feature.data.sha || feature.data.sha !== trusted.data.sha) {
+    if (feature.data.type !== 'file' || trusted.data.type !== 'file' || !feature.data.sha || !trusted.data.sha) {
       throw new Error(`Untrusted pipeline definition: ${path}. Pipeline changes require reviewed activation on main before automatic certification.`);
     }
+    observed.set(path, { feature: feature.data.sha, trusted: trusted.data.sha });
+  }
+  const changed = PIPELINE_FILES.filter(path => observed.get(path).feature !== observed.get(path).trusted);
+  if (changed.length === 0) return;
+
+  // The reviewed transition is tied to the complete predecessor and the staged blob on immutable main.
+  const reviewedBase = PIPELINE_FILES.every(path => observed.get(path).trusted === REVIEWED_PIPELINE_BASE[path]);
+  if (!reviewedBase || changed.length !== 1 || changed[0] !== WORKFLOW_PATH ||
+      observed.get(WORKFLOW_PATH).feature !== REVIEWED_WORKFLOW_SHA) {
+    throw new Error('Untrusted pipeline definition: no exact reviewed revision for this main pipeline.');
+  }
+  const { data: staged } = await github.rest.repos.getContent({ owner, repo, path: REVIEWED_WORKFLOW_PATH, ref: trustedSha });
+  if (staged.type !== 'file' || staged.sha !== REVIEWED_WORKFLOW_SHA) {
+    throw new Error('Untrusted pipeline definition: staged main workflow does not match its pinned revision.');
   }
 }
 
@@ -197,4 +220,5 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
   core.notice(`Feature commit is eligible for review: ${current.html_url}`);
 }
 
-module.exports = { mergeEligibility, readiness, testedRun, eligibleRun, approvedHead, authenticatePipeline, PIPELINE_FILES };
+module.exports = { mergeEligibility, readiness, testedRun, eligibleRun, approvedHead, authenticatePipeline, PIPELINE_FILES,
+  REVIEWED_WORKFLOW_PATH, REVIEWED_WORKFLOW_SHA, REVIEWED_PIPELINE_BASE };
