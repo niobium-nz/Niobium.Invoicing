@@ -1,0 +1,4 @@
+{
+  "test": "https://test.api.identity.niobium.co.nz",
+  "prod": "https://api.identity.niobium.co.nz"
+}
