@@ -4,6 +4,7 @@ var targetEnvironment = readEnvironmentVariable('AZURE_ENV_NAME', 'dev')
 var usesNotificationDestinations = targetEnvironment == 'test' || targetEnvironment == 'prod'
 
 param environmentName = targetEnvironment
+param profileServiceHost = targetEnvironment == 'test' ? 'https://test.api.identity.niobium.co.nz' : ''
 param notificationReceiptResourceGroup = usesNotificationDestinations ? 'rg-niobium-notify-${targetEnvironment}' : ''
 param enableNotificationSubmissionFailures = usesNotificationDestinations
 param appShortName = readEnvironmentVariable('APP_SHORT_NAME', 'niobiuminvoicing')
