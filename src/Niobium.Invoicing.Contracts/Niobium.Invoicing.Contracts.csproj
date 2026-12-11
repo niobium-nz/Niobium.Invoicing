@@ -29,6 +29,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Set the patched minimum for IdentityModel's transitive cryptography dependency. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Niobium.Abstractions" Version="4.2.66" />
     <PackageReference Include="Niobium.Helper" Version="4.2.66" />
     <PackageReference Include="Niobium.Profile" Version="4.2.66" />
