@@ -1,10 +1,12 @@
 using 'main.bicep'
 
-var targetEnvironment = readEnvironmentVariable('AZURE_ENV_NAME', 'dev')
+// Missing or unregistered environments must not silently inherit any cloud Profile service.
+var targetEnvironment = readEnvironmentVariable('AZURE_ENV_NAME')
+var profileOrigins = loadJsonContent('../src/Niobium.Invoicing.Server/profile-environments.json')
 var usesNotificationDestinations = targetEnvironment == 'test' || targetEnvironment == 'prod'
 
 param environmentName = targetEnvironment
-param profileServiceHost = targetEnvironment == 'test' ? 'https://test.api.identity.niobium.co.nz' : ''
+param profileServiceHost = string(profileOrigins[targetEnvironment])
 param notificationReceiptResourceGroup = usesNotificationDestinations ? 'rg-niobium-notify-${targetEnvironment}' : ''
 param enableNotificationSubmissionFailures = usesNotificationDestinations
 param appShortName = readEnvironmentVariable('APP_SHORT_NAME', 'niobiuminvoicing')
