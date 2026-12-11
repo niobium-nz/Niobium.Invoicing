@@ -4,11 +4,11 @@
 
 ## Baseline and remaining work
 
-This is the Invoicing implementation checklist for the owner-approved 11 December 2026 redesign. It records source findings at `9b1a661f5fa9decb1bf5833265adac10d73cf8f2`; it is not a test certificate. The shared release sequence and assertion/Profile contracts are maintained in [Identity's canonical rollout guide](https://github.com/niobium-nz/Niobium.Identity/blob/201d1947196d2890d8a852dce75a2fce5d679d7f/docs/authentication/rollout-and-acceptance.md).
+This checklist for the owner-approved 11 December 2026 redesign uses Invoicing source baseline `9b1a661f5fa9decb1bf5833265adac10d73cf8f2`. Identity maintains the shared release sequence and assertion and Profile contracts. [Identity rollout guide](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/rollout-and-acceptance.md)
 
 | Source/component | Observed behavior | Required change or proof |
 | --- | --- | --- |
-| [Server project](../src/Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj) | Platform.Identity 4.2.80; Platform.Profile 4.2.70 | Adopt a real reviewed breaking release and compatible affected packages; record resolved graph |
+| [Server project](../src/Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj) | Platform.Identity 4.2.80 and Platform.Profile 4.2.70 | Adopt compatible published 5.0.0 framework packages in the coordinated rollout and record the resolved graph |
 | [Placeholder](../src/Niobium.Invoicing.Server/Placeholder.cs) | GET token route with empty success fallback | POST token endpoint and intentional grant dispatch; fail closed on missing handler |
 | [InvoiceMcp](../src/Niobium.Invoicing.Server/InvoiceMcp.cs) | Accepts recognized application principal, with optional Entra authentication fallback | Accept the intended service resource-restricted token; remove customer Entra fallback at cutover |
 | [InvoiceMcpEntraOptions](../src/Niobium.Invoicing.Server/InvoiceMcpEntraOptions.cs) | Entra tenant/client/resource and object-ID-to-biller mappings | Replace customer OAuth configuration with provider-neutral static clients and service-owned Identity-subject authorization |
@@ -16,7 +16,7 @@ This is the Invoicing implementation checklist for the owner-approved 11 Decembe
 | [InvoiceMcpTools](../src/Niobium.Invoicing.Server/InvoiceMcpTools.cs) | Application-role and biller/group checks | Preserve business checks and bind effective permissions to OAuth scopes |
 | Local and deployed MCP tests | Existing application/Entra-era checks | Add new protocol/security cases; retain ownership, draft and no-side-effect assertions |
 
-No code, package, workflow, secret or deployed configuration is changed by this documentation PR. Framework [PR #10](https://github.com/niobium-nz/Niobium/pull/10) is only a candidate dependency, not the Invoicing authorization server. Its initial CI restore failed and code review recorded unresolved findings. Do not upgrade to invented package versions or use ProjectReferences as release evidence.
+Framework 5.0.0 is available from NuGet. Invoicing's 4.x package graph now sets a patched `Microsoft.Bcl.Cryptography` minimum in Contracts. The authorization server and 5.0.0 adoption follow the work packages below. Use published package metadata as adoption evidence. [Framework Publish run](https://github.com/niobium-nz/Niobium/actions/runs/48729157829)
 
 ## Work packages
 

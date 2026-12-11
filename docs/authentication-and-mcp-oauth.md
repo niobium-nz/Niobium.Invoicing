@@ -4,7 +4,7 @@
 
 **Status: approved target, not implemented by this documentation change.** Source was inspected at `9b1a661f5fa9decb1bf5833265adac10d73cf8f2`. The owner-supplied authentication/MCP redesign review dated 11 December 2026 supersedes the earlier customer-facing Entra OAuth design. It does not remove the existing path merely by documenting its replacement.
 
-Shared authentication, assertion and Profile contracts belong in [Niobium.Identity's canonical guide](https://github.com/niobium-nz/Niobium.Identity/blob/201d1947196d2890d8a852dce75a2fce5d679d7f/docs/authentication/README.md), introduced by [Identity PR #3](https://github.com/niobium-nz/Niobium.Identity/pull/3). That link is pinned to the reviewed documentation candidate so it works before merge. This page owns only Invoicing-specific OAuth, scopes, business identities and operations.
+Niobium.Identity owns the shared authentication, assertion and Profile contracts. This guide covers Invoicing-specific OAuth, scopes, business identities and operations. [Identity authentication guide](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/README.md)
 
 ## Fixed design decisions
 
@@ -69,7 +69,7 @@ flowchart LR
 
 In Identity's inspected `AuthenticationDomain.IssueTokenAsync`, the application GUID is supplied as both audience and the token builder's tenant argument. It must not be treated as an Invoicing management group. Likewise, an Identity user ID is not automatically an approved biller. Resolve the service's existing account/entitlement relationship and preserve Invoicing's rule that a biller belongs to exactly one management group. Where IDs intentionally coincide, prove that relationship from service policy rather than trusting caller input.
 
-The initial framework exchange candidate still looks up generic roles using the assertion's identifiers. That is not Invoicing's required business mapping. Invoicing must own this authorization step before issuing service claims. Reject conflicting biller/group identifiers in routes or request bodies and continue enforcing stored ownership inside tools.
+The generic exchange in Niobium 5.0.0 looks up roles using the assertion's identifiers. Before issuing service claims, Invoicing must resolve the authenticated subject to the biller and management group through its own authorization policy. Reject conflicting biller/group identifiers in routes or request bodies and continue enforcing stored ownership inside tools.
 
 ## Scopes, roles and tool authorization
 
@@ -165,6 +165,6 @@ Return OAuth errors without echoing assertions, code verifiers or sensitive vali
 
 ## Profile and customer Entra separation
 
-[DependencyModule.AddInvoicing](../src/Niobium.Invoicing.Server/DependencyModule.cs) already selects `AddProfile(useServicePrincipalAuthentication: true)`. Preserve that workload path and follow the [canonical Profile trust guide](https://github.com/niobium-nz/Niobium.Identity/blob/201d1947196d2890d8a852dce75a2fce5d679d7f/docs/authentication/profile-workload-trust.md). Validate the Invoicing user locally, then make an independently authorized server-to-server call. Never forward the incoming Invoicing bearer token to Identity.
+[DependencyModule.AddInvoicing](../src/Niobium.Invoicing.Server/DependencyModule.cs) already selects `AddProfile(useServicePrincipalAuthentication: true)`. Preserve that workload path and follow the [canonical Profile trust guide](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/profile-workload-trust.md). Validate the Invoicing user locally, then make an independently authorized server-to-server call. Never forward the incoming Invoicing bearer token to Identity.
 
 At verified cutover, remove the customer Entra fallback, `tid`/`oid` account mappings, customer consent instructions and obsolete settings/secrets. Keep managed identities, workload Entra authentication and Azure deployment credentials. The [migration checklist](authentication-rollout.md) separates these operations and their evidence.
