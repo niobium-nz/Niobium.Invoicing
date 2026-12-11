@@ -73,18 +73,15 @@ origin and the Function App's managed identity for the TEST deployment. This
 lets the existing first-issuance test exercise the permanent reference biller
 against its approved TEST Profile grant.
 
-The staged workflow projects the approved Identity TEST issuer, signing public
+The active workflow projects the approved Identity TEST issuer, signing public
 key, application, exchange client, resource and biller binding. Its candidate
 and immutable-main runners each use Azure login to read the two dedicated
 sign-in fixtures in the TEST vault, sign in to the fixed Identity TEST origin
 and pass freshly issued assertions to the deployed test process. Passwords and
-assertions stay in the protected runner processes. The production job retains
-its existing settings and read-only test contract.
+assertions stay in the protected runner processes.
 
-Install the reviewed workflow in a follow-up PR using its pinned Git blob and
-predecessor pipeline. Retire the staged workflow and pins in that activation PR
-once the candidate and exact-main trusted suites pass and the current head is
-approved.
+The activation installs the reviewed staged Git blob and retires its temporary
+pins. Later feature runs authenticate their active pipeline against exact main.
 
 ### TEST diagnostics workflow activation
 
