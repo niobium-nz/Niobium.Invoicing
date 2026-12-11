@@ -4,8 +4,7 @@ Status: implementation candidate against
 `1771a4ba67b7b9c35f04e0f98a5cc15154ccd0e5`, not a deployed OAuth cutover.
 [Canonical shared contracts](https://github.com/niobium-nz/Niobium.Identity/tree/main/docs/authentication)
 and [the existing OAuth design PR](https://github.com/niobium-nz/Niobium.Invoicing/pull/71)
-remain separate sources of the target design. PR #71 was still open when inspected
-on 11 December 2026 and is not overwritten by this patch.
+remain separate sources of the target design. The browser OAuth design was merged separately and is not activated by this patch.
 
 ## What the patch changes
 
@@ -35,10 +34,12 @@ An empty binding array is accepted as configuration but denies every exchange.
 
 Also configure the published 5.0.0 `IdentityServiceOptions`: exact Identity issuer,
 public key and application audience; registered `TokenExchangeClientIds`; explicit
-Invoicing application resource in `AccessTokenAudience`; service-specific issuer
+Invoicing application HTTPS resource in `InvoiceIdentityBindingOptions:ExchangeResource`; the environment-specific existing API audience in `AccessTokenAudience`; service-specific issuer
 and secret; and appropriate token lifetime. Identity's legacy RSA builder reads
 its `AccessTokenIssuer` setting, so verify the actual emitted issuer rather than
 assuming configuration property names imply a different token contract.
+
+The inbound Identity assertion, requested exchange resource, and issued token audience are three different things. The assertion is for this environment’s registered Identity integration. The caller must request exactly the one HTTPS application resource specified by this deployment. That external resource maps only to this Invoicing API’s own internal audience (for example, `Niobium.Invoicing.Client.Test` in TEST); the issued token carries that audience, which the existing API bearer validator checks. An absent or invalid resource does not fall back to the API audience, a request Host header, or another environment. The token issuer, signing material, allowed clients and approved business bindings are independently environment-specific. Profile calls use a separately configured workload identity and the same-environment Profile service; they do not use this assertion or exchange token. Do not infer Profile partition or biller identity from any token audience.
 
 The supplied Functions binding is `/token`. Keep `AccessTokenEndpoint` equal to
 `token` or `/token`; a different path also needs a corresponding Functions route.
@@ -78,8 +79,12 @@ RSA tokens and mocks role/entitlement/token-issuance infrastructure. It verifies
 mapped business IDs, no generic fallback, rejected assertion roles/body IDs,
 wrong issuer/audience/subject/key/algorithm/lifetime, client/resource failures,
 transport and duplicate-parameter rejection, metadata in the JSON response, and
-the fail-closed Function fallback. These tests are added, not recorded passing.
-They do not prove a deployed Functions pipeline or a real persistence boundary.
+the fail-closed Function fallback. These local checks do not prove the deployed Functions pipeline.
+The TEST-only deployed suite also exchanges a synthetic mapped assertion over HTTP,
+uses the issued bearer to read its own reference invoice, and requires refusal for an
+unrelated biller and an unmapped assertion. Compile-only or mocked checks are not
+rollout evidence: require the exact deployed head to pass those checks in TEST
+before promoting. Do not run fixture-based exchange checks against production.
 
 This is an **application-token exchange fix, not the MCP authorization server**.
 The middleware rejects `scope` and `authorization_code` instead of silently

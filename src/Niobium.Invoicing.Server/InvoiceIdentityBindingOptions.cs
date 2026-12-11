@@ -6,6 +6,9 @@ namespace Niobium.Invoicing.Server;
 /// <summary>Explicit service-owned bindings. An Identity application is not a management group.</summary>
 public sealed class InvoiceIdentityBindingOptions
 {
+    /// <summary>Exact HTTPS resource identifier mapped to this environment’s Invoicing API audience.</summary>
+    public string? ExchangeResource { get; set; }
+
     public InvoiceIdentityBinding[] Bindings { get; set; } = [];
 
     public bool IsValid() => Bindings != null

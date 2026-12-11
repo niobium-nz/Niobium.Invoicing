@@ -33,8 +33,7 @@ public sealed class InvoiceIdentityExchangeTests
         Assert.AreNotEqual(fixture.App, fixture.IssuedTenant);
         CollectionAssert.AreEqual(new[] { "User" }, fixture.IssuedRoles!);
         Assert.IsTrue(fixture.IssuedClaims!.Any(c => c.Key == "IdentitySubject" && c.Value == fixture.Subject.ToString("D")));
-        fixture.Roles.Verify(r => r.RetrieveAsync(Role.BuildPartitionKey(fixture.Group), Role.BuildRowKey(fixture.Biller),
-            null, It.IsAny<CancellationToken>()), Times.Once);
+        fixture.Roles.Verify(r => r.ForBillerAsync(fixture.Group, fixture.Biller, It.IsAny<CancellationToken>()), Times.Once);
         fixture.Descriptor.Verify(d => d.DescribeAsync(fixture.Group, fixture.Biller, "User"), Times.Once);
         Assert.IsFalse(fixture.NextCalled);
         using JsonDocument json = fixture.Response(context);
@@ -44,6 +43,17 @@ public sealed class InvoiceIdentityExchangeTests
         Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
         Assert.AreEqual("no-cache", context.Response.Headers.Pragma.ToString());
         Assert.IsFalse(context.Response.Headers.ContainsKey("Authorization"));
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("")]
+    [DataRow("http://identity.example.invalid")]
+    public async Task Missing_or_invalid_registered_exchange_resource_denies_without_falling_back(string? resource)
+    {
+        using Fixture fixture = new();
+        fixture.Bindings.ExchangeResource = resource;
+        fixture.AssertDenied(await fixture.Invoke(fixture.Form()), "invalid_target");
     }
 
     [TestMethod]
@@ -149,6 +159,7 @@ public sealed class InvoiceIdentityExchangeTests
 
     private sealed class Fixture : IDisposable
     {
+        private const string ApiAudience = "Niobium.Invoicing.Client.Test";
         private const string Resource = "https://invoicing.example.invalid/api";
         private const string Issuer = "https://identity.example.invalid";
         private readonly RSA key = RSA.Create(2048);
@@ -159,7 +170,7 @@ public sealed class InvoiceIdentityExchangeTests
         public readonly Guid Subject = Guid.NewGuid();
         public readonly Guid Biller = Guid.NewGuid();
         public readonly Guid Group = Guid.NewGuid();
-        public readonly Mock<IRepository<Role>> Roles = new(MockBehavior.Strict);
+        public readonly Mock<IInvoiceApplicationRoles> Roles = new(MockBehavior.Strict);
         public readonly Mock<IEntitlementDescriptor> Descriptor = new();
         public readonly Mock<ITokenBuilder> Builder = new(MockBehavior.Strict);
         public readonly InvoiceIdentityBindingOptions Bindings;
@@ -175,24 +186,25 @@ public sealed class InvoiceIdentityExchangeTests
             {
                 IDTokenIssuer = Issuer, IDTokenAudience = App.ToString("D"),
                 IDTokenPublicKey = key.ExportSubjectPublicKeyInfoPem(),
-                AccessTokenEndpoint = "/token", AccessTokenAudience = Resource,
+                AccessTokenEndpoint = "/token", AccessTokenAudience = ApiAudience,
                 TokenExchangeClientIds = ["registered-public-client"], DefaultRole = "User",
             };
             Bindings = new InvoiceIdentityBindingOptions
             {
+                ExchangeResource = Resource,
                 Bindings = [new InvoiceIdentityBinding
                 {
                     IdentityApplicationId = App, IdentitySubjectId = Subject,
                     BillerId = Biller, ManagementGroupId = Group,
                 }],
             };
-            Roles.Setup(r => r.RetrieveAsync(Role.BuildPartitionKey(Group), Role.BuildRowKey(Biller), null, It.IsAny<CancellationToken>()))
-                .ReturnsAsync((Role?)null);
+            Roles.Setup(r => r.ForBillerAsync(Group, Biller, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Array.Empty<string>());
             Descriptor.Setup(d => d.CanDescribe(Group, Biller, "User")).Returns(true);
             Descriptor.Setup(d => d.DescribeAsync(Group, Biller, "User")).ReturnsAsync(Array.Empty<EntitlementDescription>());
             string issued = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
             {
-                Issuer = "https://invoicing.example.invalid", Audience = Resource,
+                Issuer = "https://invoicing.example.invalid", Audience = ApiAudience,
                 Expires = DateTime.UtcNow.AddMinutes(5),
                 SigningCredentials = new(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(new string('s', 64))), SecurityAlgorithms.HmacSha256),
             });
@@ -201,11 +213,11 @@ public sealed class InvoiceIdentityExchangeTests
                 .Callback<Guid, string, IEnumerable<KeyValuePair<string, string>>?, string?, IEnumerable<string>?>((tenant, user, claims, audience, roles) =>
                 {
                     IssuedTenant = tenant; IssuedSubject = user; IssuedClaims = claims?.ToArray(); IssuedRoles = roles?.ToArray();
-                    Assert.AreEqual(Resource, audience);
+                    Assert.AreEqual(ApiAudience, audience);
                 }).ReturnsAsync(issued);
-            middleware = new InvoiceAccessTokenMiddleware(new Lazy<IRepository<Role>>(() => Roles.Object),
+            middleware = new InvoiceAccessTokenMiddleware(Roles.Object,
                 new Lazy<IEnumerable<IEntitlementDescriptor>>(() => [Descriptor.Object]), Builder.Object,
-                new PrincipalParser(Options.Create(options)), new InvoiceIdentityResolver(Options.Create(Bindings)), Options.Create(options));
+                new PrincipalParser(Microsoft.Extensions.Options.Options.Create(options)), new InvoiceIdentityResolver(Microsoft.Extensions.Options.Options.Create(Bindings)), Microsoft.Extensions.Options.Options.Create(Bindings), Microsoft.Extensions.Options.Options.Create(options));
         }
 
         public Dictionary<string, string> Form()

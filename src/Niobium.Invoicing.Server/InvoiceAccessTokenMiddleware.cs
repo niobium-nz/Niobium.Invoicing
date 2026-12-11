@@ -14,11 +14,12 @@ namespace Niobium.Invoicing.Server;
 /// OAuth MCP authorization codes and scoped grants are a separate, unfinished protocol.
 /// </summary>
 public sealed class InvoiceAccessTokenMiddleware(
-    Lazy<IRepository<Role>> rolesRepository,
+    IInvoiceApplicationRoles rolesReader,
     Lazy<IEnumerable<IEntitlementDescriptor>> descriptors,
     ITokenBuilder tokenBuilder,
     PrincipalParser principalParser,
     InvoiceIdentityResolver identityResolver,
+    IOptions<InvoiceIdentityBindingOptions> bindingOptions,
     IOptions<IdentityServiceOptions> options) : IMiddleware
 {
     public async Task InvokeAsync(HttpContext context, RequestDelegate next)
@@ -80,8 +81,11 @@ public sealed class InvoiceAccessTokenMiddleware(
             await ErrorAsync(context, "invalid_client");
             return;
         }
-        if (!TokenExchangeProtocol.IsResourceIdentifier(configured.AccessTokenAudience)
-            || !String.Equals(exchange.Resource, configured.AccessTokenAudience, StringComparison.Ordinal))
+        // The registered external resource identifies this API; its existing bearer validator
+        // requires the internal audience for this deployment. Never use a caller-supplied audience.
+        string? resource = bindingOptions.Value.ExchangeResource;
+        if (!TokenExchangeProtocol.IsResourceIdentifier(resource) || String.IsNullOrWhiteSpace(configured.AccessTokenAudience)
+            || !String.Equals(exchange.Resource, resource, StringComparison.Ordinal))
         {
             await ErrorAsync(context, "invalid_target");
             return;
@@ -113,10 +117,7 @@ public sealed class InvoiceAccessTokenMiddleware(
         // Every entitlement lookup uses the mapped business identities, never the
         // Identity application GUID or an unvalidated request-body tenant/biller.
         List<string> roles = [configured.DefaultRole];
-        Role? storedRoles = await rolesRepository.Value.RetrieveAsync(Role.BuildPartitionKey(binding.ManagementGroupId),
-            Role.BuildRowKey(binding.BillerId), cancellationToken: context.RequestAborted);
-        if (storedRoles != null)
-            roles.AddRange(storedRoles.GetRoles());
+        roles.AddRange(await rolesReader.ForBillerAsync(binding.ManagementGroupId, binding.BillerId, context.RequestAborted));
         List<EntitlementDescription> entitlements = [];
         foreach (IEntitlementDescriptor descriptor in descriptors.Value.OrderBy(d => d.IsHighOverhead))
         {
@@ -135,7 +136,7 @@ public sealed class InvoiceAccessTokenMiddleware(
         claims.Add(new("IdentitySubject", binding.IdentitySubjectId.ToString("D")));
         claims.Add(new("IdentityApplication", binding.IdentityApplicationId.ToString("D")));
         string token = await tokenBuilder.BuildAsync(binding.ManagementGroupId, binding.BillerId.ToKey(), claims,
-            audience: exchange.Resource, roles: roles);
+            audience: configured.AccessTokenAudience, roles: roles);
         long expires = (long)Math.Floor((new JsonWebToken(token).ValidTo - DateTime.UtcNow).TotalSeconds);
         if (expires <= 0)
             throw new InvalidOperationException("The issued Invoicing token is already expired.");
