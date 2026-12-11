@@ -4,6 +4,8 @@
 
 These documents describe implementation and owner-confirmed product direction. Planned requirements are not implementation guarantees.
 
+The **11 December 2026 authentication redesign** is documented in [Invoicing authentication and MCP OAuth](authentication-and-mcp-oauth.md), with diagrams and a [migration/acceptance checklist](authentication-rollout.md). It supersedes the customer Entra OAuth target while retaining the existing behavior as a labelled pre-cutover baseline. Canonical shared Identity/Profile contracts live in Niobium.Identity and are linked from the new guide. This documentation does not claim the runtime redesign is complete.
+
 ## Baseline and evidence language
 
 Analyzed baseline: `niobium-nz/Niobium.Invoicing`, commit **`f403f50aa6358e9c56dd5561d9f6073d7a73a1eb`**, branch `work`, working directory `/workspace/Niobium.Invoicing`. The working tree was clean before documentation work. Scope was approved on **2026-10-29, Pacific/Auckland**. This records approval, not original architectural-decision dates.
@@ -43,6 +45,8 @@ The later [Q28 business-decision follow-up](decisions-and-risks.md#q28-business-
 | [Invoice lifecycle](invoice-lifecycle.md) | Cancellation, historical-payment evidence, audit and compatible rollout | Lifecycle transitions, metadata or ownership boundaries change |
 | [Manual payments](invoice-payments.md) | Payment schema readiness, immutable records/index and owned cleanup boundaries | Payment contracts, verification or rollout state changes |
 | [Invoice MCP](invoice-mcp.md) | Biller access, invoice status and draft preview | MCP access, tools or transport change |
+| [Authentication and MCP OAuth](authentication-and-mcp-oauth.md) | Approved service OAuth design, static clients, scopes, identity mapping and diagrams | OAuth implementation, business mapping or metadata changes |
+| [Authentication rollout](authentication-rollout.md) | Coordinated package adoption, security tests and customer Entra cutover | Implementation and verified deployment evidence changes |
 | [API and messaging](api-and-messaging.md) | Routes, authorization, wire contracts, retries | Triggers, middleware, DTOs or messages change |
 | [Security](security.md) | Controls, assumptions, data handling | Identity, permissions or rendering changes |
 | [Configuration and development](configuration-and-development.md) | Settings and safe commands | SDK, options, setup or tooling changes |
