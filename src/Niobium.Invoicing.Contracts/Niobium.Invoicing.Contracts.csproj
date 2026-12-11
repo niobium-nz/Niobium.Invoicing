@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -18,7 +18,6 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <NoWarn>CA1848,CA2254,CA1305,CA1310,CA1711,CA1852</NoWarn>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    
     <NeutralLanguage>en-US</NeutralLanguage>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
@@ -31,9 +30,9 @@
   <ItemGroup>
     <!-- Set the patched minimum for IdentityModel's transitive cryptography dependency. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
-    <PackageReference Include="Niobium.Abstractions" Version="4.2.66" />
-    <PackageReference Include="Niobium.Helper" Version="4.2.66" />
-    <PackageReference Include="Niobium.Profile" Version="4.2.66" />
-    <PackageReference Include="Niobium.Finance" Version="4.2.66" />
+    <PackageReference Include="Niobium.Abstractions" Version="5.0.0" />
+    <PackageReference Include="Niobium.Helper" Version="5.0.0" />
+    <PackageReference Include="Niobium.Profile" Version="5.0.0" />
+    <PackageReference Include="Niobium.Finance" Version="5.0.0" />
   </ItemGroup>
 </Project>

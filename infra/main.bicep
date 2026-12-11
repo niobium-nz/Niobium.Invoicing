@@ -55,16 +55,16 @@ module serviceBus 'service-bus.bicep' = {
     serviceBusQueueNames: empty(serviceBusQueueNames) ? [] : split(serviceBusQueueNames, ',')
   }
 }
-var serviceBusSettings = [ 
-    { 
+var serviceBusSettings = [
+    {
         name: 'AzureWebJobsServiceBus__fullyQualifiedNamespace'
         value: serviceBus.outputs.fullyQualifiedNamespace
     }
-    { 
+    {
         name: 'AzureWebJobsServiceBus__credential'
         value: 'managedidentity'
     }
-    { 
+    {
         name: 'AzureWebJobsServiceBus__clientId'
         value: sharedManagedIdentity.outputs.clientId
     }
@@ -138,7 +138,7 @@ var publicBillingEndpointSettings = environmentName == 'test' && !empty(customDo
 
 var dataStorageAccountName = replace('${appShortName}-${abbrs.storageStorageAccounts}d${environmentName}', '-', '')
 var configuredStorageTables = filter(split(storageTableNames, ','), tableName =>
-  !empty(tableName) && !contains(['invoicedraft', 'billerinvoiceitem'], toLower(tableName)))
+  !empty(tableName) && !contains(['invoicedraft', 'billerinvoiceitem', 'oauthtransaction'], toLower(tableName)))
 module dataStorageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {
   params: {
     name: dataStorageAccountName
@@ -160,7 +160,7 @@ module dataStorageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {
       ]
     }
     tableServices: {
-      tables: [for tableName in concat(configuredStorageTables, ['InvoiceDraft', 'BillerInvoiceItem']): { name: tableName }]
+      tables: [for tableName in concat(configuredStorageTables, ['InvoiceDraft', 'BillerInvoiceItem', 'OAuthTransaction']): { name: tableName }]
       corsRules: [
         {
           allowedOrigins: ['*']
@@ -173,20 +173,20 @@ module dataStorageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {
     }
   }
 }
-var storageSettings = [ 
-    { 
+var storageSettings = [
+    {
         name: 'AzureWebJobsStorage__blobServiceUri'
         value: dataStorageAccount.outputs.serviceEndpoints.blob
     }
-    { 
+    {
         name: 'AzureWebJobsStorage__tableServiceUri'
         value: dataStorageAccount.outputs.serviceEndpoints.table
     }
-    { 
+    {
         name: 'AzureWebJobsStorage__credential'
         value: 'managedidentity'
     }
-    { 
+    {
         name: 'AzureWebJobsStorage__clientId'
         value: sharedManagedIdentity.outputs.clientId
     }
