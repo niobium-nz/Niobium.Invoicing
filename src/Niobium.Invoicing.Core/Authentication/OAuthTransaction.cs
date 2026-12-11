@@ -21,7 +21,10 @@ public enum OAuthTransactionState
 /// <summary>Owns the stored representation of a short-lived, browser-bound authorization transaction.</summary>
 public sealed class OAuthTransaction
 {
-    private static readonly JsonSerializerOptions Codec = new(JsonSerializerDefaults.Web) { MaxDepth = 8 };
+    private static readonly JsonSerializerOptions Codec = new(JsonSerializerDefaults.Web)
+    {
+        MaxDepth = 8,
+    };
     private const int SchemaVersion = 1;
 
     [EntityKey(EntityKeyKind.PartitionKey)]
@@ -31,10 +34,21 @@ public sealed class OAuthTransaction
     public string HandleDigest { get; private init; } = String.Empty;
 
     [EntityKey(EntityKeyKind.ETag)]
-    public string? ETag { get; private init; }
+    public string? ETag
+    {
+        get; private init;
+    }
 
-    public DateTimeOffset ExpiresAt { get; private init; }
-    public int Version { get; private init; }
+    public DateTimeOffset ExpiresAt
+    {
+        get; private init;
+    }
+
+    public int Version
+    {
+        get; private init;
+    }
+
     public string TransactionData { get; private init; } = String.Empty;
 
     public static bool IsHandle(string? value) => value is { Length: 43 }

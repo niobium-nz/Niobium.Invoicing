@@ -44,7 +44,10 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
         if (stored.State != OAuthTransactionState.Pending || stored.Attempts >= 5
             || !OAuthTransaction.MatchesDigest(stored.BrowserDigest, browserSecret))
             return null;
-        OAuthTransaction updated = entity.Change(stored with { Attempts = stored.Attempts + 1 });
+        OAuthTransaction updated = entity.Change(stored with
+        {
+            Attempts = stored.Attempts + 1,
+        });
         bool persisted = await this.TryUpdateAsync(updated, cancellationToken);
         return persisted ? stored.Request : null;
     }
@@ -89,7 +92,11 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
             || stored.Request.ClientId != clientId || stored.Request.RedirectUri != redirectUri || stored.Request.Resource != resource
             || !OAuthTransaction.FixedEquals(stored.Request.CodeChallenge, OAuthTransaction.ProofChallenge(verifier)))
             return null;
-        OAuthTransaction updated = entity.Change(stored with { State = OAuthTransactionState.Redeemed, CodeDigest = null });
+        OAuthTransaction updated = entity.Change(stored with
+        {
+            State = OAuthTransactionState.Redeemed,
+            CodeDigest = null,
+        });
         bool persisted = await this.TryUpdateAsync(updated, cancellationToken);
         return persisted ? stored.Grant : null;
     }
