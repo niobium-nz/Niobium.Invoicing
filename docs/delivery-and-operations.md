@@ -85,15 +85,15 @@ pins. Later feature runs authenticate their active pipeline against exact main.
 
 ### Invoicing-owned MCP OAuth TEST workflow
 
-The staged definition projects the approved OAuth registration and signing key
+The deployment workflow projects the approved OAuth registration and signing key
 for one configured TEST commit. It uses the existing TEST Identity mapping and
 passes the mapped sign-in to the candidate test process for that commit. The
 reviewed-main runner receives a public-pilot marker for discovery verification.
-The activation installs the exact reviewed workflow against its pinned
-predecessor and retires the staged file and pins after both deployed suites pass.
+The activation installs the reviewed workflow against the pinned predecessor.
+Subsequent runs authenticate the pipeline against the immutable main commit.
 Before setting the pilot commit, confirm the ChatGPT registration and verify that
 the selected code includes the browser flow and deployed OAuth case.
-[Staged workflow](../.github/reviewed-pipelines/azure-deploy.yml) · [TEST settings](environment-configuration.md#invoicing-owned-mcp-oauth-test-pilot)
+[Deployment workflow](../.github/workflows/azure-deploy.yml) · [TEST settings](environment-configuration.md#invoicing-owned-mcp-oauth-test-pilot)
 
 ### TEST diagnostics workflow activation
 

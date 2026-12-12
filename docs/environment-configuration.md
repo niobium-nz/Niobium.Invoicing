@@ -22,7 +22,7 @@ The existing [deployed test fixture](../src/Niobium.Invoicing.Deployment.Tests/D
 
 ## Invoicing-owned MCP OAuth TEST pilot
 
-The staged TEST workflow projects these inputs after reviewed activation.
+The TEST workflow projects these inputs for the selected reviewed commit.
 Use the existing Invoicing TEST environment and its approved Identity
 application, mapped test biller, management group and reference invoice.
 
