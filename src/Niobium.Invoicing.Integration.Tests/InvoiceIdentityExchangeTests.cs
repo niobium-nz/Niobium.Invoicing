@@ -33,6 +33,7 @@ public sealed class InvoiceIdentityExchangeTests
         Assert.AreNotEqual(fixture.App, fixture.IssuedTenant);
         CollectionAssert.AreEqual(new[] { "User" }, fixture.IssuedRoles!);
         Assert.IsTrue(fixture.IssuedClaims!.Any(c => c.Key == "IdentitySubject" && c.Value == fixture.Subject.ToString("D")));
+        Assert.IsTrue(fixture.IssuedClaims!.Any(c => c.Key == "InvoicingExchangeResource" && c.Value == fixture.Bindings.ExchangeResource));
         fixture.Roles.Verify(r => r.ForBillerAsync(fixture.Group, fixture.Biller, It.IsAny<CancellationToken>()), Times.Once);
         fixture.Descriptor.Verify(d => d.DescribeAsync(fixture.Group, fixture.Biller, "User"), Times.Once);
         Assert.IsFalse(fixture.NextCalled);

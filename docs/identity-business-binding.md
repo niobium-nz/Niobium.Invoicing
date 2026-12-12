@@ -51,10 +51,10 @@ POST uses UTF-8 form encoding, rejects query-string credentials and Authorizatio
 headers, bounds the request body, and returns RFC 8693 JSON with no-store/no-cache.
 Existing GET/Authorization-response-header clients must be upgraded together.
 Public client IDs are registration identifiers, not client authentication secrets.
-Do not register third-party MCP clients here as a substitute for the scoped MCP
-OAuth flow. Treat the application resource as distinct from the planned scoped
-MCP resource; the patch does not assert that existing MCP validation already
-enforces that distinction.
+Register third-party MCP clients through the separate scoped OAuth flow. Each
+exchanged application token carries the signed `NB-InvoicingExchangeResource`
+claim. The MCP endpoint denies these tokens even when a biller's stored roles
+include an MCP permission.
 
 ## Published dependencies and rollout gate
 
@@ -82,9 +82,9 @@ transport and duplicate-parameter rejection, metadata in the JSON response, and
 the fail-closed Function fallback. These local checks do not prove the deployed Functions pipeline.
 The TEST-only deployed suite also exchanges a synthetic mapped assertion over HTTP,
 uses the issued bearer to read its own reference invoice, and requires refusal for an
-unrelated biller, an unmapped assertion and an unregistered resource. Compile-only or mocked checks are not
-rollout evidence: require the exact deployed head to pass those checks in TEST
-before promoting. Do not run fixture-based exchange checks against production.
+unrelated biller, the MCP endpoint, an unmapped assertion and an unregistered
+resource. Require the exact deployed head to pass those checks in TEST before
+promoting. Keep fixture-based exchange checks in TEST.
 
 This is an **application-token exchange fix, not the MCP authorization server**.
 The middleware rejects `scope` and `authorization_code` instead of silently

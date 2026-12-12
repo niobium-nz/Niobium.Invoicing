@@ -21,6 +21,8 @@ public sealed class InvoiceMcp(InvoiceMcpEndpoint endpoint, IOptions<InvoiceMcpE
             return new StatusCodeResult(StatusCodes.Status403Forbidden);
 
         ClaimsPrincipal principal = request.HttpContext.User;
+        if (principal.Identity?.IsAuthenticated == true && principal.HasClaim(claim => claim.Type == InvoiceAccessTokenMiddleware.ExchangeResourceClaim))
+            return new StatusCodeResult(StatusCodes.Status403Forbidden);
         if (!InvoiceMcpTools.TryReadIdentity(principal, out _, out _))
         {
             InvoiceMcpEntraOptions settings = entraOptions.Value;

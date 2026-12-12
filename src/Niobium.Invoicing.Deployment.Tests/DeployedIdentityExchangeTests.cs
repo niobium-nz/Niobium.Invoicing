@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Niobium.Identity;
 
 namespace Niobium.Invoicing.Deployment.Tests;
@@ -21,11 +22,14 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(TokenExchangeProtocol.AccessTokenType, payload.RootElement.GetProperty("issued_token_type").GetString());
         string token = payload.RootElement.GetProperty("access_token").GetString()
             ?? throw new InvalidOperationException("The mapped TEST exchange returned no access token.");
+        Assert.AreEqual(resource, new JsonWebToken(token).GetPayloadValue<string>("NB-InvoicingExchangeResource"));
 
         using HttpResponseMessage owned = await LifecycleRequest(referenceInvoice, "status", null, token, referenceBiller);
         Assert.AreEqual(HttpStatusCode.OK, owned.StatusCode);
         using HttpResponseMessage unrelated = await LifecycleRequest(referenceInvoice, "status", null, token, Guid.NewGuid());
         Assert.AreEqual(HttpStatusCode.Forbidden, unrelated.StatusCode);
+        using HttpResponseMessage mcp = await McpRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", token);
+        Assert.AreEqual(HttpStatusCode.Forbidden, mcp.StatusCode);
     }
 
     [TestMethod]

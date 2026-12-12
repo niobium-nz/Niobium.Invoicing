@@ -22,6 +22,9 @@ public sealed class InvoiceAccessTokenMiddleware(
     IOptions<InvoiceIdentityBindingOptions> bindingOptions,
     IOptions<IdentityServiceOptions> options) : IMiddleware
 {
+    private const string ExchangeResourceClaimName = "InvoicingExchangeResource";
+    internal const string ExchangeResourceClaim = Niobium.Identity.Constants.ClaimKeyPrefix + ExchangeResourceClaimName;
+
     public async Task InvokeAsync(HttpContext context, RequestDelegate next)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -84,7 +87,7 @@ public sealed class InvoiceAccessTokenMiddleware(
         // The registered external resource identifies this API; its existing bearer validator
         // requires the internal audience for this deployment. Never use a caller-supplied audience.
         string? resource = bindingOptions.Value.ExchangeResource;
-        if (!TokenExchangeProtocol.IsResourceIdentifier(resource) || String.IsNullOrWhiteSpace(configured.AccessTokenAudience)
+        if (resource == null || !TokenExchangeProtocol.IsResourceIdentifier(resource) || String.IsNullOrWhiteSpace(configured.AccessTokenAudience)
             || !String.Equals(exchange.Resource, resource, StringComparison.Ordinal))
         {
             await ErrorAsync(context, "invalid_target");
@@ -135,6 +138,7 @@ public sealed class InvoiceAccessTokenMiddleware(
             .Select(g => new KeyValuePair<string, string>(g.Key, String.Join(Entitlements.ValueSplitor[0], g.Select(e => e.Permission))))];
         claims.Add(new("IdentitySubject", binding.IdentitySubjectId.ToString("D")));
         claims.Add(new("IdentityApplication", binding.IdentityApplicationId.ToString("D")));
+        claims.Add(new(ExchangeResourceClaimName, resource));
         string token = await tokenBuilder.BuildAsync(binding.ManagementGroupId, binding.BillerId.ToKey(), claims,
             audience: configured.AccessTokenAudience, roles: roles);
         long expires = (long)Math.Floor((new JsonWebToken(token).ValidTo - DateTime.UtcNow).TotalSeconds);
