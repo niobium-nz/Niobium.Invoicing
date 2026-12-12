@@ -101,6 +101,33 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(guarded.LifecycleData, final.LifecycleData);
     }
 
+    [TestMethod]
+    public async Task Prior_schema_two_worker_rejects_the_versioned_email_fingerprint_before_freeze()
+    {
+        IssueInvoiceRequest request = await NewRequest();
+        await host!.Services.GetRequiredService<Flows.IssueFlow>().RunAsync(request, null, default);
+        string partition = Invoice.BuildPartitionKey(request.BillerID);
+        string row = Invoice.BuildRowKey(request.InvoiceID);
+        IRepository<Invoice> storage = host.Services.GetRequiredService<IRepository<Invoice>>();
+        InvoiceDomain owner = CurrentDomain(storage);
+        owner.Initialize(partition, row);
+        PreparedInvoiceEmail? email = await owner.FreezeForEmailAsync(request.InvoiceItems.ToArray(), "synthetic-salt", default);
+        Assert.IsNotNull(email);
+        Invoice before = (await storage.RetrieveAsync(partition, row))!;
+        Assert.IsTrue(before.UsesExactNotificationFormat());
+
+        var prior = LifecycleV2Domain(partition, row);
+        var priorSnapshot = await prior.GetEntityAsync();
+        Assert.AreEqual(LegacyLifecycleV2.InvoicePreparationStage.Frozen, priorSnapshot.GetPreparationStage());
+        ApplicationException rejection = await Assert.ThrowsExactlyAsync<ApplicationException>(
+            () => prior.FreezeAsync(request.InvoiceItems.ToArray(), "synthetic-salt", default));
+        Assert.AreEqual(409, rejection.ErrorCode);
+        Assert.AreEqual("Persisted invoice items do not match the prepared content.", rejection.InternalMessage);
+        Invoice after = (await storage.RetrieveAsync(partition, row))!;
+        Assert.AreEqual(before.ETag, after.ETag);
+        Assert.AreEqual(before.IssuanceFingerprint, after.IssuanceFingerprint);
+    }
+
     private static OldDomain PriorDomain(IRepository<OldInvoice> storage, string partition, string row)
     {
         OldDomain domain = new(host!.Services.GetRequiredService<IOptions<BillingOptions>>(), new(() => storage), []);

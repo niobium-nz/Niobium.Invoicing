@@ -362,6 +362,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
             invoice.GrandTotalCents = cents;
             invoice.SettledCents = 0;
             InvoiceItem item = MakeItem(invoice.GetID(), 1, "Synthetic service", "USD", cents, 1, cents);
+            invoice.ReferenceExactNotificationFormat(InvoiceContent.Fingerprint(invoice, [item]));
             Arranged arranged = ArrangeHtmlFlow(invoice, [item]);
 
             string html = await arranged.Flow.RunAsync(issuer, invoice.GetID(), invoice.Token!, default);

@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
+using Niobium.Finance;
 using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
@@ -62,6 +63,54 @@ namespace Niobium.Invoicing.Core.Tests.Flows
             Assert.HasCount(2, scenario.Messages);
             Assert.AreEqual(scenario.Messages[0].ID, scenario.Messages[1].ID);
             Assert.AreEqual(original, JsonMarshaller.Marshall(scenario.Messages[1].Value!));
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task Email_replay_uses_the_formatter_committed_at_freeze(bool previouslyFrozen)
+        {
+            const long cents = 9_007_199_254_740_993L;
+            const string precise = "USD$90,071,992,547,409.93";
+            string historical = Currency.USD.ToDisplayLocal(cents / 100d);
+            Assert.AreNotEqual(precise, historical);
+            Guid issuer = Guid.NewGuid();
+            Invoice invoice = MakeInvoice(issuer, Guid.NewGuid(), "recipient@example.invalid");
+            invoice.GrandTotalCents = cents;
+            invoice.SubtotalCents = cents;
+            InvoiceItem[] items = [MakeItem(invoice.GetID(), 1, "Synthetic line", "USD", cents, 1, cents)];
+            string originalFingerprint = InvoiceContent.Fingerprint(invoice, items);
+            if (previouslyFrozen)
+            {
+                invoice.Token = "synthetic-saved-recipient-link";
+                invoice.IssuanceState = "frozen-v1";
+                invoice.IssuanceFingerprint = originalFingerprint;
+                invoice.IssuanceNotificationEndpoint = "https://billing.example.com/invoices";
+            }
+
+            var arranged = ArrangeEmailFlow(invoice, items);
+            List<MessagingEntry<NotifyCommand>> captured = [];
+            arranged.broker.Setup(b => b.EnqueueAsync(It.IsAny<IEnumerable<MessagingEntry<NotifyCommand>>>(), It.IsAny<CancellationToken>()))
+                .Callback<IEnumerable<MessagingEntry<NotifyCommand>>, CancellationToken>((entries, _) => captured.AddRange(entries))
+                .Returns(Task.CompletedTask);
+            await arranged.flow.RunAsync(issuer, invoice.GetID(), default);
+            string? committedFingerprint = invoice.IssuanceFingerprint;
+            await arranged.flow.RunAsync(issuer, invoice.GetID(), default);
+
+            Assert.HasCount(2, captured);
+            Assert.AreEqual(captured[0].ID, captured[1].ID);
+            Assert.AreEqual(JsonMarshaller.Marshall(captured[0].Value!), JsonMarshaller.Marshall(captured[1].Value!));
+            string expected = previouslyFrozen ? historical : precise;
+            var parameters = captured[0].Value!.Parameters;
+            Assert.AreEqual(expected, ((JsonElement)parameters["SUBTOTAL"]).GetString());
+            Assert.AreEqual(expected, ((JsonElement)parameters["GRAND_TOTAL"]).GetString());
+            JsonElement line = ((JsonElement)parameters["INVOICE_ITEM"]).EnumerateArray().Single();
+            Assert.AreEqual(expected, line.GetProperty("UNIT_PRICE").GetString());
+            Assert.AreEqual(expected, line.GetProperty("LINE_TOTAL").GetString());
+            Assert.AreEqual(!previouslyFrozen, invoice.UsesExactNotificationFormat());
+            Assert.AreEqual(previouslyFrozen, committedFingerprint == originalFingerprint);
+            Assert.AreEqual(committedFingerprint, invoice.IssuanceFingerprint);
+            Assert.IsTrue(invoice.MatchesIssuanceFingerprint(originalFingerprint));
         }
 
         // Helper: yield an async stream from params

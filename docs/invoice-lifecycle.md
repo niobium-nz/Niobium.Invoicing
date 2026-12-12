@@ -52,6 +52,9 @@ the established no-send behavior.
 Email formatting uses the candidate invoice and its lines before storing the
 freeze. Unsupported rendering settings leave the invoice ready for correction.
 The notification is queued after the freeze commits, using the prepared parameters.
+The frozen issuance fingerprint records the email's formatter version. Earlier
+freezes retain their original amount strings on replay. Workers that understand
+only the original fingerprint reject the new representation before sending.
 
 ## Provider delivery receipts
 

@@ -20,6 +20,8 @@ public sealed partial class DeployedInvoiceTests
 
         using HttpRequestMessage send = new(HttpMethod.Get, $"/email/{biller}/invoices/{id}");
         send.Headers.Add("x-functions-key", await ReadExistingTestFunctionKey());
+        // A failed response can follow an accepted send. Retain the fixture until rejection is proven.
+        Assert.IsTrue(invoices.Remove((biller, id)));
         using HttpResponseMessage rejected = await http.SendAsync(send);
         Assert.AreEqual(HttpStatusCode.Conflict, rejected.StatusCode);
         TableEntity after = await Read(id);
@@ -27,6 +29,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(PreparationCheckpoint.Ready, InvoiceCheckpoint.ReadActive(after));
         Assert.IsFalse(after.ContainsKey(nameof(Invoice.Delivered)));
         Assert.IsNull(InvoiceCheckpoint.ReadEvidence(after).FrozenRecipientLink);
+        invoices.Add((biller, id));
     }
 
     [TestMethod]

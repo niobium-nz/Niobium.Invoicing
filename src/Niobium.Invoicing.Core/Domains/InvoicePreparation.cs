@@ -73,7 +73,7 @@ public partial class InvoiceDomain
         string persisted = InvoiceContent.Fingerprint(current, existing);
         if (InvoiceContent.IsFrozen(current))
         {
-            if (requested != persisted || (current.IssuanceFingerprint != null && persisted != current.IssuanceFingerprint))
+            if (requested != persisted || (current.IssuanceFingerprint != null && !current.MatchesIssuanceFingerprint(persisted)))
             {
                 throw Conflict("Notification content is frozen; only an exact replay is allowed.");
             }
@@ -166,13 +166,14 @@ public partial class InvoiceDomain
         InvoiceLifecycleSnapshot lifecycle = CheckActive(current);
         if (!forEmail)
             RequireLegacyLinkIssuance(lifecycle);
-        if (!InvoiceContent.IsFrozen(current) && current.GetPreparationStage() != InvoicePreparationStage.Ready)
+        bool previouslyFrozen = InvoiceContent.IsFrozen(current);
+        if (!previouslyFrozen && current.GetPreparationStage() != InvoicePreparationStage.Ready)
         {
             throw Conflict("Invoice items have not completed preparation.");
         }
         RequireHistoryCapacity(current, items);
         string fingerprint = InvoiceContent.Fingerprint(current, items);
-        if (current.IssuanceFingerprint != null && current.IssuanceFingerprint != fingerprint)
+        if (current.IssuanceFingerprint != null && !current.MatchesIssuanceFingerprint(fingerprint))
         {
             throw Conflict("Persisted invoice items do not match the prepared content.");
         }
@@ -204,7 +205,10 @@ public partial class InvoiceDomain
             Delivery = lifecycle.ConfirmedDeliveredAt == null ? InvoiceDeliveryState.Delivering : InvoiceDeliveryState.Delivered,
             NotificationRequestedAt = lifecycle.NotificationRequestedAt ?? DateTimeOffset.UtcNow,
         });
-        next.IssuanceFingerprint = fingerprint;
+        if (forEmail && !previouslyFrozen)
+            next.ReferenceExactNotificationFormat(fingerprint);
+        else
+            next.IssuanceFingerprint = current.IssuanceFingerprint ?? fingerprint;
         next.IssuanceOperation = null;
         if (current.GetPreparationStage() == InvoicePreparationStage.Draft)
         {
@@ -237,9 +241,10 @@ public partial class InvoiceDomain
 
         try
         {
-            var parameters = BuildNotificationParameters(invoice, token).ToDictionary(pair => pair.Key, pair => (object)pair.Value);
+            bool exactAmounts = invoice.UsesExactNotificationFormat();
+            var parameters = BuildNotificationParameters(invoice, token, exactAmounts).ToDictionary(pair => pair.Key, pair => (object)pair.Value);
             parameters.Add(nameof(InvoiceItem).ToSnakeCaseUpper(),
-                items.Select(item => item.BuildTemplateParameters().ToDictionary()).ToArray());
+                items.Select(item => item.BuildTemplateParameters(exactAmounts).ToDictionary()).ToArray());
             return (token, new PreparedInvoiceEmail(token, parameters));
         }
         catch (Exception error) when (error is ArgumentException or NotSupportedException

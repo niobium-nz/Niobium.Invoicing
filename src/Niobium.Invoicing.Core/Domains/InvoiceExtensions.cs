@@ -52,13 +52,15 @@ internal static class InvoiceExtensions
     /// <param name="invoice">Stored invoice snapshot supplying identity, monetary and presentation data.</param>
     /// <param name="timeZone">Timezone used for date display.</param>
     /// <param name="culture">Culture used for date presentation.</param>
+    /// <param name="exactAmounts">Use exact-cent formatting for this display.</param>
     /// <returns>Uppercase template keys mapped to display strings.</returns>
     /// <remarks>
     /// Uses stored totals and clamps displayed due to zero after overpayment. Missing optional values
     /// become empty strings. Billing cycle changes presentation only; unsupported culture/country/currency
     /// values can fail.
     /// </remarks>
-    public static IReadOnlyDictionary<string, string> BuildTemplateParameters(this Invoice invoice, TimeZoneInfo timeZone, CultureInfo culture)
+    public static IReadOnlyDictionary<string, string> BuildTemplateParameters(this Invoice invoice, TimeZoneInfo timeZone,
+        CultureInfo culture, bool exactAmounts = true)
     {
         var parameters = new Dictionary<string, string>
         {
@@ -89,11 +91,11 @@ internal static class InvoiceExtensions
             { nameof(invoice.Reference).ToSnakeCaseUpper(), invoice.Reference ?? string.Empty },
             { nameof(invoice.ContactPhoneNumber).ToSnakeCaseUpper(), invoice.ContactPhoneNumber ?? string.Empty },
             { nameof(invoice.ContactEmailAddress).ToSnakeCaseUpper(), invoice.ContactEmailAddress ?? string.Empty },
-            { "SUBTOTAL", new Amount(invoice.SubtotalCents, invoice.SubtotalCurrency).ToString() },
-            { "TAX_AMOUNT", new Amount(invoice.TaxCents, invoice.TaxCurrency).ToString() },
+            { "SUBTOTAL", InvoiceContent.DisplayAmount(invoice.SubtotalCents, invoice.SubtotalCurrency, exactAmounts) },
+            { "TAX_AMOUNT", InvoiceContent.DisplayAmount(invoice.TaxCents, invoice.TaxCurrency, exactAmounts) },
             { "TAX_RATE", invoice.TaxRatePercentile == invoice.TaxRatePercentile / 100 * 100 ? $"{invoice.TaxRatePercentile / 100}%" : string.Format(culture, "{0:N2}%", invoice.TaxRatePercentile / 100d) },
             { "TAX_KIND", invoice.TaxKind.HasValue ? ((TaxKind)(invoice.TaxKind.Value)).ToString() : string.Empty },
-            { "GRAND_TOTAL", new Amount(invoice.GrandTotalCents, invoice.GrandTotalCurrency).ToString() },
+            { "GRAND_TOTAL", InvoiceContent.DisplayAmount(invoice.GrandTotalCents, invoice.GrandTotalCurrency, exactAmounts) },
             { "SETTLED", new Amount(invoice.SettledCents, invoice.GrandTotalCurrency).ToString() },
             { nameof(invoice.BillerLogo).ToSnakeCaseUpper(), invoice.BillerLogo ?? string.Empty },
             { nameof(invoice.Terms).ToSnakeCaseUpper(), invoice.Terms ?? string.Empty },

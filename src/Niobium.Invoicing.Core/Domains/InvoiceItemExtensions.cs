@@ -1,5 +1,3 @@
-using Niobium.Finance;
-
 namespace Niobium.Invoicing.Domains;
 
 /// <summary>
@@ -11,19 +9,20 @@ internal static class InvoiceItemExtensions
     /// Formats stored subject, description, unit price, quantity and line total.
     /// </summary>
     /// <param name="invoiceItem">Line whose stored values are formatted.</param>
+    /// <param name="exactAmounts">Use exact-cent formatting for this display.</param>
     /// <returns>The line template-key dictionary.</returns>
     /// <remarks>
     /// Uses stored LineTotalCents rather than recalculating it; unsupported display currencies can fail.
     /// </remarks>
-    public static IReadOnlyDictionary<string, string> BuildTemplateParameters(this InvoiceItem invoiceItem)
+    public static IReadOnlyDictionary<string, string> BuildTemplateParameters(this InvoiceItem invoiceItem, bool exactAmounts = true)
     {
         return new Dictionary<string, string>
         {
             { nameof(invoiceItem.Subject).ToSnakeCaseUpper(), invoiceItem.Subject },
             { nameof(invoiceItem.Description).ToSnakeCaseUpper(), invoiceItem.Description ?? string.Empty },
-            { "UNIT_PRICE", new Amount(invoiceItem.UnitPriceCents, invoiceItem.UnitPriceCurrency).ToString() },
+            { "UNIT_PRICE", InvoiceContent.DisplayAmount(invoiceItem.UnitPriceCents, invoiceItem.UnitPriceCurrency, exactAmounts) },
             { nameof(invoiceItem.Quantity).ToSnakeCaseUpper(), invoiceItem.Quantity.ToString(System.Globalization.CultureInfo.InvariantCulture) },
-            { "LINE_TOTAL", new Amount(invoiceItem.LineTotalCents, invoiceItem.LineTotalCurrency).ToString() },
+            { "LINE_TOTAL", InvoiceContent.DisplayAmount(invoiceItem.LineTotalCents, invoiceItem.LineTotalCurrency, exactAmounts) },
         };
     }
 }
