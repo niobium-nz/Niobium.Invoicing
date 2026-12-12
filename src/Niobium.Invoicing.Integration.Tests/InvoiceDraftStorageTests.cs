@@ -51,6 +51,33 @@ public sealed partial class StorageFlowTests
             },
         };
 
+        var previewArguments = new
+        {
+            customerId = fixture.BilleeID,
+            lines = new[] { new { unitPriceCents = 300, quantity = 2 } },
+        };
+        JsonElement preview = await InvokeAsync(read, "preview_invoice_draft", previewArguments);
+        JsonElement totals = preview.GetProperty("structuredContent");
+        Assert.AreEqual("NZD", totals.GetProperty("currency").GetString());
+        Assert.AreEqual(600L, totals.GetProperty("subtotalCents").GetInt64());
+        Assert.AreEqual(90L, totals.GetProperty("taxCents").GetInt64());
+        Assert.AreEqual(690L, totals.GetProperty("grandTotalCents").GetInt64());
+        IssueInvoiceRequest unrelated = await NewRequest();
+        JsonElement unrelatedCustomer = await InvokeAsync(read, "preview_invoice_draft", new
+        {
+            customerId = unrelated.BilleeID,
+            previewArguments.lines,
+        });
+        JsonElement unrelatedProfile = await InvokeAsync(read with
+        {
+            ManagementGroup = unrelated.Tenant,
+        }, "preview_invoice_draft", previewArguments);
+        foreach (JsonElement unavailable in new[] { unrelatedCustomer, unrelatedProfile })
+        {
+            Assert.IsTrue(unavailable.GetProperty("isError").GetBoolean());
+            Assert.IsFalse(unavailable.TryGetProperty("structuredContent", out _));
+        }
+
         JsonElement denied = await InvokeAsync(read, "create_invoice_draft", draftArguments);
         Assert.IsTrue(denied.GetProperty("isError").GetBoolean());
         IRepository<InvoiceDraft> drafts = host!.Services.GetRequiredService<IRepository<InvoiceDraft>>();

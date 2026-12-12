@@ -15,6 +15,25 @@
 | U01 | AU and NZ rounding, fractional quantity and credit examples were reviewed. [Calculation review](invoice-calculation-policy.md) | Select a versioned calculation policy before changing totals. |
 | U02 | The managed-link reader enforces expiry and revocation. Azure TEST exercises 90-day issuance, audited replacement and revocation using the dedicated signing reference. [Recipient links](invoice-recipient-links.md) | Production activation requires independent signing configuration. |
 
+## B10 Invoicing-owned MCP OAuth
+
+The application exchange and the interactive MCP login are separate flows.
+PR #73 shipped the application exchange and explicit business bindings.
+Azure TEST verified an owned read and denied cross-biller and MCP use of that
+token. The production checks covered the deployed version and invoice reads.
+[TEST evidence](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/48912442975/artifacts/16589989044) ·
+[Production evidence](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/48941692428/artifacts/16603047756)
+
+PR #78 shipped the single-use authorization-code store. The OAuth pilot adds
+discovery, sign-in through Identity and scoped MCP grants behind an explicit
+setting. An earlier Azure TEST run verified the disabled configuration on
+`858c9d8`. Local tests cover draft preview, read-only grants, ownership and
+draft attribution. The new authority still needs a signed-in TEST run with the
+registered client and a ChatGPT check before retiring the customer Entra path.
+[Disabled run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/48921775345) ·
+[Pilot steps](authentication-rollout.md#chatgpt-verification-before-cutover) ·
+[Issue #74](https://github.com/niobium-nz/Niobium.Invoicing/issues/74)
+
 ## U02 owning-biller link operations
 
 The owner selected a 90-day lifetime and owning-biller revocation,

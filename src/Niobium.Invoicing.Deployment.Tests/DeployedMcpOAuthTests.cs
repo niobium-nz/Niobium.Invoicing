@@ -22,6 +22,7 @@ public sealed partial class DeployedInvoiceTests
         {
             using HttpResponseMessage disabled = await http.GetAsync("/.well-known/oauth-authorization-server");
             Assert.AreEqual(HttpStatusCode.NotFound, disabled.StatusCode, "The TEST authority must remain disabled until its pilot is configured.");
+            TestContext.WriteLine("MCP OAuth authority disabled. Discovery returned HTTP 404.");
             return;
         }
 
@@ -43,10 +44,20 @@ public sealed partial class DeployedInvoiceTests
         using JsonDocument deployed = JsonDocument.Parse(await health.Content.ReadAsStreamAsync());
         Assert.AreEqual(expectedCommit, deployed.RootElement.GetProperty("commit").GetString(), "The OAuth host must report the tested deployment commit.");
 
+        using HttpResponseMessage challenge = await McpRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", null, transport: oauth);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, challenge.StatusCode);
+        AuthenticationHeaderValue bearerChallenge = challenge.Headers.WwwAuthenticate.Single();
+        Assert.AreEqual("Bearer", bearerChallenge.Scheme);
+        Assert.IsNotNull(bearerChallenge.Parameter);
+        string metadata = approvedOrigin + "/.well-known/oauth-protected-resource/mcp";
+        Assert.IsTrue(bearerChallenge.Parameter.Contains($"resource_metadata=\"{metadata}\"", StringComparison.Ordinal));
+        Assert.IsTrue(bearerChallenge.Parameter.Contains($"scope=\"{InvoiceMcpReadRole} {InvoiceMcpDraftRole}\"", StringComparison.Ordinal));
+
         using HttpResponseMessage discovery = await oauth.GetAsync("/.well-known/oauth-authorization-server");
         Assert.AreEqual(HttpStatusCode.OK, discovery.StatusCode);
         using JsonDocument advertised = JsonDocument.Parse(await discovery.Content.ReadAsStreamAsync());
         Assert.IsTrue(advertised.RootElement.GetProperty("issuer").GetString() == issuer);
+        Assert.AreEqual(approvedOrigin + "/oauth/authorize", advertised.RootElement.GetProperty("authorization_endpoint").GetString());
         Assert.IsTrue(advertised.RootElement.GetProperty("token_endpoint").GetString() == new Uri(new Uri(issuer), "/oauth/token").AbsoluteUri);
         Assert.IsTrue(advertised.RootElement.GetProperty("code_challenge_methods_supported")
             .EnumerateArray().Any(method => method.GetString() == "S256"));
@@ -58,7 +69,10 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(expectedResource.RootElement.GetProperty("authorization_servers")[0].GetString() == issuer);
 
         if (String.IsNullOrWhiteSpace(client))
+        {
+            TestContext.WriteLine("MCP OAuth public discovery verified without client credentials.");
             return;
+        }
         Assert.IsTrue(configuredReferenceBiller.HasValue && configuredReferenceBiller == referenceBiller,
             "The OAuth pilot requires the explicitly configured TEST reference biller and invoice.");
         string callback = Required("TEST_MCP_OAUTH_CALLBACK");
@@ -90,6 +104,8 @@ public sealed partial class DeployedInvoiceTests
         TableEntity reference = await Read(referenceInvoice, referenceBiller);
         Guid group = reference.GetGuid(nameof(Invoice.Tenant)) ?? Guid.Empty;
         Assert.AreNotEqual(Guid.Empty, group, "The configured TEST reference requires a management group.");
+        string? currency = reference.GetString(nameof(Invoice.GrandTotalCurrency));
+        Assert.IsTrue(currency is "NZD" or "AUD", "The TEST reference requires a supported currency.");
         long foreignBiller = await SeedInvoice(issuer: Guid.NewGuid(), group: group, recipient: String.Empty);
         long foreignGroup = await SeedInvoice(issuer: referenceBiller, group: Guid.NewGuid(), recipient: String.Empty);
         foreach (long unrelated in new[] { foreignBiller, foreignGroup })
@@ -113,7 +129,8 @@ public sealed partial class DeployedInvoiceTests
         string subject = new JsonWebToken(draftBearer).Subject;
         Assert.AreEqual(new JsonWebToken(bearer).Subject, subject, "Both grants must identify the same signed-in account.");
         Assert.IsTrue(Guid.TryParse(subject, out Guid actor) && actor != Guid.Empty, "The signed-in account must have an audit subject.");
-        await VerifyMcpDraftAsync(referenceBiller, group, actor, bearer, draftBearer, oauth);
+        await VerifyMcpDraftAsync(referenceBiller, group, actor, bearer, draftBearer, oauth, currency);
+        TestContext.WriteLine("MCP OAuth sign-in, code redemption, ownership and all four scoped tools verified with the registered TEST client.");
 
         Dictionary<string, string?> AuthorizeQuery(string proof, string scope) => new()
         {

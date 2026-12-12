@@ -71,12 +71,46 @@ public sealed partial class DeployedInvoiceTests
         VerifyMcpDraftAsync(biller, tenant, biller, Token(biller, tenant, InvoiceMcpReadRole),
             Token(biller, tenant, InvoiceMcpReadRole, InvoiceMcpDraftRole));
 
-    private static async Task VerifyMcpDraftAsync(Guid owner, Guid group, Guid actor,
-        string readBearer, string draftBearer, HttpClient? transport = null)
+    private static async Task VerifyMcpToolsAsync(string bearer, HttpClient? transport, params string[] expected)
     {
+        using HttpResponseMessage listing = await McpRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", bearer, transport: transport);
+        Assert.AreEqual(HttpStatusCode.OK, listing.StatusCode);
+        using JsonDocument response = await McpMessage(listing);
+        JsonElement tools = response.RootElement.GetProperty("result").GetProperty("tools");
+        CollectionAssert.AreEquivalent(expected, tools.EnumerateArray().Select(tool => tool.GetProperty("name").GetString()).ToArray());
+    }
+
+    private static async Task VerifyMcpPreviewAsync(Billee customer, string readBearer, HttpClient? transport)
+    {
+        string preview = JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0", id = 1, method = "tools/call",
+            @params = new
+            {
+                name = "preview_invoice_draft",
+                arguments = new { customerId = customer.ID, lines = new[] { new { unitPriceCents = 300, quantity = 2 } } },
+            },
+        });
+        using HttpResponseMessage calculated = await McpRequest(preview, readBearer, transport: transport);
+        Assert.AreEqual(HttpStatusCode.OK, calculated.StatusCode);
+        using JsonDocument response = await McpMessage(calculated);
+        JsonElement totals = response.RootElement.GetProperty("result").GetProperty("structuredContent");
+        Assert.AreEqual(customer.Currency, totals.GetProperty("currency").GetString());
+        Assert.AreEqual(600L, totals.GetProperty("subtotalCents").GetInt64());
+        long tax = totals.GetProperty("taxCents").GetInt64();
+        Assert.AreEqual(checked(600L + tax), totals.GetProperty("grandTotalCents").GetInt64());
+    }
+
+    private static async Task VerifyMcpDraftAsync(Guid owner, Guid group, Guid actor,
+        string readBearer, string draftBearer, HttpClient? transport = null, string? referenceCurrency = null)
+    {
+        await VerifyMcpToolsAsync(readBearer, transport, "get_invoice_status", "preview_invoice_draft", "get_invoice_draft");
+        await VerifyMcpToolsAsync(draftBearer, transport, "get_invoice_status", "preview_invoice_draft", "get_invoice_draft", "create_invoice_draft");
         IRepository<Billee> customers = services.GetRequiredService<IRepository<Billee>>();
         IRepository<InvoiceDraft> drafts = services.GetRequiredService<IRepository<InvoiceDraft>>();
         Billee ownedCustomer = Customer(owner);
+        if (referenceCurrency != null)
+            ownedCustomer.Currency = referenceCurrency;
         ownedCustomer.ID = Guid.NewGuid();
         Guid id = Guid.NewGuid();
         ownedCustomer.Name = $"Owned MCP draft {id:N}";
@@ -90,6 +124,9 @@ public sealed partial class DeployedInvoiceTests
         try
         {
             await customers.CreateAsync([ownedCustomer], replaceIfExist: false);
+            // Only the approved reference biller has an Identity Profile for a live preview.
+            if (referenceCurrency != null)
+                await VerifyMcpPreviewAsync(ownedCustomer, readBearer, transport);
             string create = JsonSerializer.Serialize(new
             {
                 jsonrpc = "2.0", id = 1, method = "tools/call",
