@@ -26,7 +26,10 @@ public static class InvoiceMcpOAuthComposition
         IConfigurationSection section = configuration.GetSection(nameof(InvoiceMcpOAuthOptions));
         bool enabled = section.GetValue<bool>(nameof(InvoiceMcpOAuthOptions.Enabled));
         if (enabled || section.GetValue<bool>(nameof(InvoiceMcpOAuthOptions.CleanupEnabled)))
+        {
+            services.AddSingleton<IOAuthTransactionExpiryStore, OAuthTransactionTableStore>();
             services.AddSingleton<OAuthTransactionRetention>();
+        }
         if (!enabled)
             return services;
 
