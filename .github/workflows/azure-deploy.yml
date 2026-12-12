@@ -124,6 +124,11 @@ jobs:
           APPSETTING_NOTIFICATIONQUEUEOPTIONS__FULLYQUALIFIEDNAMESPACE: 'niobiumnotify-sb-test.servicebus.windows.net'
           APPSETTING_BILLINGOPTIONS__INVOICETOKENSECRETSALT: '1234567890'
           APPSETTING_KV_INVOICEMCPENTRACONFIGURATION: ${{ secrets.APPSETTING_INVOICEMCPENTRACONFIGURATION }}
+          TEST_MCP_OAUTH_PILOT_COMMIT: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT }}
+          TEST_MCP_OAUTH_CLIENT_ID: ${{ vars.TEST_MCP_OAUTH_CLIENT_ID }}
+          TEST_MCP_OAUTH_CALLBACK: ${{ vars.TEST_MCP_OAUTH_CALLBACK }}
+          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.TEST_MCP_OAUTH_CLIENT_SECRET || '' }}
+          TEST_MCP_OAUTH_SIGNING_KEY: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.TEST_MCP_OAUTH_SIGNING_KEY || '' }}
         run: |
           for setting in APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER \
             APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY \
@@ -139,6 +144,41 @@ jobs:
           if [[ -z "$APPSETTING_KV_INVOICEMCPENTRACONFIGURATION" ]]; then
             unset APPSETTING_KV_INVOICEMCPENTRACONFIGURATION
           fi
+          if [[ -n "$TEST_MCP_OAUTH_PILOT_COMMIT" && "$TEST_MCP_OAUTH_PILOT_COMMIT" == "$GITHUB_SHA" ]]; then
+            for setting in TEST_MCP_OAUTH_CLIENT_ID TEST_MCP_OAUTH_CALLBACK TEST_MCP_OAUTH_CLIENT_SECRET TEST_MCP_OAUTH_SIGNING_KEY; do
+              if [[ -z "${!setting}" ]]; then
+                echo "Missing approved TEST MCP OAuth configuration: $setting" >&2
+                exit 1
+              fi
+            done
+            client_secret_digest="$(python3 - <<'PYOAUTH'
+          import base64
+          import hashlib
+          import os
+
+          try:
+              key = base64.b64decode(os.environ['TEST_MCP_OAUTH_SIGNING_KEY'], validate=True)
+          except ValueError:
+              raise SystemExit('TEST MCP OAuth signing key must be Base64.') from None
+          if len(key) < 32:
+              raise SystemExit('TEST MCP OAuth signing key must contain at least 32 bytes.')
+          print(hashlib.sha256(os.environ['TEST_MCP_OAUTH_CLIENT_SECRET'].encode('utf-8')).hexdigest())
+          PYOAUTH
+            )"
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__ENABLED=true
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__ISSUER="$APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT"
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__RESOURCE="$APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT/mcp"
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__MAXIMUMSTARTSPERMINUTE=16
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__CLIENTID="$TEST_MCP_OAUTH_CLIENT_ID"
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__TYPE=Confidential
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__REDIRECTURIS__0="$TEST_MCP_OAUTH_CALLBACK"
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__ALLOWEDSCOPES='invoicing.mcp.read invoicing.mcp.draft'
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__CLIENTSECRETSHA256="$client_secret_digest"
+            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MAYREADMCP=true
+            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MAYCREATEMCPDRAFTS=true
+            export APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY="$TEST_MCP_OAUTH_SIGNING_KEY"
+          fi
+          unset TEST_MCP_OAUTH_CLIENT_SECRET TEST_MCP_OAUTH_SIGNING_KEY
           azd package --no-prompt
           azd provision --no-state --no-prompt
           azd deploy --no-prompt
@@ -153,7 +193,7 @@ jobs:
       - name: Run deployed integration tests
         # The asynchronous/read-only waits alone can consume 15 minutes; leave time for cleanup.
         timeout-minutes: 30
-        env: &deployed_test_env
+        env:
           TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
           TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
           TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}
@@ -161,6 +201,12 @@ jobs:
           TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
           TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
           TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
+          TEST_MCP_OAUTH_PILOT_COMMIT: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT }}
+          TEST_MCP_OAUTH_ISSUER: 'https://staging.api.invoicing.niobium.co.nz'
+          TEST_MCP_OAUTH_RESOURCE: 'https://staging.api.invoicing.niobium.co.nz/mcp'
+          TEST_MCP_OAUTH_CLIENT_ID: ${{ vars.TEST_MCP_OAUTH_CLIENT_ID }}
+          TEST_MCP_OAUTH_CALLBACK: ${{ vars.TEST_MCP_OAUTH_CALLBACK }}
+          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.TEST_MCP_OAUTH_CLIENT_SECRET || '' }}
           APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.TEST_IDENTITY_ASSERTION_ISSUER }}
           APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.TEST_IDENTITY_APPLICATION_ID }}
           APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
@@ -179,7 +225,7 @@ jobs:
                   return None
 
           def issue(opener, application, fixture):
-              login = f"{application}|{fixture['username']}:PIN:{fixture['password']}".encode('ascii')
+              login = f"{application}|{fixture['username']}:PIN:{fixture['password']}".encode('utf-8')
               header = 'Basic ' + base64.b64encode(login).decode('ascii')
               request = Request('https://test.api.identity.niobium.co.nz/auth',
                                 headers={'Authorization': header})
@@ -209,6 +255,18 @@ jobs:
               environment = os.environ.copy()
               for kind in ('mapped', 'unmapped'):
                   environment[f'TEST_IDENTITY_{kind.upper()}_ASSERTION'] = issue(opener, application, fixtures[kind])
+              pilot_commit = environment.pop('TEST_MCP_OAUTH_PILOT_COMMIT', '')
+              if pilot_commit and pilot_commit == environment['GITHUB_SHA']:
+                  mapped = fixtures['mapped']
+                  for name, field in (('ACCOUNT', 'username'), ('PASSWORD', 'password')):
+                      value = mapped[field]
+                      if not isinstance(value, str) or not value or '\r' in value or '\n' in value:
+                          raise ValueError('Invalid approved TEST OAuth sign-in.')
+                      print('::add-mask::' + value.replace('%', '%25'), flush=True)
+                      environment[f'TEST_MCP_OAUTH_LOGIN_{name}'] = value
+              else:
+                  for name in ('ISSUER', 'RESOURCE', 'CLIENT_ID', 'CALLBACK', 'CLIENT_SECRET'):
+                      environment.pop(f'TEST_MCP_OAUTH_{name}', None)
           except (KeyError, TypeError, ValueError):
               raise SystemExit('The approved TEST sign-in configuration has an invalid format.') from None
           raise SystemExit(subprocess.call(['dotnet', 'test', '--project',
@@ -293,7 +351,18 @@ jobs:
       - name: Run trusted deployed integration tests at ${{ steps.source.outputs.sha }}
         if: steps.source.outputs.available == 'true'
         timeout-minutes: 30
-        env: *deployed_test_env
+        env:
+          TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
+          TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}
+          TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
+          TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
+          TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
+          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.TEST_IDENTITY_ASSERTION_ISSUER }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.TEST_IDENTITY_APPLICATION_ID }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
+          TEST_MCP_OAUTH_PUBLIC_PILOT_COMMIT: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && github.sha || '' }}
         run: *run_deployed_tests
       - name: Upload trusted deployed test results
         if: always() && steps.source.outputs.available == 'true'
