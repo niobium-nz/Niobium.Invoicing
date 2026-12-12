@@ -20,6 +20,32 @@ The [deployment workflow](../.github/workflows/azure-deploy.yml) explicitly proj
 
 The existing [deployed test fixture](../src/Niobium.Invoicing.Deployment.Tests/DeployedInvoiceTests.cs), `EnsureReferenceInvoice`, consumes `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` together. Partial configuration fails. Its previously authorized fallback can retain a reference invoice when both are absent, but that is not a reason to replace the owner's already configured fixture. Temporary case records remain subject to ownership-checked cleanup.
 
+## Invoicing-owned MCP OAuth TEST pilot
+
+The staged TEST workflow projects these inputs after reviewed activation.
+Use the existing Invoicing TEST environment and its approved Identity
+application, mapped test biller, management group and reference invoice.
+
+| Stored TEST name | Kind | Purpose |
+| --- | --- | --- |
+| `TEST_MCP_OAUTH_PILOT_COMMIT` | Variable | Exact reviewed commit to deploy with the OAuth authority enabled. Leave unset until the other pilot values are ready. |
+| `TEST_MCP_OAUTH_CLIENT_ID` | Variable | Confidential client ID configured in the ChatGPT test app. |
+| `TEST_MCP_OAUTH_CALLBACK` | Variable | Exact callback supplied by that ChatGPT app. |
+| `TEST_MCP_OAUTH_CLIENT_SECRET` | Secret | Credential entered in the ChatGPT connection setup. The service receives its SHA-256 digest and the enabled test runner uses it for the token request. |
+| `TEST_MCP_OAUTH_SIGNING_KEY` | Secret | Dedicated Base64 value decoding to at least 32 bytes. Provisioned as `INVOICEMCPOAUTHOPTIONS--SIGNINGKEY` in `niobiuminvoicing-kv-test` and read by the existing Function App identity. |
+
+The deployment uses `https://staging.api.invoicing.niobium.co.nz` as issuer and
+`https://staging.api.invoicing.niobium.co.nz/mcp` as resource. The existing
+mapped Identity fixture receives MCP read and draft grants for the pilot.
+The verifier reads that fixture from the existing TEST vault entry and
+passes its credentials only to the candidate test process for the selected
+commit. The reviewed-main suite receives its existing exchange assertions
+and may check public OAuth discovery. The browser verifier checks the exact
+deployment and reference invoice before submitting credentials.
+Keep this signing key separate from recipient-link
+signing. Clear the pilot commit and redeploy to disable the authority.
+[Pilot acceptance](authentication-rollout.md) · [Workflow activation](delivery-and-operations.md#invoicing-owned-mcp-oauth-test-workflow)
+
 ## Invoice terminology and dependency mapping
 
 Use **biller** for the invoice issuer in Invoicing-owned configuration, documentation and tests, including tests of its integration with Notification. For new Invoicing harness inputs, the name is `TEST_BILLER_ID`, explicitly mapped from the existing stored GitHub variable `TEST_INVOICE_BILLER`. Invoicing's current deployed suite still consumes `TEST_INVOICE_BILLER`; no second stored variable or runtime/wire rename is needed.
