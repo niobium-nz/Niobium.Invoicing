@@ -37,6 +37,8 @@ a named result; do not hide actions inside conditions.
 
 ## Infrastructure composition
 
+All Niobium projects must keep deployed dependencies in the same environment: TEST → TEST, PROD → PROD, and no DEV/cloud fallback to another environment. Local mocks are explicit. Separate services, grants and storage; do not prefix keys to simulate isolation. For the Invoicing → Identity boundary, consult [Identity Profile environments](docs/identity-profile-environments.md).
+
 Use `rg-niobium-<service-slug>-<env>` for resource groups and
 `<prefix>-<abbr>-<env>` for named service resources such as Functions and
 vaults. Functions deployment packages use `<prefix>sts<env>` and application

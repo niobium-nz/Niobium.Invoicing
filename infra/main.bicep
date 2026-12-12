@@ -1,8 +1,7 @@
 targetScope = 'resourceGroup'
 
-@minLength(3)
-@maxLength(4)
-@description('Name of the environment.')
+@allowed(['test', 'prod'])
+@description('Supported cloud deployment environment; local emulators do not provision Azure.')
 param environmentName string
 
 @description('Short name used as a prefix for Azure resources. Keep it globally unique where required.')
@@ -11,7 +10,7 @@ param appShortName string
 @description('App settings to project into the container app environment.')
 param appSettings array = []
 
-@description('Identity Profile origin supplied by the Invoicing deployment environment.')
+@description('Optional compatibility assertion for the environment-owned Profile origin. It cannot override the origin.')
 param profileServiceHost string = ''
 
 @description('Automatically set by azd. True if the app already exists.')
@@ -202,17 +201,31 @@ var scopedItemPilotSettings = [
     value: environmentName == 'test' ? 'true' : 'false'
   }
 ]
-var profileSettings = empty(profileServiceHost) ? [] : [
+// Both the worker and the infrastructure use this same reviewed map. A raw workflow
+// setting is not authoritative. The former workflow supplied one; the exchange workflow omits it in TEST.
+var profileOrigins = loadJsonContent('../src/Niobium.Invoicing.Server/profile-environments.json')
+var requiredProfileOrigin = string(profileOrigins[environmentName])
+var effectiveProfileOrigin = empty(profileServiceHost) || profileServiceHost == requiredProfileOrigin
+  ? requiredProfileOrigin
+  : fail('Identity Profile origin must match the target environment.')
+var profileSettings = [
+  {
+    name: 'INVOICING_DEPLOYMENT_ENVIRONMENT'
+    value: environmentName
+  }
   {
     name: 'ProfileOptions__ProfileServiceHost'
-    value: profileServiceHost
+    value: effectiveProfileOrigin
   }
+]
+// Preserve #79's TEST workload identity selection. Do not change PROD's existing identity selection.
+var testProfileWorkloadSettings = environmentName == 'test' ? [
   {
     name: 'AZURE_CLIENT_ID'
     value: sharedManagedIdentity.outputs.clientId
   }
-]
-var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, profileSettings)
+] : []
+var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, profileSettings, testProfileWorkloadSettings)
 var normalizedDeploymentSettingNames = map(deploymentSettings, setting => replace(toLower(setting.name), '__', ':'))
 var reservedDeploymentSettingNames = flatten(map(normalizedDeploymentSettingNames, settingName => [
   settingName
