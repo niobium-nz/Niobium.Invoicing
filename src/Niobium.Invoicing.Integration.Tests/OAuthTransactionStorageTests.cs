@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using Azure;
 using Azure.Data.Tables;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging.Abstractions;
 using Niobium.Database.StorageTable;
 using Niobium.Invoicing.Authentication;
@@ -17,19 +20,19 @@ public sealed class OAuthTransactionStorageTests
         await service.CreateTableAsync(tableName);
         try
         {
-            CloudTableRepository<OAuthTransaction> repository = new(new Factory(service), NullLogger<CloudTableRepository<OAuthTransaction>>.Instance)
-            { TableName = tableName };
-            OAuthTransactionDomain domain = new(repository, TimeProvider.System);
+            OAuthTransactionDomain NewWorker() => new(new CloudTableRepository<OAuthTransaction>(
+                new Factory(service), NullLogger<CloudTableRepository<OAuthTransaction>>.Instance) { TableName = tableName }, TimeProvider.System);
+            OAuthTransactionDomain domain = NewWorker();
             string verifier = new('x', 43);
             OAuthAuthorizationRequest request = new("synthetic-client", "https://client.example.invalid/callback",
-                "https://invoicing.example.invalid/mcp", "invoicing.mcp.read", "synthetic-state", OAuthTransaction.ProofChallenge(verifier));
+                "https://invoicing.example.invalid/mcp", "invoicing.mcp.read", "synthetic-state", ComputeS256Challenge(verifier));
             OAuthLoginTicket ticket = await domain.CreateAsync(request, default);
             Assert.IsNotNull(await domain.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default));
             OAuthBusinessGrant expected = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), request.Scope);
             string? code = await domain.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, expected, default);
             Assert.IsNotNull(code);
             OAuthBusinessGrant?[] results = await Task.WhenAll(Enumerable.Range(0, 16).Select(_ =>
-                domain.RedeemAsync(code, request.ClientId, request.RedirectUri, request.Resource, verifier, default)));
+                NewWorker().RedeemAsync(code, request.ClientId, request.RedirectUri, request.Resource, verifier, default)));
             Assert.AreEqual(1, results.Count(result => result != null));
             Assert.AreEqual(expected, results.Single(result => result != null));
             Assert.IsNull(await domain.RedeemAsync(code, request.ClientId, request.RedirectUri, request.Resource, verifier, default));
@@ -60,11 +63,11 @@ public sealed class OAuthTransactionStorageTests
             OAuthTransactionDomain first = NewWorker(), second = NewWorker();
             string verifier = new('z', 43);
             OAuthAuthorizationRequest request = new("synthetic-client", "https://client.example.invalid/callback",
-                "https://invoicing.example.invalid/mcp", "invoicing.mcp.read", "synthetic-state", OAuthTransaction.ProofChallenge(verifier));
+                "https://invoicing.example.invalid/mcp", "invoicing.mcp.read", "synthetic-state", ComputeS256Challenge(verifier));
             OAuthBusinessGrant grant = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), request.Scope);
             OAuthLoginTicket ticket = await first.CreateAsync(request, default);
             Assert.AreEqual(request, await second.ReadPendingAsync(ticket.Transaction, ticket.BrowserSecret, default));
-            Assert.IsNull(await second.BeginLoginAttemptAsync(ticket.Transaction, OAuthTransaction.NewHandle(), ticket.Csrf, default));
+            Assert.IsNull(await second.BeginLoginAttemptAsync(ticket.Transaction, new string('r', 43), ticket.Csrf, default));
             Assert.IsNull(await second.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, grant, default));
             clock.Advance(TimeSpan.FromMinutes(10));
             Assert.IsNull(await second.ReadPendingAsync(ticket.Transaction, ticket.BrowserSecret, default));
@@ -74,6 +77,11 @@ public sealed class OAuthTransactionStorageTests
             Assert.IsNotNull(await second.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default));
             string? code = await first.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, grant, default);
             Assert.IsNotNull(code);
+            Assert.IsTrue(code.Length == 87 && code.StartsWith(ticket.Transaction + ".", StringComparison.Ordinal),
+                "The issued code must use the original authorization-code representation.");
+            string changedCode = code[..^1] + (code[^1] == 'a' ? 'b' : 'a');
+            Assert.IsNull(await second.RedeemAsync(changedCode, request.ClientId, request.RedirectUri, request.Resource, verifier, default));
+            Assert.IsNull(await second.RedeemAsync(code + ".", request.ClientId, request.RedirectUri, request.Resource, verifier, default));
             Assert.IsNull(await second.RedeemAsync(code, "other-client", request.RedirectUri, request.Resource, verifier, default));
             Assert.IsNull(await second.RedeemAsync(code, request.ClientId, request.RedirectUri + "/", request.Resource, verifier, default));
             Assert.IsNull(await second.RedeemAsync(code, request.ClientId, request.RedirectUri, request.Resource + "/", verifier, default));
@@ -86,6 +94,9 @@ public sealed class OAuthTransactionStorageTests
             await service.DeleteTableAsync(tableName);
         }
     }
+
+    private static string ComputeS256Challenge(string verifier)
+        => WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
 
     private sealed class TestClock : TimeProvider
     {

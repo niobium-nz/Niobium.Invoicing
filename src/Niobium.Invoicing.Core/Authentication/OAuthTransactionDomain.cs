@@ -11,38 +11,32 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
 {
     public async Task<OAuthLoginTicket> CreateAsync(OAuthAuthorizationRequest request, CancellationToken cancellationToken)
     {
-        string transaction = OAuthTransaction.NewHandle();
-        string browserSecret = OAuthTransaction.NewHandle();
         DateTimeOffset expiresAt = clock.GetUtcNow().AddMinutes(10);
-        OAuthTransaction entity = OAuthTransaction.Capture(transaction, browserSecret, request, expiresAt);
+        OAuthTransaction entity = OAuthTransaction.Capture(request, expiresAt, out OAuthLoginTicket ticket);
         _ = await repository.CreateAsync([entity], replaceIfExist: false, cancellationToken: cancellationToken);
-        return new OAuthLoginTicket(transaction, browserSecret, OAuthTransaction.Csrf(transaction, browserSecret), expiresAt);
+        return ticket;
     }
 
     public async Task<OAuthAuthorizationRequest?> ReadPendingAsync(string transaction, string browserSecret, CancellationToken cancellationToken)
     {
-        OAuthTransaction? entity = await this.LoadAsync(transaction, cancellationToken);
+        OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
         if (entity == null)
             return null;
         OAuthTransaction.StoredTransaction stored = entity.Read();
-        return stored.State == OAuthTransactionState.Pending && stored.Attempts < 5
-            && OAuthTransaction.IsHandle(browserSecret) && OAuthTransaction.MatchesDigest(stored.BrowserDigest, browserSecret)
+        return stored.State == OAuthTransactionState.Pending && stored.Attempts < 5 && stored.MatchesBrowser(browserSecret)
             ? stored.Request : null;
     }
 
     public async Task<OAuthAuthorizationRequest?> BeginLoginAttemptAsync(string transaction, string browserSecret,
         string csrf, CancellationToken cancellationToken)
     {
-        if (!OAuthTransaction.IsHandle(transaction) || !OAuthTransaction.IsHandle(browserSecret)
-            || !OAuthTransaction.IsHandle(csrf)
-            || !OAuthTransaction.FixedEquals(OAuthTransaction.Csrf(transaction, browserSecret), csrf))
+        if (!OAuthTransaction.MatchesLoginProof(transaction, browserSecret, csrf))
             return null;
-        OAuthTransaction? entity = await this.LoadAsync(transaction, cancellationToken);
+        OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
         if (entity == null)
             return null;
         OAuthTransaction.StoredTransaction stored = entity.Read();
-        if (stored.State != OAuthTransactionState.Pending || stored.Attempts >= 5
-            || !OAuthTransaction.MatchesDigest(stored.BrowserDigest, browserSecret))
+        if (stored.State != OAuthTransactionState.Pending || stored.Attempts >= 5 || !stored.MatchesBrowser(browserSecret))
             return null;
         OAuthTransaction updated = entity.Change(stored with
         {
@@ -59,20 +53,18 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
         if (grant.Subject == Guid.Empty || grant.Biller == Guid.Empty || grant.ManagementGroup == Guid.Empty
             || String.IsNullOrWhiteSpace(grant.Scope))
             throw new ArgumentException("The business grant must be resolved before code issuance.", nameof(grant));
-        OAuthTransaction? entity = await this.LoadAsync(transaction, cancellationToken);
+        OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
         if (entity == null)
             return null;
         OAuthTransaction.StoredTransaction stored = entity.Read();
         if (stored.State != OAuthTransactionState.Pending || stored.Attempts is < 1 or > 5
-            || !OAuthTransaction.IsHandle(browserSecret) || !OAuthTransaction.MatchesDigest(stored.BrowserDigest, browserSecret))
+            || !stored.MatchesBrowser(browserSecret))
             return null;
-        string code = transaction + "." + OAuthTransaction.NewHandle();
-        OAuthTransaction updated = entity.Change(stored with
+        OAuthTransaction updated = entity.CaptureAuthorizationCode(stored with
         {
             State = OAuthTransactionState.Authorized,
-            CodeDigest = OAuthTransaction.Digest(code),
             Grant = grant,
-        }, clock.GetUtcNow().AddMinutes(2));
+        }, transaction, clock.GetUtcNow().AddMinutes(2), out string code);
         bool persisted = await this.TryUpdateAsync(updated, cancellationToken);
         return persisted ? code : null;
     }
@@ -80,33 +72,29 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
     public async Task<OAuthBusinessGrant?> RedeemAsync(string code, string clientId, string redirectUri,
         string resource, string verifier, CancellationToken cancellationToken)
     {
-        string[] parts = code.Split('.');
-        if (parts.Length != 2 || !parts.All(OAuthTransaction.IsHandle) || !OAuthTransaction.IsVerifier(verifier))
+        if (!OAuthTransaction.IsVerifier(verifier))
             return null;
-        OAuthTransaction? entity = await this.LoadAsync(parts[0], cancellationToken);
+        OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindAuthorizationCodeKey(code), cancellationToken);
         if (entity == null)
             return null;
         OAuthTransaction.StoredTransaction stored = entity.Read();
-        if (stored.State != OAuthTransactionState.Authorized || stored.Grant == null || stored.CodeDigest == null
-            || !OAuthTransaction.MatchesDigest(stored.CodeDigest, code)
+        if (stored.State != OAuthTransactionState.Authorized || stored.Grant == null || !stored.MatchesAuthorizationCode(code)
             || stored.Request.ClientId != clientId || stored.Request.RedirectUri != redirectUri || stored.Request.Resource != resource
-            || !OAuthTransaction.FixedEquals(stored.Request.CodeChallenge, OAuthTransaction.ProofChallenge(verifier)))
+            || !stored.MatchesProof(verifier))
             return null;
-        OAuthTransaction updated = entity.Change(stored with
+        OAuthTransaction updated = entity.ClearAuthorizationCode(stored with
         {
             State = OAuthTransactionState.Redeemed,
-            CodeDigest = null,
         });
         bool persisted = await this.TryUpdateAsync(updated, cancellationToken);
         return persisted ? stored.Grant : null;
     }
 
-    private async Task<OAuthTransaction?> LoadAsync(string transaction, CancellationToken cancellationToken)
+    private async Task<OAuthTransaction?> LoadAsync(StorageKey? key, CancellationToken cancellationToken)
     {
-        if (!OAuthTransaction.IsHandle(transaction))
+        if (key is not { } lookup)
             return null;
-        StorageKey key = OAuthTransaction.Key(transaction);
-        OAuthTransaction? entity = await repository.RetrieveAsync(key.PartitionKey, key.RowKey, cancellationToken: cancellationToken);
+        OAuthTransaction? entity = await repository.RetrieveAsync(lookup.PartitionKey, lookup.RowKey, cancellationToken: cancellationToken);
         return entity != null && entity.ExpiresAt > clock.GetUtcNow() ? entity : null;
     }
 

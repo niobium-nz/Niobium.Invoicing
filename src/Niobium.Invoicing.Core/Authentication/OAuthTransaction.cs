@@ -26,6 +26,9 @@ public sealed class OAuthTransaction
         MaxDepth = 8,
     };
     private const int SchemaVersion = 1;
+    private const int HandleLength = 43;
+    private const int AuthorizationCodeLength = 2 * HandleLength + 1;
+    private const char AuthorizationCodeSeparator = '.';
 
     [EntityKey(EntityKeyKind.PartitionKey)]
     public string Shard { get; private init; } = String.Empty;
@@ -51,7 +54,7 @@ public sealed class OAuthTransaction
 
     public string TransactionData { get; private init; } = String.Empty;
 
-    public static bool IsHandle(string? value) => value is { Length: 43 }
+    private static bool IsHandle(string? value) => value is { Length: HandleLength }
         && value.All(character => Char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
 
     public static StorageKey Key(string transaction)
@@ -62,18 +65,32 @@ public sealed class OAuthTransaction
         return new StorageKey(digest[..2], digest);
     }
 
-    public static string NewHandle() => Base64Url(RandomNumberGenerator.GetBytes(32));
+    internal static StorageKey? FindTransactionKey(string transaction)
+        => IsHandle(transaction) ? Key(transaction) : null;
 
-    public static string Csrf(string transaction, string browserSecret)
+    internal static StorageKey? FindAuthorizationCodeKey(string code)
+    {
+        if (code is not { Length: AuthorizationCodeLength } || code[HandleLength] != AuthorizationCodeSeparator)
+            return null;
+
+        string transaction = code[..HandleLength];
+        return IsHandle(code[(HandleLength + 1)..]) ? FindTransactionKey(transaction) : null;
+    }
+
+    private static string NewHandle() => Base64Url(RandomNumberGenerator.GetBytes(32));
+
+    private static string Csrf(string transaction, string browserSecret)
         => Base64Url(HMACSHA256.HashData(Encoding.UTF8.GetBytes(browserSecret), Encoding.UTF8.GetBytes("login:" + transaction)));
 
-    public static bool IsVerifier(string? value) => value is { Length: >= 43 and <= 128 }
+    internal static bool MatchesLoginProof(string transaction, string browserSecret, string csrf)
+        => IsHandle(transaction) && IsHandle(browserSecret) && IsHandle(csrf)
+            && FixedEquals(Csrf(transaction, browserSecret), csrf);
+
+    internal static bool IsVerifier(string? value) => value is { Length: >= 43 and <= 128 }
         && value.All(character => Char.IsAsciiLetterOrDigit(character) || character is '-' or '.' or '_' or '~');
 
-    public static string ProofChallenge(string verifier) => Digest(verifier);
-
-    internal static OAuthTransaction Capture(string transaction, string browserSecret,
-        OAuthAuthorizationRequest request, DateTimeOffset expiresAt)
+    internal static OAuthTransaction Capture(OAuthAuthorizationRequest request, DateTimeOffset expiresAt,
+        out OAuthLoginTicket ticket)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (String.IsNullOrWhiteSpace(request.ClientId) || request.ClientId.Length > 128
@@ -81,10 +98,13 @@ public sealed class OAuthTransaction
             || String.IsNullOrWhiteSpace(request.Resource) || request.Resource.Length > 2048
             || String.IsNullOrWhiteSpace(request.Scope) || request.Scope.Length > 1024
             || String.IsNullOrWhiteSpace(request.State) || request.State.Length > 1024
-            || !IsHandle(request.CodeChallenge) || !IsHandle(browserSecret))
+            || !IsHandle(request.CodeChallenge))
             throw new ArgumentException("Invalid authorization request.", nameof(request));
 
+        string transaction = NewHandle();
+        string browserSecret = NewHandle();
         StorageKey key = Key(transaction);
+        ticket = new OAuthLoginTicket(transaction, browserSecret, Csrf(transaction, browserSecret), expiresAt);
         return new OAuthTransaction
         {
             Shard = key.PartitionKey,
@@ -117,13 +137,25 @@ public sealed class OAuthTransaction
         TransactionData = Encode(stored),
     };
 
-    internal static bool MatchesDigest(string expected, string supplied)
-        => FixedEquals(expected, Digest(supplied));
+    internal OAuthTransaction CaptureAuthorizationCode(StoredTransaction authorized, string transaction,
+        DateTimeOffset expiresAt, out string code)
+    {
+        code = transaction + AuthorizationCodeSeparator + NewHandle();
+        return Change(authorized with
+        {
+            CodeDigest = Digest(code),
+        }, expiresAt);
+    }
 
-    internal static bool FixedEquals(string expected, string supplied)
+    internal OAuthTransaction ClearAuthorizationCode(StoredTransaction redeemed) => Change(redeemed with
+    {
+        CodeDigest = null,
+    });
+
+    private static bool FixedEquals(string expected, string supplied)
         => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(supplied));
 
-    internal static string Digest(string value) => Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    private static string Digest(string value) => Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     private static string Base64Url(byte[] value) => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
@@ -134,5 +166,12 @@ public sealed class OAuthTransaction
     }
 
     internal sealed record StoredTransaction(OAuthAuthorizationRequest Request, string BrowserDigest,
-        OAuthTransactionState State, int Attempts, string? CodeDigest, OAuthBusinessGrant? Grant);
+        OAuthTransactionState State, int Attempts, string? CodeDigest, OAuthBusinessGrant? Grant)
+    {
+        internal bool MatchesBrowser(string secret) => IsHandle(secret) && FixedEquals(BrowserDigest, Digest(secret));
+
+        internal bool MatchesAuthorizationCode(string code) => CodeDigest is { } digest && FixedEquals(digest, Digest(code));
+
+        internal bool MatchesProof(string verifier) => FixedEquals(Request.CodeChallenge, Digest(verifier));
+    }
 }
