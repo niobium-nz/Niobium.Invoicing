@@ -121,9 +121,16 @@ public sealed partial class DeployedInvoiceTests
         string customerRow = Billee.BuildRowKey(ownedCustomer.ID);
         Assert.IsNull(await customers.RetrieveAsync(customerPartition, customerRow));
 
+        await customers.CreateAsync([ownedCustomer], replaceIfExist: false);
+        Billee? createdCustomer = await customers.RetrieveAsync(customerPartition, customerRow);
+        Assert.IsNotNull(createdCustomer);
+        Assert.IsTrue(createdCustomer.Biller == owner && createdCustomer.ID == ownedCustomer.ID
+            && createdCustomer.Name == ownedCustomer.Name, "Customer cleanup requires the original fixture.");
+        Assert.IsTrue(!String.IsNullOrWhiteSpace(createdCustomer.ETag) && createdCustomer.ETag != "*");
+        InvoiceDraft? confirmedDraft = null;
+        bool mayCleanUp = true;
         try
         {
-            await customers.CreateAsync([ownedCustomer], replaceIfExist: false);
             // Only the approved reference biller has an Identity Profile for a live preview.
             if (referenceCurrency != null)
                 await VerifyMcpPreviewAsync(ownedCustomer, readBearer, transport);
@@ -144,6 +151,8 @@ public sealed partial class DeployedInvoiceTests
                     },
                 },
             });
+            // A timed-out create or retry can still commit. Retain both fixtures until the outcome is known.
+            mayCleanUp = false;
             using (HttpResponseMessage denied = await McpRequest(create, readBearer, transport: transport))
             {
                 Assert.AreEqual(HttpStatusCode.OK, denied.StatusCode);
@@ -164,13 +173,21 @@ public sealed partial class DeployedInvoiceTests
             }
             InvoiceDraft? before = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
             Assert.IsNotNull(before);
-            Assert.AreEqual(actor, before.CreatedBy);
+            Assert.IsTrue(before.Biller == owner && before.ManagementGroup == group && before.DraftId == id,
+                "The saved draft must belong to the expected biller and management group.");
+            Assert.IsTrue(before.CreatedBy == actor, "The draft must record the authenticated account.");
+            Assert.IsTrue(!String.IsNullOrWhiteSpace(before.ETag) && before.ETag != "*");
+            using JsonDocument data = JsonDocument.Parse(before.DraftData);
+            Assert.IsTrue(data.RootElement.GetProperty("customerId").GetGuid() == ownedCustomer.ID,
+                "The draft must reference the fixture customer.");
             using HttpResponseMessage replay = await McpRequest(create, draftBearer, transport: transport);
             Assert.AreEqual(HttpStatusCode.OK, replay.StatusCode);
             using JsonDocument replayResponse = await McpMessage(replay);
             Assert.AreEqual(id, replayResponse.RootElement.GetProperty("result").GetProperty("structuredContent")
                 .GetProperty("draftId").GetGuid());
             Assert.AreEqual(before.ETag, (await drafts.RetrieveAsync(key.PartitionKey, key.RowKey))?.ETag);
+            confirmedDraft = before;
+            mayCleanUp = true;
 
             string retrieve = JsonSerializer.Serialize(new
             {
@@ -185,30 +202,13 @@ public sealed partial class DeployedInvoiceTests
         }
         finally
         {
-            try
+            if (mayCleanUp)
             {
-                InvoiceDraft? owned = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
-                if (owned != null)
-                {
-                    Assert.AreEqual(owner, owned.Biller);
-                    Assert.AreEqual(actor, owned.CreatedBy);
-                    Assert.AreEqual(group, owned.ManagementGroup);
-                    Assert.AreEqual(id, owned.DraftId);
-                    using JsonDocument data = JsonDocument.Parse(owned.DraftData);
-                    Assert.AreEqual(ownedCustomer.ID, data.RootElement.GetProperty("customerId").GetGuid());
-                    await drafts.DeleteAsync([owned], preconditionCheck: true);
-                }
-            }
-            finally
-            {
-                Billee? customer = await customers.RetrieveAsync(customerPartition, customerRow);
-                if (customer != null)
-                {
-                    Assert.AreEqual(owner, customer.Biller);
-                    Assert.AreEqual(ownedCustomer.ID, customer.ID);
-                    Assert.AreEqual(ownedCustomer.Name, customer.Name);
-                    await customers.DeleteAsync([customer], preconditionCheck: true);
-                }
+                if (confirmedDraft != null)
+                    await drafts.DeleteAsync([confirmedDraft], preconditionCheck: true, successIfNotExist: false);
+                InvoiceDraft? remaining = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
+                Assert.IsNull(remaining, "Retain the customer while its draft exists.");
+                await customers.DeleteAsync([createdCustomer], preconditionCheck: true, successIfNotExist: false);
             }
         }
     }

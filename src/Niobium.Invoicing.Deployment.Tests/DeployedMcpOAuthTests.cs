@@ -1,6 +1,7 @@
 using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -126,9 +127,15 @@ public sealed partial class DeployedInvoiceTests
         string draftCode = await SignInAsync(AuthorizeQuery(draftVerifier, draftScope), checkMissingCookie: false);
         using HttpResponseMessage draftAnswer = await RedeemAsync(draftCode, draftVerifier);
         string draftBearer = await ExpectOAuthTokenAsync(draftAnswer, draftScope);
-        string subject = new JsonWebToken(draftBearer).Subject;
-        Assert.AreEqual(new JsonWebToken(bearer).Subject, subject, "Both grants must identify the same signed-in account.");
-        Assert.IsTrue(Guid.TryParse(subject, out Guid actor) && actor != Guid.Empty, "The signed-in account must have an audit subject.");
+        JsonWebToken mapped = new(Required("TEST_IDENTITY_MAPPED_ASSERTION"));
+        Assert.IsTrue(mapped.TryGetPayloadValue(ClaimTypes.Sid, out string? identitySubject));
+        Assert.IsTrue(Guid.TryParse(identitySubject, out Guid actor) && actor != Guid.Empty,
+            "The mapped Identity assertion must identify the test account.");
+        foreach (string accessToken in new[] { bearer, draftBearer })
+        {
+            Assert.IsTrue(Guid.TryParse(new JsonWebToken(accessToken).Subject, out Guid subject) && subject == actor,
+                "Each grant must identify the independently authenticated Identity account.");
+        }
         await VerifyMcpDraftAsync(referenceBiller, group, actor, bearer, draftBearer, oauth, currency);
         TestContext.WriteLine("MCP OAuth sign-in, code redemption, ownership and all four scoped tools verified with the registered TEST client.");
 
