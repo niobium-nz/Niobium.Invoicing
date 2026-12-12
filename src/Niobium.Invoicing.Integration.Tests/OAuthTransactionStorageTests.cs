@@ -1,11 +1,18 @@
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Azure;
 using Azure.Data.Tables;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Niobium.Database.StorageTable;
 using Niobium.Invoicing.Authentication;
+using Niobium.Invoicing.Server;
 
 namespace Niobium.Invoicing.Integration.Tests;
 
@@ -21,7 +28,10 @@ public sealed class OAuthTransactionStorageTests
         try
         {
             OAuthTransactionDomain NewWorker() => new(new CloudTableRepository<OAuthTransaction>(
-                new Factory(service), NullLogger<CloudTableRepository<OAuthTransaction>>.Instance) { TableName = tableName }, TimeProvider.System);
+                new Factory(service), NullLogger<CloudTableRepository<OAuthTransaction>>.Instance)
+            {
+                TableName = tableName
+            }, TimeProvider.System);
             OAuthTransactionDomain domain = NewWorker();
             string verifier = new('x', 43);
             OAuthAuthorizationRequest request = new("synthetic-client", "https://client.example.invalid/callback",
@@ -31,10 +41,14 @@ public sealed class OAuthTransactionStorageTests
             OAuthBusinessGrant expected = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), request.Scope);
             string? code = await domain.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, expected, default);
             Assert.IsNotNull(code);
-            OAuthBusinessGrant?[] results = await Task.WhenAll(Enumerable.Range(0, 16).Select(_ =>
+            OAuthRedeemedCode?[] results = await Task.WhenAll(Enumerable.Range(0, 16).Select(_ =>
                 NewWorker().RedeemAsync(code, request.ClientId, request.RedirectUri, request.Resource, verifier, default)));
             Assert.AreEqual(1, results.Count(result => result != null));
-            Assert.AreEqual(expected, results.Single(result => result != null));
+            OAuthRedeemedCode? redemption = results.Single(result => result != null);
+            Assert.IsNotNull(redemption);
+            Assert.AreEqual(expected, redemption.Grant);
+            Assert.AreEqual(request.ClientId, redemption.ClientId);
+            Assert.AreEqual(request.Resource, redemption.Resource);
             Assert.IsNull(await domain.RedeemAsync(code, request.ClientId, request.RedirectUri, request.Resource, verifier, default));
             StorageKey key = OAuthTransaction.Key(ticket.Transaction);
             TableEntity row = (await service.GetTableClient(tableName).GetEntityAsync<TableEntity>(key.PartitionKey, key.RowKey)).Value;
@@ -59,7 +73,10 @@ public sealed class OAuthTransactionStorageTests
         {
             var clock = new TestClock();
             OAuthTransactionDomain NewWorker() => new(new CloudTableRepository<OAuthTransaction>(
-                new Factory(service), NullLogger<CloudTableRepository<OAuthTransaction>>.Instance) { TableName = tableName }, clock);
+                new Factory(service), NullLogger<CloudTableRepository<OAuthTransaction>>.Instance)
+            {
+                TableName = tableName
+            }, clock);
             OAuthTransactionDomain first = NewWorker(), second = NewWorker();
             string verifier = new('z', 43);
             OAuthAuthorizationRequest request = new("synthetic-client", "https://client.example.invalid/callback",
@@ -88,6 +105,381 @@ public sealed class OAuthTransactionStorageTests
             Assert.IsNull(await second.RedeemAsync(code, request.ClientId, request.RedirectUri, request.Resource, new string('w', 43), default));
             clock.Advance(TimeSpan.FromMinutes(2));
             Assert.IsNull(await second.RedeemAsync(code, request.ClientId, request.RedirectUri, request.Resource, verifier, default));
+        }
+        finally
+        {
+            await service.DeleteTableAsync(tableName);
+        }
+    }
+
+    [TestMethod]
+    public async Task Static_clients_share_an_admission_limit_across_workers_until_the_next_window()
+    {
+        const string resource = "https://invoicing.example.invalid/mcp";
+        const string callback = "https://client.example.invalid/callback";
+        const string scope = "invoicing.mcp.read";
+        string challenge = ComputeS256Challenge(new string('q', 43));
+        TableServiceClient service = LocalStore();
+        string tableName = "OAuth" + Guid.NewGuid().ToString("N");
+        await service.CreateTableAsync(tableName);
+        try
+        {
+            TestClock clock = new();
+            OAuthAuthorizationCodeFlow NewWorker()
+            {
+                OAuthTransactionDomain transactions = new(new CloudTableRepository<OAuthTransaction>(new Factory(service),
+                    NullLogger<CloudTableRepository<OAuthTransaction>>.Instance)
+                {
+                    TableName = tableName,
+                }, clock);
+                return new(transactions, resource, new[] { "first-client", "second-client" }.Select(client => new OAuthClientRegistration
+                {
+                    ClientId = client,
+                    Type = OAuthClientType.Public,
+                    RedirectUris = [callback],
+                    AllowedScopes = scope,
+                }), maximumStartsPerMinute: 1);
+            }
+
+            OAuthAuthorizationRequest request = new("first-client", callback, resource, scope, "synthetic-state", challenge);
+            OAuthAuthorizationResult[] starts = await Task.WhenAll(Enumerable.Range(0, 12)
+                .Select(_ => NewWorker().BeginAsync(request, "code", "S256", default)));
+            Assert.AreEqual(1, starts.Count(start => start.Ticket != null));
+            Assert.AreEqual(11, starts.Count(start => start.Error == "temporarily_unavailable" && start.MayRedirect));
+            int rows = 0;
+            await foreach (TableEntity _ in service.GetTableClient(tableName).QueryAsync<TableEntity>())
+                rows++;
+            Assert.AreEqual(2, rows);
+
+            OAuthAuthorizationResult other = await NewWorker().BeginAsync(request with
+            {
+                ClientId = "second-client",
+            }, "code", "S256", default);
+            Assert.IsNotNull(other.Ticket);
+            clock.Advance(TimeSpan.FromMinutes(1));
+            Assert.IsNotNull((await NewWorker().BeginAsync(request, "code", "S256", default)).Ticket);
+        }
+        finally
+        {
+            await service.DeleteTableAsync(tableName);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("none")]
+    [DataRow("client_secret_post")]
+    [DataRow("client_secret_basic")]
+    public async Task Static_client_policy_checks_the_authorization_request_and_authenticates_code_redemption(string authentication)
+    {
+        const string resource = "https://invoicing.example.invalid/mcp";
+        const string callback = "https://client.example.invalid/callback?tenant=synthetic";
+        const string read = "invoicing.mcp.read";
+        string verifier = new('a', 43);
+        bool confidential = authentication != "none";
+        string? secret = confidential ? "synthetic password:+" + Convert.ToHexString(RandomNumberGenerator.GetBytes(32)) : null;
+        TableServiceClient service = LocalStore();
+        string tableName = "OAuth" + Guid.NewGuid().ToString("N");
+        await service.CreateTableAsync(tableName);
+        try
+        {
+            OAuthTransactionDomain domain = new(new CloudTableRepository<OAuthTransaction>(
+                new Factory(service), NullLogger<CloudTableRepository<OAuthTransaction>>.Instance)
+            {
+                TableName = tableName
+            },
+                TimeProvider.System);
+            OAuthAuthorizationCodeFlow flow = new(domain, resource,
+            [
+                new OAuthClientRegistration
+                {
+                    ClientId = "registered-client",
+                    Type = confidential ? OAuthClientType.Confidential : OAuthClientType.Public,
+                    RedirectUris = [callback],
+                    AllowedScopes = read,
+                    ClientSecretSha256 = secret == null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret))),
+                },
+            ], maximumStartsPerMinute: 10);
+            OAuthAuthorizationRequest request = new("registered-client", callback, resource, read, "synthetic-state",
+                ComputeS256Challenge(verifier));
+            Assert.IsFalse((await flow.BeginAsync(request with
+            {
+                ClientId = "unregistered",
+            }, "code", "S256", default)).MayRedirect);
+            Assert.IsFalse((await flow.BeginAsync(request with
+            {
+                RedirectUri = callback + "/",
+            }, "code", "S256", default)).MayRedirect);
+            Assert.AreEqual("invalid_target", (await flow.BeginAsync(request with
+            {
+                Resource = resource + "/",
+            }, "code", "S256", default)).Error);
+            Assert.AreEqual("invalid_scope", (await flow.BeginAsync(request with
+            {
+                Scope = read + " invoicing.mcp.draft",
+            }, "code", "S256", default)).Error);
+            Assert.AreEqual("invalid_request", (await flow.BeginAsync(request, "code", "plain", default)).Error);
+            Assert.AreEqual("invalid_request", (await flow.BeginAsync(request, null, "S256", default)).Error);
+            Assert.AreEqual("unsupported_response_type", (await flow.BeginAsync(request, "token", "S256", default)).Error);
+            Assert.AreEqual("invalid_request", (await flow.BeginAsync(request with
+            {
+                CodeChallenge = new string('a', 42) + "B",
+            }, "code", "S256", default)).Error);
+            await foreach (TableEntity _ in service.GetTableClient(tableName).QueryAsync<TableEntity>())
+                Assert.Fail("An invalid request must leave no login transaction.");
+
+            OAuthLoginTicket? ticket = (await flow.BeginAsync(request, "code", "S256", default)).Ticket;
+            Assert.IsNotNull(ticket);
+            Assert.AreEqual(request, await domain.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default));
+            OAuthBusinessGrant expected = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), read);
+            OAuthBusinessGrant excessive = expected with
+            {
+                Scope = read + " invoicing.mcp.draft",
+            };
+            Assert.IsNull(await domain.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, excessive, default));
+            string? code = await domain.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, expected, default);
+            Assert.IsNotNull(code);
+            Dictionary<string, string> form = new(StringComparer.Ordinal)
+            {
+                ["grant_type"] = "authorization_code",
+                ["code"] = code,
+                ["client_id"] = request.ClientId,
+                ["redirect_uri"] = callback,
+                ["resource"] = resource,
+                ["code_verifier"] = verifier,
+            };
+            InvoiceMcpOAuthTokenService tokens = new("https://invoicing.example.invalid", resource,
+                RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System);
+            InvoiceMcpOAuthToken endpoint = new(flow, tokens);
+            string? authorization = null;
+            form["client_secret"] = "wrong-synthetic-credentials";
+            AssertError(await SendAsync(form), "invalid_client");
+            form.Remove("client_secret");
+            if (confidential)
+                AssertError(await SendAsync(form), "invalid_client");
+            if (secret != null)
+                form["client_secret"] = secret;
+            if (authentication == "client_secret_basic")
+            {
+                authorization = BasicCredentials(secret!);
+                AssertError(await SendAsync(form), "invalid_request");
+                form.Remove("client_id");
+                form.Remove("client_secret");
+                authorization = BasicCredentials("wrong-credential");
+                AssertError(await SendAsync(form), "invalid_client", 401);
+                authorization = BasicCredentials(secret!);
+            }
+            form["grant_type"] = "refresh_token";
+            AssertError(await SendAsync(form), "unsupported_grant_type");
+            form["grant_type"] = "authorization_code";
+            AssertError(await SendAsync([.. form, new("resource", resource)]), "invalid_request");
+            AssertError(await SendAsync(form.Where(field => field.Key != "code_verifier")), "invalid_request");
+            AssertError(await SendAsync(form.Select(field => field.Key == "code_verifier"
+                ? new KeyValuePair<string, string>("CODE_VERIFIER", field.Value) : field)), "invalid_request");
+            form["resource"] = resource + "/";
+            AssertError(await SendAsync(form), "invalid_target");
+            form["resource"] = resource;
+            form["redirect_uri"] = callback + "&other=1";
+            AssertError(await SendAsync(form), "invalid_grant");
+            form["redirect_uri"] = callback;
+            form["extension_hint"] = "ignored by the server";
+
+            JsonResult allowed = await SendAsync(form);
+            Assert.IsNull(allowed.StatusCode);
+            Assert.IsInstanceOfType<InvoiceMcpAccessToken>(allowed.Value);
+            InvoiceMcpAccessToken issued = (InvoiceMcpAccessToken)allowed.Value!;
+            Assert.IsNotNull(await tokens.AuthenticateAsync(issued.AccessToken));
+            Assert.AreEqual(read, issued.Scope);
+            JsonElement response = JsonSerializer.SerializeToElement(issued);
+            Assert.AreEqual("Bearer", response.GetProperty("token_type").GetString());
+            Assert.AreEqual(300, response.GetProperty("expires_in").GetInt32());
+            Assert.IsTrue(response.TryGetProperty("access_token", out _));
+            AssertError(await SendAsync(form), "invalid_grant");
+
+            async Task<JsonResult> SendAsync(IEnumerable<KeyValuePair<string, string>> fields)
+            {
+                using FormUrlEncodedContent content = new(fields);
+                using Stream body = await content.ReadAsStreamAsync();
+                DefaultHttpContext context = new();
+                context.Request.Method = "POST";
+                context.Request.ContentType = content.Headers.ContentType!.ToString();
+                context.Request.ContentLength = content.Headers.ContentLength;
+                context.Request.Body = body;
+                if (authorization != null)
+                    context.Request.Headers.Authorization = authorization;
+                IActionResult result = await endpoint.Run(context.Request, default);
+                Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
+                Assert.AreEqual("no-cache", context.Response.Headers.Pragma.ToString());
+                Assert.IsInstanceOfType<JsonResult>(result);
+                if (((JsonResult)result).StatusCode == 401)
+                    Assert.AreEqual("Basic realm=\"Invoicing MCP\"", context.Response.Headers.WWWAuthenticate.ToString());
+                return (JsonResult)result;
+            }
+
+            string BasicCredentials(string credential) => "Basic " + Convert.ToBase64String(Encoding.ASCII.GetBytes(
+                WebUtility.UrlEncode(request.ClientId) + ":" + WebUtility.UrlEncode(credential)));
+
+            static void AssertError(JsonResult result, string expectedError, int status = 400)
+            {
+                Assert.AreEqual(status, result.StatusCode);
+                JsonElement error = JsonSerializer.SerializeToElement(result.Value);
+                Assert.AreEqual(expectedError, error.GetProperty("error").GetString());
+                Assert.IsFalse(error.TryGetProperty("access_token", out _));
+            }
+        }
+        finally
+        {
+            await service.DeleteTableAsync(tableName);
+        }
+    }
+
+    [TestMethod]
+    public async Task Scoped_token_endpoint_is_unavailable_without_composition()
+    {
+        DefaultHttpContext context = new();
+        IActionResult result = await new InvoiceMcpOAuthToken().Run(context.Request, default);
+        Assert.IsInstanceOfType<NotFoundResult>(result);
+        Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
+    }
+
+    [TestMethod]
+    public async Task Browser_login_binds_credentials_and_callback_to_the_validated_transaction()
+    {
+        const string issuer = "https://invoicing.example.invalid";
+        const string resource = issuer + "/mcp";
+        const string callback = "https://client.example.invalid/callback?channel=synthetic";
+        const string client = "synthetic-browser";
+        const string scope = "invoicing.mcp.read";
+        const string state = "synthetic state+with&punctuation";
+        string verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        TableServiceClient service = LocalStore();
+        string tableName = "OAuth" + Guid.NewGuid().ToString("N");
+        await service.CreateTableAsync(tableName);
+        try
+        {
+            OAuthTransactionDomain transactions = new(new CloudTableRepository<OAuthTransaction>(new Factory(service),
+                NullLogger<CloudTableRepository<OAuthTransaction>>.Instance)
+            {
+                TableName = tableName,
+            }, TimeProvider.System);
+            OAuthAuthorizationCodeFlow codes = new(transactions, resource,
+            [
+                new OAuthClientRegistration
+                {
+                    ClientId = client,
+                    Type = OAuthClientType.Public,
+                    RedirectUris = [callback, callback + "&iss=previous"],
+                    AllowedScopes = scope,
+                },
+            ], maximumStartsPerMinute: 10);
+            OAuthBusinessGrant grant = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), scope);
+            Mock<IInvoiceMcpLogin> login = new(MockBehavior.Strict);
+            login.Setup(i => i.AuthenticateAsync("owner", "test-only-password", scope, It.IsAny<CancellationToken>())).ReturnsAsync(grant);
+            InvoiceMcpOAuthTokenService tokens = new(issuer, resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System);
+            InvoiceMcpOAuthBrowser browser = new(codes, transactions, login.Object, tokens);
+
+            var rejected = await AuthorizeAsync(callback + "/unregistered");
+            Assert.IsInstanceOfType<BadRequestResult>(rejected.Result);
+            Assert.IsFalse(rejected.Context.Response.Headers.ContainsKey("Location"));
+            rejected = await AuthorizeAsync(callback + "&iss=previous");
+            Assert.IsInstanceOfType<BadRequestResult>(rejected.Result);
+            var redirectError = await AuthorizeAsync(callback, responseType: "token");
+            Assert.AreEqual(303, ((StatusCodeResult)redirectError.Result).StatusCode);
+            Uri errorTarget = new(redirectError.Context.Response.Headers.Location.ToString());
+            Assert.AreEqual("https://client.example.invalid/callback", errorTarget.GetLeftPart(UriPartial.Path));
+            var errorParameters = QueryHelpers.ParseQuery(errorTarget.Query);
+            Assert.AreEqual("unsupported_response_type", errorParameters["error"].ToString());
+            Assert.AreEqual(state, errorParameters["state"].ToString());
+            Assert.AreEqual(issuer, errorParameters["iss"].ToString());
+            Assert.IsFalse(redirectError.Context.Response.Headers.ContainsKey("Set-Cookie"));
+            await foreach (TableEntity _ in service.GetTableClient(tableName).QueryAsync<TableEntity>())
+                Assert.Fail("An invalid callback must leave no login transaction.");
+
+            var pending = await AuthorizeAsync(callback);
+            Assert.IsInstanceOfType<ContentResult>(pending.Result);
+            string html = ((ContentResult)pending.Result).Content!;
+            string transaction = Hidden(html, "transaction");
+            string csrf = Hidden(html, "csrf");
+            string setCookie = pending.Context.Response.Headers.SetCookie.ToString();
+            StringAssert.Contains(setCookie, "__Host-invoicing-oauth-" + transaction + "=");
+            StringAssert.Contains(setCookie, "; secure");
+            StringAssert.Contains(setCookie, "; httponly");
+            StringAssert.Contains(pending.Context.Response.Headers["Content-Security-Policy"].ToString(), "form-action 'self' https://client.example.invalid");
+            Assert.AreEqual("no-referrer", pending.Context.Response.Headers["Referrer-Policy"].ToString());
+            Assert.AreEqual("no-store", pending.Context.Response.Headers.CacheControl.ToString());
+            string cookie = setCookie.Split(';', 2)[0];
+
+            var noCookie = await SignInAsync(String.Empty, csrf);
+            Assert.AreEqual(403, ((StatusCodeResult)noCookie.Result).StatusCode);
+            var badProof = await SignInAsync(cookie, new string('x', 43));
+            Assert.AreEqual(403, ((StatusCodeResult)badProof.Result).StatusCode);
+            login.VerifyNoOtherCalls();
+
+            var completed = await SignInAsync(cookie, csrf);
+            Assert.AreEqual(303, ((StatusCodeResult)completed.Result).StatusCode);
+            Uri target = new(completed.Context.Response.Headers.Location.ToString());
+            Assert.AreEqual("https://client.example.invalid/callback", target.GetLeftPart(UriPartial.Path));
+            var parameters = QueryHelpers.ParseQuery(target.Query);
+            Assert.AreEqual("synthetic", parameters["channel"].ToString());
+            Assert.AreEqual(state, parameters["state"].ToString());
+            Assert.AreEqual(issuer, parameters["iss"].ToString());
+            Assert.HasCount(4, parameters);
+            OAuthCodeRedemptionResult redeemed = await codes.RedeemAsync(new OAuthCodeRedemption
+            {
+                Code = parameters["code"].ToString(),
+                ClientId = client,
+                RedirectUri = callback,
+                Resource = resource,
+                CodeVerifier = verifier,
+            }, default);
+            Assert.IsNotNull(redeemed.Code);
+            Assert.AreEqual(grant, redeemed.Code.Grant);
+            var replay = await SignInAsync(cookie, csrf);
+            Assert.AreEqual(403, ((StatusCodeResult)replay.Result).StatusCode);
+            login.Verify(i => i.AuthenticateAsync("owner", "test-only-password", scope, It.IsAny<CancellationToken>()), Times.Once);
+
+            async Task<(IActionResult Result, DefaultHttpContext Context)> AuthorizeAsync(string redirect, string responseType = "code")
+            {
+                DefaultHttpContext context = new();
+                context.Request.Host = new HostString("untrusted.example.invalid");
+                context.Request.QueryString = new(QueryHelpers.AddQueryString("", new Dictionary<string, string?>
+                {
+                    ["client_id"] = client,
+                    ["redirect_uri"] = redirect,
+                    ["resource"] = resource,
+                    ["scope"] = scope,
+                    ["state"] = state,
+                    ["response_type"] = responseType,
+                    ["code_challenge"] = ComputeS256Challenge(verifier),
+                    ["code_challenge_method"] = "S256",
+                }));
+                return (await browser.InvoiceMcpOAuthAuthorize(context.Request, default), context);
+            }
+
+            async Task<(IActionResult Result, DefaultHttpContext Context)> SignInAsync(string browserCookie, string proof)
+            {
+                using FormUrlEncodedContent request = new(new Dictionary<string, string>
+                {
+                    ["transaction"] = transaction,
+                    ["csrf"] = proof,
+                    ["account"] = "owner",
+                    ["password"] = "test-only-password",
+                });
+                using Stream body = await request.ReadAsStreamAsync();
+                DefaultHttpContext context = new();
+                context.Request.Method = "POST";
+                context.Request.ContentType = request.Headers.ContentType!.ToString();
+                context.Request.Body = body;
+                context.Request.Headers.Cookie = browserCookie;
+                return (await browser.InvoiceMcpOAuthSignIn(context.Request, default), context);
+            }
+
+            static string Hidden(string html, string name)
+            {
+                var field = Regex.Match(html, $"name=\"{name}\" value=\"([A-Za-z0-9_-]{{43}})\"", RegexOptions.CultureInvariant,
+                    TimeSpan.FromSeconds(1));
+                Assert.IsTrue(field.Success);
+                return field.Groups[1].Value;
+            }
         }
         finally
         {

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +9,30 @@ public sealed record OAuthAuthorizationRequest(string ClientId, string RedirectU
     string Scope, string State, string CodeChallenge);
 
 public sealed record OAuthBusinessGrant(Guid Subject, Guid Biller, Guid ManagementGroup, string Scope);
+
+/// <summary>The client, resource and grant recovered by successfully redeeming a stored code.</summary>
+public sealed class OAuthRedeemedCode
+{
+    internal OAuthRedeemedCode(string clientId, string resource, OAuthBusinessGrant grant)
+    {
+        ClientId = clientId;
+        Resource = resource;
+        Grant = grant;
+    }
+
+    public string ClientId
+    {
+        get;
+    }
+    public string Resource
+    {
+        get;
+    }
+    public OAuthBusinessGrant Grant
+    {
+        get;
+    }
+}
 
 public sealed record OAuthLoginTicket(string Transaction, string BrowserSecret, string Csrf, DateTimeOffset ExpiresAt);
 
@@ -26,9 +51,12 @@ public sealed class OAuthTransaction
         MaxDepth = 8,
     };
     private const int SchemaVersion = 1;
+    private const int AdmissionVersion = 2;
     private const int HandleLength = 43;
     private const int AuthorizationCodeLength = 2 * HandleLength + 1;
     private const char AuthorizationCodeSeparator = '.';
+    // A base64url-encoded SHA-256 digest has two zero bits in its last character.
+    private const string S256FinalCharacters = "AEIMQUYcgkosw048";
 
     [EntityKey(EntityKeyKind.PartitionKey)]
     public string Shard { get; private init; } = String.Empty;
@@ -68,6 +96,42 @@ public sealed class OAuthTransaction
     internal static StorageKey? FindTransactionKey(string transaction)
         => IsHandle(transaction) ? Key(transaction) : null;
 
+    internal static StorageKey AdmissionKey(string clientId)
+    {
+        string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(clientId)));
+        return new StorageKey(digest[..2], "admission-" + digest);
+    }
+
+    internal static string RetentionShard(DateTimeOffset time)
+        => (time.UtcTicks / TimeSpan.TicksPerMinute % 256).ToString("X2", CultureInfo.InvariantCulture);
+
+    internal static OAuthTransaction StartAdmission(StorageKey key, DateTimeOffset windowEnd) => new()
+    {
+        Shard = key.PartitionKey,
+        HandleDigest = key.RowKey,
+        ExpiresAt = windowEnd,
+        Version = AdmissionVersion,
+        TransactionData = "1",
+    };
+
+    internal OAuthTransaction? ReserveAdmission(DateTimeOffset now, DateTimeOffset windowEnd, int maximum)
+    {
+        if (Version != AdmissionVersion || !Int32.TryParse(TransactionData, NumberStyles.None, CultureInfo.InvariantCulture, out int used) || used < 1)
+            throw new InvalidDataException("Invalid authorization admission window.");
+        bool expired = ExpiresAt <= now;
+        if (!expired && used >= maximum)
+            return null;
+        return new OAuthTransaction
+        {
+            Shard = Shard,
+            HandleDigest = HandleDigest,
+            ETag = ETag,
+            ExpiresAt = expired ? windowEnd : ExpiresAt,
+            Version = AdmissionVersion,
+            TransactionData = (expired ? 1 : used + 1).ToString(CultureInfo.InvariantCulture),
+        };
+    }
+
     internal static StorageKey? FindAuthorizationCodeKey(string code)
     {
         if (code is not { Length: AuthorizationCodeLength } || code[HandleLength] != AuthorizationCodeSeparator)
@@ -89,16 +153,19 @@ public sealed class OAuthTransaction
     internal static bool IsVerifier(string? value) => value is { Length: >= 43 and <= 128 }
         && value.All(character => Char.IsAsciiLetterOrDigit(character) || character is '-' or '.' or '_' or '~');
 
+    internal static bool IsAuthorizationRequest(OAuthAuthorizationRequest request) => !String.IsNullOrWhiteSpace(request.ClientId)
+        && request.ClientId.Length <= 128
+        && !String.IsNullOrWhiteSpace(request.RedirectUri) && request.RedirectUri.Length <= 2048
+        && !String.IsNullOrWhiteSpace(request.Resource) && request.Resource.Length <= 2048
+        && !String.IsNullOrWhiteSpace(request.Scope) && request.Scope.Length <= 1024
+        && !String.IsNullOrWhiteSpace(request.State) && request.State.Length <= 1024
+        && IsHandle(request.CodeChallenge) && S256FinalCharacters.Contains(request.CodeChallenge[^1]);
+
     internal static OAuthTransaction Capture(OAuthAuthorizationRequest request, DateTimeOffset expiresAt,
         out OAuthLoginTicket ticket)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (String.IsNullOrWhiteSpace(request.ClientId) || request.ClientId.Length > 128
-            || String.IsNullOrWhiteSpace(request.RedirectUri) || request.RedirectUri.Length > 2048
-            || String.IsNullOrWhiteSpace(request.Resource) || request.Resource.Length > 2048
-            || String.IsNullOrWhiteSpace(request.Scope) || request.Scope.Length > 1024
-            || String.IsNullOrWhiteSpace(request.State) || request.State.Length > 1024
-            || !IsHandle(request.CodeChallenge))
+        if (!IsAuthorizationRequest(request))
             throw new ArgumentException("Invalid authorization request.", nameof(request));
 
         string transaction = NewHandle();

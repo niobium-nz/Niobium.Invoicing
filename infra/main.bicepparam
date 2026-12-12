@@ -9,6 +9,7 @@ param environmentName = targetEnvironment
 param profileServiceHost = string(profileOrigins[targetEnvironment])
 param notificationReceiptResourceGroup = usesNotificationDestinations ? 'rg-niobium-notify-${targetEnvironment}' : ''
 param enableNotificationSubmissionFailures = usesNotificationDestinations
+param maintainMcpOAuthTransactions = targetEnvironment == 'test'
 param appShortName = readEnvironmentVariable('APP_SHORT_NAME', 'niobiuminvoicing')
 param customDomainName = readEnvironmentVariable('CUSTOM_DOMAIN_NAME', '')
 param serviceBusQueueNames = readEnvironmentVariable('SERVICE_BUS_QUEUE_NAMES', 'issueinvoicecommand')

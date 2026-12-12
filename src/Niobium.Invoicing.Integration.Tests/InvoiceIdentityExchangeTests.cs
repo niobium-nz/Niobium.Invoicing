@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -10,6 +11,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Moq;
 using Niobium.Identity;
+using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Server;
 using Niobium.Platform.Identity;
 
@@ -44,6 +46,62 @@ public sealed class InvoiceIdentityExchangeTests
         Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
         Assert.AreEqual("no-cache", context.Response.Headers.Pragma.ToString());
         Assert.IsFalse(context.Response.Headers.ContainsKey("Authorization"));
+    }
+
+    [TestMethod]
+    [DataRow("read", "invoicing.mcp.read", "invoicing.mcp.read")]
+    [DataRow("read", "invoicing.mcp.read invoicing.mcp.draft", "invoicing.mcp.read")]
+    [DataRow("draft", "invoicing.mcp.read", "invoicing.mcp.read")]
+    [DataRow("draft", "invoicing.mcp.read invoicing.mcp.draft", "invoicing.mcp.read invoicing.mcp.draft")]
+    [DataRow("unmapped", "invoicing.mcp.read", null)]
+    [DataRow("bad-signature", "invoicing.mcp.read", null)]
+    [DataRow("challenge", "invoicing.mcp.read", null)]
+    [DataRow("unentitled", "invoicing.mcp.read", null)]
+    [DataRow("unicode", "invoicing.mcp.read", "invoicing.mcp.read")]
+    public async Task Browser_password_sign_in_grants_only_the_approved_mapped_scopes(string scenario, string scopes, string? expected)
+    {
+        using Fixture fixture = new();
+        fixture.Bindings.Bindings[0].MayReadMcp = scenario != "unentitled";
+        fixture.Bindings.Bindings[0].MayCreateMcpDrafts = scenario == "draft";
+        string account = scenario == "unicode" ? "mātauranga" : "synthetic-account";
+        string password = scenario == "unicode" ? "téstpässwórd" : "test-only-password";
+        int calls = 0;
+        using HttpClient client = new(new IdentityResponse(request =>
+        {
+            ++calls;
+            Assert.AreEqual(HttpMethod.Post, request.Method);
+            Assert.AreEqual("https://identity.example.invalid/auth", request.RequestUri!.AbsoluteUri);
+            Assert.IsTrue(request.Headers.CacheControl?.NoStore == true);
+            Assert.AreEqual("Basic", request.Headers.Authorization?.Scheme);
+            string decoded = Encoding.UTF8.GetString(Convert.FromBase64String(request.Headers.Authorization!.Parameter!));
+            Assert.AreEqual(fixture.App.ToString("D") + "|" + account + ":PIN:" + password, decoded);
+
+            HttpResponseMessage response = new(scenario == "challenge" ? HttpStatusCode.Forbidden : HttpStatusCode.OK);
+            if (scenario == "challenge")
+                response.Headers.TryAddWithoutValidation("WWW-Authenticate", "Email synthetic");
+            else
+                response.Headers.TryAddWithoutValidation("Authorization", "Bearer " + fixture.Assertion(scenario switch
+                {
+                    "unmapped" => "subject",
+                    "bad-signature" => "signature",
+                    _ => "valid",
+                }));
+            return response;
+        }))
+        {
+            BaseAddress = new Uri("https://identity.example.invalid"),
+        };
+        InvoiceMcpIdentityLogin login = new(client, fixture.Parser,
+            new InvoiceIdentityResolver(Microsoft.Extensions.Options.Options.Create(fixture.Bindings)), fixture.ConfiguredIdentity);
+
+        OAuthBusinessGrant? grant = await login.AuthenticateAsync(account, password, scopes, default);
+        Assert.AreEqual(1, calls);
+        if (expected == null)
+        {
+            Assert.IsNull(grant);
+            return;
+        }
+        Assert.AreEqual(new OAuthBusinessGrant(fixture.Subject, fixture.Biller, fixture.Group, expected), grant);
     }
 
     [TestMethod]
@@ -158,6 +216,15 @@ public sealed class InvoiceIdentityExchangeTests
         Assert.IsFalse(fixture.Bindings.IsValid());
     }
 
+    private sealed class IdentityResponse(Func<HttpRequestMessage, HttpResponseMessage> createResponse) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(createResponse(request));
+        }
+    }
+
     private sealed class Fixture : IDisposable
     {
         private const string ApiAudience = "Niobium.Invoicing.Client.Test";
@@ -175,6 +242,8 @@ public sealed class InvoiceIdentityExchangeTests
         public readonly Mock<IEntitlementDescriptor> Descriptor = new();
         public readonly Mock<ITokenBuilder> Builder = new(MockBehavior.Strict);
         public readonly InvoiceIdentityBindingOptions Bindings;
+        public readonly IOptions<IdentityServiceOptions> ConfiguredIdentity;
+        public readonly PrincipalParser Parser;
         public Guid IssuedTenant { get; private set; }
         public string? IssuedSubject { get; private set; }
         public string[]? IssuedRoles { get; private set; }
@@ -190,6 +259,8 @@ public sealed class InvoiceIdentityExchangeTests
                 AccessTokenEndpoint = "/token", AccessTokenAudience = ApiAudience,
                 TokenExchangeClientIds = ["registered-public-client"], DefaultRole = "User",
             };
+            ConfiguredIdentity = Microsoft.Extensions.Options.Options.Create(options);
+            Parser = new PrincipalParser(ConfiguredIdentity);
             Bindings = new InvoiceIdentityBindingOptions
             {
                 ExchangeResource = Resource,
@@ -218,7 +289,8 @@ public sealed class InvoiceIdentityExchangeTests
                 }).ReturnsAsync(issued);
             middleware = new InvoiceAccessTokenMiddleware(Roles.Object,
                 new Lazy<IEnumerable<IEntitlementDescriptor>>(() => [Descriptor.Object]), Builder.Object,
-                new PrincipalParser(Microsoft.Extensions.Options.Options.Create(options)), new InvoiceIdentityResolver(Microsoft.Extensions.Options.Options.Create(Bindings)), Microsoft.Extensions.Options.Options.Create(Bindings), Microsoft.Extensions.Options.Options.Create(options));
+                Parser, new InvoiceIdentityResolver(Microsoft.Extensions.Options.Options.Create(Bindings)),
+                Microsoft.Extensions.Options.Options.Create(Bindings), ConfiguredIdentity);
         }
 
         public Dictionary<string, string> Form()

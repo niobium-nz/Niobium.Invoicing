@@ -24,6 +24,7 @@ builder.Services.AddOptions<InvoiceIdentityBindingOptions>()
 builder.Services.AddSingleton<InvoiceIdentityResolver>();
 builder.Services.AddTransient<IInvoiceApplicationRoles, InvoiceApplicationRoles>();
 builder.Services.AddTransient<InvoiceAccessTokenMiddleware>();
+builder.Services.AddInvoiceMcpOAuth(builder.Configuration);
 IMiddlewareHost middleware = builder.ToMiddlewareHost();
 // Preserve platform error/CORS behavior, then intercept exchange before its generic fallback.
 middleware.UsePlatform();

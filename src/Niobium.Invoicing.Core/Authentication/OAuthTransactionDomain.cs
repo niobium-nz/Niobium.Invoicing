@@ -9,12 +9,56 @@ namespace Niobium.Invoicing.Authentication;
 /// </summary>
 public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> repository, TimeProvider clock)
 {
-    public async Task<OAuthLoginTicket> CreateAsync(OAuthAuthorizationRequest request, CancellationToken cancellationToken)
+    internal async Task<OAuthLoginTicket> CreateAsync(OAuthAuthorizationRequest request, CancellationToken cancellationToken)
     {
         DateTimeOffset expiresAt = clock.GetUtcNow().AddMinutes(10);
         OAuthTransaction entity = OAuthTransaction.Capture(request, expiresAt, out OAuthLoginTicket ticket);
         _ = await repository.CreateAsync([entity], replaceIfExist: false, cancellationToken: cancellationToken);
         return ticket;
+    }
+
+    internal async Task<bool> TryAdmitAsync(string clientId, int maximum, CancellationToken cancellationToken)
+    {
+        StorageKey key = OAuthTransaction.AdmissionKey(clientId);
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            OAuthTransaction? current = await repository.RetrieveAsync(key.PartitionKey, key.RowKey, cancellationToken: cancellationToken);
+            DateTimeOffset now = clock.GetUtcNow();
+            long nextMinute = now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerMinute + TimeSpan.TicksPerMinute;
+            DateTimeOffset windowEnd = new(nextMinute, TimeSpan.Zero);
+            if (current == null)
+            {
+                OAuthTransaction admission = OAuthTransaction.StartAdmission(key, windowEnd);
+                bool created = await this.TryCreateAdmissionAsync(admission, cancellationToken);
+                if (created)
+                    return true;
+                continue;
+            }
+            OAuthTransaction? reserved = current.ReserveAdmission(now, windowEnd, maximum);
+            if (reserved == null)
+                return false;
+            bool updated = await this.TryUpdateAsync(reserved, cancellationToken);
+            if (updated)
+                return true;
+        }
+        return false;
+    }
+
+    private async Task<bool> TryCreateAdmissionAsync(OAuthTransaction admission, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _ = await repository.CreateAsync([admission], replaceIfExist: false, cancellationToken: cancellationToken);
+            return true;
+        }
+        catch (RequestFailedException error) when (error.Status == 409)
+        {
+            return false;
+        }
+        catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.Conflict)
+        {
+            return false;
+        }
     }
 
     public async Task<OAuthAuthorizationRequest?> ReadPendingAsync(string transaction, string browserSecret, CancellationToken cancellationToken)
@@ -58,7 +102,8 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
             return null;
         OAuthTransaction.StoredTransaction stored = entity.Read();
         if (stored.State != OAuthTransactionState.Pending || stored.Attempts is < 1 or > 5
-            || !stored.MatchesBrowser(browserSecret))
+            || !stored.MatchesBrowser(browserSecret)
+            || !InvoiceMcpScopePolicy.Allows(InvoiceMcpScopePolicy.Parse(stored.Request.Scope), InvoiceMcpScopePolicy.Parse(grant.Scope)))
             return null;
         OAuthTransaction updated = entity.CaptureAuthorizationCode(stored with
         {
@@ -69,7 +114,7 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
         return persisted ? code : null;
     }
 
-    public async Task<OAuthBusinessGrant?> RedeemAsync(string code, string clientId, string redirectUri,
+    internal async Task<OAuthRedeemedCode?> RedeemAsync(string code, string clientId, string redirectUri,
         string resource, string verifier, CancellationToken cancellationToken)
     {
         if (!OAuthTransaction.IsVerifier(verifier))
@@ -87,7 +132,7 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
             State = OAuthTransactionState.Redeemed,
         });
         bool persisted = await this.TryUpdateAsync(updated, cancellationToken);
-        return persisted ? stored.Grant : null;
+        return persisted ? new OAuthRedeemedCode(stored.Request.ClientId, stored.Request.Resource, stored.Grant) : null;
     }
 
     private async Task<OAuthTransaction?> LoadAsync(StorageKey? key, CancellationToken cancellationToken)

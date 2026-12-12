@@ -12,6 +12,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Moq;
 using Niobium.Database.StorageTable;
+using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Delivery;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Domains;
@@ -41,6 +42,7 @@ public sealed partial class StorageFlowTests
         nameof(Invoice), nameof(InvoiceItem), nameof(BillerInvoiceItem), nameof(Billee), nameof(InvoiceDraft),
         InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable,
         nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table,
+        nameof(OAuthTransaction),
         LegacyInventoryParents, LegacyInventoryLines,
     ];
     private static readonly Dictionary<(Guid, Guid), Biller> profiles = [];

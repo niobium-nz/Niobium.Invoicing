@@ -31,6 +31,9 @@ param enableNotificationSubmissionFailures bool = false
 @description('Names of storage tables, separated by comma.')
 param storageTableNames string = ''
 
+@description('Continue expiring stored MCP transactions while the OAuth authority is off.')
+param maintainMcpOAuthTransactions bool = false
+
 @description('Id of the user identity to be used for testing and debugging. This is not required in production. Leave empty if not needed. Can optionally use deployer().objectId if manually deployed')
 param userIdentityPrincipalId string = ''
 
@@ -138,9 +141,37 @@ var publicBillingEndpointSettings = environmentName == 'test' && !empty(customDo
   }
 ] : []
 
+var invoiceMcpOAuthEnablement = filter(appSettings, setting =>
+  replace(toLower(setting.name), '__', ':') == 'invoicemcpoauthoptions:enabled')
+var invoiceMcpOAuthEnabled = length(invoiceMcpOAuthEnablement) == 1
+  ? toLower(trim(string(first(invoiceMcpOAuthEnablement).value))) == 'true'
+  : false
+var invoiceMcpOAuthCleanupEnabled = invoiceMcpOAuthEnabled || maintainMcpOAuthTransactions
+var invoiceMcpOAuthSettings = [
+  {
+    name: 'INVOICEMCPOAUTHOPTIONS__ENABLED'
+    value: invoiceMcpOAuthEnabled ? 'true' : 'false'
+  }
+  {
+    name: 'INVOICEMCPOAUTHOPTIONS__CLEANUPENABLED'
+    value: invoiceMcpOAuthCleanupEnabled ? 'true' : 'false'
+  }
+  {
+    name: 'AzureWebJobs.InvoiceMcpOAuthCleanup.Disabled'
+    value: invoiceMcpOAuthCleanupEnabled ? 'false' : 'true'
+  }
+  {
+    name: 'AzureWebJobs_InvoiceMcpOAuthCleanup_Disabled'
+    value: invoiceMcpOAuthCleanupEnabled ? 'false' : 'true'
+  }
+]
+
 var dataStorageAccountName = replace('${appShortName}-${abbrs.storageStorageAccounts}d${environmentName}', '-', '')
 var configuredStorageTables = filter(split(storageTableNames, ','), tableName =>
   !empty(tableName) && !contains(['invoicedraft', 'billerinvoiceitem'], toLower(tableName)))
+var invoiceMcpOAuthTables = invoiceMcpOAuthCleanupEnabled && !contains(map(configuredStorageTables, tableName => toLower(tableName)), 'oauthtransaction')
+  ? ['OAuthTransaction']
+  : []
 module dataStorageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {
   params: {
     name: dataStorageAccountName
@@ -162,7 +193,7 @@ module dataStorageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {
       ]
     }
     tableServices: {
-      tables: [for tableName in concat(configuredStorageTables, ['InvoiceDraft', 'BillerInvoiceItem']): { name: tableName }]
+      tables: [for tableName in concat(configuredStorageTables, ['InvoiceDraft', 'BillerInvoiceItem'], invoiceMcpOAuthTables): { name: tableName }]
       corsRules: [
         {
           allowedOrigins: ['*']
@@ -225,7 +256,7 @@ var testProfileWorkloadSettings = environmentName == 'test' ? [
     value: sharedManagedIdentity.outputs.clientId
   }
 ] : []
-var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, profileSettings, testProfileWorkloadSettings)
+var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, invoiceMcpOAuthSettings, profileSettings, testProfileWorkloadSettings)
 var normalizedDeploymentSettingNames = map(deploymentSettings, setting => replace(toLower(setting.name), '__', ':'))
 var reservedDeploymentSettingNames = flatten(map(normalizedDeploymentSettingNames, settingName => [
   settingName

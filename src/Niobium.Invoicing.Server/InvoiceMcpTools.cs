@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
 using Niobium.Platform;
@@ -101,8 +102,8 @@ internal sealed class InvoiceMcpTools
         if (!principal.IsInRole(DraftRole))
             throw new McpException("The signed-in biller needs permission to create drafts.");
         Guid actor = biller;
-        if (principal.Identity?.AuthenticationType == InvoiceMcpEntraOptions.AuthenticationScheme
-            && !Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out actor))
+        if (principal.Identity?.AuthenticationType is InvoiceMcpEntraOptions.AuthenticationScheme or InvoiceMcpOAuthTokenService.AuthenticationScheme
+            && (!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out actor) || actor == Guid.Empty))
             throw new McpException("The signed-in account could not be attributed to the draft.");
         InvoiceDraftFlow flow = context.Services!.GetRequiredService<InvoiceDraftFlow>();
         try

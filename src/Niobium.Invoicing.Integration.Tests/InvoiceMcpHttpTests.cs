@@ -14,6 +14,7 @@ using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Moq;
+using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Server;
 using Niobium.Platform.Identity;
@@ -25,6 +26,7 @@ namespace Niobium.Invoicing.Integration.Tests;
 public sealed class InvoiceMcpHttpTests
 {
     private const string ReadRole = "invoicing.mcp.read";
+    private const string DraftRole = "invoicing.mcp.draft";
     private static readonly Guid BillerID = Guid.NewGuid();
     private static readonly Guid Tenant = Guid.NewGuid();
     private static readonly Guid CustomerID = Guid.NewGuid();
@@ -204,6 +206,62 @@ public sealed class InvoiceMcpHttpTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public async Task Scoped_discovery_publishes_the_configured_issuer_resource_and_client_authentication(bool allClientsAllowDrafts)
+    {
+        const string issuer = "https://auth.example.invalid";
+        InvoiceMcpOAuthTokenService tokens = new(issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System);
+        OAuthTransactionDomain transactions = new(Mock.Of<IRepository<OAuthTransaction>>(MockBehavior.Strict), TimeProvider.System);
+        OAuthAuthorizationCodeFlow codes = new(transactions, Resource,
+        [
+            new OAuthClientRegistration
+            {
+                ClientId = "public-synthetic",
+                Type = OAuthClientType.Public,
+                RedirectUris = ["https://client.example.invalid/callback"],
+                AllowedScopes = allClientsAllowDrafts ? ReadRole + " " + DraftRole : ReadRole,
+            },
+            new OAuthClientRegistration
+            {
+                ClientId = "confidential-synthetic",
+                Type = OAuthClientType.Confidential,
+                RedirectUris = ["https://another-client.example.invalid/callback"],
+                AllowedScopes = "invoicing.mcp.read invoicing.mcp.draft",
+                ClientSecretSha256 = new string('a', 64),
+            },
+        ], maximumStartsPerMinute: 10);
+        InvoiceMcpOAuthMetadata scoped = new(codes, tokens);
+        using IHost host = CreateHost();
+        InvoiceMcp function = new(host.Services.GetRequiredService<InvoiceMcpEndpoint>(),
+            host.Services.GetRequiredService<IOptions<InvoiceMcpEntraOptions>>(), tokens, scoped);
+        DefaultHttpContext context = new();
+        context.Request.Host = new HostString("untrusted.example.invalid");
+        Assert.IsInstanceOfType<UnauthorizedResult>(await function.Run(context.Request));
+        string challengeScopes = allClientsAllowDrafts ? ReadRole + " " + DraftRole : ReadRole;
+        Assert.AreEqual($"Bearer resource_metadata=\"{Metadata}\", scope=\"{challengeScopes}\"", context.Response.Headers.WWWAuthenticate.ToString());
+        IActionResult resourceResult = function.InvoiceMcpProtectedResource(context.Request);
+        Assert.IsInstanceOfType<JsonResult>(resourceResult);
+        JsonElement resource = JsonSerializer.SerializeToElement(((JsonResult)resourceResult).Value);
+        Assert.AreEqual(Resource, resource.GetProperty("resource").GetString());
+        Assert.AreEqual(issuer, resource.GetProperty("authorization_servers")[0].GetString());
+        Assert.AreEqual("invoicing.mcp.draft", resource.GetProperty("scopes_supported")[1].GetString());
+
+        IActionResult discovery = new InvoiceMcpOAuthDiscovery(scoped).InvoiceMcpOAuthAuthorizationServer(context.Request);
+        Assert.IsInstanceOfType<JsonResult>(discovery);
+        JsonElement server = JsonSerializer.SerializeToElement(((JsonResult)discovery).Value);
+        Assert.AreEqual(issuer, server.GetProperty("issuer").GetString());
+        Assert.AreEqual(issuer + "/oauth/authorize", server.GetProperty("authorization_endpoint").GetString());
+        Assert.AreEqual(issuer + "/oauth/token", server.GetProperty("token_endpoint").GetString());
+        Assert.AreEqual("S256", server.GetProperty("code_challenge_methods_supported")[0].GetString());
+        Assert.IsTrue(server.GetProperty("authorization_response_iss_parameter_supported").GetBoolean());
+        CollectionAssert.AreEquivalent(new[] { "none", "client_secret_basic", "client_secret_post" }, server.GetProperty("token_endpoint_auth_methods_supported")
+            .EnumerateArray().Select(method => method.GetString()).ToArray());
+        Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
+        Assert.IsInstanceOfType<NotFoundResult>(new InvoiceMcpOAuthDiscovery().InvoiceMcpOAuthAuthorizationServer(context.Request));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public void Entra_accounts_for_a_biller_require_the_same_management_group(bool conflicting)
     {
         using IHost host = CreateHost(entra: true, billers:
@@ -318,8 +376,8 @@ public sealed class InvoiceMcpHttpTests
         return await HttpBoundaryTests.Parser().ParseAsync(HttpBoundaryTests.Token(claims));
     }
 
-    private static async Task<(int, string, IHeaderDictionary)> SendAsync(IHost host, ClaimsPrincipal principal,
-        string method, bool origin, string json, string? bearer = null)
+    internal static async Task<(int, string, IHeaderDictionary)> SendAsync(IHost host, ClaimsPrincipal principal,
+        string method, bool origin, string json, string? bearer = null, InvoiceMcpOAuthTokenService? scopedTokens = null)
     {
         using IServiceScope scope = host.Services.CreateScope();
         using MemoryStream input = new(Encoding.UTF8.GetBytes(json));
@@ -337,8 +395,8 @@ public sealed class InvoiceMcpHttpTests
         if (origin)
             context.Request.Headers.Origin = "https://browser.example.invalid";
         context.Response.Body = output;
-        InvoiceMcp function = CreateFunction(host);
-        // Exercise the installed platform middleware before the route handles the Entra scheme.
+        InvoiceMcp function = CreateFunction(host, scopedTokens);
+        // Exercise the installed platform middleware before the route handles a delegated token.
         Type type = typeof(PrincipalParser).Assembly.GetType("Niobium.Platform.Identity.BearerTokenMiddleware", throwOnError: true)!;
         IMiddleware bearerMiddleware = (IMiddleware)Activator.CreateInstance(type, HttpBoundaryTests.Parser())!;
         await bearerMiddleware.InvokeAsync(context, async requestContext =>
@@ -349,13 +407,14 @@ public sealed class InvoiceMcpHttpTests
         return (context.Response.StatusCode, Encoding.UTF8.GetString(output.ToArray()), context.Response.Headers);
     }
 
-    private static InvoiceMcp CreateFunction(IHost host) => new(host.Services.GetRequiredService<InvoiceMcpEndpoint>(),
-        host.Services.GetRequiredService<IOptions<InvoiceMcpEntraOptions>>());
+    private static InvoiceMcp CreateFunction(IHost host, InvoiceMcpOAuthTokenService? scopedTokens = null) => new(
+        host.Services.GetRequiredService<InvoiceMcpEndpoint>(),
+        host.Services.GetRequiredService<IOptions<InvoiceMcpEntraOptions>>(), scopedTokens);
 
     private static ActionContext ActionContextFor(HttpContext context) => new(context,
         new Microsoft.AspNetCore.Routing.RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor());
 
-    private static JsonDocument ParseMessage(string body)
+    internal static JsonDocument ParseMessage(string body)
     {
         if (body.TrimStart().StartsWith('{'))
             return JsonDocument.Parse(body);

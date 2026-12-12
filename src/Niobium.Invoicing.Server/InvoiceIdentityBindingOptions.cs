@@ -13,7 +13,8 @@ public sealed class InvoiceIdentityBindingOptions
 
     public bool IsValid() => Bindings != null
         && Bindings.All(b => b != null && b.IdentityApplicationId != Guid.Empty
-            && b.IdentitySubjectId != Guid.Empty && b.BillerId != Guid.Empty && b.ManagementGroupId != Guid.Empty)
+            && b.IdentitySubjectId != Guid.Empty && b.BillerId != Guid.Empty && b.ManagementGroupId != Guid.Empty
+            && (!b.MayCreateMcpDrafts || b.MayReadMcp))
         && Bindings.Select(b => (b.IdentityApplicationId, b.IdentitySubjectId)).Distinct().Count() == Bindings.Length
         && Bindings.GroupBy(b => b.BillerId).All(g => g.Select(b => b.ManagementGroupId).Distinct().Count() == 1);
 }
@@ -24,6 +25,8 @@ public sealed class InvoiceIdentityBinding
     public Guid IdentitySubjectId { get; set; }
     public Guid BillerId { get; set; }
     public Guid ManagementGroupId { get; set; }
+    public bool MayReadMcp { get; set; }
+    public bool MayCreateMcpDrafts { get; set; }
 }
 
 /// <summary>Resolves an already cryptographically validated assertion to Invoicing identities.</summary>
