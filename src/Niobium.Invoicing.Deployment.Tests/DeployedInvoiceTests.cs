@@ -813,7 +813,8 @@ public sealed partial class DeployedInvoiceTests
             }));
     }
 
-    private static async Task<long> SeedInvoice(Guid? issuer = null, Guid? group = null, string? recipient = null, long? invoiceID = null, bool legacyFrozen = false)
+    private static async Task<long> SeedInvoice(Guid? issuer = null, Guid? group = null, string? recipient = null,
+        long? invoiceID = null, bool legacyFrozen = false, Action<Invoice, IReadOnlyList<InvoiceItem>>? configure = null)
     {
         long id = invoiceID ?? Invoice.ParseID(DateTimeOffset.UtcNow.AddMilliseconds(invoices.Count));
         await foreach (TableEntity _ in tables.GetTableClient(nameof(InvoiceItem)).QueryAsync<TableEntity>(
@@ -846,6 +847,7 @@ public sealed partial class DeployedInvoiceTests
                 line.LineTotalCents = line.FigureLineTotalCents();
             invoice.GrandTotalCents = invoice.FigureGrandTotalCents(lines);
         }
+        configure?.Invoke(invoice, lines);
         // Generated fixtures must check the shared parent key before creation.
         // Keep the explicit-ID probe on the storage client's conditional create.
         if (!invoiceID.HasValue)

@@ -4,6 +4,8 @@ using Niobium.Invoicing.History;
 
 namespace Niobium.Invoicing.Domains;
 
+internal sealed record PreparedInvoiceEmail(string Token, Dictionary<string, object> Parameters);
+
 public partial class InvoiceDomain
 {
     /// <summary>Claims preparation, or recognizes an exact replay without rewriting the aggregate.</summary>
@@ -150,18 +152,19 @@ public partial class InvoiceDomain
 
     /// <summary>Freezes verified persisted content and saves its link before any enqueue attempt.</summary>
     public async Task<string> FreezeAsync(IReadOnlyList<InvoiceItem> items, string salt, CancellationToken cancellationToken)
-        => await FreezeNotificationLinkAsync(items, salt, allowManaged: false, cancellationToken)
+        => (await FreezeNotificationLinkAsync(items, salt, forEmail: false, cancellationToken))?.Token
             ?? throw Conflict("A legacy recipient link is required.");
 
-    internal Task<string?> FreezeForEmailAsync(IReadOnlyList<InvoiceItem> items, string salt, CancellationToken cancellationToken)
-        => FreezeNotificationLinkAsync(items, salt, allowManaged: true, cancellationToken);
+    internal async Task<PreparedInvoiceEmail?> FreezeForEmailAsync(IReadOnlyList<InvoiceItem> items, string salt,
+        CancellationToken cancellationToken)
+        => (await FreezeNotificationLinkAsync(items, salt, forEmail: true, cancellationToken))?.Email;
 
-    private async Task<string?> FreezeNotificationLinkAsync(IReadOnlyList<InvoiceItem> items, string salt,
-        bool allowManaged, CancellationToken cancellationToken)
+    private async Task<(string Token, PreparedInvoiceEmail? Email)?> FreezeNotificationLinkAsync(
+        IReadOnlyList<InvoiceItem> items, string salt, bool forEmail, CancellationToken cancellationToken)
     {
         Invoice current = await GetEntityAsync(cancellationToken);
         InvoiceLifecycleSnapshot lifecycle = CheckActive(current);
-        if (!allowManaged)
+        if (!forEmail)
             RequireLegacyLinkIssuance(lifecycle);
         if (!InvoiceContent.IsFrozen(current) && current.GetPreparationStage() != InvoicePreparationStage.Ready)
         {
@@ -176,15 +179,17 @@ public partial class InvoiceDomain
         if (lifecycle.RecipientLink != null)
         {
             InvoiceRecipientLink? frozenLink = lifecycle.FrozenRecipientLink;
-            return frozenLink != null && NotificationLinkIsEligible(lifecycle, clock.GetUtcNow())
-                ? VerifyRecipientLinkToken(current, frozenLink) : null;
+            if (frozenLink == null || !NotificationLinkIsEligible(lifecycle, clock.GetUtcNow()))
+                return null;
+            string savedToken = VerifyRecipientLinkToken(current, frozenLink);
+            return PrepareNotification(current, items, savedToken, forEmail);
         }
         if (current.GetPreparationStage() == InvoicePreparationStage.Frozen && !string.IsNullOrWhiteSpace(current.Token) &&
             !string.IsNullOrWhiteSpace(current.IssuanceNotificationEndpoint))
         {
-            return current.Token;
+            return PrepareNotification(current, items, current.Token, forEmail);
         }
-        bool useManaged = allowManaged && current.Token == null && lifecycle.Preparation == InvoicePreparationStage.Ready
+        bool useManaged = forEmail && current.Token == null && lifecycle.Preparation == InvoicePreparationStage.Ready
             && config.Value.ManagedRecipientLinksEnabled
             && (config.Value.ManagedRecipientLinkBillerAllowlist.Length == 0
                 || config.Value.ManagedRecipientLinkBillerAllowlist.Contains(current.Biller));
@@ -218,9 +223,30 @@ public partial class InvoiceDomain
             if (!InvoiceRecipientLinkChange.IsShareEndpoint(next.IssuanceNotificationEndpoint))
                 throw Conflict("An HTTPS invoice link endpoint is required.");
         }
+        var prepared = PrepareNotification(next, items, token, forEmail);
         await PersistWithHistoryAsync(next, InvoiceChangeKind.Frozen, "Invoice content frozen for notification",
             items, InvoiceLineEvidence.Verified, frozenRecipientLink: newLink, cancellationToken: cancellationToken);
-        return token;
+        return prepared;
+    }
+
+    private (string Token, PreparedInvoiceEmail? Email) PrepareNotification(Invoice invoice,
+        IReadOnlyList<InvoiceItem> items, string token, bool forEmail)
+    {
+        if (!forEmail)
+            return (token, null);
+
+        try
+        {
+            var parameters = BuildNotificationParameters(invoice, token).ToDictionary(pair => pair.Key, pair => (object)pair.Value);
+            parameters.Add(nameof(InvoiceItem).ToSnakeCaseUpper(),
+                items.Select(item => item.BuildTemplateParameters().ToDictionary()).ToArray());
+            return (token, new PreparedInvoiceEmail(token, parameters));
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException
+            or InvalidTimeZoneException or TimeZoneNotFoundException)
+        {
+            throw Conflict("The invoice rendering settings must be corrected before sending.");
+        }
     }
 
     private async Task PersistInvoiceAsync(Invoice next, CancellationToken cancellationToken)

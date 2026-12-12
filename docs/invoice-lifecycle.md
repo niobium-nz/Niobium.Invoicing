@@ -49,6 +49,10 @@ before enqueue, but a cancellation racing an already-started send cannot recall
 mail or create an atomic transaction with Service Bus. A missing recipient keeps
 the established no-send behavior.
 
+Email formatting uses the candidate invoice and its lines before storing the
+freeze. Unsupported rendering settings leave the invoice ready for correction.
+The notification is queued after the freeze commits, using the prepared parameters.
+
 ## Provider delivery receipts
 
 Notification validates and persists the signed provider receipt, then publishes

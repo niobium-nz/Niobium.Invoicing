@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Moq;
+using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Items;
@@ -17,6 +18,52 @@ namespace Niobium.Invoicing.Core.Tests.Flows
     [TestClass]
     public class EmailFlowTests
     {
+        [TestMethod]
+        [DataRow("culture", false)]
+        [DataRow("timezone", true)]
+        public async Task Invalid_rendering_keeps_the_invoice_ready_for_a_corrected_notification(string setting, bool managed)
+        {
+            IssuanceScenario scenario = new();
+            scenario.Options.ManagedRecipientLinksEnabled = managed;
+            if (managed)
+                scenario.Options.RecipientLinkSigningSecrets[1] = Convert.ToBase64String(new byte[32]);
+            string culture = scenario.Billee.Culture;
+            string timeZone = scenario.Billee.TimeZone;
+            if (setting == "culture")
+                scenario.Billee.Culture = "invalid/culture";
+            else
+                scenario.Billee.TimeZone = "Invalid/TimeZone";
+            await scenario.RunAsync(scenario.Billee);
+            Invoice ready = scenario.Stored!;
+            int before = scenario.InvoiceWrites;
+
+            scenario.Request.NotifyBillee = true;
+            ApplicationException rejected = await Assert.ThrowsExactlyAsync<ApplicationException>(
+                () => scenario.RunAsync(scenario.Billee));
+            Assert.AreEqual(409, rejected.ErrorCode);
+            Assert.AreEqual(before, scenario.InvoiceWrites);
+            Assert.AreEqual(ready.ETag, scenario.Stored!.ETag);
+            Assert.AreEqual(InvoicePreparationStage.Ready, scenario.Stored.GetPreparationStage());
+            Assert.IsNull(scenario.Stored.Token);
+            Assert.IsNull(scenario.Stored.ReadLifecycle()?.RecipientLink);
+            Assert.IsEmpty(scenario.Messages);
+
+            scenario.Billee.Culture = culture;
+            scenario.Billee.TimeZone = timeZone;
+            scenario.AfterEnqueue = () =>
+            {
+                Assert.AreEqual(InvoicePreparationStage.Frozen, scenario.Stored!.GetPreparationStage());
+                Assert.AreEqual(managed, scenario.Stored.ReadLifecycle()?.FrozenRecipientLink != null);
+                return Task.CompletedTask;
+            };
+            await scenario.RunAsync(scenario.Billee);
+            string original = JsonMarshaller.Marshall(scenario.Messages.Single().Value!);
+            await scenario.RunAsync(scenario.Billee);
+            Assert.HasCount(2, scenario.Messages);
+            Assert.AreEqual(scenario.Messages[0].ID, scenario.Messages[1].ID);
+            Assert.AreEqual(original, JsonMarshaller.Marshall(scenario.Messages[1].Value!));
+        }
+
         // Helper: yield an async stream from params
         private static async IAsyncEnumerable<T> YieldAsync<T>(params T[] items)
         {

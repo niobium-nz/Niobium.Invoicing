@@ -168,6 +168,11 @@ public partial class InvoiceDomain(
     public async Task<IReadOnlyDictionary<string, string>> BuildNotificationParametersAsync(string token, CancellationToken cancellationToken)
     {
         Invoice entity = await GetEntityAsync(cancellationToken);
+        return BuildNotificationParameters(entity, token);
+    }
+
+    private Dictionary<string, string> BuildNotificationParameters(Invoice entity, string token)
+    {
         TimeZoneInfo timezone = TimeZoneInfoHelper.ParseTimeZoneFromIANA(entity.TimeZone);
         CultureInfo culture = CultureInfo.GetCultureInfo(entity.Culture, true);
         var parameters = entity.BuildTemplateParameters(timezone, culture).ToDictionary();
