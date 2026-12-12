@@ -30,6 +30,12 @@ Framework 5.0.0 is available from NuGet. Invoicing's 4.x package graph now sets 
 
 **Cutover.** After verified TEST flows, upgrade the mutually compatible server/client packages together. Replace customer Entra discovery/authentication/configuration and its onboarding instructions. Keep old operational documentation clearly labelled until the replacement actually exists, then remove obsolete setup material without deleting unrelated workload identity guidance.
 
+### Staged transaction store (issue #74)
+
+The Core transaction model and domain implement pending browser sessions, bounded login attempts, S256-bound single-use authorization codes, short expiries and conditional Table updates. Independent workers can read the same transaction without sharing memory. The component expects already-validated requests and business grants; it does not itself register clients, verify Identity or authorize users.
+
+This stage is deliberately not wired into any Function, service registration, configuration, or Azure provisioning. It does not register a new Table in TEST or production and leaves the existing application exchange and Entra MCP path unchanged. Only isolated local tests create temporary tables. A subsequent stage must implement and verify the end-to-end browser, scope and ownership gates below; do not enable a new issuer or retire an existing route based on storage tests.
+
 ## Required security tests
 
 | Area | Required cases and result |
