@@ -93,10 +93,12 @@ MCP resource, static client registrations, a dedicated Base64 signing key and
 `MaximumStartsPerMinute`. OAuth admissions use one shared limit per registered
 client, with a total configuration limit tied to cleanup capacity. The function
 visits one of 256 storage shards each minute and deletes expired rows with their
-recorded ETags. A full rotation takes 256 minutes. Application provisioning adds
-`OAuthTransaction` to the existing managed storage account and enables the
-cleanup schedule with the same setting it passes to the worker. Supply the
-enable flag as one ordinary `APPSETTING_` value.
+recorded ETags. A full rotation takes 256 minutes. TEST keeps the
+`OAuthTransaction` table and its cleanup schedule when the pilot is turned off,
+so outstanding rows can expire without keeping any client or signing settings.
+The production parameter file leaves this maintenance mode off. Any future
+environment that enables the authority must keep maintenance running after
+deactivation until expiry and cleanup are verified.
 
 Map the approved TEST Identity subject to the approved TEST biller. Set
 `MayReadMcp` on the binding and grant `MayCreateMcpDrafts` for the draft pilot.

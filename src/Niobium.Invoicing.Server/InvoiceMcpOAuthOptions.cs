@@ -10,6 +10,7 @@ namespace Niobium.Invoicing.Server;
 public sealed class InvoiceMcpOAuthOptions
 {
     public bool Enabled { get; set; }
+    public bool CleanupEnabled { get; set; }
     public string Issuer { get; set; } = String.Empty;
     public string Resource { get; set; } = String.Empty;
     public string SigningKey { get; set; } = String.Empty;
@@ -23,7 +24,10 @@ public static class InvoiceMcpOAuthComposition
     public static IServiceCollection AddInvoiceMcpOAuth(this IServiceCollection services, IConfiguration configuration)
     {
         IConfigurationSection section = configuration.GetSection(nameof(InvoiceMcpOAuthOptions));
-        if (!section.GetValue<bool>(nameof(InvoiceMcpOAuthOptions.Enabled)))
+        bool enabled = section.GetValue<bool>(nameof(InvoiceMcpOAuthOptions.Enabled));
+        if (enabled || section.GetValue<bool>(nameof(InvoiceMcpOAuthOptions.CleanupEnabled)))
+            services.AddSingleton<OAuthTransactionRetention>();
+        if (!enabled)
             return services;
 
         InvoiceMcpOAuthOptions options = section.Get<InvoiceMcpOAuthOptions>() ?? throw new InvalidOperationException("MCP OAuth settings are required.");
@@ -62,7 +66,6 @@ public static class InvoiceMcpOAuthComposition
         services.AddSingleton(provider => new OAuthAuthorizationCodeFlow(provider.GetRequiredService<OAuthTransactionDomain>(),
             provider.GetRequiredService<InvoiceMcpOAuthTokenService>().Resource, clients, maximumStartsPerMinute));
         services.AddSingleton<InvoiceMcpOAuthMetadata>();
-        services.AddSingleton<OAuthTransactionRetention>();
         services.AddHttpClient<IInvoiceMcpLogin, InvoiceMcpIdentityLogin>(client =>
         {
             client.BaseAddress = identityOrigin;
