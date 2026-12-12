@@ -82,7 +82,7 @@ transport and duplicate-parameter rejection, metadata in the JSON response, and
 the fail-closed Function fallback. These local checks do not prove the deployed Functions pipeline.
 The TEST-only deployed suite also exchanges a synthetic mapped assertion over HTTP,
 uses the issued bearer to read its own reference invoice, and requires refusal for an
-unrelated biller and an unmapped assertion. Compile-only or mocked checks are not
+unrelated biller, an unmapped assertion and an unregistered resource. Compile-only or mocked checks are not
 rollout evidence: require the exact deployed head to pass those checks in TEST
 before promoting. Do not run fixture-based exchange checks against production.
 

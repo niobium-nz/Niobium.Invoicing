@@ -33,10 +33,23 @@ public sealed partial class DeployedInvoiceTests
     {
         using HttpResponseMessage denied = await Exchange(Required("TEST_IDENTITY_UNMAPPED_ASSERTION"),
             Required("TEST_IDENTITY_EXCHANGE_RESOURCE"));
+        await AssertDeniedExchange(denied, "invalid_grant");
+    }
+
+    [TestMethod]
+    public async Task Test_exchange_denies_a_mapped_identity_for_an_unregistered_resource()
+    {
+        using HttpResponseMessage denied = await Exchange(Required("TEST_IDENTITY_MAPPED_ASSERTION"),
+            "https://unregistered-resource.example.invalid/invoicing");
+        await AssertDeniedExchange(denied, "invalid_target");
+    }
+
+    private static async Task AssertDeniedExchange(HttpResponseMessage denied, string expectedError)
+    {
         Assert.AreEqual(HttpStatusCode.BadRequest, denied.StatusCode);
         Assert.IsTrue(denied.Headers.CacheControl?.NoStore == true);
         using JsonDocument payload = JsonDocument.Parse(await denied.Content.ReadAsStreamAsync());
-        Assert.AreEqual("invalid_grant", payload.RootElement.GetProperty("error").GetString());
+        Assert.AreEqual(expectedError, payload.RootElement.GetProperty("error").GetString());
         Assert.IsFalse(payload.RootElement.TryGetProperty("access_token", out _));
     }
 
