@@ -350,6 +350,38 @@ namespace Niobium.Invoicing.Core.Tests.Flows
         }
 
         [TestMethod]
+        [DataRow(12_345L, "USD$123.45")]
+        [DataRow(9_007_199_254_740_992L, "USD$90,071,992,547,409.92")]
+        [DataRow(9_007_199_254_740_993L, "USD$90,071,992,547,409.93")]
+        public async Task Html_and_notification_parameters_preserve_exact_stored_cents(long cents, string expected)
+        {
+            Guid issuer = Guid.NewGuid();
+            Invoice invoice = MakeInvoice(issuer, Guid.NewGuid());
+            invoice.SubtotalCents = cents;
+            invoice.TaxCents = cents;
+            invoice.GrandTotalCents = cents;
+            invoice.SettledCents = 0;
+            InvoiceItem item = MakeItem(invoice.GetID(), 1, "Synthetic service", "USD", cents, 1, cents);
+            invoice.ReferenceExactNotificationFormat(InvoiceContent.Fingerprint(invoice, [item]));
+            Arranged arranged = ArrangeHtmlFlow(invoice, [item]);
+
+            string html = await arranged.Flow.RunAsync(issuer, invoice.GetID(), invoice.Token!, default);
+            html.Should().Contain($"<td class=\"text-center\">{expected}</td>");
+            html.Should().Contain($"<td class=\"text-right\">{expected}</td>");
+            html.Split($"<span class=\"text-inverse\">{expected}</span>", StringSplitOptions.None).Should().HaveCount(4);
+
+            IReadOnlyDictionary<string, string> notification = await arranged.InvoiceDomain.BuildNotificationParametersAsync(
+                invoice.Token!, default);
+            notification["SUBTOTAL"].Should().Be(expected);
+            notification["TAX_AMOUNT"].Should().Be(expected);
+            notification["GRAND_TOTAL"].Should().Be(expected);
+            notification["DUE"].Should().Be(expected);
+            IReadOnlyDictionary<string, string> line = await arranged.ItemDomains[0].BuildNotificationParametersAsync();
+            line["UNIT_PRICE"].Should().Be(expected);
+            line["LINE_TOTAL"].Should().Be(expected);
+        }
+
+        [TestMethod]
         public async Task Invoice_and_line_text_is_encoded_only_for_html()
         {
             const string suppliedText = "<script>alert('example')</script> & \"quoted\"";

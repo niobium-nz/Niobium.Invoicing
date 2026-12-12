@@ -17,6 +17,8 @@ public partial class Invoice
     /// Maximum trailing characters retained in the generated payment reference.
     /// </summary>
     private const int ReferenceMaxLength = 12;
+    private const string PreparedFingerprintPrefix = "v1:";
+    private const string ExactNotificationFingerprintPrefix = "v2:";
 
     /// <summary>
     /// Issuing business identifier and table partition key.
@@ -463,6 +465,32 @@ public partial class Invoice
         get;
         set;
     }
+
+    /// <summary>Reports whether the frozen email uses exact-cent amount formatting.</summary>
+    public bool UsesExactNotificationFormat()
+        => IssuanceFingerprint?.StartsWith(ExactNotificationFingerprintPrefix, StringComparison.Ordinal) == true;
+
+    /// <summary>Checks the saved preparation or notification fingerprint against current invoice content.</summary>
+    public bool MatchesIssuanceFingerprint(string preparedFingerprint)
+        => IssuanceFingerprint == preparedFingerprint
+            || (UsesExactNotificationFormat() && IsPreparedFingerprint(preparedFingerprint)
+                && IssuanceFingerprint == ExactNotificationFingerprint(preparedFingerprint));
+
+    /// <summary>Records the formatting version with the frozen invoice and item fingerprint.</summary>
+    public void ReferenceExactNotificationFormat(string preparedFingerprint)
+    {
+        if (!IsPreparedFingerprint(preparedFingerprint))
+            throw new ArgumentException("A valid preparation fingerprint is required.", nameof(preparedFingerprint));
+
+        IssuanceFingerprint = ExactNotificationFingerprint(preparedFingerprint);
+    }
+
+    private static bool IsPreparedFingerprint(string fingerprint)
+        => fingerprint.Length == PreparedFingerprintPrefix.Length + 64
+            && fingerprint.StartsWith(PreparedFingerprintPrefix, StringComparison.Ordinal);
+
+    private static string ExactNotificationFingerprint(string fingerprint)
+        => ExactNotificationFingerprintPrefix + fingerprint[PreparedFingerprintPrefix.Length..];
 
     /// <summary>Owner of an in-progress item preparation; excluded from JSON.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
