@@ -87,8 +87,9 @@ pins. Later feature runs authenticate their active pipeline against exact main.
 
 The staged definition projects the approved OAuth registration and signing key
 for one configured TEST commit. It uses the existing TEST Identity mapping and
-passes the mapped sign-in to the test process after selecting that commit. The
-reviewed activation installs the exact staged workflow against its pinned
+passes the mapped sign-in to the candidate test process for that commit. The
+reviewed-main runner receives a public-pilot marker for discovery verification.
+The activation installs the exact reviewed workflow against its pinned
 predecessor and retires the staged file and pins after both deployed suites pass.
 Before setting the pilot commit, confirm the ChatGPT registration and verify that
 the selected code includes the browser flow and deployed OAuth case.

@@ -38,9 +38,11 @@ The deployment uses `https://staging.api.invoicing.niobium.co.nz` as issuer and
 `https://staging.api.invoicing.niobium.co.nz/mcp` as resource. The existing
 mapped Identity fixture receives MCP read and draft grants for the pilot.
 The verifier reads that fixture from the existing TEST vault entry and
-passes its credentials only to the test process for the selected commit.
-The browser verifier checks the exact deployment and reference invoice
-before submitting them. Keep this signing key separate from recipient-link
+passes its credentials only to the candidate test process for the selected
+commit. The reviewed-main suite receives its existing exchange assertions
+and may check public OAuth discovery. The browser verifier checks the exact
+deployment and reference invoice before submitting credentials.
+Keep this signing key separate from recipient-link
 signing. Clear the pilot commit and redeploy to disable the authority.
 [Pilot acceptance](authentication-rollout.md) · [Workflow activation](delivery-and-operations.md#invoicing-owned-mcp-oauth-test-workflow)
 
