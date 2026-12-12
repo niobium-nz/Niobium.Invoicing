@@ -109,9 +109,12 @@ through the existing protected runner configuration. Use
 `APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY` for the runtime signing key.
 The live case checks the staging host's deployed commit and the configured
 reference invoice before signing in. It verifies browser binding, single-use
-redemption, an owned invoice read, biller isolation and denial of draft creation
-from a read-only token. The reviewed-main runner uses the exact public-pilot
-commit marker for discovery and protocol metadata checks.
+redemption and isolation across billers and management groups. It obtains
+separate read and draft grants. The read grant can retrieve a saved draft.
+The draft grant can create and replay a draft for a temporary owned customer
+with the signed-in account recorded as the creator. The reviewed-main runner
+uses the exact public-pilot commit marker for discovery and protocol metadata
+checks.
 
 ## Required security tests
 

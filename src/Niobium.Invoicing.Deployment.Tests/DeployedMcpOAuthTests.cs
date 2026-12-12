@@ -5,7 +5,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Azure.Data.Tables;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.IdentityModel.JsonWebTokens;
 
 namespace Niobium.Invoicing.Deployment.Tests;
 
@@ -62,67 +64,22 @@ public sealed partial class DeployedInvoiceTests
         string callback = Required("TEST_MCP_OAUTH_CALLBACK");
         string? secret = Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_CLIENT_SECRET");
 
-        string state = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
         string verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        Dictionary<string, string?> query = new()
-        {
-            ["client_id"] = client,
-            ["redirect_uri"] = "https://unregistered.example.invalid/callback",
-            ["resource"] = resource,
-            ["scope"] = InvoiceMcpReadRole,
-            ["state"] = state,
-            ["response_type"] = "code",
-            ["code_challenge"] = Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))),
-            ["code_challenge_method"] = "S256",
-        };
+        Dictionary<string, string?> query = AuthorizeQuery(verifier, InvoiceMcpReadRole);
+        query["redirect_uri"] = "https://unregistered.example.invalid/callback";
         using HttpResponseMessage unregistered = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", query));
         Assert.AreEqual(HttpStatusCode.BadRequest, unregistered.StatusCode);
         Assert.IsNull(unregistered.Headers.Location);
         query["redirect_uri"] = callback;
-        using HttpResponseMessage pending = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", query));
-        Assert.AreEqual(HttpStatusCode.OK, pending.StatusCode);
-        Assert.IsTrue(pending.Headers.CacheControl?.NoStore == true);
-        string[] cookies = pending.Headers.GetValues("Set-Cookie").Where(value => value.StartsWith("__Host-invoicing-oauth-", StringComparison.Ordinal)).ToArray();
-        Assert.HasCount(1, cookies);
-        Assert.IsTrue(cookies[0].Contains("; secure", StringComparison.OrdinalIgnoreCase)
-            && cookies[0].Contains("; httponly", StringComparison.OrdinalIgnoreCase));
-        string cookie = cookies[0].Split(';', 2)[0];
-        string form = await pending.Content.ReadAsStringAsync();
-        Dictionary<string, string> login = new()
-        {
-            ["transaction"] = OAuthFormField(form, "transaction"),
-            ["csrf"] = OAuthFormField(form, "csrf"),
-        };
-        // The cookie guard must deny the request before forwarding credentials to Identity.
-        using HttpResponseMessage noCookie = await PostLoginAsync(null, "unused", "unused");
-        Assert.AreEqual(HttpStatusCode.Forbidden, noCookie.StatusCode);
-        using HttpResponseMessage signedIn = await PostLoginAsync(cookie,
-            Required("TEST_MCP_OAUTH_LOGIN_ACCOUNT"), Required("TEST_MCP_OAUTH_LOGIN_PASSWORD"));
-        Assert.AreEqual(HttpStatusCode.SeeOther, signedIn.StatusCode);
-        Uri destination = signedIn.Headers.Location ?? throw new InvalidOperationException("Missing authorization callback.");
-        Uri approved = new(callback);
-        Assert.IsTrue(destination.IsAbsoluteUri && destination.GetLeftPart(UriPartial.Path) == approved.GetLeftPart(UriPartial.Path));
-        var callbackFields = QueryHelpers.ParseQuery(destination.Query);
-        var approvedFields = QueryHelpers.ParseQuery(approved.Query);
-        Assert.HasCount(approvedFields.Count + 3, callbackFields);
-        Assert.HasCount(1, callbackFields["code"]);
-        Assert.IsTrue(callbackFields["state"].ToString() == state && callbackFields["iss"].ToString() == issuer);
-        foreach (var field in approvedFields)
-            Assert.IsTrue(callbackFields[field.Key].SequenceEqual(field.Value));
-        string code = callbackFields["code"].ToString();
-        Assert.IsFalse(String.IsNullOrWhiteSpace(code));
+        string code = await SignInAsync(query, checkMissingCookie: true);
 
-        using HttpResponseMessage wrongVerifier = await RedeemAsync(Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)));
+        using HttpResponseMessage wrongVerifier = await RedeemAsync(code, Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)));
         await AssertDeniedExchange(wrongVerifier, "invalid_grant");
-        using HttpResponseMessage wrongResource = await RedeemAsync(verifier, "https://unregistered.example.invalid/mcp");
+        using HttpResponseMessage wrongResource = await RedeemAsync(code, verifier, "https://unregistered.example.invalid/mcp");
         await AssertDeniedExchange(wrongResource, "invalid_target");
-        using HttpResponseMessage answer = await RedeemAsync(verifier);
-        Assert.AreEqual(HttpStatusCode.OK, answer.StatusCode);
-        Assert.IsTrue(answer.Headers.CacheControl?.NoStore == true);
-        using JsonDocument issued = JsonDocument.Parse(await answer.Content.ReadAsStreamAsync());
-        Assert.AreEqual(InvoiceMcpReadRole, issued.RootElement.GetProperty("scope").GetString());
-        string bearer = issued.RootElement.GetProperty("access_token").GetString() ?? throw new InvalidOperationException("No scoped token was issued.");
-        using HttpResponseMessage replay = await RedeemAsync(verifier);
+        using HttpResponseMessage answer = await RedeemAsync(code, verifier);
+        string bearer = await ExpectOAuthTokenAsync(answer, InvoiceMcpReadRole);
+        using HttpResponseMessage replay = await RedeemAsync(code, verifier);
         await AssertDeniedExchange(replay, "invalid_grant");
 
         using HttpResponseMessage owned = await ReadStatusAsync(referenceInvoice, bearer, oauth);
@@ -130,42 +87,86 @@ public sealed partial class DeployedInvoiceTests
         using JsonDocument ownedStatus = await McpMessage(owned);
         Assert.IsTrue(ownedStatus.RootElement.GetProperty("result").TryGetProperty("structuredContent", out _));
 
-        long foreignInvoice = await SeedInvoice(recipient: String.Empty);
-        using HttpResponseMessage foreign = await ReadStatusAsync(foreignInvoice, bearer, oauth);
-        Assert.AreEqual(HttpStatusCode.OK, foreign.StatusCode);
-        using JsonDocument foreignStatus = await McpMessage(foreign);
-        Assert.IsTrue(foreignStatus.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
-
-        string createDraft = JsonSerializer.Serialize(new
+        TableEntity reference = await Read(referenceInvoice, referenceBiller);
+        Guid group = reference.GetGuid(nameof(Invoice.Tenant)) ?? Guid.Empty;
+        Assert.AreNotEqual(Guid.Empty, group, "The configured TEST reference requires a management group.");
+        long foreignBiller = await SeedInvoice(issuer: Guid.NewGuid(), group: group, recipient: String.Empty);
+        long foreignGroup = await SeedInvoice(issuer: referenceBiller, group: Guid.NewGuid(), recipient: String.Empty);
+        foreach (long unrelated in new[] { foreignBiller, foreignGroup })
         {
-            jsonrpc = "2.0",
-            id = 2,
-            method = "tools/call",
-            @params = new
-            {
-                name = "create_invoice_draft",
-                arguments = new
-                {
-                    draftId = Guid.NewGuid(),
-                    draft = new
-                    {
-                        customerId = Guid.NewGuid(),
-                        lines = new[] { new { subject = "Synthetic denied draft", quantity = 1, unitPriceCents = 100 } },
-                    },
-                },
-            },
-        });
-        using HttpResponseMessage draftDenied = await McpRequest(createDraft, bearer, transport: oauth);
-        Assert.AreEqual(HttpStatusCode.OK, draftDenied.StatusCode);
-        using JsonDocument draftError = await McpMessage(draftDenied);
-        JsonElement draftResult = draftError.RootElement.GetProperty("result");
-        Assert.IsTrue(draftResult.GetProperty("isError").GetBoolean());
-        Assert.IsTrue(draftResult.GetRawText().Contains("needs permission to create drafts", StringComparison.Ordinal));
+            using HttpResponseMessage foreign = await ReadStatusAsync(unrelated, bearer, oauth);
+            Assert.AreEqual(HttpStatusCode.OK, foreign.StatusCode);
+            using JsonDocument foreignStatus = await McpMessage(foreign);
+            JsonElement denied = foreignStatus.RootElement.GetProperty("result");
+            Assert.IsTrue(denied.GetProperty("isError").GetBoolean());
+            Assert.IsFalse(denied.TryGetProperty("structuredContent", out _));
+        }
 
         using HttpResponseMessage applicationApi = await LifecycleRequest(referenceInvoice, "status", null, bearer, referenceBiller, oauth);
         Assert.AreEqual(HttpStatusCode.Unauthorized, applicationApi.StatusCode);
 
-        async Task<HttpResponseMessage> PostLoginAsync(string? browserCookie, string account, string password)
+        string draftScope = InvoiceMcpReadRole + " " + InvoiceMcpDraftRole;
+        string draftVerifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        string draftCode = await SignInAsync(AuthorizeQuery(draftVerifier, draftScope), checkMissingCookie: false);
+        using HttpResponseMessage draftAnswer = await RedeemAsync(draftCode, draftVerifier);
+        string draftBearer = await ExpectOAuthTokenAsync(draftAnswer, draftScope);
+        string subject = new JsonWebToken(draftBearer).Subject;
+        Assert.AreEqual(new JsonWebToken(bearer).Subject, subject, "Both grants must identify the same signed-in account.");
+        Assert.IsTrue(Guid.TryParse(subject, out Guid actor) && actor != Guid.Empty, "The signed-in account must have an audit subject.");
+        await VerifyMcpDraftAsync(referenceBiller, group, actor, bearer, draftBearer, oauth);
+
+        Dictionary<string, string?> AuthorizeQuery(string proof, string scope) => new()
+        {
+            ["client_id"] = client,
+            ["redirect_uri"] = callback,
+            ["resource"] = resource,
+            ["scope"] = scope,
+            ["state"] = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)),
+            ["response_type"] = "code",
+            ["code_challenge"] = Base64Url.EncodeToString(SHA256.HashData(Encoding.ASCII.GetBytes(proof))),
+            ["code_challenge_method"] = "S256",
+        };
+
+        async Task<string> SignInAsync(Dictionary<string, string?> authorization, bool checkMissingCookie)
+        {
+            using HttpResponseMessage pending = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", authorization));
+            Assert.AreEqual(HttpStatusCode.OK, pending.StatusCode);
+            Assert.IsTrue(pending.Headers.CacheControl?.NoStore == true);
+            string[] cookies = pending.Headers.GetValues("Set-Cookie")
+                .Where(value => value.StartsWith("__Host-invoicing-oauth-", StringComparison.Ordinal)).ToArray();
+            Assert.HasCount(1, cookies);
+            Assert.IsTrue(cookies[0].Contains("; secure", StringComparison.OrdinalIgnoreCase)
+                && cookies[0].Contains("; httponly", StringComparison.OrdinalIgnoreCase));
+            string form = await pending.Content.ReadAsStringAsync();
+            Dictionary<string, string> login = new()
+            {
+                ["transaction"] = OAuthFormField(form, "transaction"),
+                ["csrf"] = OAuthFormField(form, "csrf"),
+            };
+            if (checkMissingCookie)
+            {
+                using HttpResponseMessage noCookie = await PostLoginAsync(login, null, "unused", "unused");
+                Assert.AreEqual(HttpStatusCode.Forbidden, noCookie.StatusCode);
+            }
+            using HttpResponseMessage signedIn = await PostLoginAsync(login, cookies[0].Split(';', 2)[0],
+                Required("TEST_MCP_OAUTH_LOGIN_ACCOUNT"), Required("TEST_MCP_OAUTH_LOGIN_PASSWORD"));
+            Assert.AreEqual(HttpStatusCode.SeeOther, signedIn.StatusCode);
+            Uri destination = signedIn.Headers.Location ?? throw new InvalidOperationException("Missing authorization callback.");
+            Uri approved = new(callback);
+            Assert.IsTrue(destination.IsAbsoluteUri && destination.GetLeftPart(UriPartial.Path) == approved.GetLeftPart(UriPartial.Path));
+            var callbackFields = QueryHelpers.ParseQuery(destination.Query);
+            var approvedFields = QueryHelpers.ParseQuery(approved.Query);
+            Assert.HasCount(approvedFields.Count + 3, callbackFields);
+            Assert.HasCount(1, callbackFields["code"]);
+            Assert.IsTrue(callbackFields["state"].ToString() == authorization["state"] && callbackFields["iss"].ToString() == issuer);
+            foreach (var field in approvedFields)
+                Assert.IsTrue(callbackFields[field.Key].SequenceEqual(field.Value));
+            string authorizationCode = callbackFields["code"].ToString();
+            Assert.IsFalse(String.IsNullOrWhiteSpace(authorizationCode));
+            return authorizationCode;
+        }
+
+        async Task<HttpResponseMessage> PostLoginAsync(Dictionary<string, string> login, string? browserCookie, string account, string password)
         {
             using HttpRequestMessage request = new(HttpMethod.Post, "/oauth/login");
             if (browserCookie != null)
@@ -174,11 +175,11 @@ public sealed partial class DeployedInvoiceTests
             return await oauth.SendAsync(request);
         }
 
-        async Task<HttpResponseMessage> RedeemAsync(string proof, string? requestedResource = null)
+        async Task<HttpResponseMessage> RedeemAsync(string authorizationCode, string proof, string? requestedResource = null)
         {
             Dictionary<string, string> values = new()
             {
-                ["grant_type"] = "authorization_code", ["code"] = code, ["redirect_uri"] = callback,
+                ["grant_type"] = "authorization_code", ["code"] = authorizationCode, ["redirect_uri"] = callback,
                 ["resource"] = requestedResource ?? resource, ["code_verifier"] = proof,
             };
             using HttpRequestMessage request = new(HttpMethod.Post, "/oauth/token");
@@ -190,6 +191,16 @@ public sealed partial class DeployedInvoiceTests
             request.Content = new FormUrlEncodedContent(values);
             return await oauth.SendAsync(request);
         }
+    }
+
+    private static async Task<string> ExpectOAuthTokenAsync(HttpResponseMessage response, string scope)
+    {
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
+        using JsonDocument token = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
+        Assert.AreEqual(scope, token.RootElement.GetProperty("scope").GetString());
+        return token.RootElement.GetProperty("access_token").GetString()
+            ?? throw new InvalidOperationException("No scoped token was issued.");
     }
 
     private static string OAuthFormField(string html, string name)
