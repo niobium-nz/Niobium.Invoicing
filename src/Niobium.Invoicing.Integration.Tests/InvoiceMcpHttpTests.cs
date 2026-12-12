@@ -97,6 +97,20 @@ public sealed class InvoiceMcpHttpTests
     }
 
     [TestMethod]
+    public async Task An_exchanged_application_token_cannot_use_mcp_even_with_an_mcp_role()
+    {
+        using IHost host = CreateHost();
+        string token = HttpBoundaryTests.Token([
+            new(ClaimTypes.Sid, BillerID.ToString("D")), new(ClaimTypes.GroupSid, Tenant.ToString("D")),
+            new(ClaimTypes.Role, ReadRole), new("NB-InvoicingExchangeResource", "https://invoices.example.invalid/api"),
+        ]);
+        (int status, string body, _) = await SendAsync(host, new ClaimsPrincipal(), "POST", false,
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", token);
+        Assert.AreEqual(403, status);
+        Assert.AreEqual("", body);
+    }
+
+    [TestMethod]
     public async Task Read_credentials_cannot_call_the_draft_creation_tool_directly()
     {
         using IHost host = CreateHost();

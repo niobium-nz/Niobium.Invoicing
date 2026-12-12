@@ -10,17 +10,18 @@ namespace Niobium.Invoicing.Server
     public class Placeholder
     {
         /// <summary>
-        /// Exposes the default access-token route for interception by Niobium middleware.
+        /// Exposes the application-token route for the service-owned Identity exchange.
         /// </summary>
         /// <param name="req">Incoming Functions HTTP request.</param>
-        /// <returns>An empty 200 fallback if middleware does not handle the request.</returns>
+        /// <returns>A failure response if the token middleware did not handle the route.</returns>
         /// <remarks>
-        /// Token issuance belongs to AccessTokenMiddleware, not this method.
+        /// Token issuance belongs to InvoiceAccessTokenMiddleware, not this method.
         /// </remarks>
         [Function(nameof(Auth))]
-        public IActionResult Auth([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = Niobium.Identity.Constants.DefaultAccessTokenEndpoint)] HttpRequest req)
+        public IActionResult Auth([HttpTrigger(AuthorizationLevel.Anonymous, "get", "post", Route = Niobium.Identity.Constants.DefaultAccessTokenEndpoint)] HttpRequest req)
         {
-            return new OkResult();
+            req.HttpContext.Response.Headers.CacheControl = "no-store";
+            return new StatusCodeResult(StatusCodes.Status503ServiceUnavailable);
         }
 
         /// <summary>
