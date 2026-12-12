@@ -26,6 +26,7 @@ namespace Niobium.Invoicing.Integration.Tests;
 public sealed class InvoiceMcpHttpTests
 {
     private const string ReadRole = "invoicing.mcp.read";
+    private const string DraftRole = "invoicing.mcp.draft";
     private static readonly Guid BillerID = Guid.NewGuid();
     private static readonly Guid Tenant = Guid.NewGuid();
     private static readonly Guid CustomerID = Guid.NewGuid();
@@ -203,7 +204,9 @@ public sealed class InvoiceMcpHttpTests
     }
 
     [TestMethod]
-    public async Task Scoped_discovery_publishes_the_configured_issuer_resource_and_client_authentication()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Scoped_discovery_publishes_the_configured_issuer_resource_and_client_authentication(bool allClientsAllowDrafts)
     {
         const string issuer = "https://auth.example.invalid";
         InvoiceMcpOAuthTokenService tokens = new(issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System);
@@ -215,7 +218,7 @@ public sealed class InvoiceMcpHttpTests
                 ClientId = "public-synthetic",
                 Type = OAuthClientType.Public,
                 RedirectUris = ["https://client.example.invalid/callback"],
-                AllowedScopes = ReadRole,
+                AllowedScopes = allClientsAllowDrafts ? ReadRole + " " + DraftRole : ReadRole,
             },
             new OAuthClientRegistration
             {
@@ -233,7 +236,8 @@ public sealed class InvoiceMcpHttpTests
         DefaultHttpContext context = new();
         context.Request.Host = new HostString("untrusted.example.invalid");
         Assert.IsInstanceOfType<UnauthorizedResult>(await function.Run(context.Request));
-        Assert.AreEqual($"Bearer resource_metadata=\"{Metadata}\", scope=\"{ReadRole}\"", context.Response.Headers.WWWAuthenticate.ToString());
+        string challengeScopes = allClientsAllowDrafts ? ReadRole + " " + DraftRole : ReadRole;
+        Assert.AreEqual($"Bearer resource_metadata=\"{Metadata}\", scope=\"{challengeScopes}\"", context.Response.Headers.WWWAuthenticate.ToString());
         IActionResult resourceResult = function.InvoiceMcpProtectedResource(context.Request);
         Assert.IsInstanceOfType<JsonResult>(resourceResult);
         JsonElement resource = JsonSerializer.SerializeToElement(((JsonResult)resourceResult).Value);

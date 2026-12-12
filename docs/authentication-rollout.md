@@ -64,6 +64,9 @@ for the Identity boundary and exercises the real Table transaction and code rede
 Local discovery checks verify that the bearer challenge, authorization-server
 metadata and protected-resource metadata use the configured identifiers. The
 metadata advertises S256 and the authentication methods of the registered clients.
+The unauthenticated challenge offers draft scope when all registered clients
+allow it. Sign-in still grants only the requested scopes allowed by the mapped
+account.
 
 Hosted activation requires service composition, Identity sign-in, registered
 client configuration and the end-to-end checks below. Bound anonymous transaction

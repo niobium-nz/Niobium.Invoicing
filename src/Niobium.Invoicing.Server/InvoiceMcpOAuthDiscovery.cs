@@ -10,7 +10,6 @@ public sealed class InvoiceMcpOAuthMetadata
 {
     private readonly string issuer;
     private readonly Uri issuerOrigin;
-    private readonly Uri resource;
     private readonly string resourceIdentifier;
     private readonly IReadOnlyList<string> clientAuthentication;
     private static readonly string[] Scopes = [InvoiceMcpTools.ReadRole, InvoiceMcpTools.DraftRole];
@@ -21,15 +20,16 @@ public sealed class InvoiceMcpOAuthMetadata
         ArgumentNullException.ThrowIfNull(tokens);
         issuer = tokens.Issuer;
         issuerOrigin = new(issuer);
-        resource = new(tokens.Resource);
+        Uri resource = new(tokens.Resource);
         clientAuthentication = codes.TokenEndpointAuthenticationMethods;
         if (issuerOrigin.AbsolutePath != "/" || resource.AbsolutePath != "/mcp" || resource.Query.Length != 0
             || tokens.Resource != codes.Resource || clientAuthentication.Count == 0)
             throw new ArgumentException("MCP OAuth discovery requires an issuer at the origin, an exact MCP resource and registered clients.", nameof(codes));
         resourceIdentifier = tokens.Resource;
+        Challenge = $"Bearer resource_metadata=\"{Url(resource, InvoiceMcpEntraOptions.MetadataRoute)}\", scope=\"{codes.DefaultScopes}\"";
     }
 
-    internal string Challenge => $"Bearer resource_metadata=\"{Url(resource, InvoiceMcpEntraOptions.MetadataRoute)}\", scope=\"{InvoiceMcpTools.ReadRole}\"";
+    internal string Challenge { get; }
 
     internal object AuthorizationServer() => new
     {

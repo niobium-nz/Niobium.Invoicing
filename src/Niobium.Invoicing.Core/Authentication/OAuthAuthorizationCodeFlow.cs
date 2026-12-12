@@ -98,6 +98,11 @@ public sealed class OAuthAuthorizationCodeFlow
 
     public string Resource => resource;
 
+    /// <summary>Scopes that an unauthenticated challenge can offer to every registered client.</summary>
+    public string DefaultScopes => clients.Count > 0 && clients.Values.All(client => (client.Scopes & InvoiceMcpScopes.Draft) != 0)
+        ? InvoiceMcpScopePolicy.Read + " " + InvoiceMcpScopePolicy.Draft
+        : InvoiceMcpScopePolicy.Read;
+
     public IReadOnlyList<string> TokenEndpointAuthenticationMethods => clients.Values
         .SelectMany(client => client.SecretDigest == null ? PublicAuthentication : ConfidentialAuthentication)
         .Distinct(StringComparer.Ordinal).ToArray();
