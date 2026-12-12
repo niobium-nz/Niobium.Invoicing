@@ -58,25 +58,16 @@ public class EmailFlow(
 
         InvoiceItem[] items = await itemRepo.ReadAsync(entity, cancellationToken).ToArrayAsync(cancellationToken);
         items = InvoiceContent.Order(items);
-        string? token = await domain.FreezeForEmailAsync(items, config.Value.InvoiceTokenSecretSalt, cancellationToken);
-        if (token == null)
+        PreparedInvoiceEmail? notification = await domain.FreezeForEmailAsync(
+            items, config.Value.InvoiceTokenSecretSalt, cancellationToken);
+        if (notification == null)
         {
             if (logger.IsEnabled(LogLevel.Information))
                 logger.LogInformation("Invoice {Invoice} has no usable frozen recipient link for this notification.", invoiceFullId);
             return;
         }
         entity = await domain.GetEntityAsync(cancellationToken);
-        var invoiceParameters = await domain.BuildNotificationParametersAsync(token, cancellationToken);
-
-        var parameters = new Dictionary<string, object>();
-        foreach (var key in invoiceParameters.Keys)
-        {
-            parameters.Add(key, invoiceParameters[key]);
-        }
-
-        parameters.Add(nameof(InvoiceItem).ToSnakeCaseUpper(), items.Select(item => item.BuildTemplateParameters().ToDictionary()).ToArray());
-
-        bool permitted = await domain.CanQueueNotificationAsync(token, cancellationToken);
+        bool permitted = await domain.CanQueueNotificationAsync(notification.Token, cancellationToken);
         if (!permitted)
             return;
 
@@ -90,9 +81,9 @@ public class EmailFlow(
                 Channel = Constants.InvoiceNotificationChannel,
                 Destination = entity.RecipientEmail,
                 DestinationDisplayName = entity.BilleeName,
-                Parameters = parameters,
+                Parameters = notification.Parameters,
             },
         }, cancellationToken: cancellationToken);
-        await domain.OnDeliveredAsync(token, cancellationToken);
+        await domain.OnDeliveredAsync(notification.Token, cancellationToken);
     }
 }

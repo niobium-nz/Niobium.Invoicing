@@ -168,9 +168,15 @@ public partial class InvoiceDomain(
     public async Task<IReadOnlyDictionary<string, string>> BuildNotificationParametersAsync(string token, CancellationToken cancellationToken)
     {
         Invoice entity = await GetEntityAsync(cancellationToken);
+        bool exactAmounts = entity.UsesExactNotificationFormat() || !InvoiceContent.IsFrozen(entity);
+        return BuildNotificationParameters(entity, token, exactAmounts);
+    }
+
+    private Dictionary<string, string> BuildNotificationParameters(Invoice entity, string token, bool exactAmounts)
+    {
         TimeZoneInfo timezone = TimeZoneInfoHelper.ParseTimeZoneFromIANA(entity.TimeZone);
         CultureInfo culture = CultureInfo.GetCultureInfo(entity.Culture, true);
-        var parameters = entity.BuildTemplateParameters(timezone, culture).ToDictionary();
+        var parameters = entity.BuildTemplateParameters(timezone, culture, exactAmounts).ToDictionary();
         parameters.Add("INVOICE_URL", $"{entity.IssuanceNotificationEndpoint ?? config.Value.GetInvoiceEndpoint}/{entity.Biller}/invoices/{entity.GetID()}?token={Uri.EscapeDataString(token)}");
         return parameters;
     }

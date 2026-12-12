@@ -39,8 +39,9 @@ public sealed partial class StorageFlowTests
         {
             await RunWithManagedRecipientLinks(request.BillerID, async () =>
             {
-                string? token = await owner.FreezeForEmailAsync(request.InvoiceItems.ToArray(), "synthetic-integration-salt", default);
-                Assert.IsNotNull(token);
+                PreparedInvoiceEmail? notification = await owner.FreezeForEmailAsync(
+                    request.InvoiceItems.ToArray(), "synthetic-integration-salt", default);
+                Assert.IsNotNull(notification);
                 Invoice frozen = await owner.GetEntityAsync();
                 Assert.IsNull(frozen.Token);
                 InvoiceRecipientLink? issued = frozen.ReadLifecycle()?.FrozenRecipientLink;

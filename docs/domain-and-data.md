@@ -78,6 +78,9 @@ Q28 replaces five-year retention with ten years and requires committed material-
 
 `HtmlTemplate.Render` encodes values once at HTML output and does not expand placeholders contained in supplied text. The HTML path prepares logo/contact URLs separately; shared notification parameter values remain unencoded. Text fields containing stored markup are displayed as literal text. Public rendering requires a matching saved token; saved legacy tokens remain authoritative and are not regenerated from totals or line data. See [security](security.md#invoice-link-compatibility).
 
+HTML and newly frozen emails format line and invoice amounts directly from stored
+integer cents using the currency's existing display convention.
+
 ## Field catalog
 
 The tables below cover every declared application contract property. `required` records the C# modifier, not runtime business validation. `?` means nullable. Unless an initializer/factory is described, numbers default to zero, booleans to false, GUIDs to empty, nullable/reference fields to null and non-nullable DateTimeOffset to its default in an uninitialized object. Required members must be supplied by callers/compatible JSON deserialization; Core validation separately checks the billing invariants described above. Factories and update behavior are described separately above.

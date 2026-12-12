@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using Niobium.Finance;
 
 namespace Niobium.Invoicing.Domains;
 
@@ -64,6 +65,10 @@ internal static class InvoiceContent
         });
         return "v1:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
     }
+
+    internal static string DisplayAmount(long cents, string currency, bool exactAmounts)
+        => exactAmounts ? new Amount(cents, currency).ToString()
+            : Currency.Parse(currency).ToDisplayLocal(cents / 100d);
 
     internal static InvoiceItem[] Order(IEnumerable<InvoiceItem> items) => items
         .OrderBy(i => i.ID.ToString(CultureInfo.InvariantCulture), StringComparer.Ordinal).ToArray();
