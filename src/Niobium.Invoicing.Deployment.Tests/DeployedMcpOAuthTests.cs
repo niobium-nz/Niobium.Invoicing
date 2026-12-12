@@ -15,7 +15,8 @@ public sealed partial class DeployedInvoiceTests
     public async Task Deployed_scoped_MCP_OAuth_enforces_code_resource_and_biller_binding()
     {
         string? client = Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_CLIENT_ID");
-        if (String.IsNullOrWhiteSpace(client))
+        string? publicPilotCommit = Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_PUBLIC_PILOT_COMMIT");
+        if (String.IsNullOrWhiteSpace(client) && String.IsNullOrWhiteSpace(publicPilotCommit))
         {
             using HttpResponseMessage disabled = await http.GetAsync("/.well-known/oauth-authorization-server");
             Assert.AreEqual(HttpStatusCode.NotFound, disabled.StatusCode, "The TEST authority must remain disabled until its pilot is configured.");
@@ -23,12 +24,13 @@ public sealed partial class DeployedInvoiceTests
         }
 
         const string approvedOrigin = "https://staging.api.invoicing.niobium.co.nz";
-        string issuer = Required("TEST_MCP_OAUTH_ISSUER");
-        string resource = Required("TEST_MCP_OAUTH_RESOURCE");
+        string issuer = String.IsNullOrWhiteSpace(client) ? approvedOrigin : Required("TEST_MCP_OAUTH_ISSUER");
+        string resource = String.IsNullOrWhiteSpace(client) ? approvedOrigin + "/mcp" : Required("TEST_MCP_OAUTH_RESOURCE");
         Assert.IsTrue(issuer == approvedOrigin || issuer == approvedOrigin + "/", "The OAuth issuer must use the approved TEST host.");
         Assert.IsTrue(resource == approvedOrigin + "/mcp", "The MCP resource must use the approved TEST host.");
-        Assert.IsTrue(configuredReferenceBiller.HasValue && configuredReferenceBiller == referenceBiller,
-            "The OAuth pilot requires the explicitly configured TEST reference biller and invoice.");
+        string expectedCommit = verifiedTestCommit ?? throw new InvalidOperationException("The OAuth pilot requires a verified TEST deployment.");
+        if (!String.IsNullOrWhiteSpace(publicPilotCommit))
+            Assert.AreEqual(expectedCommit, publicPilotCommit, "Public discovery verification requires the selected deployed commit.");
         using HttpClient oauth = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         {
             BaseAddress = new Uri(approvedOrigin),
@@ -37,20 +39,28 @@ public sealed partial class DeployedInvoiceTests
         using HttpResponseMessage health = await oauth.GetAsync("/health");
         Assert.AreEqual(HttpStatusCode.OK, health.StatusCode);
         using JsonDocument deployed = JsonDocument.Parse(await health.Content.ReadAsStreamAsync());
-        Assert.IsTrue(deployed.RootElement.GetProperty("commit").GetString() == verifiedTestCommit, "The OAuth host must report the tested deployment commit.");
+        Assert.AreEqual(expectedCommit, deployed.RootElement.GetProperty("commit").GetString(), "The OAuth host must report the tested deployment commit.");
 
-        string callback = Required("TEST_MCP_OAUTH_CALLBACK");
-        string? secret = Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_CLIENT_SECRET");
         using HttpResponseMessage discovery = await oauth.GetAsync("/.well-known/oauth-authorization-server");
         Assert.AreEqual(HttpStatusCode.OK, discovery.StatusCode);
         using JsonDocument advertised = JsonDocument.Parse(await discovery.Content.ReadAsStreamAsync());
         Assert.IsTrue(advertised.RootElement.GetProperty("issuer").GetString() == issuer);
         Assert.IsTrue(advertised.RootElement.GetProperty("token_endpoint").GetString() == new Uri(new Uri(issuer), "/oauth/token").AbsoluteUri);
+        Assert.IsTrue(advertised.RootElement.GetProperty("code_challenge_methods_supported")
+            .EnumerateArray().Any(method => method.GetString() == "S256"));
+        Assert.IsTrue(advertised.RootElement.GetProperty("authorization_response_iss_parameter_supported").GetBoolean());
         using HttpResponseMessage protectedResource = await oauth.GetAsync("/.well-known/oauth-protected-resource/mcp");
         Assert.AreEqual(HttpStatusCode.OK, protectedResource.StatusCode);
         using JsonDocument expectedResource = JsonDocument.Parse(await protectedResource.Content.ReadAsStreamAsync());
         Assert.IsTrue(expectedResource.RootElement.GetProperty("resource").GetString() == resource);
         Assert.IsTrue(expectedResource.RootElement.GetProperty("authorization_servers")[0].GetString() == issuer);
+
+        if (String.IsNullOrWhiteSpace(client))
+            return;
+        Assert.IsTrue(configuredReferenceBiller.HasValue && configuredReferenceBiller == referenceBiller,
+            "The OAuth pilot requires the explicitly configured TEST reference biller and invoice.");
+        string callback = Required("TEST_MCP_OAUTH_CALLBACK");
+        string? secret = Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_CLIENT_SECRET");
 
         string state = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
         string verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));

@@ -110,7 +110,8 @@ through the existing protected runner configuration. Use
 The live case checks the staging host's deployed commit and the configured
 reference invoice before signing in. It verifies browser binding, single-use
 redemption, an owned invoice read, biller isolation and denial of draft creation
-from a read-only token.
+from a read-only token. The reviewed-main runner uses the exact public-pilot
+commit marker for discovery and protocol metadata checks.
 
 ## Required security tests
 
