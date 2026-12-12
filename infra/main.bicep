@@ -248,7 +248,7 @@ var testProfileWorkloadSettings = environmentName == 'test' ? [
     value: sharedManagedIdentity.outputs.clientId
   }
 ] : []
-var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, profileSettings, testProfileWorkloadSettings, invoiceMcpOAuthSettings)
+var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, invoiceMcpOAuthSettings, profileSettings, testProfileWorkloadSettings)
 var normalizedDeploymentSettingNames = map(deploymentSettings, setting => replace(toLower(setting.name), '__', ':'))
 var reservedDeploymentSettingNames = flatten(map(normalizedDeploymentSettingNames, settingName => [
   settingName
