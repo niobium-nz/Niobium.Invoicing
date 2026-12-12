@@ -184,13 +184,13 @@ public sealed partial class DeployedInvoiceTests
     }
 
     private static async Task<HttpResponseMessage> LifecycleRequest(long id, string suffix, object? body, string? credential,
-        Guid? issuer = null)
+        Guid? issuer = null, HttpClient? transport = null)
     {
         using HttpRequestMessage request = new(body == null ? HttpMethod.Get : HttpMethod.Post, $"/{issuer ?? biller}/invoices/{id}/{suffix}");
         if (body != null)
             request.Content = new StringContent(JsonMarshaller.Marshall(body), Encoding.UTF8, "application/json");
         if (credential != null)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
-        return await http.SendAsync(request);
+        return await (transport ?? http).SendAsync(request);
     }
 }

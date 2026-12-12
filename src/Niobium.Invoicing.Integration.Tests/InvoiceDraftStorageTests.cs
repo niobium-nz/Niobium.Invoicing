@@ -1,4 +1,10 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
 
@@ -6,6 +12,120 @@ namespace Niobium.Invoicing.Integration.Tests;
 
 public sealed partial class StorageFlowTests
 {
+    [TestMethod]
+    public async Task Scoped_mcp_tokens_apply_stored_ownership_and_preserve_the_draft_actor()
+    {
+        const string issuer = "https://invoice.example.invalid";
+        const string resource = issuer + "/mcp";
+        const string callback = "https://client.example.invalid/callback";
+        const string client = "local-test-client";
+        const string readScope = "invoicing.mcp.read";
+        const string draftScope = readScope + " invoicing.mcp.draft";
+        IssueInvoiceRequest fixture = await NewRequest();
+        Guid subject = Guid.NewGuid();
+        Guid draftId = Guid.NewGuid();
+        InvoiceMcpOAuthTokenService tokens = new(issuer, resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System);
+        OAuthTransactionDomain transactions = new(host!.Services.GetRequiredService<IRepository<OAuthTransaction>>(), TimeProvider.System);
+        OAuthAuthorizationCodeFlow flow = new(transactions, resource,
+        [
+            new OAuthClientRegistration
+            {
+                ClientId = client,
+                Type = OAuthClientType.Public,
+                RedirectUris = [callback],
+                AllowedScopes = draftScope,
+            },
+        ], maximumStartsPerMinute: 10);
+        OAuthBusinessGrant read = new(subject, fixture.BillerID, fixture.Tenant, readScope);
+        OAuthBusinessGrant write = read with
+        {
+            Scope = draftScope
+        };
+        var draftArguments = new
+        {
+            draftId,
+            draft = new
+            {
+                customerId = fixture.BilleeID,
+                lines = new[] { new { subject = "Synthetic draft", unitPriceCents = 1200, quantity = 2 } },
+            },
+        };
+
+        JsonElement denied = await InvokeAsync(read, "create_invoice_draft", draftArguments);
+        Assert.IsTrue(denied.GetProperty("isError").GetBoolean());
+        IRepository<InvoiceDraft> drafts = host!.Services.GetRequiredService<IRepository<InvoiceDraft>>();
+        StorageKey key = InvoiceDraft.Key(fixture.BillerID, draftId);
+        Assert.IsNull(await drafts.RetrieveAsync(key.PartitionKey, key.RowKey));
+
+        JsonElement created = await InvokeAsync(write, "create_invoice_draft", draftArguments);
+        Assert.AreEqual(draftId, created.GetProperty("structuredContent").GetProperty("draftId").GetGuid());
+        InvoiceDraft? saved = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
+        Assert.IsNotNull(saved);
+        Assert.AreEqual(subject, saved.CreatedBy);
+        Assert.AreEqual(fixture.Tenant, saved.ManagementGroup);
+
+        JsonElement owned = await InvokeAsync(read, "get_invoice_draft", new
+        {
+            draftId
+        });
+        Assert.AreEqual(draftId, owned.GetProperty("structuredContent").GetProperty("draftId").GetGuid());
+        JsonElement foreignBiller = await InvokeAsync(read with
+        {
+            Biller = Guid.NewGuid()
+        }, "get_invoice_draft", new
+        {
+            draftId
+        });
+        Assert.IsTrue(foreignBiller.GetProperty("isError").GetBoolean());
+        JsonElement foreignGroup = await InvokeAsync(read with
+        {
+            ManagementGroup = Guid.NewGuid()
+        }, "get_invoice_draft", new
+        {
+            draftId
+        });
+        Assert.IsTrue(foreignGroup.GetProperty("isError").GetBoolean());
+        Assert.IsEmpty(messages);
+
+        async Task<JsonElement> InvokeAsync(OAuthBusinessGrant grant, string tool, object arguments)
+        {
+            string request = JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0",
+                id = 1,
+                method = "tools/call",
+                @params = new
+                {
+                    name = tool,
+                    arguments
+                },
+            });
+            string verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+            string challenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+            OAuthAuthorizationRequest authorization = new(client, callback, resource, grant.Scope, "test-state", challenge);
+            OAuthLoginTicket? ticket = (await flow.BeginAsync(authorization, "code", "S256", default)).Ticket;
+            Assert.IsNotNull(ticket);
+            Assert.IsNotNull(await transactions.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default));
+            string? code = await transactions.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, grant, default);
+            Assert.IsNotNull(code);
+            OAuthCodeRedemptionResult redemption = await flow.RedeemAsync(new OAuthCodeRedemption
+            {
+                Code = code,
+                ClientId = client,
+                RedirectUri = callback,
+                Resource = resource,
+                CodeVerifier = verifier,
+            }, default);
+            Assert.IsNotNull(redemption.Code);
+            InvoiceMcpAccessToken token = tokens.Issue(redemption.Code);
+            (int status, string body, _) = await InvoiceMcpHttpTests.SendAsync(host!, new ClaimsPrincipal(), "POST", false,
+                request, token.AccessToken, tokens);
+            Assert.AreEqual(200, status);
+            using JsonDocument message = InvoiceMcpHttpTests.ParseMessage(body);
+            return message.RootElement.GetProperty("result").Clone();
+        }
+    }
+
     [TestMethod]
     public async Task Draft_creation_handles_concurrent_exact_replays_and_keeps_issued_invoices_separate()
     {

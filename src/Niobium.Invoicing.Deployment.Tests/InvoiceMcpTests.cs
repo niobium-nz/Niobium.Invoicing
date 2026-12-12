@@ -159,7 +159,7 @@ public sealed partial class DeployedInvoiceTests
         }
     }
 
-    private static async Task<HttpResponseMessage> McpRequest(string json, string? credential, bool origin = false)
+    private static async Task<HttpResponseMessage> McpRequest(string json, string? credential, bool origin = false, HttpClient? transport = null)
     {
         using HttpRequestMessage request = new(HttpMethod.Post, "/mcp")
         {
@@ -171,7 +171,7 @@ public sealed partial class DeployedInvoiceTests
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
         if (origin)
             request.Headers.Add("Origin", "https://test-origin.example.invalid");
-        return await http.SendAsync(request);
+        return await (transport ?? http).SendAsync(request);
     }
 
     private static async Task<JsonDocument> McpMessage(HttpResponseMessage response)

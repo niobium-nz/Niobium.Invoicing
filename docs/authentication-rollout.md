@@ -34,7 +34,80 @@ Framework 5.0.0 is available from NuGet. Invoicing's 4.x package graph now sets 
 
 The Core transaction model and domain implement pending browser sessions, bounded login attempts, S256-bound single-use authorization codes, short expiries and conditional Table updates. Independent workers can read the same transaction without sharing memory. The component expects already-validated requests and business grants; it does not itself register clients, verify Identity or authorize users.
 
-This stage is deliberately not wired into any Function, service registration, configuration, or Azure provisioning. It does not register a new Table in TEST or production and leaves the existing application exchange and Entra MCP path unchanged. Only isolated local tests create temporary tables. A subsequent stage must implement and verify the end-to-end browser, scope and ownership gates below; do not enable a new issuer or retire an existing route based on storage tests.
+The authorization code flow accepts an explicit static client registry and one
+canonical MCP resource. It checks the exact callback, resource, requested scopes
+and S256 challenge before creating a login transaction. Public clients redeem
+with PKCE. A confidential client must also supply the secret that matches its
+configured SHA-256 digest. A stored grant can only narrow the scopes requested
+before sign-in.
+
+A scoped access-token component uses a dedicated MCP signing key and exact issuer
+and resource identifiers. Token validation projects only the granted scopes plus
+the authenticated subject, biller and management group. Issuance uses the client
+and resource recovered from the redeemed code. Local HTTP tests redeem codes and use
+temporary tables to verify draft permissions, biller and group ownership, and
+attribution to the authenticated subject.
+
+Local requests to `/oauth/token` cover public and confidential code redemption,
+invalid client credentials, invalid resources, mismatched callbacks and replay.
+Confidential clients can use HTTP Basic or form credentials. Duplicate fields
+and mixed credential sources are rejected. The endpoint returns OAuth JSON
+with cache prevention when the code flow and issuer are registered.
+
+The browser boundary renders a sign-in form after validating the static client
+and exact callback. The form is tied to a secure browser cookie and the stored
+transaction. The callback carries the issued code, original state and configured
+issuer. Request errors return to an already-verified callback with the original
+usable state and issuer. The local browser test uses a substitute sign-in service
+for the Identity boundary and exercises the real Table transaction and code redemption.
+
+Local discovery checks verify that the bearer challenge, authorization-server
+metadata and protected-resource metadata use the configured identifiers. The
+metadata advertises S256 and the authentication methods of the registered clients.
+
+Hosted activation requires service composition, Identity sign-in, registered
+client configuration and the end-to-end checks below. Bound anonymous transaction
+creation and remove expired rows before enabling the authorization endpoint.
+Any enabled Identity challenge flow must bind its continuation to the same
+browser transaction. Cutover follows verification with the intended MCP client in TEST.
+
+The staged password adapter uses Identity's integration-specific password wire
+contract and the published assertion validator. An authenticated subject needs an
+explicit MCP read grant on its Invoicing binding. Draft authority needs a separate
+grant and the client's draft request. Local adapter tests use signed assertions
+and a substitute Identity transport. The email challenge depends on delivery and
+completion support in Identity. [Identity authentication contract](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/authentication-contract.md)
+
+The Functions worker composes the authority when `InvoiceMcpOAuthOptions:Enabled`
+is set. The setting is off by default. Enable it with the canonical issuer and
+MCP resource, static client registrations, a dedicated Base64 signing key and
+`MaximumStartsPerMinute`. OAuth admissions use one shared limit per registered
+client, with a total configuration limit tied to cleanup capacity. The function
+visits one of 256 storage shards each minute and deletes expired rows with their
+recorded ETags. A full rotation takes 256 minutes. Application provisioning adds
+`OAuthTransaction` to the existing managed storage account and enables the
+cleanup schedule with the same setting it passes to the worker. Supply the
+enable flag as one ordinary `APPSETTING_` value.
+
+Map the approved TEST Identity subject to the approved TEST biller. Set
+`MayReadMcp` on the binding and grant `MayCreateMcpDrafts` for the draft pilot.
+Use Identity's same-environment HTTPS origin. Preserve the existing workload
+Profile configuration and keep the OAuth key separate from recipient-link
+signing. Store the client's secret in its connection setup and configure only
+its digest in the service registry. Confirm actual callbacks from the registered
+ChatGPT client before running the signed-in TEST cases.
+
+The deployed OAuth case checks that the authority stays disabled before pilot
+configuration. For the enabled run, supply the registered `TEST_MCP_OAUTH_CLIENT_ID`,
+`TEST_MCP_OAUTH_ISSUER`, `TEST_MCP_OAUTH_RESOURCE` and `TEST_MCP_OAUTH_CALLBACK`
+to the TEST runner. Pass the approved `TEST_MCP_OAUTH_LOGIN_ACCOUNT`,
+`TEST_MCP_OAUTH_LOGIN_PASSWORD` and optional `TEST_MCP_OAUTH_CLIENT_SECRET`
+through the existing protected runner configuration. Use
+`APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY` for the runtime signing key.
+The live case checks the staging host's deployed commit and the configured
+reference invoice before signing in. It verifies browser binding, single-use
+redemption, an owned invoice read, biller isolation and denial of draft creation
+from a read-only token.
 
 ## Required security tests
 

@@ -5,12 +5,15 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Options;
+using Niobium.Invoicing.Authentication;
+using System.Net.Http.Headers;
 using System.Security.Claims;
 
 namespace Niobium.Invoicing.Server;
 
 /// <summary>Applies Invoicing identity before passing a request to the stateless MCP SDK endpoint.</summary>
-public sealed class InvoiceMcp(InvoiceMcpEndpoint endpoint, IOptions<InvoiceMcpEntraOptions> entraOptions)
+public sealed class InvoiceMcp(InvoiceMcpEndpoint endpoint, IOptions<InvoiceMcpEntraOptions> entraOptions,
+    InvoiceMcpOAuthTokenService? scopedTokens = null, InvoiceMcpOAuthMetadata? scopedMetadata = null)
 {
     [Function(nameof(InvoiceMcp))]
     public async Task<IActionResult> Run(
@@ -21,21 +24,24 @@ public sealed class InvoiceMcp(InvoiceMcpEndpoint endpoint, IOptions<InvoiceMcpE
             return new StatusCodeResult(StatusCodes.Status403Forbidden);
 
         ClaimsPrincipal principal = request.HttpContext.User;
+        if (principal.Identity?.IsAuthenticated == true && principal.HasClaim(claim => claim.Type == InvoiceAccessTokenMiddleware.ExchangeResourceClaim))
+            return new StatusCodeResult(StatusCodes.Status403Forbidden);
+        if (scopedTokens != null && request.Headers.Authorization.Count == 1
+            && AuthenticationHeaderValue.TryParse(request.Headers.Authorization[0], out AuthenticationHeaderValue? bearer)
+            && String.Equals(bearer.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase))
+        {
+            ClaimsPrincipal? delegated = await scopedTokens.AuthenticateAsync(bearer.Parameter);
+            principal = delegated ?? principal;
+            request.HttpContext.User = principal;
+        }
         if (!InvoiceMcpTools.TryReadIdentity(principal, out _, out _))
         {
             InvoiceMcpEntraOptions settings = entraOptions.Value;
             if (!settings.Enabled)
-            {
-                request.HttpContext.Response.Headers.WWWAuthenticate = "Bearer";
-                return new UnauthorizedResult();
-            }
+                return Challenge(request, settings);
             AuthenticateResult verified = await request.HttpContext.AuthenticateAsync(InvoiceMcpEntraOptions.AuthenticationScheme);
             if (!verified.Succeeded || verified.Principal == null)
-            {
-                request.HttpContext.Response.Headers.WWWAuthenticate =
-                    $"Bearer resource_metadata=\"{settings.MetadataUrl}\", scope=\"{settings.ReadScope} {settings.DraftScope}\"";
-                return new UnauthorizedResult();
-            }
+                return Challenge(request, settings);
             ClaimsPrincipal? mapped = settings.MapBiller(verified.Principal);
             if (mapped == null)
                 return new StatusCodeResult(StatusCodes.Status403Forbidden);
@@ -57,6 +63,11 @@ public sealed class InvoiceMcp(InvoiceMcpEndpoint endpoint, IOptions<InvoiceMcpE
     public IActionResult InvoiceMcpProtectedResource(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = InvoiceMcpEntraOptions.MetadataRoute)] HttpRequest request)
     {
+        if (scopedMetadata != null)
+        {
+            request.HttpContext.Response.Headers.CacheControl = "no-store";
+            return new JsonResult(scopedMetadata.ProtectedResource());
+        }
         InvoiceMcpEntraOptions settings = entraOptions.Value;
         if (!settings.Enabled)
             return new NotFoundResult();
@@ -69,6 +80,14 @@ public sealed class InvoiceMcp(InvoiceMcpEndpoint endpoint, IOptions<InvoiceMcpE
             bearer_methods_supported = new[] { "header" }
         });
         return new HttpResult(metadata.ExecuteAsync);
+    }
+
+    private UnauthorizedResult Challenge(HttpRequest request, InvoiceMcpEntraOptions settings)
+    {
+        request.HttpContext.Response.Headers.WWWAuthenticate = scopedMetadata?.Challenge ?? (settings.Enabled
+            ? $"Bearer resource_metadata=\"{settings.MetadataUrl}\", scope=\"{settings.ReadScope} {settings.DraftScope}\""
+            : "Bearer");
+        return new UnauthorizedResult();
     }
 
     private sealed class HttpResult(RequestDelegate execute) : IActionResult
