@@ -56,10 +56,9 @@ The listener becomes active only when installed on the default branch. The initi
 ### GitHub environment setting names
 
 The [settings inventory](environment-configuration.md#required-environment-settings)
-lists the required names. The [reviewed workflow](../.github/reviewed-pipelines/azure-deploy.yml)
-is staged as data. Keep OAuth off until activation installs its exact blob
-and removes the temporary predecessor pins. The active deployment workflow
-still has the obsolete OAuth origin.
+lists the required names. Both TEST suites and the production verification
+job require the current names. The approved workflow is installed and
+readiness compares protected paths directly with immutable main.
 
 ### ChatGPT Entra TEST workflow activation
 
