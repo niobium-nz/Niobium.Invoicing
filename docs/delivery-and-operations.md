@@ -55,10 +55,11 @@ The listener becomes active only when installed on the default branch. The initi
 
 ### GitHub environment setting names
 
-The [migration checklist](environment-configuration.md#migration-checklist)
-lists the names and environment boundaries. The activation workflow is the
-exact reviewed blob. Its temporary staging file and pins have been removed.
-Readiness again checks all protected paths directly against immutable main.
+The [settings inventory](environment-configuration.md#required-environment-settings)
+lists the required names. The [reviewed workflow](../.github/reviewed-pipelines/azure-deploy.yml)
+is staged as data. Keep OAuth off until activation installs its exact blob
+and removes the temporary predecessor pins. The active deployment workflow
+still has the obsolete OAuth origin.
 
 ### ChatGPT Entra TEST workflow activation
 
@@ -92,7 +93,14 @@ pins. Later feature runs authenticate their active pipeline against exact main.
 
 ### Invoicing-owned MCP OAuth TEST workflow
 
-The deployment workflow projects the approved OAuth registration and signing key
+The TEST deployment uses the environment's `CUSTOM_DOMAIN_NAME` for the
+public invoice URL, OAuth issuer and MCP resource. Check the hostname against
+the approved TEST origin before publishing. The deployed test checks the
+commit on [the public host](https://test.api.invoicing.niobium.co.nz/health)
+as well as the Azure default host. A working Azure hostname alone cannot
+verify public DNS, TLS, discovery or sign-in.
+
+The reviewed workflow projects the approved OAuth registration and signing key
 for one configured TEST commit. It uses the existing TEST Identity mapping and
 passes the mapped sign-in to the candidate test process for that commit. The
 reviewed-main runner receives a public-pilot marker for discovery verification.

@@ -113,7 +113,7 @@ configuration. Configure the [GitHub environment settings](environment-configura
 The workflow supplies the issuer and resource and retrieves fixture credentials
 from the existing TEST vault. The public discovery runner receives no OAuth
 client secret, signing key or user password.
-The live case checks the staging host's deployed commit and the configured
+The live case checks the public TEST host's deployed commit and the configured
 reference invoice before signing in. It verifies browser binding, single-use
 redemption and isolation across billers and management groups. It obtains
 separate read and draft grants. The read grant lists three tools, reads status,
@@ -125,7 +125,15 @@ suite has shipped. A run with the authority disabled checks its HTTP 404 respons
 
 ### ChatGPT verification before cutover
 
-Use a private TEST plugin for this check. The sign-in page authenticates
+> **Activation pending.** Keep the selector unset until the reviewed
+> workflow is installed. Run 49093638466 uses a retired hostname.
+
+Use a private TEST plugin for this check. Confirm the [public health endpoint](https://test.api.invoicing.niobium.co.nz/health)
+reports the selected feature commit before signing in. Each deployed suite
+checks this public origin even with the authority disabled. A DNS error
+means the hostname could not be resolved. Only a verified host returning
+404 on discovery is evidence of the disabled path.
+The sign-in page authenticates
 the existing mapped TEST account through Niobium.Identity. The Profile
 workload grant is independent of the ChatGPT client.
 
@@ -140,10 +148,10 @@ workload grant is independent of the ChatGPT client.
 
 | Field | TEST value |
 | --- | --- |
-| Server URL and Resource | `https://staging.api.invoicing.niobium.co.nz/mcp` |
-| Authorization server base | `https://staging.api.invoicing.niobium.co.nz` |
-| Authorization URL | `https://staging.api.invoicing.niobium.co.nz/oauth/authorize` |
-| Token URL | `https://staging.api.invoicing.niobium.co.nz/oauth/token` |
+| Server URL and Resource | `https://test.api.invoicing.niobium.co.nz/mcp` |
+| Authorization server base | `https://test.api.invoicing.niobium.co.nz` |
+| Authorization URL | `https://test.api.invoicing.niobium.co.nz/oauth/authorize` |
+| Token URL | `https://test.api.invoicing.niobium.co.nz/oauth/token` |
 | Token endpoint auth method | `client_secret_basic` (HTTP Basic). The endpoint also accepts `client_secret_post`. Use one method per request. |
 | Registration URL | Leave blank. Registration is static. |
 | Grant and PKCE | Authorization code with `S256` |
@@ -156,17 +164,17 @@ workload grant is independent of the ChatGPT client.
    (same secret as ChatGPT) and `MCP_OAUTH_SIGNING_KEY` (separate, random
    Base64 key decoding to at least 32 bytes). Set `TEST_MCP_OAUTH_PILOT_COMMIT`
    **last** to the full reviewed feature SHA from a push using these names.
-   Re-run all jobs of that Azure Deployment run. An older workflow expects
-   its original names. The selector compares the push SHA, so a squash SHA
+   Re-run all jobs of that Azure Deployment run. A rerun uses the workflow from the original push.
+   Choose a push containing the current TEST hostname guard. The selector compares the push SHA, so a squash SHA
    will not enable that run. If the builder tries to sign in during setup,
    return to it after the deployment and verify the exact redirect URI again.
 4. Confirm the candidate reports registered-client sign-in, code redemption,
    ownership and all four scoped tools. Check the trusted runner's public
-   discovery result. HTTP 404 on [authorization server metadata](https://staging.api.invoicing.niobium.co.nz/.well-known/oauth-authorization-server)
+   discovery result. HTTP 404 on [authorization server metadata](https://test.api.invoicing.niobium.co.nz/.well-known/oauth-authorization-server)
    means the authority is disabled. A successful disabled run cannot establish
    that ChatGPT authentication works.
 5. Finish creating the plugin, install it and select it with `@`. Complete
-   sign-in on the staging Invoicing origin using the mapped TEST account.
+   sign-in on the TEST Invoicing origin using the mapped TEST account.
    Use approved fixtures for `get_invoice_status` and `preview_invoice_draft`.
    Call `create_invoice_draft` for a synthetic draft, repeat the same UUID and
    input, then call `get_invoice_draft`. Verify the retry returned the original.
@@ -187,6 +195,25 @@ setup, implement refresh tokens or replace biller and management group checks.
 
 [OpenAI authentication](https://developers.openai.com/plugins/build/auth) ·
 [Connecting a custom MCP server](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+
+### Future work to reduce manual ChatGPT configuration
+
+These items are unprioritized. Keep the current confidential client and
+authorization-code flow until replacements pass a live ChatGPT check.
+
+1. **Prefer automatic OAuth discovery.** Use the existing protected-resource
+   and authorization-server metadata to populate endpoint URLs and scopes.
+   Check which fields ChatGPT still needs manually and verify the selected
+   issuer, exact resource, redirect URI and S256 support.
+2. **Add rotating refresh tokens.** Evaluate client support, one-time rotation,
+   replay detection, revocation, expiry and disconnect handling. Recheck the
+   current biller and management-group grants before renewing a session.
+   Today a five-minute access token can require another sign-in.
+3. **Evaluate Client ID Metadata Documents (CIMD) and `private_key_jwt`.**
+   Assess whether ChatGPT can supply trusted registration metadata and
+   authenticate with a signed assertion to remove shared-secret copying
+   and rotation. Plan URL trust checks, redirect validation, key rollover,
+   assertion audience and replay checks before enabling either mechanism.
 
 ## Required security tests
 
