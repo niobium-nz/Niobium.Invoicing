@@ -19,19 +19,9 @@ public sealed partial class DeployedInvoiceTests
     {
         string? client = Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_CLIENT_ID");
         string? publicPilotCommit = Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_PUBLIC_PILOT_COMMIT");
-        if (String.IsNullOrWhiteSpace(client) && String.IsNullOrWhiteSpace(publicPilotCommit))
-        {
-            using HttpResponseMessage disabled = await http.GetAsync("/.well-known/oauth-authorization-server");
-            Assert.AreEqual(HttpStatusCode.NotFound, disabled.StatusCode, "The TEST authority must remain disabled until its pilot is configured.");
-            TestContext.WriteLine("MCP OAuth authority disabled. Discovery returned HTTP 404.");
-            return;
-        }
-
-        const string approvedOrigin = "https://staging.api.invoicing.niobium.co.nz";
-        string issuer = String.IsNullOrWhiteSpace(client) ? approvedOrigin : Required("TEST_MCP_OAUTH_ISSUER");
-        string resource = String.IsNullOrWhiteSpace(client) ? approvedOrigin + "/mcp" : Required("TEST_MCP_OAUTH_RESOURCE");
-        Assert.IsTrue(issuer == approvedOrigin || issuer == approvedOrigin + "/", "The OAuth issuer must use the approved TEST host.");
-        Assert.IsTrue(resource == approvedOrigin + "/mcp", "The MCP resource must use the approved TEST host.");
+        // Pin the public destination independently of deployment inputs before using any credentials.
+        const string approvedOrigin = "https://test.api.invoicing.niobium.co.nz";
+        const string resource = approvedOrigin + "/mcp";
         string expectedCommit = verifiedTestCommit ?? throw new InvalidOperationException("The OAuth pilot requires a verified TEST deployment.");
         if (!String.IsNullOrWhiteSpace(publicPilotCommit))
             Assert.AreEqual(expectedCommit, publicPilotCommit, "Public discovery verification requires the selected deployed commit.");
@@ -45,6 +35,17 @@ public sealed partial class DeployedInvoiceTests
         using JsonDocument deployed = JsonDocument.Parse(await health.Content.ReadAsStreamAsync());
         Assert.AreEqual(expectedCommit, deployed.RootElement.GetProperty("commit").GetString(), "The OAuth host must report the tested deployment commit.");
 
+        if (String.IsNullOrWhiteSpace(client) && String.IsNullOrWhiteSpace(publicPilotCommit))
+        {
+            const string discoveryPath = "/.well-known/oauth-authorization-server";
+            using HttpResponseMessage disabled = await http.GetAsync(discoveryPath);
+            using HttpResponseMessage publicDiscovery = await oauth.GetAsync(discoveryPath);
+            Assert.AreEqual(HttpStatusCode.NotFound, disabled.StatusCode, "The TEST authority must remain disabled until its pilot is configured.");
+            Assert.AreEqual(HttpStatusCode.NotFound, publicDiscovery.StatusCode, "Public TEST discovery must also be disabled.");
+            TestContext.WriteLine("MCP OAuth authority disabled. Discovery returned HTTP 404.");
+            return;
+        }
+
         using HttpResponseMessage challenge = await McpRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", null, transport: oauth);
         Assert.AreEqual(HttpStatusCode.Unauthorized, challenge.StatusCode);
         AuthenticationHeaderValue bearerChallenge = challenge.Headers.WwwAuthenticate.Single();
@@ -57,9 +58,9 @@ public sealed partial class DeployedInvoiceTests
         using HttpResponseMessage discovery = await oauth.GetAsync("/.well-known/oauth-authorization-server");
         Assert.AreEqual(HttpStatusCode.OK, discovery.StatusCode);
         using JsonDocument advertised = JsonDocument.Parse(await discovery.Content.ReadAsStreamAsync());
-        Assert.IsTrue(advertised.RootElement.GetProperty("issuer").GetString() == issuer);
+        Assert.IsTrue(advertised.RootElement.GetProperty("issuer").GetString() == approvedOrigin);
         Assert.AreEqual(approvedOrigin + "/oauth/authorize", advertised.RootElement.GetProperty("authorization_endpoint").GetString());
-        Assert.IsTrue(advertised.RootElement.GetProperty("token_endpoint").GetString() == new Uri(new Uri(issuer), "/oauth/token").AbsoluteUri);
+        Assert.IsTrue(advertised.RootElement.GetProperty("token_endpoint").GetString() == approvedOrigin + "/oauth/token");
         Assert.IsTrue(advertised.RootElement.GetProperty("code_challenge_methods_supported")
             .EnumerateArray().Any(method => method.GetString() == "S256"));
         Assert.IsTrue(advertised.RootElement.GetProperty("authorization_response_iss_parameter_supported").GetBoolean());
@@ -67,7 +68,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(HttpStatusCode.OK, protectedResource.StatusCode);
         using JsonDocument expectedResource = JsonDocument.Parse(await protectedResource.Content.ReadAsStreamAsync());
         Assert.IsTrue(expectedResource.RootElement.GetProperty("resource").GetString() == resource);
-        Assert.IsTrue(expectedResource.RootElement.GetProperty("authorization_servers")[0].GetString() == issuer);
+        Assert.IsTrue(expectedResource.RootElement.GetProperty("authorization_servers")[0].GetString() == approvedOrigin);
 
         if (String.IsNullOrWhiteSpace(client))
         {
@@ -182,7 +183,7 @@ public sealed partial class DeployedInvoiceTests
             var approvedFields = QueryHelpers.ParseQuery(approved.Query);
             Assert.HasCount(approvedFields.Count + 3, callbackFields);
             Assert.HasCount(1, callbackFields["code"]);
-            Assert.IsTrue(callbackFields["state"].ToString() == authorization["state"] && callbackFields["iss"].ToString() == issuer);
+            Assert.IsTrue(callbackFields["state"].ToString() == authorization["state"] && callbackFields["iss"].ToString() == approvedOrigin);
             foreach (var field in approvedFields)
                 Assert.IsTrue(callbackFields[field.Key].SequenceEqual(field.Value));
             string authorizationCode = callbackFields["code"].ToString();

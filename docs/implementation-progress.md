@@ -105,7 +105,7 @@ creation with the same ID and input returned the original creation time and
 content. TEST telemetry recorded one `AddEntity` result for the original save.
 On 4 December, the connector retrieved the same saved draft and reproduced
 the preview amounts.
-[ChatGPT configuration](invoice-mcp.md#chatgpt-with-entra-oauth) ·
+[ChatGPT configuration](invoice-mcp.md#existing-chatgpt-with-entra-oauth---superseded-target) ·
 [Azure TEST deployment](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46927099265/attempts/2)
 
 ## B07 deployment readiness evidence
@@ -375,7 +375,7 @@ invoices.
 Protected-resource discovery advertises the tenant's Entra OAuth 2.1 endpoint
 with the PKCE metadata required by ChatGPT. The signed access-token checks use
 the documented Entra v2 issuer. The HTTP tests verify both settings.
-[MCP discovery and verification](invoice-mcp.md#chatgpt-with-entra-oauth)
+[MCP discovery and verification](invoice-mcp.md#existing-chatgpt-with-entra-oauth---superseded-target)
 
 PR #39 merged at `da69bcaba2160c88d7c59422ff54cf3ec7e7d4f3`. The Release build
 passed 316 Core and 199 component and loopback storage cases with 93.27% combined
@@ -389,7 +389,7 @@ live verification used the approved Entra account and ChatGPT client.
 [TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46526356971) ·
 [Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46533369419) ·
 [Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46533369332) ·
-[MCP access and verification guide](invoice-mcp.md#chatgpt-with-entra-oauth)
+[MCP access and verification guide](invoice-mcp.md#existing-chatgpt-with-entra-oauth---superseded-target)
 
 ## Recipient-link checks (1 December 2026, Pacific/Auckland)
 
@@ -1279,7 +1279,7 @@ The final evidence/documentation follow-up also changes failed replay comparison
 
 Q23 replaces the earlier Q22 interpretation: automatically open the PR after successful feature deployment/tests, handle every actionable review comment, obtain current-head approval, then merge and monitor production. Main accepts no direct pushes. A merged PR immediately triggers production deployment and read-only deployed tests, with **no independent production gate**. Deployed tests use the actual environment resources; the separate notification sink and per-run signing-key rotation are removed. Q24 requires **one** approval from any approver GitHub permits, without an application policy excluding the PR owner.
 
-The owner approved a test notification mailbox supplied through the environment secret `TEST_NOTIFICATION_RECIPIENT`. Production uses variables `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID` and secret `TEST_INVOICE_TOKEN`. The owner requested generation of a persistent invoice in the real test environment so its IDs can be configured there; this is distinct from production, where fixture creation is prohibited.
+The owner approved a test notification mailbox supplied through the environment secret `TEST_NOTIFICATION_RECIPIENT`. See the [current reference settings](environment-configuration.md#required-environment-settings) for production. The owner requested generation of a persistent invoice in the real test environment so its IDs can be configured there; this is distinct from production, where fixture creation is prohibited.
 
 Starting feature head: `a79abe2a2e7061b4e40f3649450aa14a4f8190b3`; main baseline remains `a14aca1de948589e1e47b44e179e8a84a8f0537a`. The prior green run validates the old implementation, not this correction.
 
@@ -1515,7 +1515,7 @@ The owner supplied the complete thirteen-item recommendation text after the firs
 
 ## Existing fixture configuration inventory (2026-11-06)
 
-Baseline: main `50df240f8212af33a152a13bcce11c848d6b51a8`. The owner reconfirmed the existing test biller variable `TEST_INVOICE_BILLER` and approved mailbox secret `TEST_NOTIFICATION_RECIPIENT`. The [configuration inventory](environment-configuration.md) records repository/environment scope, stored versus runner names, dependency mapping, production fixture requirements and the separation from runtime Bicep settings. Repository and workspace agent memory preserve reuse of these identities. Production `TEST_INVOICE_TOKEN` remains consumed as `READONLY_INVOICE_TOKEN` by the required existing-invoice GET check. No values, runtime behavior, workflows, infrastructure or packages change in this documentation follow-up.
+Baseline: main `50df240f8212af33a152a13bcce11c848d6b51a8`. The owner reconfirmed the existing test biller (now configured by `REFERENCE_INVOICE_BILLER`) and approved mailbox secret `TEST_NOTIFICATION_RECIPIENT`. The [configuration inventory](environment-configuration.md) records repository/environment scope, stored versus runner names, dependency mapping, production fixture requirements and the separation from runtime Bicep settings. Repository and workspace agent memory preserve reuse of these identities. The production token (now `REFERENCE_INVOICE_TOKEN`) is consumed as `READONLY_INVOICE_TOKEN` by the required existing-invoice GET check. No values, runtime behavior, workflows, infrastructure or packages change in this documentation follow-up.
 
 Local validation: `git diff --check` passed, and every relative Markdown target in the changed guides and new inventory resolved. Source mappings were checked against `azure-deploy.yml`, `EnsureReferenceInvoice` and `read-only-deployment.py`. Exact-head feature deployment, candidate/trusted suites, approval and merge/production results belong in the delivery checkpoint and PR; documentation-only work still follows the normal pipeline. The separate Notification workflow correction reuses the stored names, but its repository-scoped binding and first-installation protections remain independent delivery prerequisites.
 
@@ -1523,7 +1523,7 @@ Local validation: `git diff --check` passed, and every relative Markdown target 
 
 Baseline: main `72071c83ab0b04edae6ad97455a3423bc29db874` after PR #15. The owner clarified that Notification is an independent shared service. The prior instruction to copy Invoicing's fixture settings into Notification and discover its test sender through an `Invoice` template introduced avoidable test coupling. That request and documentation guidance are withdrawn.
 
-The configuration inventory and agent memory now keep invoice-specific end-to-end tests and existing invoice fixtures in Invoicing. Notification owns generic sender/template/recipient tests and retains its established `Tenant`/`Channel` contract; Invoicing translates biller identity only at its caller boundary. The approved Invoicing fixture inventory and active production `TEST_INVOICE_TOKEN` consumer are unchanged. This is a documentation correction with no runtime, workflow, infrastructure or package change in Invoicing. The separate Notification feature branch removes the coupled lookup and tests generic fixtures; its deployment/admin prerequisites remain separately tracked.
+The configuration inventory and agent memory now keep invoice-specific end-to-end tests and existing invoice fixtures in Invoicing. Notification owns generic sender/template/recipient tests and retains its established `Tenant`/`Channel` contract; Invoicing translates biller identity only at its caller boundary. The approved Invoicing fixture inventory and production read-only token consumer are unchanged. This is a documentation correction with no runtime, workflow, infrastructure or package change in Invoicing. The separate Notification feature branch removes the coupled lookup and tests generic fixtures; its deployment/admin prerequisites remain separately tracked.
 
 
 ## Invoice history verifier preparation (2026-11-14)
