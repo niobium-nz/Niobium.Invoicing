@@ -81,6 +81,44 @@ jobs:
       AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       SERVICE_BUS_QUEUE_NAMES: 'issueinvoicecommand'
     steps:
+      - &check_test_settings
+        name: Validate the TEST settings migration
+        env:
+          NEW_IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
+          OLD_IDENTITY_APPLICATION_ID: ${{ vars.TEST_IDENTITY_APPLICATION_ID }}
+          NEW_IDENTITY_ASSERTION_ISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
+          OLD_IDENTITY_ASSERTION_ISSUER: ${{ vars.TEST_IDENTITY_ASSERTION_ISSUER }}
+          NEW_IDENTITY_ASSERTION_PUBLIC_KEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
+          OLD_IDENTITY_ASSERTION_PUBLIC_KEY: ${{ vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
+          NEW_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
+          OLD_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
+          NEW_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
+          OLD_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
+          NEW_IDENTITY_MAPPED_SUBJECT_ID: ${{ vars.IDENTITY_MAPPED_SUBJECT_ID }}
+          OLD_IDENTITY_MAPPED_SUBJECT_ID: ${{ vars.TEST_IDENTITY_MAPPED_SUBJECT_ID }}
+          NEW_REFERENCE_MANAGEMENT_GROUP_ID: ${{ vars.REFERENCE_MANAGEMENT_GROUP_ID }}
+          OLD_REFERENCE_MANAGEMENT_GROUP_ID: ${{ vars.TEST_REFERENCE_MANAGEMENT_GROUP_ID }}
+          NEW_REFERENCE_INVOICE_BILLER: ${{ vars.REFERENCE_INVOICE_BILLER }}
+          OLD_REFERENCE_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
+          NEW_REFERENCE_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID }}
+          OLD_REFERENCE_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+        run: &check_settings |
+          python3 - <<'PY'
+          import os
+
+          # Never assemble a grant or a reference invoice from two partial configurations.
+          names = [key[4:] for key in os.environ if key.startswith("NEW_") and "OLD_" + key[4:] in os.environ]
+          use_new = any(os.environ["NEW_" + name] for name in names)
+          if not names:
+              raise SystemExit("Missing migration settings.")
+          for name in names:
+              old, new = os.environ["OLD_" + name], os.environ["NEW_" + name]
+              if not (new if use_new else old).strip():
+                  raise SystemExit("Incomplete environment settings. Check " + name)
+              if new and old and new != old:
+                  raise SystemExit("Conflicting environment settings. Check " + name)
+          print("Validated environment settings using " + ("current names." if use_new else "legacy names."))
+          PY
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v6
         with:
@@ -313,6 +351,7 @@ jobs:
       APP_SHORT_NAME: niobiuminvoicing
       AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
     steps:
+      - *check_test_settings
       - name: Resolve reviewed test harness
         id: source
         uses: actions/github-script@v8
@@ -383,6 +422,15 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - name: Validate the read-only reference invoice settings
+        env:
+          NEW_REFERENCE_INVOICE_BILLER: ${{ vars.REFERENCE_INVOICE_BILLER }}
+          OLD_REFERENCE_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
+          NEW_REFERENCE_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID }}
+          OLD_REFERENCE_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          NEW_REFERENCE_INVOICE_TOKEN: ${{ secrets.REFERENCE_INVOICE_TOKEN }}
+          OLD_REFERENCE_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
+        run: *check_settings
       - name: Checkout
         uses: actions/checkout@v4
         with:

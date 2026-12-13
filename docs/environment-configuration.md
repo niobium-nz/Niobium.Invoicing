@@ -30,16 +30,19 @@ has no triggers here. Keep existing names until the reviewed workflow is install
 The inventory below this checklist describes the active predecessor.
 
 1. Use [Settings → Environments](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments).
-   Work in one environment at a time. Add each new name with its existing
+   Work between deployments. Add the complete set of nine variables in
+   `test` or the three reference settings in `prod`. Give each new name its existing
    value from that environment. Keep the old names until active runs finish.
    These renames must preserve the account, grant, invoice and signing material.
-2. The workflow prefers the new name and temporarily accepts the old name
-   for required existing settings in the same environment. For the production
+2. The workflow requires a complete group of new names once any is present.
+   Overlapping old values must match. Until then, keep the entire legacy
+   group in that environment. For the production
    token, use the approved secret source. GitHub cannot show its saved value.
-   If unavailable, retain the old secret. Do not mint a replacement or modify
+   If unavailable, retain the entire old production group and defer its rename. Do not mint a replacement or modify
    the invoice for this rename.
 3. Verify both TEST suites and the production read-only checks against the new
-   names before retiring old entries in each environment. Retire the aliases
+   names (look for `Validated environment settings using current names.` in
+   the validation step) before retiring old entries in each environment. Retire the aliases
    in a reviewed follow-up after all environments have migrated. An old run
    retains its original workflow and needs its original settings.
 4. The ChatGPT pilot uses only the new four names. If previously prepared
