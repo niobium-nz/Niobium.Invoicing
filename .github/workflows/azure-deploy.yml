@@ -81,6 +81,44 @@ jobs:
       AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       SERVICE_BUS_QUEUE_NAMES: 'issueinvoicecommand'
     steps:
+      - &check_test_settings
+        name: Validate the TEST settings migration
+        env:
+          NEW_IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
+          OLD_IDENTITY_APPLICATION_ID: ${{ vars.TEST_IDENTITY_APPLICATION_ID }}
+          NEW_IDENTITY_ASSERTION_ISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
+          OLD_IDENTITY_ASSERTION_ISSUER: ${{ vars.TEST_IDENTITY_ASSERTION_ISSUER }}
+          NEW_IDENTITY_ASSERTION_PUBLIC_KEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
+          OLD_IDENTITY_ASSERTION_PUBLIC_KEY: ${{ vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
+          NEW_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
+          OLD_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
+          NEW_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
+          OLD_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
+          NEW_IDENTITY_MAPPED_SUBJECT_ID: ${{ vars.IDENTITY_MAPPED_SUBJECT_ID }}
+          OLD_IDENTITY_MAPPED_SUBJECT_ID: ${{ vars.TEST_IDENTITY_MAPPED_SUBJECT_ID }}
+          NEW_REFERENCE_MANAGEMENT_GROUP_ID: ${{ vars.REFERENCE_MANAGEMENT_GROUP_ID }}
+          OLD_REFERENCE_MANAGEMENT_GROUP_ID: ${{ vars.TEST_REFERENCE_MANAGEMENT_GROUP_ID }}
+          NEW_REFERENCE_INVOICE_BILLER: ${{ vars.REFERENCE_INVOICE_BILLER }}
+          OLD_REFERENCE_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
+          NEW_REFERENCE_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID }}
+          OLD_REFERENCE_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+        run: &check_settings |
+          python3 - <<'PY'
+          import os
+
+          # Never assemble a grant or a reference invoice from two partial configurations.
+          names = [key[4:] for key in os.environ if key.startswith("NEW_") and "OLD_" + key[4:] in os.environ]
+          use_new = any(os.environ["NEW_" + name] for name in names)
+          if not names:
+              raise SystemExit("Missing migration settings.")
+          for name in names:
+              old, new = os.environ["OLD_" + name], os.environ["NEW_" + name]
+              if not (new if use_new else old).strip():
+                  raise SystemExit("Incomplete environment settings. Check " + name)
+              if new and old and new != old:
+                  raise SystemExit("Conflicting environment settings. Check " + name)
+          print("Validated environment settings using " + ("current names." if use_new else "legacy names."))
+          PY
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v6
         with:
@@ -96,6 +134,8 @@ jobs:
         run: azd auth login --federated-credential-provider github --client-id ${{ secrets.AZURE_CLIENT_ID }} --tenant-id ${{ secrets.AZURE_TENANT_ID }}
       - name: Load existing test signing configuration
         run: python scripts/test-resources.py configure
+      # During migration, accept the previous names for existing settings in this environment.
+      # TEST_* runner inputs below are private to the test harness.
       - name: Publish
         env:
           AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
@@ -110,25 +150,25 @@ jobs:
           APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT: 'https://staging.api.invoicing.niobium.co.nz'
           APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENAUDIENCE: 'Niobium.Invoicing.Client.Test'
           APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENISSUER: 'Niobium.Invoicing.Server.Test'
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.TEST_IDENTITY_APPLICATION_ID }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.IDENTITY_APPLICATION_ID || vars.TEST_IDENTITY_APPLICATION_ID }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY || vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
           APPSETTING_PROFILEOPTIONS__PROFILEAPPID: 'e514f381-77cd-4ce9-ab6c-1a960fc7d9ed'
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.TEST_IDENTITY_ASSERTION_ISSUER }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER || vars.TEST_IDENTITY_ASSERTION_ISSUER }}
           APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENENDPOINT: 'token'
-          APPSETTING_IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__0: ${{ vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
-          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__EXCHANGERESOURCE: ${{ vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
-          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYAPPLICATIONID: ${{ vars.TEST_IDENTITY_APPLICATION_ID }}
-          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYSUBJECTID: ${{ vars.TEST_IDENTITY_MAPPED_SUBJECT_ID }}
-          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__BILLERID: ${{ vars.TEST_INVOICE_BILLER }}
-          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MANAGEMENTGROUPID: ${{ vars.TEST_REFERENCE_MANAGEMENT_GROUP_ID }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__0: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID || vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
+          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__EXCHANGERESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE || vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
+          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYAPPLICATIONID: ${{ vars.IDENTITY_APPLICATION_ID || vars.TEST_IDENTITY_APPLICATION_ID }}
+          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYSUBJECTID: ${{ vars.IDENTITY_MAPPED_SUBJECT_ID || vars.TEST_IDENTITY_MAPPED_SUBJECT_ID }}
+          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__BILLERID: ${{ vars.REFERENCE_INVOICE_BILLER || vars.TEST_INVOICE_BILLER }}
+          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MANAGEMENTGROUPID: ${{ vars.REFERENCE_MANAGEMENT_GROUP_ID || vars.TEST_REFERENCE_MANAGEMENT_GROUP_ID }}
           APPSETTING_NOTIFICATIONQUEUEOPTIONS__FULLYQUALIFIEDNAMESPACE: 'niobiumnotify-sb-test.servicebus.windows.net'
           APPSETTING_BILLINGOPTIONS__INVOICETOKENSECRETSALT: '1234567890'
           APPSETTING_KV_INVOICEMCPENTRACONFIGURATION: ${{ secrets.APPSETTING_INVOICEMCPENTRACONFIGURATION }}
           TEST_MCP_OAUTH_PILOT_COMMIT: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT }}
-          TEST_MCP_OAUTH_CLIENT_ID: ${{ vars.TEST_MCP_OAUTH_CLIENT_ID }}
-          TEST_MCP_OAUTH_CALLBACK: ${{ vars.TEST_MCP_OAUTH_CALLBACK }}
-          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.TEST_MCP_OAUTH_CLIENT_SECRET || '' }}
-          TEST_MCP_OAUTH_SIGNING_KEY: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.TEST_MCP_OAUTH_SIGNING_KEY || '' }}
+          TEST_MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
+          TEST_MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
+          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
+          TEST_MCP_OAUTH_SIGNING_KEY: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.MCP_OAUTH_SIGNING_KEY || '' }}
         run: |
           for setting in APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER \
             APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY \
@@ -194,22 +234,22 @@ jobs:
         # The asynchronous/read-only waits alone can consume 15 minutes; leave time for cleanup.
         timeout-minutes: 30
         env:
-          TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
-          TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          TEST_INVOICE_BILLER: ${{ vars.REFERENCE_INVOICE_BILLER || vars.TEST_INVOICE_BILLER }}
+          TEST_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID || vars.TEST_INVOICE_ID }}
           TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}
           TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
           TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
-          TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
-          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
+          TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID || vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
+          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE || vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
           TEST_MCP_OAUTH_PILOT_COMMIT: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT }}
           TEST_MCP_OAUTH_ISSUER: 'https://staging.api.invoicing.niobium.co.nz'
           TEST_MCP_OAUTH_RESOURCE: 'https://staging.api.invoicing.niobium.co.nz/mcp'
-          TEST_MCP_OAUTH_CLIENT_ID: ${{ vars.TEST_MCP_OAUTH_CLIENT_ID }}
-          TEST_MCP_OAUTH_CALLBACK: ${{ vars.TEST_MCP_OAUTH_CALLBACK }}
-          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.TEST_MCP_OAUTH_CLIENT_SECRET || '' }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.TEST_IDENTITY_ASSERTION_ISSUER }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.TEST_IDENTITY_APPLICATION_ID }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
+          TEST_MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
+          TEST_MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
+          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER || vars.TEST_IDENTITY_ASSERTION_ISSUER }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.IDENTITY_APPLICATION_ID || vars.TEST_IDENTITY_APPLICATION_ID }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY || vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
         run: &run_deployed_tests |
           python3 - <<'PYTEST'
           import base64
@@ -311,6 +351,7 @@ jobs:
       APP_SHORT_NAME: niobiuminvoicing
       AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
     steps:
+      - *check_test_settings
       - name: Resolve reviewed test harness
         id: source
         uses: actions/github-script@v8
@@ -352,16 +393,16 @@ jobs:
         if: steps.source.outputs.available == 'true'
         timeout-minutes: 30
         env:
-          TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
-          TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          TEST_INVOICE_BILLER: ${{ vars.REFERENCE_INVOICE_BILLER || vars.TEST_INVOICE_BILLER }}
+          TEST_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID || vars.TEST_INVOICE_ID }}
           TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}
           TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
           TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
-          TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
-          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.TEST_IDENTITY_ASSERTION_ISSUER }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.TEST_IDENTITY_APPLICATION_ID }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
+          TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID || vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID }}
+          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE || vars.TEST_IDENTITY_EXCHANGE_RESOURCE }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER || vars.TEST_IDENTITY_ASSERTION_ISSUER }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.IDENTITY_APPLICATION_ID || vars.TEST_IDENTITY_APPLICATION_ID }}
+          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY || vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY }}
           TEST_MCP_OAUTH_PUBLIC_PILOT_COMMIT: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && github.sha || '' }}
         run: *run_deployed_tests
       - name: Upload trusted deployed test results
@@ -381,6 +422,15 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - name: Validate the read-only reference invoice settings
+        env:
+          NEW_REFERENCE_INVOICE_BILLER: ${{ vars.REFERENCE_INVOICE_BILLER }}
+          OLD_REFERENCE_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
+          NEW_REFERENCE_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID }}
+          OLD_REFERENCE_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          NEW_REFERENCE_INVOICE_TOKEN: ${{ secrets.REFERENCE_INVOICE_TOKEN }}
+          OLD_REFERENCE_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
+        run: *check_settings
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -430,14 +480,15 @@ jobs:
           azd package --no-prompt
           azd provision --no-state --no-prompt
           azd deploy --no-prompt
+      # Use this environment’s existing invoice during the reference setting rename.
       - name: Run production read-only integration tests
         timeout-minutes: 5
         env:
           READONLY_API_URL: https://api.invoicing.niobium.co.nz
           READONLY_EXPECTED_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
-          READONLY_INVOICE_BILLER_ID: ${{ vars.TEST_INVOICE_BILLER }}
-          READONLY_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
-          READONLY_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
+          READONLY_INVOICE_BILLER_ID: ${{ vars.REFERENCE_INVOICE_BILLER || vars.TEST_INVOICE_BILLER }}
+          READONLY_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID || vars.TEST_INVOICE_ID }}
+          READONLY_INVOICE_TOKEN: ${{ secrets.REFERENCE_INVOICE_TOKEN || secrets.TEST_INVOICE_TOKEN }}
         run: python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json
       - name: Upload production read-only results
         if: always()

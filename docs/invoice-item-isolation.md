@@ -135,7 +135,7 @@ whether the parent key is missing, shared or has one candidate that needs
 independent attribution.
 
 `test-legacy-item-inventory.json` contains the verified TEST revision and
-these counts. With `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` configured,
+these counts. With `REFERENCE_INVOICE_BILLER` and `REFERENCE_INVOICE_ID` configured,
 it also samples up to 16 rows from that biller's invoice partition in Table
 key order and checks whether another row exists. Fixture discovery keeps the
 report scoped to the single reference partition.

@@ -171,7 +171,7 @@ Cleanup tracks an invoice only after its creation succeeds, checks its run-speci
 
 A newly seeded reference is tracked as temporary until HTTP issuance returns success. Failed issuance immediately cleans that owned seed even if class initialization fails before framework cleanup. Only a successfully issued reference is removed from temporary tracking. Two deployed cases verify the retained/removed records through real Table storage, then remove their own temporary reference-case data. The outer deployed-test step permits 30 minutes: the health, two queue-processing, notification and read-only waits alone can consume about 15 minutes, so the former 10-minute timeout could terminate the process before cleanup. Abrupt runner termination can still prevent cleanup; this is not an atomic fixture lifecycle.
 
-Store the approved mailbox in the test environment secret `TEST_NOTIFICATION_RECIPIENT`. `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` can select the existing reference invoice used to identify the test biller. When both are absent, the owner-authorized fixture setup retains a reference invoice in real test storage and writes its IDs to `artifacts/deployed/test-invoice-fixture.json`. It reuses an existing test biller when available, or a synthetic biller snapshot when the test table is empty. A working downstream Invoice template for that biller is still necessary for actual email delivery; this suite does not invent a Notification template. Tests use synthetic recipient/customer data and snapshot fixtures; external profile provisioning and provider receipt handling are not covered.
+Store the approved mailbox in the test environment secret `TEST_NOTIFICATION_RECIPIENT`. Supply `REFERENCE_INVOICE_BILLER` and `REFERENCE_INVOICE_ID` together. Both suites receive these as `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID`. The deployed workflow requires the biller for its Identity binding even when the standalone harness could create a reference. A working downstream Invoice template for that biller is still necessary for actual email delivery; this suite does not invent a Notification template. Tests use synthetic recipient/customer data and snapshot fixtures; external profile provisioning and provider receipt handling are not covered.
 
 The suite checks the generated invoice key for existing delivery evidence before
 claiming the test fixture. It records the two cases that attempt an approved
@@ -484,11 +484,11 @@ aged-copy result requires the dedicated runner and its own evidence report.
 
 ## Read-only production suite
 
-Use the [environment configuration inventory](environment-configuration.md) for the existing fixture settings, their exact runner mappings and why `TEST_INVOICE_TOKEN` must remain configured. The same guide records the service boundary: Invoicing owns invoice-specific integration tests, while Notification owns generic notification tests without biller/invoice fixtures.
+Use the [environment configuration inventory](environment-configuration.md) for the existing fixture settings, their exact runner mappings and why `REFERENCE_INVOICE_TOKEN` must remain configured. The same guide records the service boundary: Invoicing owns invoice-specific integration tests, while Notification owns generic notification tests without biller/invoice fixtures.
 
 Every merged PR starts production deployment followed by the separate Python read-only suite. There is no independent production gate. The agent that merged the PR must monitor the terminal result and immediately investigate/fix failures.
 
-Production environment configuration is **required**: variables `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID`, and secret `TEST_INVOICE_TOKEN` identify the existing production test invoice. The test does not generate one, copy a test invoice into production, seed or clean up any data, call a write endpoint, send/receive queue messages, or send notifications.
+Production environment configuration is **required**: variables `REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID`, and secret `REFERENCE_INVOICE_TOKEN` identify the existing production test invoice. The test does not generate one, copy a test invoice into production, seed or clean up any data, call a write endpoint, send/receive queue messages, or send notifications.
 
 ```sh
 python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json
