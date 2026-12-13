@@ -125,9 +125,6 @@ suite has shipped. A run with the authority disabled checks its HTTP 404 respons
 
 ### ChatGPT verification before cutover
 
-> **Activation pending.** Keep the selector unset until the reviewed
-> workflow is installed. Run 49093638466 uses a retired hostname.
-
 Use a private TEST plugin for this check. Confirm the [public health endpoint](https://test.api.invoicing.niobium.co.nz/health)
 reports the selected feature commit before signing in. Each deployed suite
 checks this public origin even with the authority disabled. A DNS error
@@ -165,7 +162,9 @@ workload grant is independent of the ChatGPT client.
    Base64 key decoding to at least 32 bytes). Set `TEST_MCP_OAUTH_PILOT_COMMIT`
    **last** to the full reviewed feature SHA from a push using these names.
    Re-run all jobs of that Azure Deployment run. A rerun uses the workflow from the original push.
-   Choose a push containing the current TEST hostname guard. The selector compares the push SHA, so a squash SHA
+   Choose a push containing the current TEST hostname guard. Do not rerun
+   49093638466, which uses a retired hostname. The selector compares the
+   push SHA, so a squash SHA
    will not enable that run. If the builder tries to sign in during setup,
    return to it after the deployment and verify the exact redirect URI again.
 4. Confirm the candidate reports registered-client sign-in, code redemption,

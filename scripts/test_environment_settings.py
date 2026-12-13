@@ -7,7 +7,7 @@ import textwrap
 import unittest
 
 GITHUB = Path(__file__).resolve().parents[1] / ".github"
-WORKFLOW = GITHUB / "reviewed-pipelines/azure-deploy.yml"
+WORKFLOW = GITHUB / "workflows/azure-deploy.yml"
 
 
 class EnvironmentSettingTests(unittest.TestCase):
@@ -20,9 +20,7 @@ class EnvironmentSettingTests(unittest.TestCase):
 
     def test_environment_specific_inputs_are_explicit(self):
         allowed = {"secrets.TEST_NOTIFICATION_RECIPIENT", "vars.TEST_MCP_OAUTH_PILOT_COMMIT"}
-        for path in [WORKFLOW, *GITHUB.glob("workflows/*.yml")]:
-            if path == GITHUB / "workflows/azure-deploy.yml":
-                continue  # Active predecessor stays unchanged until reviewed activation.
+        for path in GITHUB.glob("workflows/*.yml"):
             scoped = set(re.findall(r"(?:vars|secrets)\.(?:TEST|PROD)_\w+", path.read_text()))
             self.assertFalse(scoped - allowed, path)
 
@@ -50,6 +48,18 @@ class EnvironmentSettingTests(unittest.TestCase):
                     self.assertNotIn("synthetic-", result.stderr + result.stdout)
                     if missing:
                         self.assertIn(missing.removeprefix("REQUIRED_"), result.stderr)
+
+    def test_operator_instructions_use_the_approved_test_host(self):
+        root = GITHUB.parent
+        origin = "https://test.api.invoicing.niobium.co.nz"
+        test = (root / "src/Niobium.Invoicing.Deployment.Tests/DeployedMcpOAuthTests.cs").read_text()
+        self.assertIn(f'const string approvedOrigin = "{origin}";', test)
+        for name in ("authentication-rollout.md", "environment-configuration.md"):
+            doc = (root / "docs" / name).read_text()
+            self.assertIn(f"`{origin}`", doc)
+            self.assertIn(f"`{origin}/mcp`", doc)
+            for host in re.findall(r"https://([a-z0-9.-]+\.api\.invoicing\.niobium\.co\.nz)", doc):
+                self.assertEqual("https://" + host, origin, name)
 
     def test_published_test_origin_matches_the_verified_host(self):
         publish = self.test_job.split("      - name: Publish\n")[1]
