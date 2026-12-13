@@ -53,6 +53,14 @@ Observe an automatic review on the exact pushed head before claiming the trigger
 
 The listener becomes active only when installed on the default branch. The initial installation and changes to the protected pipeline definitions therefore require an explicit reviewed activation decision; they cannot certify themselves using branch code. Before main contains the deployed-test project, the candidate suite still runs, but the trusted runner reports the missing baseline and skips its tests. That skipped step cannot produce the required custom status: readiness explicitly requires a successful trusted step at the controller's immutable main SHA. Do not report the initial candidate run as a successful trusted-harness run. An administrator must decide how to install the reviewed controller/harness while retaining actual candidate test evidence and required approval. Do not silently weaken rules, bypass review or post a synthetic success status. This concerns pre-merge verification, not an independent production gate.
 
+### GitHub environment setting names
+
+The [migration checklist](environment-configuration.md#migration-checklist)
+lists the names and environment boundaries. Review the staged deployment
+workflow as data first. Readiness accepts the exact staged blob from immutable
+main against the pinned predecessor. The activation PR installs that workflow
+and removes the temporary pins. Keep the approved fixtures through both runs.
+
 ### ChatGPT Entra TEST workflow activation
 
 The reviewed workflow links the optional TEST Entra settings bundle to its

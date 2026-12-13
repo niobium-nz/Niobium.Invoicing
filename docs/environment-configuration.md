@@ -2,6 +2,84 @@
 
 This is the fixture-setting reference for agents, DevOps and developer onboarding. The owner reconfirmed the existing test biller and approved recipient on 2026-11-06 (Pacific/Auckland). Reuse these configured identities in Invoicing-owned tests. Notification is an independent shared service; its own tests must not require these invoice fixtures. Values, recipient addresses and tokens must remain outside source, logs and review comments.
 
+## Naming GitHub environment settings
+
+Use the same purpose-based name in each GitHub environment. GitHub selects
+the values through the job's `environment`. Reserve `TEST_` or `PROD_` for
+a purpose exclusive to that environment. A shared setting being piloted in
+TEST still gets its final name. Use a separate value for each environment
+and keep environment-specific names out of application and infrastructure
+code. Never put these values at repository or organization scope where an
+unset environment value could inherit them.
+
+For example, each environment supplies its own `REFERENCE_INVOICE_ID` because
+both verify an invoice. Only TEST sends email and selects a pilot build, so
+`TEST_NOTIFICATION_RECIPIENT` and `TEST_MCP_OAUTH_PILOT_COMMIT` keep their
+prefixes. `REFERENCE_INVOICE_TOKEN` belongs to the same fixture and is stored
+only in production. The TEST suite obtains its own token during the run.
+
+This convention applies to **stored GitHub names**. Workflow-local `TEST_*`
+and `READONLY_*` inputs describe a test runner contract. A workflow maps
+settings to those inputs explicitly. Never create copies for runner inputs,
+Azure-derived values or Key Vault references.
+
+## Migration checklist
+
+**Staged for review.** The [proposed workflow](../.github/reviewed-pipelines/azure-deploy.yml)
+has no triggers here. Keep existing names until the reviewed workflow is installed.
+The inventory below this checklist describes the active predecessor.
+
+1. Use [Settings → Environments](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments).
+   Work in one environment at a time. Add each new name with its existing
+   value from that environment. Keep the old names until active runs finish.
+   These renames must preserve the account, grant, invoice and signing material.
+2. The workflow prefers the new name and temporarily accepts the old name
+   for required existing settings in the same environment. For the production
+   token, use the approved secret source. GitHub cannot show its saved value.
+   If unavailable, retain the old secret. Do not mint a replacement or modify
+   the invoice for this rename.
+3. Verify both TEST suites and the production read-only checks against the new
+   names before retiring old entries in each environment. Retire the aliases
+   in a reviewed follow-up after all environments have migrated. An old run
+   retains its original workflow and needs its original settings.
+4. The ChatGPT pilot uses only the new four names. If previously prepared
+   under `TEST_MCP_OAUTH_*`, configure the four replacements before setting
+   the selector. Leave the selector unset unless actively running the pilot.
+
+| Previous stored name | New name | Kind | Environment now consuming it |
+| --- | --- | --- | --- |
+| `TEST_INVOICE_BILLER` | `REFERENCE_INVOICE_BILLER` | Variable | test and prod |
+| `TEST_INVOICE_ID` | `REFERENCE_INVOICE_ID` | Variable | test and prod |
+| `TEST_INVOICE_TOKEN` | `REFERENCE_INVOICE_TOKEN` | Secret | prod read-only check |
+| `TEST_IDENTITY_APPLICATION_ID` | `IDENTITY_APPLICATION_ID` | Variable | test |
+| `TEST_IDENTITY_ASSERTION_ISSUER` | `IDENTITY_ASSERTION_ISSUER` | Variable | test |
+| `TEST_IDENTITY_ASSERTION_PUBLIC_KEY` | `IDENTITY_ASSERTION_PUBLIC_KEY` | Variable | test |
+| `TEST_IDENTITY_EXCHANGE_CLIENT_ID` | `IDENTITY_EXCHANGE_CLIENT_ID` | Variable | test |
+| `TEST_IDENTITY_EXCHANGE_RESOURCE` | `IDENTITY_EXCHANGE_RESOURCE` | Variable | test |
+| `TEST_IDENTITY_MAPPED_SUBJECT_ID` | `IDENTITY_MAPPED_SUBJECT_ID` | Variable | test |
+| `TEST_REFERENCE_MANAGEMENT_GROUP_ID` | `REFERENCE_MANAGEMENT_GROUP_ID` | Variable | test |
+| `TEST_MCP_OAUTH_CLIENT_ID` | `MCP_OAUTH_CLIENT_ID` | Variable | test pilot |
+| `TEST_MCP_OAUTH_CALLBACK` | `MCP_OAUTH_CALLBACK` | Variable | test pilot |
+| `TEST_MCP_OAUTH_CLIENT_SECRET` | `MCP_OAUTH_CLIENT_SECRET` | Secret | test pilot |
+| `TEST_MCP_OAUTH_SIGNING_KEY` | `MCP_OAUTH_SIGNING_KEY` | Secret | test pilot |
+
+Identity and OAuth inputs configure the service's trust, client and business
+binding. These roles have the same meaning in any environment. Production
+continues to use its existing issuer configuration and does not enable
+exchange, a pilot binding or customer OAuth through this change.
+
+Keep the existing neutral deployment names. Variables include `AZURE_LOCATION`
+and `AZURE_RESOURCE_GROUP`. Secrets include `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
+`AZURE_SUBSCRIPTION_ID`, `CUSTOM_DOMAIN_NAME` and the existing `APPSETTING_*`
+inputs. The optional `APPSETTING_INVOICEMCPENTRACONFIGURATION` belongs only to
+legacy customer Entra access. Release inputs `MAJOR_VERSION`, `MINOR_VERSION`
+and `NUGET_USER` retain their current scopes and names.
+
+The Profile grant belongs in [Niobium.Identity](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/identity-profile-environments.md).
+Set `INVOICING_PROFILE_WORKLOAD_CLIENT_ID` and `INVOICING_PROFILE_PARTITION_ID`
+there in each environment after its workflow update. Preserve each caller's
+own read-only grant. No copies are needed in Invoicing.
+
 ## Existing Invoicing settings
 
 These names belong to GitHub environments in **`niobium-nz/Niobium.Invoicing`**. The same names in another repository or environment are separate settings. The inventory records the configuration contract and owner confirmation, not a disclosure or independent retrieval of secret values.
