@@ -56,10 +56,9 @@ The listener becomes active only when installed on the default branch. The initi
 ### GitHub environment setting names
 
 The [migration checklist](environment-configuration.md#migration-checklist)
-lists the names and environment boundaries. Review the staged deployment
-workflow as data first. Readiness accepts the exact staged blob from immutable
-main against the pinned predecessor. The activation PR installs that workflow
-and removes the temporary pins. Keep the approved fixtures through both runs.
+lists the names and environment boundaries. The activation workflow is the
+exact reviewed blob. Its temporary staging file and pins have been removed.
+Readiness again checks all protected paths directly against immutable main.
 
 ### ChatGPT Entra TEST workflow activation
 
@@ -71,7 +70,7 @@ deployment, both deployed suites and its own current-head reviews. The
 activation retires the temporary staged files and pins. Subsequent feature
 runs compare the active pipeline with exact main.
 [Staged workflow](https://github.com/niobium-nz/Niobium.Invoicing/blob/f9503b890ea89532136cab88a77718d1786ecb78/.github/reviewed-pipelines/azure-deploy.yml) ·
-[ChatGPT configuration](invoice-mcp.md#chatgpt-with-entra-oauth) ·
+[Previous Entra setup](invoice-mcp.md#existing-chatgpt-with-entra-oauth---superseded-target) ·
 [PR approval handoff](pr-approval-handoff.md)
 
 ### TEST Identity exchange workflow activation
@@ -134,7 +133,7 @@ The connected GitHub identity cannot administer repository rules or Actions perm
 
 ## Real-environment integration and configuration
 
-The [GitHub environment configuration inventory](environment-configuration.md) is the operator and onboarding reference for the existing `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID`, `TEST_NOTIFICATION_RECIPIENT` and production `TEST_INVOICE_TOKEN` settings. Reuse the approved identities in Invoicing-owned tests. Keep invoice-specific end-to-end checks here; Notification owns generic service tests and must not import these invoice fixtures. The production token is still required by the read-only client.
+The [GitHub environment configuration inventory](environment-configuration.md) is the operator and onboarding reference for the existing `REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID`, `TEST_NOTIFICATION_RECIPIENT` and production `REFERENCE_INVOICE_TOKEN` settings. Reuse the approved identities in Invoicing-owned tests. Keep invoice-specific end-to-end checks here; Notification owns generic service tests and must not import these invoice fixtures. The production token is still required by the read-only client.
 
 The test function uses its normal `niobiumnotify-sb-test.servicebus.windows.net` namespace. Tests never receive or complete messages from the Notification service's queue. They send one invoice notification to the approved `TEST_NOTIFICATION_RECIPIENT` **environment secret**, using a test biller, and wait for Invoicing's persisted enqueue acknowledgement. That verifies the real outgoing transport; `Delivered` still does not prove the email provider accepted or delivered a message. Provider receipts remain outside this repository's observable contract.
 
@@ -142,9 +141,13 @@ The test workflow reads and preserves its existing signing key instead of rotati
 
 Before test provisioning, `scripts/test-resources.py configure` reads the existing data-account key with the workflow's Azure identity and exports the masked runner setting `APPSETTING_KV_STORAGETABLEOPTIONS__KEY`. The generic settings and Key Vault hooks supply the runtime SAS issuer through the existing vault. No application-specific secret parameter or test-only setting is declared in the reusable Function App module. This does not rotate a storage key or add a resource. Production keeps its existing GitHub environment-secret projection. The deployed resource-token case must prove the returned credential reads only its owned partition and rejects writes; a 503 response is a failure, not an unavailable-test skip.
 
-For test fixture selection, `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` may identify an existing invoice in the test environment. At the owner's request, when both are absent the suite creates and retains a reference invoice through the real test host, reusing an existing test biller when available. Its non-secret IDs are recorded in `artifacts/deployed/test-invoice-fixture.json` for the owner to configure. Later unconfigured runs reuse that marked reference. Temporary case records are cleaned up separately. The suite fails on a partial configuration or missing required recipient; it never falls back to a fake outgoing transport.
+Supply `REFERENCE_INVOICE_BILLER` and `REFERENCE_INVOICE_ID` together.
+The deployment also uses the biller for the approved Identity binding.
+Both suites receive the existing runner names `TEST_INVOICE_BILLER` and
+`TEST_INVOICE_ID`. Keep the approved reference invoice in place.
+Temporary case records are cleaned up separately.
 
-Production requires its **own existing** test fixture using environment variables `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID` and environment secret `TEST_INVOICE_TOKEN`. The production test command is:
+Production requires its **own existing** test fixture using environment variables `REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID` and environment secret `REFERENCE_INVOICE_TOKEN`. The production test command is:
 
 ```sh
 python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json

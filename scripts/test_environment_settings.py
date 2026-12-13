@@ -6,7 +6,7 @@ import textwrap
 import unittest
 
 GITHUB = Path(__file__).resolve().parents[1] / ".github"
-WORKFLOW = GITHUB / "reviewed-pipelines/azure-deploy.yml"
+WORKFLOW = GITHUB / "workflows/azure-deploy.yml"
 
 
 class EnvironmentSettingTests(unittest.TestCase):
@@ -18,14 +18,20 @@ class EnvironmentSettingTests(unittest.TestCase):
         cls.prod = prod
 
     def test_environment_specific_inputs_are_explicit(self):
-        # Ignore the legacy right-hand names while they are migration aliases.
-        for path in [WORKFLOW, *GITHUB.glob("workflows/*.yml")]:
-            if path.name == WORKFLOW.name and path != WORKFLOW:
-                continue  # The active predecessor still uses the original settings.
-            text = re.sub(r"(vars|secrets)\.\w+ \|\| \1\.TEST_\w+", "", path.read_text())
-            text = re.sub(r"^ +OLD_\w+: .*$", "", text, flags=re.MULTILINE)
-            scoped = set(re.findall(r"(?:vars|secrets)\.((?:TEST|PROD)_\w+)", text))
-            self.assertFalse(scoped - {"TEST_NOTIFICATION_RECIPIENT", "TEST_MCP_OAUTH_PILOT_COMMIT"}, path)
+        # Limit temporary aliases to the reviewed variable and secret names.
+        aliases = {
+            "vars.TEST_IDENTITY_APPLICATION_ID", "vars.TEST_IDENTITY_ASSERTION_PUBLIC_KEY",
+            "vars.TEST_IDENTITY_ASSERTION_ISSUER", "vars.TEST_IDENTITY_EXCHANGE_CLIENT_ID",
+            "vars.TEST_IDENTITY_EXCHANGE_RESOURCE", "vars.TEST_IDENTITY_MAPPED_SUBJECT_ID",
+            "vars.TEST_REFERENCE_MANAGEMENT_GROUP_ID", "vars.TEST_INVOICE_BILLER",
+            "vars.TEST_INVOICE_ID", "secrets.TEST_INVOICE_TOKEN",
+        }
+        for path in GITHUB.glob("workflows/*.yml"):
+            allowed = {"secrets.TEST_NOTIFICATION_RECIPIENT", "vars.TEST_MCP_OAUTH_PILOT_COMMIT"}
+            if path == WORKFLOW:
+                allowed.update(aliases)
+            scoped = set(re.findall(r"(?:vars|secrets)\.(?:TEST|PROD)_\w+", path.read_text()))
+            self.assertFalse(scoped - allowed, path)
 
     def test_groups_cannot_mix_old_and_new_values(self):
         self.assertIn("- *check_test_settings", self.trusted)

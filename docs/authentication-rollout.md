@@ -109,12 +109,10 @@ its digest in the service registry. Confirm actual callbacks from the registered
 ChatGPT client before running the signed-in TEST cases.
 
 The deployed OAuth case checks that the authority stays disabled before pilot
-configuration. For the enabled run, supply the registered `TEST_MCP_OAUTH_CLIENT_ID`,
-`TEST_MCP_OAUTH_ISSUER`, `TEST_MCP_OAUTH_RESOURCE` and `TEST_MCP_OAUTH_CALLBACK`
-to the TEST runner. Pass the approved `TEST_MCP_OAUTH_LOGIN_ACCOUNT`,
-`TEST_MCP_OAUTH_LOGIN_PASSWORD` and optional `TEST_MCP_OAUTH_CLIENT_SECRET`
-through the existing protected runner configuration. Use
-`APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY` for the runtime signing key.
+configuration. Configure the [GitHub environment settings](environment-configuration.md#invoicing-owned-mcp-oauth-test-pilot).
+The workflow supplies the issuer and resource and retrieves fixture credentials
+from the existing TEST vault. The public discovery runner receives no OAuth
+client secret, signing key or user password.
 The live case checks the staging host's deployed commit and the configured
 reference invoice before signing in. It verifies browser binding, single-use
 redemption and isolation across billers and management groups. It obtains
@@ -127,21 +125,68 @@ suite has shipped. A run with the authority disabled checks its HTTP 404 respons
 
 ### ChatGPT verification before cutover
 
-1. Register the predefined confidential client in the TEST ChatGPT app. Copy the
-   exact callback from the app into the TEST settings. Keep credentials in the
-   protected settings and use the same client secret in ChatGPT.
-2. Select the reviewed pilot commit, run Azure Deployment for that commit and
-   confirm the enabled test completed with the approved reference biller.
-3. Connect to `https://staging.api.invoicing.niobium.co.nz/mcp` with OAuth.
-   Check that discovery leads to the Invoicing sign-in page on the staging
-   origin. Use the approved mapped TEST account.
-4. Verify invoice status and preview for approved TEST fixtures. With both
-   scopes, create a synthetic draft, retry the same identifier and input, then
-   retrieve it. Record the deployment SHA, tool names and outcomes only.
-   Exclude credentials, tokens, callback queries and customer data.
-5. Keep the existing customer Entra path until the new client is verified.
-   Clear the pilot commit and redeploy to return TEST to its prior configuration.
-   Profile continues to use its separate workload identity.
+Use a private TEST plugin for this check. The sign-in page authenticates
+the existing mapped TEST account through Niobium.Identity. The Profile
+workload grant is independent of the ChatGPT client.
+
+1. Open [ChatGPT Plugins](https://chatgpt.com/plugins) on the web and choose
+   **+ → Add custom MCP server**. Use OAuth with a predefined confidential
+   client. Enter the TEST client ID and secret in the protected connection
+   settings. Choose a dedicated ID and generate a fresh random client secret
+   in a password manager if this is a new registration.
+2. Use the following settings for the four-tool pilot. Prefer automatic
+   discovery once TEST is enabled. If the form asks for the individual
+   values, use the exact URLs below.
+
+| Field | TEST value |
+| --- | --- |
+| Server URL and Resource | `https://staging.api.invoicing.niobium.co.nz/mcp` |
+| Authorization server base | `https://staging.api.invoicing.niobium.co.nz` |
+| Authorization URL | `https://staging.api.invoicing.niobium.co.nz/oauth/authorize` |
+| Token URL | `https://staging.api.invoicing.niobium.co.nz/oauth/token` |
+| Token endpoint auth method | `client_secret_basic` (HTTP Basic). The endpoint also accepts `client_secret_post`. Use one method per request. |
+| Registration URL | Leave blank. Registration is static. |
+| Grant and PKCE | Authorization code with `S256` |
+| Scopes (one per line) | `invoicing.mcp.read`<br>`invoicing.mcp.draft` |
+| Base scopes | Select both above for all four tools. In a space-separated field use `invoicing.mcp.read invoicing.mcp.draft`. For a read-only check request only `invoicing.mcp.read` in both fields. |
+
+3. Copy the exact redirect URI shown by ChatGPT to `MCP_OAUTH_CALLBACK`.
+   Do not guess a callback ID. In the Invoicing `test` environment, set
+   `MCP_OAUTH_CLIENT_ID` and the two secrets `MCP_OAUTH_CLIENT_SECRET`
+   (same secret as ChatGPT) and `MCP_OAUTH_SIGNING_KEY` (separate, random
+   Base64 key decoding to at least 32 bytes). Set `TEST_MCP_OAUTH_PILOT_COMMIT`
+   **last** to the full reviewed feature SHA from a push using these names.
+   Re-run all jobs of that Azure Deployment run. An older workflow expects
+   its original names. The selector compares the push SHA, so a squash SHA
+   will not enable that run. If the builder tries to sign in during setup,
+   return to it after the deployment and verify the exact redirect URI again.
+4. Confirm the candidate reports registered-client sign-in, code redemption,
+   ownership and all four scoped tools. Check the trusted runner's public
+   discovery result. HTTP 404 on [authorization server metadata](https://staging.api.invoicing.niobium.co.nz/.well-known/oauth-authorization-server)
+   means the authority is disabled. A successful disabled run cannot establish
+   that ChatGPT authentication works.
+5. Finish creating the plugin, install it and select it with `@`. Complete
+   sign-in on the staging Invoicing origin using the mapped TEST account.
+   Use approved fixtures for `get_invoice_status` and `preview_invoice_draft`.
+   Call `create_invoice_draft` for a synthetic draft, repeat the same UUID and
+   input, then call `get_invoice_draft`. Verify the retry returned the original.
+   Record the commit, tool names and outcomes only. Exclude credentials,
+   tokens, callback queries and customer data.
+6. Clear the pilot selector and redeploy TEST to disable the authority.
+   Preserve the separate Profile workload identity.
+
+### OAuth maintenance
+
+ChatGPT can discover authorization endpoints through the existing OAuth
+metadata. The current server issues access tokens with a five-minute default
+lifetime and no refresh grant. Reconnect if prompted. Request only the
+Invoicing scopes. The pilot rejects `openid`, `profile`, `email` and
+`offline_access`. OIDC would require ID-token issuance, signing and validation
+in addition to MCP authorization. It would not by itself remove static client
+setup, implement refresh tokens or replace biller and management group checks.
+
+[OpenAI authentication](https://developers.openai.com/plugins/build/auth) ·
+[Connecting a custom MCP server](https://developers.openai.com/api/docs/guides/custom-mcp-server)
 
 ## Required security tests
 
