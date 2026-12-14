@@ -7,7 +7,7 @@ import textwrap
 import unittest
 
 GITHUB = Path(__file__).resolve().parents[1] / ".github"
-WORKFLOW = GITHUB / "workflows/azure-deploy.yml"
+WORKFLOW = GITHUB / "reviewed-pipelines/azure-deploy.yml"
 
 
 class EnvironmentSettingTests(unittest.TestCase):
@@ -17,6 +17,11 @@ class EnvironmentSettingTests(unittest.TestCase):
         test, prod = cls.workflow.split("\n  prod:")
         cls.test_job, cls.trusted = test.split("\n  trusted-test:")
         cls.prod = prod
+
+    def test_customer_entra_bundle_is_not_projected(self):
+        self.assertNotIn("INVOICEMCPENTRACONFIGURATION", self.workflow.upper())
+        self.assertIn("secrets.AZURE_CLIENT_ID", self.test_job)
+        self.assertIn("secrets.AZURE_CLIENT_ID", self.prod)
 
     def test_environment_specific_inputs_are_explicit(self):
         allowed = {"secrets.TEST_NOTIFICATION_RECIPIENT", "vars.TEST_MCP_OAUTH_PILOT_COMMIT"}
