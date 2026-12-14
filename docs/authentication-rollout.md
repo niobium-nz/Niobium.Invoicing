@@ -189,18 +189,29 @@ workload grant is independent of the ChatGPT client.
    To turn the pilot off deliberately, clear `TEST_MCP_OAUTH_PILOT_COMMIT`
    and redeploy TEST. Preserve the separate Profile workload identity.
 
-For the live check, replace the two placeholders only in the private TEST chat.
-Use an existing invoice owned by the mapped TEST biller and an approved
-synthetic customer that will remain available after the deployment tests.
-The save creates one persistent TEST draft.
+Find the invoice ID and saved draft UUID in the private records for the
+[December TEST check](implementation-progress.md#b10-live-chatgpt-test-access).
+Replace the two placeholders only in the private chat. Reading the original draft gives
+the approved synthetic customer ID without a storage lookup. If the draft
+is unavailable, stop and confirm the account and fixture. The save below
+creates one new TEST draft. The original draft remains unchanged.
 
-> @Niobium Invoicing TEST use get_invoice_status for `<invoice ID>`.
-> Use preview_invoice_draft for `<customer UUID>` with quantity 1 and
-> unitPriceCents 100. Generate a fresh draftId UUID and use create_invoice_draft
-> for that customer and line with subject "OAuth TEST". Repeat the same
-> creation request with the same draftId, then use get_invoice_draft for that ID.
-> Check that the creation time and content agree across all three results.
-> Report only pass or fail for each operation. Stop at the first error.
+> @Niobium Invoicing TEST use get_invoice_status for `<invoice ID>` and
+> get_invoice_draft for `<saved draft UUID>`. Use the returned
+> content.customerId for preview_invoice_draft with one line, quantity 1
+> and unitPriceCents 1000. Check for NZ$10.00 subtotal, NZ$1.50 tax and
+> NZ$11.50 total. Stop if any check fails.
+>
+> Generate one new draftId UUID. Call create_invoice_draft for that customer
+> with the same quantity and unit price, subject "OAuth TEST" and description
+> "Synthetic TEST line". Repeat the identical request with the same new
+> draftId. Call get_invoice_draft with that new ID and check that the ID,
+> creation time and content match both save results. Report only pass or
+> fail for each operation. Stop at the first error.
+
+The expected amounts use the approved TEST profile's 15% tax rate. The
+explicit description avoids a required-field prompt in ChatGPT. Results from
+the earlier Entra login do not verify the Invoicing OAuth connection.
 
 ### OAuth maintenance
 
