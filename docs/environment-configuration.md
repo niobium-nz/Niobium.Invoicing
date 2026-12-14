@@ -99,6 +99,14 @@ application, mapped test biller, management group and reference invoice.
 | `MCP_OAUTH_CLIENT_SECRET` | Secret | Credential entered in the ChatGPT connection setup. The service receives its SHA-256 digest and the enabled test runner uses it for the token request. |
 | `MCP_OAUTH_SIGNING_KEY` | Secret | Dedicated Base64 value decoding to at least 32 bytes. Provisioned as `INVOICEMCPOAUTHOPTIONS--SIGNINGKEY` in `niobiuminvoicing-kv-test` and read by the existing Function App identity. |
 
+After rotating `MCP_OAUTH_CLIENT_SECRET`, enter the same new value in the
+plugin's client settings. Rerun all jobs on the Azure Deployment **push**
+selected by `TEST_MCP_OAUTH_PILOT_COMMIT`. The deployment computes and
+publishes the digest. Editing a GitHub secret alone leaves the existing
+deployment unchanged. Verify the registered-client sign-in and code redemption
+in the new attempt. The signing key and [mapped TEST account](authentication-rollout.md#sign-in-with-the-mapped-test-account)
+are independent of this rotation.
+
 The TEST environment secret `CUSTOM_DOMAIN_NAME` contains only
 `test.api.invoicing.niobium.co.nz` without a scheme, path or trailing slash.
 The reviewed workflow builds the public invoice origin and OAuth settings

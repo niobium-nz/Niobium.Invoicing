@@ -177,8 +177,9 @@ workload grant is independent of the ChatGPT client.
    discovery result. HTTP 404 on [authorization server metadata](https://test.api.invoicing.niobium.co.nz/.well-known/oauth-authorization-server)
    means the authority is disabled. A successful disabled run cannot establish
    that ChatGPT authentication works.
-5. Finish creating the plugin, install it and select it with `@`. Complete
-   sign-in on the TEST Invoicing origin using the mapped TEST account.
+5. Install the private plugin, select it with `@` and follow the
+   [TEST sign-in steps](#sign-in-with-the-mapped-test-account).
+   Confirm the browser returns to ChatGPT and the connection is active.
    Use approved fixtures for `get_invoice_status` and `preview_invoice_draft`.
    Call `create_invoice_draft` for a synthetic draft, repeat the same UUID and
    input, then call `get_invoice_draft`. Verify the retry returned the original.
@@ -189,6 +190,28 @@ workload grant is independent of the ChatGPT client.
    To turn the pilot off deliberately, clear `TEST_MCP_OAUTH_PILOT_COMMIT`
    and redeploy TEST. Preserve the separate Profile workload identity.
 
+#### Sign in with the mapped TEST account
+
+The **Sign in to Niobium Invoicing** form uses a Niobium.Identity account.
+The OAuth client secret belongs in the ChatGPT plugin configuration only.
+
+1. In [Azure Portal](https://portal.azure.com/), open **Key vaults** →
+   **niobiuminvoicing-kv-test** → **Secrets** →
+   **INVOICING-EXCHANGE-TEST-SIGN-INS**. Open the current enabled version and
+   choose **Show Secret Value**. Use the `mapped` object in the JSON.
+   The `unmapped` account is reserved for denial tests.
+2. Start **Connect** from the private TEST plugin. Verify the address bar
+   shows the exact origin `https://test.api.invoicing.niobium.co.nz`.
+   Enter `mapped.username` in **Account** and `mapped.password` in
+   **Password**. Enter the field values without JSON quotes or prefixes.
+   Select **Sign in**. Keep both values out of chat, screenshots and logs.
+3. The [browser transaction](../src/Niobium.Invoicing.Core/Authentication/OAuthTransactionDomain.cs)
+   expires after ten minutes. If it expires or you switch browsers, start
+   again from the plugin so the form and its cookie belong to the same
+   transaction. Never send the authorization or callback URL to another person.
+
+#### Check the four tools in ChatGPT
+
 Find the invoice ID and saved draft UUID in the private records for the
 [December TEST check](implementation-progress.md#b10-live-chatgpt-test-access).
 Replace the two placeholders only in the private chat. Reading the original draft gives
@@ -196,7 +219,7 @@ the approved synthetic customer ID without a storage lookup. If the draft
 is unavailable, stop and confirm the account and fixture. The save below
 creates one new TEST draft. The original draft remains unchanged.
 
-> @Niobium Invoicing TEST use get_invoice_status for `<invoice ID>` and
+> @Niobium Invoicing - TEST use get_invoice_status for `<invoice ID>` and
 > get_invoice_draft for `<saved draft UUID>`. Use the returned
 > content.customerId for preview_invoice_draft with one line, quantity 1
 > and unitPriceCents 1000. Check for NZ$10.00 subtotal, NZ$1.50 tax and
