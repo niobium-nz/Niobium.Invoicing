@@ -11,7 +11,7 @@
 | B06 | Verified mail-server acceptance, definitive submission failure and cancellation when evidence confirms no payment ever occurred. [Lifecycle](invoice-lifecycle.md) | Legacy cancellation cases with uncertain payment evidence require reconciliation. |
 | B08 | Committed history, audited soft deletion and a scoped TEST restore from a retained copy. [Recovery drill](#b08-retained-copy-recovery-drill) | Confirm the ten-year retention clock, holds, backup destination and recovery ownership. |
 | B09 | Request and display precedence follows Q20. [Original implementation](#b03-and-b09-changes) | Versioned templates remain deferred. |
-| B10 | ChatGPT read and draft tools worked with the approved Entra TEST account. Manual payment records, reversals and balances shipped. [ChatGPT verification](#b10-live-chatgpt-test-access) · [Manual payment release](https://github.com/niobium-nz/Niobium.Invoicing/pull/28) | Payment processor integration is deferred for this stage by owner decision. Privileged MCP scopes require a separate decision. [Decision record](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations) |
+| B10 | The [Invoicing OAuth TEST pilot](#b10-invoicing-owned-mcp-oauth) verified all four ChatGPT tools. Manual payment records, reversals and balances shipped. [Earlier Entra check](#b10-live-chatgpt-test-access) · [Manual payment release](https://github.com/niobium-nz/Niobium.Invoicing/pull/28) | Payment processor integration is deferred for this stage by owner decision. Privileged MCP scopes require a separate decision. [Decision record](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations) |
 | U01 | AU and NZ rounding, fractional quantity and credit examples were reviewed. [Calculation review](invoice-calculation-policy.md) | Select a versioned calculation policy before changing totals. |
 | U02 | The managed-link reader enforces expiry and revocation. Azure TEST exercises 90-day issuance, audited replacement and revocation using the dedicated signing reference. [Recipient links](invoice-recipient-links.md) | Production activation requires independent signing configuration. |
 
@@ -30,15 +30,28 @@ setting. An earlier Azure TEST run verified the disabled configuration on
 `858c9d8`. Local tests cover draft preview, read-only grants, ownership and
 draft attribution.
 
-The [enabled TEST rerun](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49112031746/attempts/2)
+The [enabled TEST rerun](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49112031746/attempts/3)
 on `d9ee67e` passed 86 deployed tests and five read-only checks in each suite.
-The [candidate](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49112031746/artifacts/16724196264)
+The [candidate](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49112031746/artifacts/16728165001)
 exercised registered-client sign-in, redemption, ownership, scope restrictions
-and all four tools. The [reviewed suite](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49112031746/artifacts/16724997128)
+and all four tools. The [reviewed suite](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49112031746/artifacts/16728721142)
 checked public discovery. The [production rerun](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49116572594/attempts/2)
 passed its five read-only checks on `43d149c` with customer OAuth disabled.
-The real ChatGPT check is a separate cutover requirement. The earlier
-Entra results below apply only to that previous login method.
+
+On 14 December 2026 (Pacific/Auckland), the private **Niobium Invoicing - TEST**
+connection granted both Invoicing scopes after sign-in. The connected plugin
+read the reference invoice and the existing draft, previewed the synthetic
+customer's line and saved a fresh draft. An identical retry and subsequent
+read returned the original ID, creation time and content. These calls did
+not issue or send an invoice.
+
+Two previews returned NZ$10.00 subtotal, zero tax and NZ$10.00 total.
+The [3 December Entra check](#b10-live-chatgpt-test-access) recorded NZ$1.50
+tax before the [Profile environment correction](identity-profile-environments.md).
+Preview reads the current biller profile. The live check did not inspect or
+modify the underlying rate. Confirm the expected TEST profile before using
+this fixture to validate a specific tax rate.
+
 [Disabled run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/48921775345) ·
 [Pilot steps](authentication-rollout.md#chatgpt-verification-before-cutover) ·
 [Issue #74](https://github.com/niobium-nz/Niobium.Invoicing/issues/74)

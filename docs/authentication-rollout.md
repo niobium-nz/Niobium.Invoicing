@@ -222,8 +222,8 @@ creates one new TEST draft. The original draft remains unchanged.
 > @Niobium Invoicing - TEST use get_invoice_status for `<invoice ID>` and
 > get_invoice_draft for `<saved draft UUID>`. Use the returned
 > content.customerId for preview_invoice_draft with one line, quantity 1
-> and unitPriceCents 1000. Check for NZ$10.00 subtotal, NZ$1.50 tax and
-> NZ$11.50 total. Stop if any check fails.
+> and unitPriceCents 1000. Verify NZD, a NZ$10.00 subtotal and a total equal
+> to the subtotal plus the returned tax. Stop if any check fails.
 >
 > Generate one new draftId UUID. Call create_invoice_draft for that customer
 > with the same quantity and unit price, subject "OAuth TEST" and description
@@ -232,9 +232,11 @@ creates one new TEST draft. The original draft remains unchanged.
 > creation time and content match both save results. Report only pass or
 > fail for each operation. Stop at the first error.
 
-The expected amounts use the approved TEST profile's 15% tax rate. The
-explicit description avoids a required-field prompt in ChatGPT. Results from
-the earlier Entra login do not verify the Invoicing OAuth connection.
+The explicit description avoids a required-field prompt in ChatGPT.
+The [preview](../src/Niobium.Invoicing.Core/Flows/InvoiceDraftPreviewFlow.cs)
+reads the current Identity TEST biller profile. Verify the expected rate
+independently before treating the preview as a tax calculation test.
+[Recorded ChatGPT results](implementation-progress.md#b10-invoicing-owned-mcp-oauth)
 
 ### OAuth maintenance
 
