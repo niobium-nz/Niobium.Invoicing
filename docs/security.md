@@ -15,8 +15,7 @@ Evidence: [Program](../src/Niobium.Invoicing.Server/Program.cs), [NewInvoice.Run
 - Q26 supersedes Q05's debug-route removal: `EmailInvoice` is restored with host-enforced `AuthorizationLevel.Function`. A function key is privileged manual notification access, without a biller JWT check. Use the `x-functions-key` header and protect the key; bearer credentials alone do not satisfy this boundary. Local tests inspect the binding and flow behavior; deployed test cases require missing/invalid keys and bearer-only calls to return 401, and a valid test key to reach the real notification path. These cases never run against production. The side-effecting email GET remains excluded from the read-only production allowlist.
 - Q27 adds `DebugInvoice`, a separate Function-key-protected, read-only HTML route at `/debug/{issuer}/invoices/{invoice}`. It intentionally permits operational viewing without a saved link token, including unsent invoices. It reuses encoded rendering, returns `Cache-Control: no-store`, never returns the saved token, and performs no save, freeze or notification. Host keys/function keys are privileged across billers; bearer credentials alone do not authorize this route. Public token checks remain mandatory and unchanged.
 - Public HTML viewing requires a token matching the current saved invoice. It works without a recipient account. The read checks the current persisted row and sends `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Q13 and Q17 govern the [new-link and replacement proposal](invoice-recipient-links.md).
-
-MCP/API-key authentication is a future design, not an alternate credential already accepted by these handlers.
+- [MCP access](invoice-mcp.md#access) requires an authorized principal. Invoicing OAuth tokens are scoped to the MCP resource. The application exchange token cannot authorize MCP. The customer sign-in flow does not replace the managed identity used for Profile access.
 
 ## Direct resource access
 

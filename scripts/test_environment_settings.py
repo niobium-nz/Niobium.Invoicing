@@ -7,7 +7,7 @@ import textwrap
 import unittest
 
 GITHUB = Path(__file__).resolve().parents[1] / ".github"
-WORKFLOW = GITHUB / "reviewed-pipelines/azure-deploy.yml"
+WORKFLOW = GITHUB / "workflows/azure-deploy.yml"
 
 
 class EnvironmentSettingTests(unittest.TestCase):

@@ -11,7 +11,7 @@ This checklist for the owner-approved 11 December 2026 redesign uses Invoicing s
 | [Server project](../src/Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj) | Platform.Identity 4.2.80 and Platform.Profile 4.2.70 | Adopt compatible published 5.0.0 framework packages in the coordinated rollout and record the resolved graph |
 | [Placeholder](../src/Niobium.Invoicing.Server/Placeholder.cs) | GET token route with empty success fallback | POST token endpoint and intentional grant dispatch; fail closed on missing handler |
 | [InvoiceMcp](../src/Niobium.Invoicing.Server/InvoiceMcp.cs) | Accepts recognized application principal, with optional Entra authentication fallback | Accept the intended service resource-restricted token; remove customer Entra fallback at cutover |
-| [InvoiceMcpEntraOptions](../src/Niobium.Invoicing.Server/InvoiceMcpEntraOptions.cs) | Entra tenant/client/resource and object-ID-to-biller mappings | Replace customer OAuth configuration with provider-neutral static clients and service-owned Identity-subject authorization |
+| [InvoiceMcpEntraOptions at baseline](https://github.com/niobium-nz/Niobium.Invoicing/blob/9b1a661f5fa9decb1bf5833265adac10d73cf8f2/src/Niobium.Invoicing.Server/InvoiceMcpEntraOptions.cs) | Entra tenant/client/resource and object-ID-to-biller mappings | Replace customer OAuth configuration with provider-neutral static clients and service-owned Identity-subject authorization |
 | [DependencyModule](../src/Niobium.Invoicing.Server/DependencyModule.cs) | Entra JWT registration for MCP; Profile workload mode already enabled | Add service OAuth/discovery/code-store composition, preserve Profile workload mode |
 | [InvoiceMcpTools](../src/Niobium.Invoicing.Server/InvoiceMcpTools.cs) | Application-role and biller/group checks | Preserve business checks and bind effective permissions to OAuth scopes |
 | Local and deployed MCP tests | Existing application/Entra-era checks | Add new protocol/security cases; retain ownership, draft and no-side-effect assertions |
@@ -35,7 +35,12 @@ exchange has separate [configuration requirements](identity-business-binding.md)
 
 **Profile trust.** Preserve independent workload token acquisition. Coordinate Identity's explicit permitted-caller policy and integration/operation authorization. Prove that Invoicing does not forward end-user tokens.
 
-**Cutover.** After verified TEST flows, upgrade the mutually compatible server/client packages together. Replace customer Entra discovery/authentication/configuration and its onboarding instructions. Keep old operational documentation clearly labelled until the replacement actually exists, then remove obsolete setup material without deleting unrelated workload identity guidance.
+**Cutover.** Verify the intended ChatGPT client in TEST and record the result
+before deploying the change that retires customer Entra authentication.
+Retain the independent Profile workload grant and Azure credentials.
+On the new build, verify the former customer token is rejected and disabled
+discovery returns HTTP 404 without advertising an alternate issuer.
+[Deployment procedure](delivery-and-operations.md#retiring-customer-entra-access)
 
 ### Invoicing OAuth implementation and TEST pilot (issue #74)
 
@@ -80,7 +85,7 @@ The pilot uses password sign-in. Any future Identity challenge flow must bind it
 continuation to the same browser transaction. Cutover follows verification with
 the intended MCP client in TEST.
 
-The staged password adapter uses Identity's integration-specific password wire
+The password adapter uses Identity's integration-specific password wire
 contract and the published assertion validator. An authenticated subject needs an
 explicit MCP read grant on its Invoicing binding. Draft authority needs a separate
 grant and the client's draft request. Local adapter tests use signed assertions
@@ -172,15 +177,66 @@ workload grant is independent of the ChatGPT client.
    discovery result. HTTP 404 on [authorization server metadata](https://test.api.invoicing.niobium.co.nz/.well-known/oauth-authorization-server)
    means the authority is disabled. A successful disabled run cannot establish
    that ChatGPT authentication works.
-5. Finish creating the plugin, install it and select it with `@`. Complete
-   sign-in on the TEST Invoicing origin using the mapped TEST account.
+5. Install the private plugin, select it with `@` and follow the
+   [TEST sign-in steps](#sign-in-with-the-mapped-test-account).
+   Confirm the browser returns to ChatGPT and the connection is active.
    Use approved fixtures for `get_invoice_status` and `preview_invoice_draft`.
    Call `create_invoice_draft` for a synthetic draft, repeat the same UUID and
    input, then call `get_invoice_draft`. Verify the retry returned the original.
    Record the commit, tool names and outcomes only. Exclude credentials,
    tokens, callback queries and customer data.
-6. Clear the pilot selector and redeploy TEST to disable the authority.
-   Preserve the separate Profile workload identity.
+6. Keep the selected TEST deployment in place until the result is recorded.
+   Another feature push deploys a different SHA and disables the pilot.
+   To turn the pilot off deliberately, clear `TEST_MCP_OAUTH_PILOT_COMMIT`
+   and redeploy TEST. Preserve the separate Profile workload identity.
+
+#### Sign in with the mapped TEST account
+
+The **Sign in to Niobium Invoicing** form uses a Niobium.Identity account.
+The OAuth client secret belongs in the ChatGPT plugin configuration only.
+
+1. In [Azure Portal](https://portal.azure.com/), open **Key vaults** →
+   **niobiuminvoicing-kv-test** → **Secrets** →
+   **INVOICING-EXCHANGE-TEST-SIGN-INS**. Open the current enabled version and
+   choose **Show Secret Value**. Use the `mapped` object in the JSON.
+   The `unmapped` account is reserved for denial tests.
+2. Start **Connect** from the private TEST plugin. Verify the address bar
+   shows the exact origin `https://test.api.invoicing.niobium.co.nz`.
+   Enter `mapped.username` in **Account** and `mapped.password` in
+   **Password**. Enter the field values without JSON quotes or prefixes.
+   Select **Sign in**. Keep both values out of chat, screenshots and logs.
+3. The [browser transaction](../src/Niobium.Invoicing.Core/Authentication/OAuthTransactionDomain.cs)
+   expires after ten minutes. If it expires or you switch browsers, start
+   again from the plugin so the form and its cookie belong to the same
+   transaction. Never send the authorization or callback URL to another person.
+
+#### Check the four tools in ChatGPT
+
+Find the invoice ID and saved draft UUID in the private records for the
+[December TEST check](implementation-progress.md#b10-live-chatgpt-test-access).
+Replace the two placeholders only in the private chat. Reading the original draft gives
+the approved synthetic customer ID without a storage lookup. If the draft
+is unavailable, stop and confirm the account and fixture. The save below
+creates one new TEST draft. The original draft remains unchanged.
+
+> @Niobium Invoicing - TEST use get_invoice_status for `<invoice ID>` and
+> get_invoice_draft for `<saved draft UUID>`. Use the returned
+> content.customerId for preview_invoice_draft with one line, quantity 1
+> and unitPriceCents 1000. Verify NZD, a NZ$10.00 subtotal and a total equal
+> to the subtotal plus the returned tax. Stop if any check fails.
+>
+> Generate one new draftId UUID. Call create_invoice_draft for that customer
+> with the same quantity and unit price, subject "OAuth TEST" and description
+> "Synthetic TEST line". Repeat the identical request with the same new
+> draftId. Call get_invoice_draft with that new ID and check that the ID,
+> creation time and content match both save results. Report only pass or
+> fail for each operation. Stop at the first error.
+
+The explicit description avoids a required-field prompt in ChatGPT.
+The [preview](../src/Niobium.Invoicing.Core/Flows/InvoiceDraftPreviewFlow.cs)
+reads the current Identity TEST biller profile. Verify the expected rate
+independently before treating the preview as a tax calculation test.
+[Recorded ChatGPT results](implementation-progress.md#b10-invoicing-owned-mcp-oauth)
 
 ### OAuth maintenance
 

@@ -25,7 +25,7 @@ CLAIMS_2005 = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/"
 CLAIMS_2008 = "http://schemas.microsoft.com/ws/2008/06/identity/claims/"
 HTTP_FUNCTIONS = (
     "DeploymentInfo", "GetHTMLInvoice", "NewInvoice", "DebugInvoice",
-    "InvoiceMcp", "Auth", "RSAS",
+    "InvoiceMcp", "InvoiceMcpProtectedResource", "InvoiceMcpOAuthAuthorizationServer", "Auth", "RSAS",
 )
 termination_signal = None
 
@@ -146,7 +146,10 @@ def verify_http(port, signing_key):
     if headers.get("cache-control") != "no-store" or headers.get("referrer-policy") != "no-referrer":
         raise RuntimeError("Public link rejection did not set both privacy headers.")
     expect_status("Debug invoice without a Functions key", 401, request(port, "GET", "/debug" + invoice_path))
-    expect_status("ID-token exchange without credentials", 401, request(port, "GET", "/token"))
+    headers, _ = expect_status("Application exchange over GET", 405, request(port, "GET", "/token"))
+    if headers.get("allow") != "POST" or headers.get("cache-control") != "no-store":
+        raise RuntimeError("Token exchange must require POST and prevent caching.")
+    expect_status("Application exchange with JSON", 400, request(port, "POST", "/token", {}))
     expect_status("Resource grant without credentials", 401, request(port, "GET", "/rsas?type=1&resource=Invoice"))
 
     issuance_cases = (
@@ -157,6 +160,11 @@ def verify_http(port, signing_key):
     )
     for label, status, bearer in issuance_cases:
         expect_status(label, status, request(port, "POST", "/invoices", invoice, bearer))
+
+    for path in ("/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"):
+        headers, _ = expect_status(f"Disabled OAuth discovery at {path}", 404, request(port, "GET", path))
+        if headers.get("cache-control") != "no-store":
+            raise RuntimeError("Disabled OAuth metadata must return a non-cacheable response from the handler.")
 
     tools_list = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     headers, _ = expect_status("MCP without a bearer", 401, request(port, "POST", "/mcp", tools_list))

@@ -1,10 +1,7 @@
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Tokens;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
 using Niobium.Invoicing.Options;
@@ -54,33 +51,6 @@ namespace Niobium.Invoicing.Server
         /// <summary>Registers the authenticated, stateless MCP endpoint and its tools.</summary>
         public static IServiceCollection AddInvoiceMcp(this IServiceCollection services)
         {
-            services.AddOptions<InvoiceMcpEntraOptions>()
-                .Configure<IConfiguration>((options, config) => options.Load(config[InvoiceMcpEntraOptions.ConfigurationKey]))
-                .Validate(options => options.IsValid(), "The Invoicing Entra resource or biller mapping is invalid.");
-            services.AddAuthentication().AddJwtBearer(InvoiceMcpEntraOptions.AuthenticationScheme);
-            services.AddOptions<JwtBearerOptions>(InvoiceMcpEntraOptions.AuthenticationScheme)
-                .Configure<IOptions<InvoiceMcpEntraOptions>>((jwt, configured) =>
-                {
-                    InvoiceMcpEntraOptions entra = configured.Value;
-                    if (!entra.Enabled)
-                        return;
-                    jwt.Authority = entra.Authority;
-                    jwt.MapInboundClaims = false;
-                    jwt.IncludeErrorDetails = false;
-                    jwt.TokenValidationParameters = new TokenValidationParameters
-                    {
-                        ValidIssuer = entra.Authority,
-                        ValidAudience = entra.ResourceAppId.ToString("D"),
-                        ValidateIssuer = true,
-                        ValidateAudience = true,
-                        IgnoreTrailingSlashWhenValidatingAudience = false,
-                        RequireSignedTokens = true,
-                        RequireExpirationTime = true,
-                        ValidateLifetime = true,
-                        ClockSkew = TimeSpan.FromMinutes(1),
-                        ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
-                    };
-                });
             services.AddSingleton<InvoiceMcpEndpoint>();
             services.AddMcpServer(options =>
             {

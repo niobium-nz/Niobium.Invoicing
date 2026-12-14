@@ -138,11 +138,13 @@ and SIGTERM cancellation wait for ongoing process startup or cleanup before
 exiting. The runner uses its own settings and excludes local settings files
 from the build copy.
 
-The 13 checks cover the build commit, public link privacy headers, Functions
-key enforcement, the token and resource-grant authorization boundaries,
-invoice issuance authorization, and MCP discovery for the read and draft
-roles. The MCP checks list tools. The deployed suites exercise application
-Table I/O, Service Bus and Notification receipts in Azure TEST.
+The 16 checks cover the build commit, public link privacy headers, Functions
+key enforcement, rejection of GET and JSON at the application exchange,
+resource grants, invoice issuance authorization, disabled OAuth discovery
+and MCP tool lists for the read and draft roles. Both metadata handlers must return HTTP 404
+with `Cache-Control: no-store` so a missing route alone cannot pass.
+The deployed suites exercise application Table I/O, Service Bus and
+Notification receipts in Azure TEST.
 
 ## Deployed test-environment suite
 

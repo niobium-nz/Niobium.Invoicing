@@ -8,6 +8,7 @@ namespace Niobium.Invoicing.Server;
 /// <summary>Describes the configured Invoicing server and MCP resource for OAuth discovery.</summary>
 public sealed class InvoiceMcpOAuthMetadata
 {
+    internal const string ProtectedResourceRoute = ".well-known/oauth-protected-resource/mcp";
     private readonly string issuer;
     private readonly Uri issuerOrigin;
     private readonly string resourceIdentifier;
@@ -26,7 +27,7 @@ public sealed class InvoiceMcpOAuthMetadata
             || tokens.Resource != codes.Resource || clientAuthentication.Count == 0)
             throw new ArgumentException("MCP OAuth discovery requires an issuer at the origin, an exact MCP resource and registered clients.", nameof(codes));
         resourceIdentifier = tokens.Resource;
-        Challenge = $"Bearer resource_metadata=\"{Url(resource, InvoiceMcpEntraOptions.MetadataRoute)}\", scope=\"{codes.DefaultScopes}\"";
+        Challenge = $"Bearer resource_metadata=\"{Url(resource, ProtectedResourceRoute)}\", scope=\"{codes.DefaultScopes}\"";
     }
 
     internal string Challenge { get; }
