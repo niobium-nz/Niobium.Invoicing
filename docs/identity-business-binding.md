@@ -1,12 +1,11 @@
 # Identity assertions and Invoicing business bindings
 
-Status: implementation candidate against
-`1771a4ba67b7b9c35f04e0f98a5cc15154ccd0e5`, not a deployed OAuth cutover.
-[Canonical shared contracts](https://github.com/niobium-nz/Niobium.Identity/tree/main/docs/authentication)
-and [the existing OAuth design PR](https://github.com/niobium-nz/Niobium.Invoicing/pull/71)
-remain separate sources of the target design. The browser OAuth design was merged separately and is not activated by this patch.
+[PR #73](https://github.com/niobium-nz/Niobium.Invoicing/pull/73) introduced
+the application exchange. See the [shared Identity contracts](https://github.com/niobium-nz/Niobium.Identity/tree/main/docs/authentication)
+and [MCP OAuth endpoints](authentication-and-mcp-oauth.md#endpoint-and-discovery-contract)
+for the two grants.
 
-## What the patch changes
+## Application exchange
 
 `InvoiceAccessTokenMiddleware` handles the application token route before the
 generic framework exchange. It validates the registered public exchange client,
@@ -58,21 +57,14 @@ include an MCP permission.
 
 ## Published dependencies and rollout gate
 
-Existing shared Niobium references in Contracts, Core and Server move together
-to the published 5.0.0 baseline from framework commit
-`15f1f77b19f4880993d32459e706adbaa0ca22cc`. Notification.Contracts and unrelated SDK
-references are unchanged. No local ProjectReferences replace published packages.
-The complete resolved graph still needs restore and compatibility verification.
-The earlier cryptography minimum remains in place and NuGet auditing is not
-suppressed.
+PR #73 adopted Niobium 5.0.0 from framework commit
+`15f1f77b19f4880993d32459e706adbaa0ca22cc`. Use published packages and
+verify the resolved dependency graph for each release. The
+[environment inventory](environment-configuration.md#required-environment-settings)
+lists the required client, resource and binding inputs. Missing settings
+deny access. Preserve the production read-only test restrictions.
 
-Prepare TEST client/resource/binding configuration before applying this change to
-an environment. The patch does not configure real clients, secrets, identity
-mappings or workflow projections. Missing settings deliberately deny access.
-Run current-head build, coverage and deployed integration suites before review
-and any production rollout. Preserve the production read-only test restrictions.
-
-## Tests and remaining protocol work
+## Verification
 
 `InvoiceIdentityExchangeTests` uses the actual assertion validator with synthetic
 RSA tokens and mocks role/entitlement/token-issuance infrastructure. It verifies
@@ -86,10 +78,7 @@ unrelated biller, the MCP endpoint, an unmapped assertion and an unregistered
 resource. Require the exact deployed head to pass those checks in TEST before
 promoting. Keep fixture-based exchange checks in TEST.
 
-This is an **application-token exchange fix, not the MCP authorization server**.
-The middleware rejects `scope` and `authorization_code` instead of silently
-issuing broader grants. Authorization Code with S256 PKCE, login transaction/UI,
-static MCP callbacks, scope intersection, distributed one-time code redemption,
-metadata and customer Entra removal remain implementation work. Existing MCP
-Entra handling is not deleted by this patch. Do not call the overall authentication
-redesign complete or use these unscopeable application tokens as its replacement.
+The application exchange rejects `scope` and `authorization_code`. MCP
+clients redeem their code at `POST /oauth/token`. Their sign-in requires
+`MayReadMcp` on the binding. A request for draft access also needs
+`MayCreateMcpDrafts` to receive that grant.

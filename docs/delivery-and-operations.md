@@ -60,18 +60,19 @@ lists the required names. Both TEST suites and the production verification
 job require the current names. The approved workflow is installed and
 readiness compares protected paths directly with immutable main.
 
-### ChatGPT Entra TEST workflow activation
+### Retiring customer Entra access
 
-The reviewed workflow links the optional TEST Entra settings bundle to its
-existing Key Vault projection. The first PR stages the definition as data
-and pins its exact Git blob and complete predecessor pipeline. The activation
-PR installs that blob against immutable main with successful feature
-deployment, both deployed suites and its own current-head reviews. The
-activation retires the temporary staged files and pins. Subsequent feature
-runs compare the active pipeline with exact main.
-[Staged workflow](https://github.com/niobium-nz/Niobium.Invoicing/blob/f9503b890ea89532136cab88a77718d1786ecb78/.github/reviewed-pipelines/azure-deploy.yml) ·
-[Previous Entra setup](invoice-mcp.md#existing-chatgpt-with-entra-oauth---superseded-target) ·
-[PR approval handoff](pr-approval-handoff.md)
+Record [real ChatGPT verification](authentication-rollout.md#chatgpt-verification-before-cutover)
+before deploying the removal. A new feature deployment with a different SHA
+switches off the selected TEST pilot. The replacement workflow stops projecting
+`APPSETTING_INVOICEMCPENTRACONFIGURATION` into Key Vault. The worker ignores
+any remaining customer Entra configuration. Removing a workflow reference
+does not delete stored secrets or app registrations.
+
+Check the disabled discovery responses and Profile access in Azure TEST.
+Keep the Profile workload grant, Function App managed identity and Azure
+deployment credentials. Follow the [reviewed workflow process](pr-approval-handoff.md)
+for changes to the protected deployment definition.
 
 ### TEST Identity exchange workflow activation
 

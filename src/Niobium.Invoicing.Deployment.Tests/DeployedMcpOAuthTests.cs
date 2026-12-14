@@ -42,6 +42,13 @@ public sealed partial class DeployedInvoiceTests
             using HttpResponseMessage publicDiscovery = await oauth.GetAsync(discoveryPath);
             Assert.AreEqual(HttpStatusCode.NotFound, disabled.StatusCode, "The TEST authority must remain disabled until its pilot is configured.");
             Assert.AreEqual(HttpStatusCode.NotFound, publicDiscovery.StatusCode, "Public TEST discovery must also be disabled.");
+            using HttpResponseMessage resourceDiscovery = await oauth.GetAsync("/.well-known/oauth-protected-resource/mcp");
+            Assert.AreEqual(HttpStatusCode.NotFound, resourceDiscovery.StatusCode, "Disabled OAuth must not advertise a legacy provider.");
+            Assert.IsTrue(publicDiscovery.Headers.CacheControl?.NoStore == true);
+            Assert.IsTrue(resourceDiscovery.Headers.CacheControl?.NoStore == true);
+            using HttpResponseMessage anonymous = await McpRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", null, transport: oauth);
+            Assert.AreEqual(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+            Assert.AreEqual("Bearer", anonymous.Headers.WwwAuthenticate.Single().ToString());
             TestContext.WriteLine("MCP OAuth authority disabled. Discovery returned HTTP 404.");
             return;
         }

@@ -4,7 +4,7 @@
 
 These documents describe implementation and owner-confirmed product direction. Planned requirements are not implementation guarantees.
 
-The **11 December 2026 authentication redesign** is documented in [Invoicing authentication and MCP OAuth](authentication-and-mcp-oauth.md), with diagrams and a [migration/acceptance checklist](authentication-rollout.md). It supersedes the customer Entra OAuth target while retaining the existing behavior as a labelled pre-cutover baseline. Canonical shared Identity/Profile contracts live in Niobium.Identity and are linked from the new guide. This documentation does not claim the runtime redesign is complete.
+[Invoicing authentication and MCP OAuth](authentication-and-mcp-oauth.md) describes customer sign-in through Identity and the separate Profile workload grant. Use the [rollout checklist](authentication-rollout.md) for the private ChatGPT TEST connection and [implementation ledger](implementation-progress.md#b10-invoicing-owned-mcp-oauth) for deployed evidence.
 
 ## Baseline and evidence language
 

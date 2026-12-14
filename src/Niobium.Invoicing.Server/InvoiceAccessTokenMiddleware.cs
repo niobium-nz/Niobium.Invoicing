@@ -11,7 +11,7 @@ namespace Niobium.Invoicing.Server;
 
 /// <summary>
 /// Owns Invoicing's application-token exchange, before the generic framework exchange.
-/// OAuth MCP authorization codes and scoped grants are a separate, unfinished protocol.
+/// MCP authorization codes and scoped grants use the separate OAuth token endpoint.
 /// </summary>
 public sealed class InvoiceAccessTokenMiddleware(
     IInvoiceApplicationRoles rolesReader,

@@ -11,7 +11,7 @@ This checklist for the owner-approved 11 December 2026 redesign uses Invoicing s
 | [Server project](../src/Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj) | Platform.Identity 4.2.80 and Platform.Profile 4.2.70 | Adopt compatible published 5.0.0 framework packages in the coordinated rollout and record the resolved graph |
 | [Placeholder](../src/Niobium.Invoicing.Server/Placeholder.cs) | GET token route with empty success fallback | POST token endpoint and intentional grant dispatch; fail closed on missing handler |
 | [InvoiceMcp](../src/Niobium.Invoicing.Server/InvoiceMcp.cs) | Accepts recognized application principal, with optional Entra authentication fallback | Accept the intended service resource-restricted token; remove customer Entra fallback at cutover |
-| [InvoiceMcpEntraOptions](../src/Niobium.Invoicing.Server/InvoiceMcpEntraOptions.cs) | Entra tenant/client/resource and object-ID-to-biller mappings | Replace customer OAuth configuration with provider-neutral static clients and service-owned Identity-subject authorization |
+| [InvoiceMcpEntraOptions at baseline](https://github.com/niobium-nz/Niobium.Invoicing/blob/9b1a661f5fa9decb1bf5833265adac10d73cf8f2/src/Niobium.Invoicing.Server/InvoiceMcpEntraOptions.cs) | Entra tenant/client/resource and object-ID-to-biller mappings | Replace customer OAuth configuration with provider-neutral static clients and service-owned Identity-subject authorization |
 | [DependencyModule](../src/Niobium.Invoicing.Server/DependencyModule.cs) | Entra JWT registration for MCP; Profile workload mode already enabled | Add service OAuth/discovery/code-store composition, preserve Profile workload mode |
 | [InvoiceMcpTools](../src/Niobium.Invoicing.Server/InvoiceMcpTools.cs) | Application-role and biller/group checks | Preserve business checks and bind effective permissions to OAuth scopes |
 | Local and deployed MCP tests | Existing application/Entra-era checks | Add new protocol/security cases; retain ownership, draft and no-side-effect assertions |
@@ -35,7 +35,12 @@ exchange has separate [configuration requirements](identity-business-binding.md)
 
 **Profile trust.** Preserve independent workload token acquisition. Coordinate Identity's explicit permitted-caller policy and integration/operation authorization. Prove that Invoicing does not forward end-user tokens.
 
-**Cutover.** After verified TEST flows, upgrade the mutually compatible server/client packages together. Replace customer Entra discovery/authentication/configuration and its onboarding instructions. Keep old operational documentation clearly labelled until the replacement actually exists, then remove obsolete setup material without deleting unrelated workload identity guidance.
+**Cutover.** Verify the intended ChatGPT client in TEST and record the result
+before deploying the change that retires customer Entra authentication.
+Retain the independent Profile workload grant and Azure credentials.
+On the new build, verify the former customer token is rejected and disabled
+discovery returns HTTP 404 without advertising an alternate issuer.
+[Deployment procedure](delivery-and-operations.md#retiring-customer-entra-access)
 
 ### Invoicing OAuth implementation and TEST pilot (issue #74)
 
@@ -80,7 +85,7 @@ The pilot uses password sign-in. Any future Identity challenge flow must bind it
 continuation to the same browser transaction. Cutover follows verification with
 the intended MCP client in TEST.
 
-The staged password adapter uses Identity's integration-specific password wire
+The password adapter uses Identity's integration-specific password wire
 contract and the published assertion validator. An authenticated subject needs an
 explicit MCP read grant on its Invoicing binding. Draft authority needs a separate
 grant and the client's draft request. Local adapter tests use signed assertions
@@ -179,8 +184,23 @@ workload grant is independent of the ChatGPT client.
    input, then call `get_invoice_draft`. Verify the retry returned the original.
    Record the commit, tool names and outcomes only. Exclude credentials,
    tokens, callback queries and customer data.
-6. Clear the pilot selector and redeploy TEST to disable the authority.
-   Preserve the separate Profile workload identity.
+6. Keep the selected TEST deployment in place until the result is recorded.
+   Another feature push deploys a different SHA and disables the pilot.
+   To turn the pilot off deliberately, clear `TEST_MCP_OAUTH_PILOT_COMMIT`
+   and redeploy TEST. Preserve the separate Profile workload identity.
+
+For the live check, replace the two placeholders only in the private TEST chat.
+Use an existing invoice owned by the mapped TEST biller and an approved
+synthetic customer that will remain available after the deployment tests.
+The save creates one persistent TEST draft.
+
+> @Niobium Invoicing TEST use get_invoice_status for `<invoice ID>`.
+> Use preview_invoice_draft for `<customer UUID>` with quantity 1 and
+> unitPriceCents 100. Generate a fresh draftId UUID and use create_invoice_draft
+> for that customer and line with subject "OAuth TEST". Repeat the same
+> creation request with the same draftId, then use get_invoice_draft for that ID.
+> Check that the creation time and content agree across all three results.
+> Report only pass or fail for each operation. Stop at the first error.
 
 ### OAuth maintenance
 

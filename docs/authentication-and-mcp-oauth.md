@@ -2,7 +2,11 @@
 
 [Documentation index](README.md) | [Migration and acceptance](authentication-rollout.md) | [Existing MCP tools](invoice-mcp.md)
 
-**Status: approved target, not implemented by this documentation change.** Source was inspected at `9b1a661f5fa9decb1bf5833265adac10d73cf8f2`. The owner-supplied authentication/MCP redesign review dated 11 December 2026 supersedes the earlier customer-facing Entra OAuth design. It does not remove the existing path merely by documenting its replacement.
+This guide describes the Invoicing-owned OAuth implementation approved on
+11 December 2026. The authority is disabled by default. Check the
+[deployment evidence](implementation-progress.md#b10-invoicing-owned-mcp-oauth)
+and [client verification steps](authentication-rollout.md#chatgpt-verification-before-cutover)
+before relying on a live connection.
 
 Niobium.Identity owns the shared authentication, assertion and Profile contracts. This guide covers Invoicing-specific OAuth, scopes, business identities and operations. [Identity authentication guide](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/README.md)
 
@@ -12,7 +16,7 @@ Invoicing is the OAuth authorization server for its MCP resource. Identity is th
 
 There is no separate interactive scope-consent page. Requested permissions are bounded automatically by client, resource and user policy. Unknown clients are rejected; neither dynamic client registration nor client-metadata-document registration is added. Entra remains in the **workload** path for Identity Profile and Azure infrastructure, not as an end-customer login requirement.
 
-## Browser authorization sequence - required target
+## Browser authorization sequence
 
 ```mermaid
 sequenceDiagram
@@ -26,9 +30,9 @@ sequenceDiagram
     Client->>Browser: Open authorization request with state and S256 challenge
     Browser->>AS: client_id, exact redirect_uri, resource and scopes
     AS->>AS: Validate static client, callback, resource and PKCE
-    AS-->>Browser: Redirect to protected Invoicing login transaction
-    Browser->>UI: Complete login or reuse valid service session
-    UI->>ID: Authenticate for Invoicing integration and complete challenges
+    AS-->>Browser: Show Invoicing form with transaction-bound cookie
+    Browser->>UI: Submit form to /oauth/login
+    UI->>ID: Authenticate for the Invoicing integration
     ID-->>UI: Integration-bound Identity assertion
     UI->>AS: Transaction-bound authentication result
     AS->>AS: Validate assertion and browser transaction
@@ -43,7 +47,11 @@ sequenceDiagram
     MCP->>MCP: Validate token, granted scope and business ownership
 ```
 
-HTTP redirects are sufficient for navigation, but not for collecting credentials or a challenge response. Identity needs no hosted login UI. A new user still needs a service-owned interactive surface unless an acceptable authenticated session already exists. The actual Invoicing UI integration point remains implementation work; the diagram does not introduce a fictional deployed page.
+[The browser handler](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthBrowser.cs)
+returns the sign-in form directly. It verifies the transaction, browser cookie
+and CSRF value before the [password adapter](../src/Niobium.Invoicing.Server/InvoiceMcpIdentityLogin.cs)
+calls the same environment's Identity service. The pilot uses password login.
+Additional Identity challenges would need a transaction-bound continuation.
 
 Validate the client and callback **before** redirecting to login. An invalid or unknown callback must not receive an OAuth error redirect. Bind the browser transaction to the validated request and protect completion against tampering and login CSRF. Keep assertions and credentials out of callback URLs. Only the authorization code, preserved state and consistent issuer belong in the successful client callback.
 
@@ -90,9 +98,12 @@ flowchart TD
     T --> E
 ```
 
-The target service scopes are `invoicing.mcp.read` and `invoicing.mcp.draft`. Existing [InvoiceMcpTools](../src/Niobium.Invoicing.Server/InvoiceMcpTools.cs) uses same-named application roles. A role and an OAuth scope are not interchangeable merely because their strings match. The token-issuance and principal-mapping code must retain the granted-scope bound; a user who has a draft role must not gain write authority from a read-only OAuth grant.
+[InvoiceMcpTools](../src/Niobium.Invoicing.Server/InvoiceMcpTools.cs) checks
+`invoicing.mcp.read` and `invoicing.mcp.draft` on every applicable call.
+For OAuth, the principal receives only the permissions from the scoped token.
+A draft-capable user signing in with the read scope alone cannot save drafts.
 
-| Existing tool | Target minimum grant and business restriction |
+| Tool | Minimum grant and business restriction |
 | --- | --- |
 | `get_invoice_status` | Read; stored invoice belongs to the authorized biller and management group |
 | `preview_invoice_draft` | Read; calculation uses an authorized biller profile and customer, without issuing or sending an invoice |
@@ -103,43 +114,31 @@ Do not automatically add an unrequested read or draft scope. Reject an unusable/
 
 ## Static client registration
 
-The registry is provider-neutral. Configuration must distinguish public and confidential clients and their permitted grants, exact callbacks, allowed resources and scopes. Public clients use PKCE, not embedded secrets. A confidential client's authentication method and key/secret handling must be implemented explicitly; the initial framework public-client allowlist is not that implementation.
-
-The following is a **conceptual schema**, not an existing bindable option or usable production configuration:
-
-```json
-{
-  "OAuth": {
-    "Clients": [
-      {
-        "ClientId": "OPERATOR_SUPPLIED_CLIENT_ID",
-        "ClientType": "Public",
-        "RedirectUris": ["https://client.example.invalid/exact-callback"],
-        "AllowedResources": ["https://invoicing.example.invalid/mcp"],
-        "AllowedScopes": ["invoicing.mcp.read", "invoicing.mcp.draft"]
-      }
-    ]
-  }
-}
-```
-
-Use operator-supplied values from the actual client configuration. No wildcard callbacks, guessed ChatGPT identifiers or production secrets belong in examples. Missing/invalid required registration or issuer/resource configuration must fail closed.
+The [authority configuration](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthOptions.cs)
+binds `InvoiceMcpOAuthOptions` with one issuer, one MCP resource and a static
+client registry. Every client needs an exact callback and S256 PKCE. The
+confidential ChatGPT registration also needs a secret. The service stores
+its SHA-256 digest. Keep the original in the protected connection and the
+matching GitHub environment secret. Use the [pilot inputs](environment-configuration.md#invoicing-owned-mcp-oauth-test-pilot)
+and the callback displayed by ChatGPT. No dynamic registration URL is required.
 
 ## Endpoint and discovery contract
 
-| Target surface | Responsibility | Inspected status |
-| --- | --- | --- |
-| `/oauth/authorize` | Validate static client, callback, resource, requested scopes and S256 PKCE; start/continue protected login | Not implemented by this docs change |
-| `/oauth/token` | Dispatch supported grants; authorization-code redemption and service-owned RFC 8693 exchange; OAuth JSON/no-store responses | Not implemented by this docs change |
-| RFC 8414 authorization-server metadata | Publish the stable Invoicing issuer and actual endpoints, grants, client-auth policy and S256 support | New Invoicing metadata required |
-| `/.well-known/oauth-protected-resource/mcp` | RFC 9728 resource metadata pointing to Invoicing's authorization server and supported scopes | Existing endpoint is tied to optional Entra settings; must be replaced at cutover |
-| `/mcp` | Validate the Invoicing token for the exact MCP resource and enforce scopes/ownership | Existing SDK transport and tools should be reused; auth path must change |
+| Route | Behavior |
+| --- | --- |
+| `GET /oauth/authorize` | Validate the client, callback, resource, requested scopes and S256 challenge before displaying the form. |
+| `POST /oauth/login` | Authenticate and check the business binding. Return the code, supplied state and configured issuer to the validated callback. |
+| `POST /oauth/token` | [Redeem the authorization code](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthToken.cs) once for an MCP access token. Only the authorization-code grant is supported. |
+| `POST /token` | [Exchange an Identity assertion](identity-business-binding.md) for application access. This exchange rejects MCP scopes and its token cannot authorize MCP. |
+| `GET /.well-known/oauth-authorization-server` | Publish the configured issuer, authorization and token URLs, S256 support and client authentication methods. |
+| `GET /.well-known/oauth-protected-resource/mcp` | Advertise the exact MCP resource, Invoicing authorization server and available scopes. |
+| `POST /mcp` | Validate the grant and enforce tool permissions and business ownership. |
 
-Use the canonical deployed issuer and resource identifiers, not a Host header or a guessed public URL. RFC 8707 resource binding must survive authorization, code storage, token redemption and access-token validation. Include RFC 9207 `iss` in authorization responses, consistent with the metadata issuer. Select the correct well-known metadata location for the actual issuer path and verify discovery with the real client; this guide does not invent a production issuer or claim a particular MCP specification release was deployed.
-
-The existing [Placeholder.Auth](../src/Niobium.Invoicing.Server/Placeholder.cs) declares a GET token binding and returns an empty success fallback. The new token route must accept POST and fail closed when its intended handler is missing. Merely changing the framework package does not change Functions routing.
-
-Do not place both grants behind generic middleware that rejects `authorization_code` or all scope parameters. Invoicing needs one intentional grant dispatcher and service-specific authorization/issuance. Also inspect the shared builder's custom-claim prefixing before using it for standard OAuth claims; adding a custom entitlement named `scope` is not proof that the result has the intended standard scope claim.
+When OAuth is disabled the two [discovery routes](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthDiscovery.cs)
+return HTTP 404 with caching disabled. The MCP endpoint challenges with
+`Bearer` alone. When enabled, resource binding uses configured identifiers
+through authorization, storage, redemption and access-token validation.
+The callback's `iss` must match the discovered issuer.
 
 ## Authorization transaction and code lifecycle
 
@@ -159,7 +158,10 @@ stateDiagram-v2
     Rejected --> [*]
 ```
 
-Store a transaction's validated client, exact redirect URI, resource, scope request, S256 challenge, state, browser/session binding and expiry. A code additionally binds the authorized service subject and granted scopes. Do not accept the caller's later request as a replacement for those stored values. Validate the verifier and all required bindings, then redeem with an atomic distributed operation so concurrent requests cannot both succeed. The persistence implementation, expiry policy and secure code representation are outstanding design-to-code work; an in-memory dictionary does not prove correctness across Functions instances.
+The Table transaction stores the validated request, browser binding and
+expiry. Sign-in binds the approved subject and grant. Redemption verifies
+the client, exact callback, resource and S256 verifier before a conditional
+update. Only one competing redemption can commit. [Storage and cleanup](authentication-rollout.md#invoicing-oauth-implementation-and-test-pilot-issue-74)
 
 Return OAuth errors without echoing assertions, code verifiers or sensitive validation details. Protect token and callback responses against caching and credential leakage. A failed/expired/replayed code must not create another access token. Define and test persistence failure behavior explicitly; do not report successful redemption when durable state is uncertain.
 
@@ -167,4 +169,7 @@ Return OAuth errors without echoing assertions, code verifiers or sensitive vali
 
 [DependencyModule.AddInvoicing](../src/Niobium.Invoicing.Server/DependencyModule.cs) already selects `AddProfile(useServicePrincipalAuthentication: true)`. Preserve that workload path and follow the [canonical Profile trust guide](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/profile-workload-trust.md). Validate the Invoicing user locally, then make an independently authorized server-to-server call. Never forward the incoming Invoicing bearer token to Identity.
 
-At verified cutover, remove the customer Entra fallback, `tid`/`oid` account mappings, customer consent instructions and obsolete settings/secrets. Keep managed identities, workload Entra authentication and Azure deployment credentials. The [migration checklist](authentication-rollout.md) separates these operations and their evidence.
+The MCP endpoint no longer loads customer Entra mappings or registers a
+customer Entra bearer handler. Keep managed identities, workload Entra
+authentication and Azure deployment credentials. The [migration checklist](authentication-rollout.md)
+covers verification before deploying this change.

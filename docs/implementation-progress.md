@@ -28,8 +28,17 @@ PR #78 shipped the single-use authorization-code store. The OAuth pilot adds
 discovery, sign-in through Identity and scoped MCP grants behind an explicit
 setting. An earlier Azure TEST run verified the disabled configuration on
 `858c9d8`. Local tests cover draft preview, read-only grants, ownership and
-draft attribution. The new authority still needs a signed-in TEST run with the
-registered client and a ChatGPT check before retiring the customer Entra path.
+draft attribution.
+
+The [enabled TEST rerun](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49112031746/attempts/2)
+on `d9ee67e` passed 86 deployed tests and five read-only checks in each suite.
+The [candidate](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49112031746/artifacts/16724196264)
+exercised registered-client sign-in, redemption, ownership, scope restrictions
+and all four tools. The [reviewed suite](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49112031746/artifacts/16724997128)
+checked public discovery. The [production rerun](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49116572594/attempts/2)
+passed its five read-only checks on `43d149c` with customer OAuth disabled.
+The real ChatGPT check is a separate cutover requirement. The earlier
+Entra results below apply only to that previous login method.
 [Disabled run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/48921775345) ·
 [Pilot steps](authentication-rollout.md#chatgpt-verification-before-cutover) ·
 [Issue #74](https://github.com/niobium-nz/Niobium.Invoicing/issues/74)
@@ -105,7 +114,7 @@ creation with the same ID and input returned the original creation time and
 content. TEST telemetry recorded one `AddEntity` result for the original save.
 On 4 December, the connector retrieved the same saved draft and reproduced
 the preview amounts.
-[ChatGPT configuration](invoice-mcp.md#existing-chatgpt-with-entra-oauth---superseded-target) ·
+[ChatGPT configuration](https://github.com/niobium-nz/Niobium.Invoicing/blob/43d149c075192a62c5ace7feba01a2181d9313f7/docs/invoice-mcp.md#existing-chatgpt-with-entra-oauth---superseded-target) ·
 [Azure TEST deployment](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46927099265/attempts/2)
 
 ## B07 deployment readiness evidence
@@ -375,7 +384,7 @@ invoices.
 Protected-resource discovery advertises the tenant's Entra OAuth 2.1 endpoint
 with the PKCE metadata required by ChatGPT. The signed access-token checks use
 the documented Entra v2 issuer. The HTTP tests verify both settings.
-[MCP discovery and verification](invoice-mcp.md#existing-chatgpt-with-entra-oauth---superseded-target)
+[MCP discovery and verification](https://github.com/niobium-nz/Niobium.Invoicing/blob/43d149c075192a62c5ace7feba01a2181d9313f7/docs/invoice-mcp.md#existing-chatgpt-with-entra-oauth---superseded-target)
 
 PR #39 merged at `da69bcaba2160c88d7c59422ff54cf3ec7e7d4f3`. The Release build
 passed 316 Core and 199 component and loopback storage cases with 93.27% combined
@@ -389,7 +398,7 @@ live verification used the approved Entra account and ChatGPT client.
 [TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46526356971) ·
 [Production run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46533369419) ·
 [Package run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46533369332) ·
-[MCP access and verification guide](invoice-mcp.md#existing-chatgpt-with-entra-oauth---superseded-target)
+[MCP access and verification guide](https://github.com/niobium-nz/Niobium.Invoicing/blob/43d149c075192a62c5ace7feba01a2181d9313f7/docs/invoice-mcp.md#existing-chatgpt-with-entra-oauth---superseded-target)
 
 ## Recipient-link checks (1 December 2026, Pacific/Auckland)
 

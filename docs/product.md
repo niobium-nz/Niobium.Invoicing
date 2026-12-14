@@ -11,7 +11,7 @@ Historical usage was one owner issuing invoices through a separate UI, plus priv
 | Management group / invoicing tenant | Groups separate biller businesses; intended shared defaults include tax, language, region and timezone. No management-policy engine is implemented here. |
 | Biller | Business issuing invoices to its own customers, with its own access, contact and payment details. Exactly one management group per biller (Q12). |
 | Billee | Customer receiving an invoice. Need not register or possess a service user principal to follow an invoice link. |
-| Agent / historical UI | Consumer acting for a biller. MCP tools grant status reads and draft operations by role. Delegated Entra accounts are mapped to a biller and management group. |
+| Agent / historical UI | Consumer acting for a biller. The MCP OAuth grant covers status reads and approved draft operations for the mapped biller and management group. |
 | Niobium.Store | Owner-confirmed private producer of `IssueInvoiceCommand` messages. Its implementation was outside discovery scope. |
 | Notification sender tenant | The invoicing biller, with sender branding/address managed by the separate Notification service. |
 | Service owner/operator | Product owner confirmed these requirements. Future support, release ownership and escalation commitments remain Unknown. |
@@ -36,7 +36,7 @@ For example, an invoicing management group can oversee a restaurant and a playgr
 | Delivery confirmation | Verified in Azure test and deployed | A verified recipient mail-server receipt updates invoice status. Legacy enqueue-only records retain unknown confirmation. [Release evidence](https://github.com/niobium-nz/Niobium.Invoicing/pull/36) |
 | Manual bank-transfer settlement | Implemented | Authenticated immutable receipts, partial and full reversals, exact retries and committed balances record external payment evidence. [Payment contract](invoice-payments.md) |
 | Processor collection/direct debit/reconciliation | Planned | No processor integrations or reconciliation workflows |
-| MCP tools | Status, draft preview and saved drafts deployed | Live ChatGPT TEST verified Entra consent, invoice status, preview, draft save, retrieval and idempotent replay. [MCP](invoice-mcp.md) |
+| MCP tools | Status, draft preview and saved drafts deployed | The [private ChatGPT pilot](authentication-rollout.md#chatgpt-verification-before-cutover) uses Invoicing OAuth. See [verification evidence](implementation-progress.md#b10-invoicing-owned-mcp-oauth) for the client and deployment status. |
 | Ten-year retention and version audit | Committed history and authenticated browsing delivered. Audited soft deletion in verification. | Ten-year retention clock, holds and operational recovery targets still need validation. [History](invoice-history.md) |
 | Accounting | Out of scope | Q01 |
 

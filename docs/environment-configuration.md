@@ -57,8 +57,8 @@ customer OAuth settings out of production until those features are enabled.
 Keep the existing neutral deployment names. Variables include `AZURE_LOCATION`
 and `AZURE_RESOURCE_GROUP`. Secrets include `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
 `AZURE_SUBSCRIPTION_ID`, `CUSTOM_DOMAIN_NAME` and the existing `APPSETTING_*`
-inputs. The optional `APPSETTING_INVOICEMCPENTRACONFIGURATION` belongs only to
-legacy customer Entra access. Release inputs `MAJOR_VERSION`, `MINOR_VERSION`
+inputs. See [customer Entra retirement](delivery-and-operations.md#retiring-customer-entra-access)
+for the obsolete customer setting. Release inputs `MAJOR_VERSION`, `MINOR_VERSION`
 and `NUGET_USER` retain their current scopes and names. Production uses
 `APPSETTING_BILLINGOPTIONS__INVOICETOKENSECRETSALT`,
 `APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENSECRET`,
