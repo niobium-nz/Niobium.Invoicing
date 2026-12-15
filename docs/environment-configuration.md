@@ -25,7 +25,7 @@ belong only in runners and must never authorize sign-in, MCP or API access.
 [installed workflow](../.github/workflows/azure-deploy.yml) uses
 `REFERENCE_INVOICE_BILLER` and `REFERENCE_MANAGEMENT_GROUP_ID` with
 `IDENTITY_MAPPED_SUBJECT_ID` to build the live TEST authorization binding.
-Keep that pilot input intact until the service and replacement workflow
+Keep that pilot input intact until the service and the staged workflow
 retire the entire binding together. Never substitute `TEST_INVOICE_BILLER`
 or another fixture in the binding. The management group input has no
 runner use. Retire `REFERENCE_MANAGEMENT_GROUP_ID` without a replacement.
@@ -149,8 +149,11 @@ signing. Clear the pilot commit and redeploy to disable the authority.
 these fields for the previous sign-in model. Keep `MCP_OAUTH_ACCESS` unset
 or `disabled`. Do not create a per-user mapping or enable the pilot.
 Public enrollment requires a reviewed service and workflow release. The
-[release requirements](delivery-and-operations.md#requirements-for-public-registration)
-cover both environments.
+[staged inputs](delivery-and-operations.md#staged-public-registration-workflow)
+describe that proposal. They do not authorize production activation.
+The proposed [runner isolation and TEST prerequisites](delivery-and-operations.md#deployment-authority)
+are separate from runtime authorization. Do not change the installed pilot
+until the replacement is reviewed.
 
 Use [Invoicing → Settings → Environments → prod](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments).
 Keep sign-in disabled until [public enrollment](identity-business-binding.md) is available. Keep the production
