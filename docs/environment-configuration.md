@@ -37,22 +37,23 @@ unset until the ChatGPT client is ready.
 | `REFERENCE_INVOICE_BILLER` | Variable | test and prod |
 | `REFERENCE_INVOICE_ID` | Variable | test and prod |
 | `REFERENCE_INVOICE_TOKEN` | Secret | prod read-only check |
-| `IDENTITY_APPLICATION_ID` | Variable | test |
-| `IDENTITY_ASSERTION_ISSUER` | Variable | test |
-| `IDENTITY_ASSERTION_PUBLIC_KEY` | Variable | test |
+| `IDENTITY_APPLICATION_ID` | Variable | test and enabled prod OAuth |
+| `IDENTITY_ASSERTION_ISSUER` | Variable | test and enabled prod OAuth |
+| `IDENTITY_ASSERTION_PUBLIC_KEY` | Variable | test and enabled prod OAuth |
 | `IDENTITY_EXCHANGE_CLIENT_ID` | Variable | test |
 | `IDENTITY_EXCHANGE_RESOURCE` | Variable | test |
-| `IDENTITY_MAPPED_SUBJECT_ID` | Variable | test |
+| `IDENTITY_MAPPED_SUBJECT_ID` | Variable | test and enabled prod OAuth |
 | `REFERENCE_MANAGEMENT_GROUP_ID` | Variable | test |
 | `TEST_NOTIFICATION_RECIPIENT` | Secret | test |
 
 Configure the [five pilot inputs](#invoicing-owned-mcp-oauth-test-pilot)
 separately when enabling customer OAuth in TEST.
 
-Identity and OAuth inputs configure the service's trust, client and business
-binding. These roles have the same meaning in any environment. Production
-keeps its existing Identity settings. Leave the exchange, pilot binding and
-customer OAuth settings out of production until those features are enabled.
+Production keeps its existing Identity settings with customer OAuth off.
+For [production MCP OAuth](#production-mcp-oauth), supply production values
+for the four shared Identity variables and the settings below. The application
+exchange at `/token` remains separate. Its TEST settings are unnecessary for
+ChatGPT.
 
 Keep the existing neutral deployment names. Variables include `AZURE_LOCATION`
 and `AZURE_RESOURCE_GROUP`. Secrets include `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
@@ -122,6 +123,60 @@ deployment and reference invoice before submitting credentials.
 Keep this signing key separate from recipient-link
 signing. Clear the pilot commit and redeploy to disable the authority.
 [ChatGPT form and acceptance steps](authentication-rollout.md#chatgpt-verification-before-cutover) · [Workflow activation](delivery-and-operations.md#invoicing-owned-mcp-oauth-test-workflow)
+
+## Production MCP OAuth
+
+**Staged for review.** The [proposed publish step](../.github/reviewed-pipelines/azure-deploy.yml)
+is inactive. Keep `MCP_OAUTH_ACCESS` unset while preparing these inputs.
+Wait for a separate reviewed release to install this workflow and keep
+transaction expiry running after deactivation. The current production job
+continues to ignore these settings.
+
+Use [Invoicing → Settings → Environments → prod](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments).
+Prepare the settings before selecting a grant. Keep the production
+`REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID` and `REFERENCE_INVOICE_TOKEN`
+for read-only checks. The workflow never uses those inputs to authorize
+a customer. The existing `CUSTOM_DOMAIN_NAME` secret must contain exactly
+`api.invoicing.niobium.co.nz`.
+
+| Name | Kind | Value for this environment |
+| --- | --- | --- |
+| `IDENTITY_APPLICATION_ID` | Variable | Registered production Invoicing application GUID in Niobium.Identity |
+| `IDENTITY_ASSERTION_ISSUER` | Variable | Exact issuer of the signed production Identity assertion |
+| `IDENTITY_ASSERTION_PUBLIC_KEY` | Variable | Matching multiline RSA public key in PEM format with BEGIN PUBLIC KEY and END PUBLIC KEY lines |
+| `IDENTITY_MAPPED_SUBJECT_ID` | Variable | Authenticated Identity user's GUID for that application |
+| `MCP_BILLER_ID` | Variable | GUID of the production biller explicitly authorized for this account |
+| `MCP_MANAGEMENT_GROUP_ID` | Variable | GUID of that biller's management group in Invoicing and Profile partition in Identity |
+| `MCP_OAUTH_CLIENT_ID` | Variable | Dedicated production client ID, 1 to 128 letters, digits or `._~-` |
+| `MCP_OAUTH_CALLBACK` | Variable | Exact HTTPS redirect URI issued for this ChatGPT plugin under `https://chatgpt.com/`. Preserve the path and trailing slash. |
+| `MCP_OAUTH_CLIENT_SECRET` | Secret | Fresh confidential client secret shared only with the production plugin. Use 32 random bytes encoded as hex. |
+| `MCP_OAUTH_SIGNING_KEY` | Secret | Independent server key with at least 32 random bytes encoded as standard Base64 |
+| `MCP_OAUTH_ACCESS` | Variable | Set last. Leave unset or use `disabled` for no sign-in. Use `read` for the three read tools or `read-draft` to also allow saving drafts. |
+
+Use nonempty hyphenated GUIDs without braces for all four IDs. Confirm
+the [Identity application and subject](identity-business-binding.md) and
+[Profile grant](identity-profile-environments.md) with the account owner.
+The existing Profile workload identity and read-only partition grant stay
+in Niobium.Identity. Do not copy TEST credentials, the pilot commit selector
+or a user's password into production settings.
+
+Store both generated secrets securely before saving the GitHub values.
+The deployment supplies only the client's SHA-256 digest to the registry
+and initializes `INVOICEMCPOAUTHOPTIONS--SIGNINGKEY` in
+`niobiuminvoicing-kv-prod` if absent. Confirm the deployment identity can
+list, read and set secrets there, and the Function identity can read them.
+No manual secret creation is required.
+Keep the signing key separate from invoice and recipient-link keys.
+To rotate the client secret, change it in both GitHub and the plugin,
+redeploy the current release and reconnect.
+
+Once that release is current, select `read` and deploy the current merge
+through Azure Deployment. Verify the five read-only checks and connect the
+private production plugin with the mapped account. Use the issuer
+`https://api.invoicing.niobium.co.nz` and resource
+`https://api.invoicing.niobium.co.nz/mcp`. Request only `invoicing.mcp.read`
+for the initial status check. For draft creation, select `read-draft`, redeploy
+and reconnect with both read and `invoicing.mcp.draft` scopes.
 
 ## Invoice terminology and dependency mapping
 

@@ -51,6 +51,14 @@ class ProductionMcpTests(unittest.TestCase):
         self.assertIn("github.event.pull_request.merged == true", self.other_steps)
         self.assertIn("--require-fixture", self.other_steps)
 
+    def test_production_inventory_lists_every_input_and_access_mode(self):
+        inventory = (GITHUB.parent / "docs/environment-configuration.md").read_text().split(
+            "## Production MCP OAuth")[1].split("## Invoice terminology")[0]
+        for name in self.settings:
+            self.assertIn(f"`{name}`", inventory)
+        for mode in ("disabled", "read", "read-draft"):
+            self.assertIn(f"`{mode}`", inventory)
+
     def test_only_opted_in_production_publish_receives_its_secrets(self):
         self.assertNotIn("MCP_OAUTH", self.other_steps)
         self.assertNotIn("REFERENCE_", self.inputs + self.script)
@@ -76,12 +84,17 @@ class ProductionMcpTests(unittest.TestCase):
             [[ "$VAULT" != lookup-failed ]]
             return
           fi
-          [[ "$2" == secret && "$*" == *"INVOICEMCPOAUTHOPTIONS--SIGNINGKEY"* ]] || exit 42
+          [[ "$2" == secret && ( "$3" == list || "$*" == *"INVOICEMCPOAUTHOPTIONS--SIGNINGKEY"* ) ]] || exit 42
           echo "$3" >&2
           case "$3" in
             list)
-              [[ "$VAULT" != list-failed ]] || return 1
-              if [[ "$VAULT" == missing || "$VAULT" == write-failed ]]; then echo 0; else echo 1; fi ;;
+              case "$VAULT" in
+                list-failed) echo '[]'; return 1 ;;
+                bad-metadata) echo '[{}]' ;;
+                missing|write-failed) echo '[{"name":"OTHER"}]' ;;
+                lowercase) echo '[{"name":"invoicemcpoauthoptions--signingkey"}]' ;;
+                *) echo '[{"name":"INVOICEMCPOAUTHOPTIONS--SIGNINGKEY"}]' ;;
+              esac ;;
             set)
               [[ "$*" == *"--output none"* && "$8" == --file && "$(<"$9")" == "$EXPECTED_KEY" ]] || exit 43
               [[ "$VAULT" != write-failed ]] ;;
@@ -120,7 +133,7 @@ class ProductionMcpTests(unittest.TestCase):
         for name in ("MCP_OAUTH_CLIENT_SECRET", "MCP_OAUTH_SIGNING_KEY", "IDENTITY_ASSERTION_PUBLIC_KEY"):
             self.assertNotIn(self.settings[name], result.stdout + result.stderr)
         self.assertEqual(success, result.returncode == 0, result.stderr)
-        if vault in ("lookup-failed", "list-failed", "write-failed", "read-failed", "invalid"):
+        if vault in ("lookup-failed", "list-failed", "bad-metadata", "write-failed", "read-failed", "invalid"):
             self.assertEqual(["package"], result.stdout.splitlines())
             self.assertNotIn("provision", result.stderr)
             return result.stderr.splitlines()
@@ -141,8 +154,10 @@ class ProductionMcpTests(unittest.TestCase):
             self.assertEqual({IDENTITY + "AUDIENCE": "existing"}, self.publish(settings))
 
     def test_first_activation_seeds_the_key_before_app_settings_and_stops_on_vault_errors(self):
-        self.assertEqual(self.publish(self.settings), self.publish(self.settings, vault="missing"))
-        for failure in ("lookup-failed", "list-failed", "write-failed", "read-failed", "invalid"):
+        existing = self.publish(self.settings)
+        self.assertEqual(existing, self.publish(self.settings, vault="lowercase"))
+        self.assertEqual(existing, self.publish(self.settings, vault="missing"))
+        for failure in ("lookup-failed", "list-failed", "bad-metadata", "write-failed", "read-failed", "invalid"):
             with self.subTest(failure=failure):
                 calls = self.publish(self.settings, success=False, vault=failure)
                 self.assertEqual(failure == "write-failed", "set" in calls)

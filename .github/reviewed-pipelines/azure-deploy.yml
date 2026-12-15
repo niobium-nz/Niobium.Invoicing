@@ -554,8 +554,18 @@ jobs:
             vault=niobiuminvoicing-kv-prod
             key_name=INVOICEMCPOAUTHOPTIONS--SIGNINGKEY
             az keyvault show --resource-group "$AZURE_RESOURCE_GROUP" --name "$vault" --only-show-errors --output none
-            count="$(az keyvault secret list --vault-name "$vault" --only-show-errors --output tsv \
-              --query "length([?name=='$key_name'])")"
+            # Key Vault names are case-insensitive. Never treat a failed listing as an empty vault.
+            count="$(az keyvault secret list --vault-name "$vault" --only-show-errors --output json | python3 -c '
+          import json, sys
+          try:
+              records = json.load(sys.stdin)
+              if not isinstance(records, list):
+                  raise ValueError()
+              names = [record["name"].lower() for record in records]
+          except (ValueError, TypeError, KeyError, AttributeError):
+              raise SystemExit("Invalid production vault metadata") from None
+          print(names.count(sys.argv[1].lower()))
+          ' "$key_name")"
             if [[ "$count" == 0 ]]; then
               (
                 key_file="$(mktemp)"
