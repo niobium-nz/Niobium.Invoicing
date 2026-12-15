@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import textwrap
 import unittest
 import uuid
@@ -64,12 +65,36 @@ class ProductionMcpTests(unittest.TestCase):
                 context = "secrets" if name == "CUSTOM_DOMAIN_NAME" else "vars"
                 self.assertIn(name + ": ${{ " + context + "." + name + " }}", self.inputs)
 
-    def publish(self, settings, success=True):
+    def publish(self, settings, success=True, vault="existing"):
         # Emit only the names and selected non-secret projections of this isolated environment.
         stub = """
+        az() {
+          [[ "$1" == keyvault && "$*" == *"niobiuminvoicing-kv-prod"* && "$*" != *"$EXPECTED_KEY"* ]] || exit 40
+          if [[ "$2" == show ]]; then
+            [[ "$*" == *"--resource-group fixture-prod"* && "$*" == *"--output none"* ]] || exit 41
+            echo lookup >&2
+            [[ "$VAULT" != lookup-failed ]]
+            return
+          fi
+          [[ "$2" == secret && "$*" == *"INVOICEMCPOAUTHOPTIONS--SIGNINGKEY"* ]] || exit 42
+          echo "$3" >&2
+          case "$3" in
+            list)
+              [[ "$VAULT" != list-failed ]] || return 1
+              if [[ "$VAULT" == missing || "$VAULT" == write-failed ]]; then echo 0; else echo 1; fi ;;
+            set)
+              [[ "$*" == *"--output none"* && "$8" == --file && "$(<"$9")" == "$EXPECTED_KEY" ]] || exit 43
+              [[ "$VAULT" != write-failed ]] ;;
+            show)
+              [[ "$VAULT" != read-failed ]] || return 1
+              if [[ "$VAULT" == invalid ]]; then echo invalid; else echo "$EXPECTED_KEY"; fi ;;
+            *) exit 44 ;;
+          esac
+        }
         azd() {
           [[ -z "${MCP_OAUTH_CLIENT_SECRET+x}${MCP_OAUTH_SIGNING_KEY+x}" ]] || exit 33
           if [[ "$1" == provision && "$MCP_OAUTH_ACCESS" == read* ]]; then
+            echo provision >&2
             [[ "$APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY" == "$EXPECTED_KEY" ]] || exit 34
           else
             [[ -z "${APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY+x}" ]] || exit 35
@@ -86,16 +111,27 @@ class ProductionMcpTests(unittest.TestCase):
         }
         """
         env = {"PATH": os.environ["PATH"], IDENTITY + "AUDIENCE": "existing",
+               "AZURE_RESOURCE_GROUP": "fixture-prod", "VAULT": vault,
                "EXPECTED_KEY": self.settings["MCP_OAUTH_SIGNING_KEY"], **settings}
-        result = subprocess.run(["bash", "-e"], input=textwrap.dedent(stub) + self.script,
-                                env=env, text=True, capture_output=True)
+        with tempfile.TemporaryDirectory() as temp:
+            result = subprocess.run(["bash", "-e"], input=textwrap.dedent(stub) + self.script,
+                                    env=env | {"TMPDIR": temp}, text=True, capture_output=True)
+            self.assertEqual([], list(Path(temp).iterdir()))
         for name in ("MCP_OAUTH_CLIENT_SECRET", "MCP_OAUTH_SIGNING_KEY", "IDENTITY_ASSERTION_PUBLIC_KEY"):
             self.assertNotIn(self.settings[name], result.stdout + result.stderr)
         self.assertEqual(success, result.returncode == 0, result.stderr)
+        if vault in ("lookup-failed", "list-failed", "write-failed", "read-failed", "invalid"):
+            self.assertEqual(["package"], result.stdout.splitlines())
+            self.assertNotIn("provision", result.stderr)
+            return result.stderr.splitlines()
         if not success:
             self.assertEqual("", result.stdout, "validation must precede every azd command")
             self.assertIn("Invalid", result.stderr)
             return
+        sequence = []
+        if settings.get("MCP_OAUTH_ACCESS") in ("read", "read-draft"):
+            sequence = ["lookup", "list"] + (["set"] if vault == "missing" else []) + ["show", "provision"]
+        self.assertEqual(sequence, result.stderr.splitlines())
         lines = result.stdout.splitlines()
         self.assertEqual(["package", "provision", "deploy"], [line for line in lines if "=" not in line])
         return dict(line.split("=", 1) for line in lines if "=" in line)
@@ -103,6 +139,13 @@ class ProductionMcpTests(unittest.TestCase):
     def test_absent_or_disabled_preserves_existing_production_identity(self):
         for settings in ({}, {**self.settings, "MCP_OAUTH_ACCESS": "disabled"}):
             self.assertEqual({IDENTITY + "AUDIENCE": "existing"}, self.publish(settings))
+
+    def test_first_activation_seeds_the_key_before_app_settings_and_stops_on_vault_errors(self):
+        self.assertEqual(self.publish(self.settings), self.publish(self.settings, vault="missing"))
+        for failure in ("lookup-failed", "list-failed", "write-failed", "read-failed", "invalid"):
+            with self.subTest(failure=failure):
+                calls = self.publish(self.settings, success=False, vault=failure)
+                self.assertEqual(failure == "write-failed", "set" in calls)
 
     def test_client_and_binding_agree_for_each_grant(self):
         for access in ("read", "read-draft"):

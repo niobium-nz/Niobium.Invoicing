@@ -549,6 +549,36 @@ jobs:
           unset MCP_OAUTH_CLIENT_SECRET MCP_OAUTH_SIGNING_KEY
           azd package --no-prompt
           if [[ -n "${signing_key:-}" ]]; then
+            # ARM can restart the worker before the postprovision hook. Seed a missing
+            # key first, then require a readable key before publishing enabled settings.
+            vault=niobiuminvoicing-kv-prod
+            key_name=INVOICEMCPOAUTHOPTIONS--SIGNINGKEY
+            az keyvault show --resource-group "$AZURE_RESOURCE_GROUP" --name "$vault" --only-show-errors --output none
+            count="$(az keyvault secret list --vault-name "$vault" --only-show-errors --output tsv \
+              --query "length([?name=='$key_name'])")"
+            if [[ "$count" == 0 ]]; then
+              (
+                key_file="$(mktemp)"
+                trap 'rm -f "$key_file"' EXIT
+                printf '%s' "$signing_key" > "$key_file"
+                az keyvault secret set --vault-name "$vault" --name "$key_name" --file "$key_file" \
+                  --only-show-errors --output none
+              )
+            elif [[ "$count" != 1 ]]; then
+              echo "Unexpected production OAuth signing key metadata" >&2
+              exit 1
+            fi
+            az keyvault secret show --vault-name "$vault" --name "$key_name" --only-show-errors \
+              --query value --output tsv | python3 -c '
+          import base64, sys
+          try:
+              key = base64.b64decode(sys.stdin.buffer.read().strip(), validate=True)
+          except ValueError:
+              raise SystemExit("Invalid production OAuth vault key") from None
+          if len(key) < 32:
+              raise SystemExit("Missing or short production OAuth vault key")
+          '
+            # Keep rotation and reference refresh in the generic postprovision hook.
             export APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY="$signing_key"
           fi
           azd provision --no-state --no-prompt
