@@ -43,7 +43,7 @@ Evidence: [Invoice](../src/Niobium.Invoicing.Contracts/Invoice.cs), [InvoiceItem
 | InvoiceItem | `Invoice` issue instant mapped to the same reverse invoice timestamp | `ID` converted to decimal text | Query all lines by invoice ID; replace supplied set; no biller/group column in key |
 | Billee | `Biller.ToKey()` | `ID.ToKey()` | Retrieve customer within biller; direct personalized CRUD |
 | Billable | No key attributes or PartitionKey property declared | No key attribute or RowKey property declared | Direct resource entitlement exists; no app catalog flow or complete mapped schema established |
-| Biller | External IProfile PartitionKey = group | External IProfile RowKey = biller/user | Retrieved via profile HTTP service, not a local Biller repository |
+| Biller | External IProfile PartitionKey = group = registered App ID | External IProfile RowKey = [biller](identity-business-binding.md), a user or trusted website | Retrieved via profile HTTP service, not a local Biller repository |
 | Role / Entitlement | Framework-managed schema | Framework-managed schema | Access-token role and entitlement lookup; lifecycle/administration external |
 
 Default keys use hyphenated GUID strings. Framework legacy GUID formatting can differ, but this app does not enable it. Reverse invoice IDs use `anchorUnixMilliseconds - createdUnixMilliseconds`, with anchor **2100-01-01 UTC** in the matched default; a framework legacy option uses 2050. The app does not enable that option. `Invoice.ParseID` encodes/decodes; `GetFullID` is `invoiceID@biller`. Owner shorthand “timestamp ID” must not be substituted for this wire encoding. `InvoiceItem.BuildNew` uses ordinary Unix milliseconds for the line ID; its public `BuildRowKey` takes `int` even though ID is `long`.
@@ -94,7 +94,7 @@ Source: [Biller.cs](../src/Niobium.Invoicing.Contracts/Biller.cs).
 | Field | C# type / modifier | Meaning and behavior |
 | --- | --- | --- |
 | `PartitionKey` | `Guid` | Management-group identifier exposed by IProfile.GetTenant; profile storage is external. |
-| `RowKey` | `Guid` | Biller/user identifier exposed by IProfile.GetUser; copied to Invoice.Biller. |
+| `RowKey` | `Guid` | Billing Profile ID exposed by IProfile.GetUser. Interactive users use their User ID. A trusted website may use a dedicated GUID. Copied to Invoice.Biller. |
 | `Timestamp` | `DateTimeOffset?` | Optional upstream profile modification timestamp. |
 | `ETag` | `string?` | Optional upstream profile concurrency metadata. |
 | `AddressLine1` | `string?` | First postal-address line. |

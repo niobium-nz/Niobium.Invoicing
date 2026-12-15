@@ -1,5 +1,16 @@
 # Which Identity service does Invoicing use?
 
+**Workload registration.** Ask the Identity operator to pair this environment's
+managed identity client ID (`PROFILE_APP_CLIENT_ID`) with each logical
+`PROFILE_APP_ID`. This is the group GUID, expected assertion audience and
+Profile partition. The separate SDK `ProfileOptions.ProfileAppID` selects
+the Entra API resource. GET requires read. The planned registration API
+needs explicit write access and [safe first insertion](https://github.com/niobium-nz/Niobium.Identity/issues/14).
+Authorize A1 and A2 independently even on one host. Reject an ungranted A3.
+See [independent grants](https://github.com/niobium-nz/Niobium.Identity/issues/11),
+[the provider contract](https://github.com/niobium-nz/Niobium.Identity/issues/12)
+and [the two biller paths](identity-business-binding.md).
+
 **Niobium rule:** A deployed service calls dependencies in its own environment. TEST calls TEST; PROD calls PROD. A missing TEST or DEV dependency is a deployment blocker, not permission to use production. Use a separate service, storage account and workload grant even when two environments intentionally share an Entra resource audience. Keep the normal table keys; do not add environment prefixes to simulate isolation.
 
 This page documents enforcement for **Invoicing → Identity Profile**. It does not certify every dependency in this or other repositories. See the [Identity provider's environment contract](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/identity-profile-environments.md) for the other half.

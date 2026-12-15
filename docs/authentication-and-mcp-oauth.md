@@ -59,23 +59,30 @@ Validate the client and callback **before** redirecting to login. An invalid or 
 
 ```mermaid
 flowchart LR
-    Assertion["Validated Identity assertion"]
-    App["Assertion audience and GroupSid identify integration"]
-    Subject["Identity subject"]
-    Lookup["Invoicing-owned entitlement and account lookup"]
-    Deny["Reject absent or unauthorized mapping"]
-    Biller["Authorized biller and management group"]
-    Grant["MCP resource and bounded permission grant"]
+    Assertion["Verified issuer, signature and lifetime"]
+    App["Exact audience and GroupSid = selected registered group A1"]
+    Subject["Sid = U1"]
+    Lookup["GetProfile for A1 and U1"]
+    Register["Collect billing information and create once"]
+    Deny["Stop on denial, incompatible data or service error"]
+    Grant["Authorize approved client, resource and requested scopes"]
     Assertion --> App
     Assertion --> Subject
     App --> Lookup
     Subject --> Lookup
-    Lookup -->|"Not authorized"| Deny
-    Lookup -->|"Authorized"| Biller
-    Biller --> Grant
+    Lookup -->|"Confirmed absent"| Register
+    Lookup -->|"Failure"| Deny
+    Lookup -->|"Valid billing profile"| Grant
+    Register -->|"Verified save"| Grant
+    Register -->|"Failure"| Deny
 ```
 
-In Identity's inspected `AuthenticationDomain.IssueTokenAsync`, the application GUID is supplied as both audience and the token builder's tenant argument. It must not be treated as an Invoicing management group. Likewise, an Identity user ID is not automatically an approved biller. Resolve the service's existing account/entitlement relationship and preserve Invoicing's rule that a biller belongs to exactly one management group. Where IDs intentionally coincide, prove that relationship from service policy rather than trusting caller input.
+The diagram shows the [public enrollment contract](identity-business-binding.md)
+for both TEST and PROD. The single-user pilot at `5c51c47` still requires a
+configured binding. Each group is a separate application. A2 on the same host
+requires an A2 assertion. No caller can use a request field to switch groups
+or bill for another user. The trusted website path runs through Service Bus
+and never confers interactive access.
 
 The generic exchange in Niobium 5.0.0 looks up roles using the assertion's identifiers. Before issuing service claims, Invoicing must resolve the authenticated subject to the biller and management group through its own authorization policy. Reject conflicting biller/group identifiers in routes or request bodies and continue enforcing stored ownership inside tools.
 

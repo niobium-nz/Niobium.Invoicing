@@ -1,5 +1,12 @@
 # Decisions, discrepancies and planned work
 
+**Owner clarification, 16 December 2026 NZDT.** Each management group registers
+its own Identity application with the same GUID. An interactive user registers
+as exactly one biller with their User ID. The [two biller paths](identity-business-binding.md)
+also cover trusted, manually provisioned website profiles. Apply the same rules
+in TEST and PROD. Test accounts, invoice references and recipients are runner
+inputs only. This supersedes earlier single-subject pilot assumptions.
+
 ## Owner decisions
 
 These entries preserve owner answers during discovery and approval. They are retrospective where they explain existing choices; no original decision dates are asserted. Approval on 2026-10-29 (Pacific/Auckland) authorized documentation and XML comments. Later implementation and delivery instructions superseded the original deployment prohibition; Q22-Q25 below and the [delivery guide](delivery-and-operations.md) define current authority. Production test-data mutations and production migrations remain prohibited.
