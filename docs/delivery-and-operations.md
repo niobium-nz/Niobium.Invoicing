@@ -55,10 +55,12 @@ The listener becomes active only when installed on the default branch. The initi
 
 ### GitHub environment setting names
 
-The [settings inventory](environment-configuration.md#required-environment-settings)
-lists the required names. Both TEST suites and the production verification
-job require the current names. The approved workflow is installed and
-readiness compares protected paths directly with immutable main.
+Use common runtime names with independent values. Prefix inputs used only for
+verification with `TEST_` even for production smoke tests. See [the migration
+table](environment-configuration.md#transition-from-the-pilot). The pilot
+descriptions below document the release at `5c51c47`. Keep customer sign-in
+disabled in production until [public enrollment](identity-business-binding.md)
+replaces the existing binding. Never assign customers through fixtures.
 
 ### Retiring customer Entra access
 

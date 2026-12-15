@@ -1,5 +1,10 @@
 # Product and requirements
 
+[Public biller registration](identity-business-binding.md) is the agreed product
+rule in both environments. A valid Identity user can enroll for free after
+sign-in. A private ChatGPT client registration controls client access. It
+does not select customers. The current single-account pilot is transitional.
+
 ## Purpose, people and scope
 
 **Owner-confirmed, [Q01/Q02](decisions-and-risks.md#owner-decisions):** the product is an invoicing service for small businesses, designed to become accessible through their AI agents. It owns invoice calculation, issuance, simple tax calculation and notification, with optional payment collection/direct debit and invoice/payment reconciliation planned. It is not an accounting system.

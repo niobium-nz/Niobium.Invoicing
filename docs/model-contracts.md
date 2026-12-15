@@ -29,7 +29,10 @@ Generic infrastructure types such as `StorageKey` legitimately describe storage.
 
 At inspected main `41deb0b`, [Biller](../src/Niobium.Invoicing.Contracts/Biller.cs)
 still exposes `PartitionKey` for management-group identity and `RowKey` for
-biller/user identity from the external profile service. This is legacy debt,
+biller identity from the external profile service. The partition is the
+registered Identity App ID for the management group. The [Profile row](identity-business-binding.md)
+uses the verified User ID for an interactive biller or an operator-provisioned
+GUID for a trusted website. A Profile need not have a Login or User. This is legacy debt,
 not a naming example for new models. The owner selected documentation now and
 a separate compatibility rollout for existing public contracts.
 

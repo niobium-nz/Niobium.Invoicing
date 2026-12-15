@@ -4,24 +4,30 @@ This is the fixture-setting reference for agents, DevOps and developer onboardin
 
 ## Naming GitHub environment settings
 
-Use the same purpose-based name in each GitHub environment. GitHub selects
-the values through the job's `environment`. Reserve `TEST_` or `PROD_` for
-a purpose exclusive to that environment. A shared setting being piloted in
-TEST still gets its final name. Use a separate value for each environment
-and keep environment-specific names out of application and infrastructure
-code. Never put these values at repository or organization scope where an
-unset environment value could inherit them.
+Use the **same runtime names** in each environment, with independent values.
+For example, configure `MCP_OAUTH_CLIENT_ID` and `MCP_OAUTH_CALLBACK` in
+each environment where the client is enabled. Never set fallback values at
+repository or organization scope. Use **`TEST_` for testing purposes**,
+including integration and smoke tests running against production. Fixtures
+belong only in runners and must never authorize sign-in, MCP or API access.
 
-For example, each environment supplies its own `REFERENCE_INVOICE_ID` because
-both verify an invoice. Only TEST sends email and selects a pilot build, so
-`TEST_NOTIFICATION_RECIPIENT` and `TEST_MCP_OAUTH_PILOT_COMMIT` keep their
-prefixes. `REFERENCE_INVOICE_TOKEN` belongs to the same fixture and is stored
-only in production. The TEST suite obtains its own token during the run.
+### Transition from the pilot
 
-This convention applies to **stored GitHub names**. Workflow-local `TEST_*`
-and `READONLY_*` inputs describe a test runner contract. A workflow maps
-settings to those inputs explicitly. Never create copies for runner inputs,
-Azure-derived values or Key Vault references.
+| Existing input at `5c51c47` | Destination after the workflow switch |
+| --- | --- |
+| `REFERENCE_INVOICE_BILLER` and `REFERENCE_INVOICE_ID` | `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` in both environments |
+| `REFERENCE_INVOICE_TOKEN` | `TEST_INVOICE_TOKEN` secret for the production read-only runner |
+| `TEST_NOTIFICATION_RECIPIENT` | Unchanged, only for approved TEST email checks |
+| Fixed subject, biller and management group settings | Retire in **both** environments. Use authenticated registration and the active app. |
+| Pilot commit selector | Retire in [#96](https://github.com/niobium-nz/Niobium.Invoicing/issues/96). Keep automatic verification of the deployed commit. |
+
+Keep the existing values until the new workflow reads their replacements
+and both environments pass. Stage the verified token from the designated
+existing production invoice securely. Never generate a replacement link,
+reuse a TEST token or post a value in a ticket. The tables below inventory
+the **current pilot workflow**, including dependencies to remove in
+[#94](https://github.com/niobium-nz/Niobium.Invoicing/issues/94). Do not use
+that pilot to set up new customer accounts.
 
 ## Required environment settings
 
@@ -67,17 +73,18 @@ and `NUGET_USER` retain their current scopes and names. Production uses
 `APPSETTING_STORAGETABLEOPTIONS__KEY` as secrets. Keep those names unchanged.
 
 The Profile grant belongs in [Niobium.Identity](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/identity-profile-environments.md).
-Set `INVOICING_PROFILE_WORKLOAD_CLIENT_ID` and `INVOICING_PROFILE_PARTITION_ID`
-there in each environment. Preserve each caller's
-own read-only grant. No copies are needed in Invoicing.
+Use `PROFILE_APP_CLIENT_ID` and `PROFILE_APP_ID` in Identity under the
+[generic grant rollout](https://github.com/niobium-nz/Niobium.Identity/issues/10).
+Keep the existing read grants and authorize registration writes separately
+per application. Never copy these settings into Invoicing.
 
 ## Existing Invoicing settings
 
 In `test`, keep the existing approved notification mailbox in the secret
 `TEST_NOTIFICATION_RECIPIENT`. Use the approved reference invoice and biller
 together. Configure Identity's audience, issuer, verification key, exchange
-client and resource for that environment. The mapped subject, biller and
-management group form a single approved binding. Keep these values together.
+client and resource for that environment. The existing workflow still creates a single binding from the mapped
+subject, reference biller and group. This is being retired.
 The [business binding guide](identity-business-binding.md) explains the IDs.
 
 Both test runners receive `REFERENCE_INVOICE_BILLER` and `REFERENCE_INVOICE_ID`
@@ -127,7 +134,7 @@ signing. Clear the pilot commit and redeploy to disable the authority.
 ## Production MCP OAuth
 
 Use [Invoicing → Settings → Environments → prod](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments).
-Prepare the settings before selecting a grant. Keep the production
+Keep sign-in disabled until [public enrollment](identity-business-binding.md) is available. Keep the production
 `REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID` and `REFERENCE_INVOICE_TOKEN`
 for read-only checks. The workflow never uses those inputs to authorize
 a customer. The existing `CUSTOM_DOMAIN_NAME` secret must contain exactly
@@ -147,12 +154,10 @@ a customer. The existing `CUSTOM_DOMAIN_NAME` secret must contain exactly
 | `MCP_OAUTH_SIGNING_KEY` | Secret | Independent server key with at least 32 random bytes encoded as standard Base64 |
 | `MCP_OAUTH_ACCESS` | Variable | Set last. Leave unset or use `disabled` for no sign-in. Use `read` for the three read tools or `read-draft` to also allow saving drafts. |
 
-Use nonempty hyphenated GUIDs without braces for all four IDs. Confirm
-the [Identity application and subject](identity-business-binding.md) and
-[Profile grant](identity-profile-environments.md) with the account owner.
-The existing Profile workload identity and read-only partition grant stay
-in Niobium.Identity. Do not copy TEST credentials, the pilot commit selector
-or a user's password into production settings.
+The fixed user, biller and group fields above document the existing pilot.
+Do not create additional bindings. Verify the registered management group
+and its [Profile grant](identity-profile-environments.md) per environment.
+Never copy TEST credentials or a user's password into production settings.
 
 Store both generated secrets securely before saving the GitHub values.
 The deployment supplies only the client's SHA-256 digest to the registry

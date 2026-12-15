@@ -2,6 +2,15 @@
 
 [OAuth design](authentication-and-mcp-oauth.md) | [Documentation index](README.md)
 
+## Registration policy
+
+[Public enrollment](identity-business-binding.md) applies equally to TEST
+and PROD. Each group has its own Identity app. A new interactive biller
+completes registration after sign-in and before OAuth resumes. An existing
+biller proceeds directly. Private Service Bus producers never use that form.
+The pilot evidence and connection fields below describe `5c51c47`.
+Keep production sign-in disabled pending the public registration rollout.
+
 ## Baseline and remaining work
 
 This checklist for the owner-approved 11 December 2026 redesign uses Invoicing source baseline `9b1a661f5fa9decb1bf5833265adac10d73cf8f2`. Identity maintains the shared release sequence and assertion and Profile contracts. [Identity rollout guide](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/rollout-and-acceptance.md)
@@ -103,8 +112,8 @@ keep the `OAuthTransaction` table and cleanup schedule when OAuth is turned
 off. Outstanding rows can expire without retaining client or signing settings
 in the application. Verify expiry and cleanup before retiring maintenance.
 
-Map the approved TEST Identity subject to the approved TEST biller. Set
-`MayReadMcp` on the binding and grant `MayCreateMcpDrafts` for the draft pilot.
+The historical TEST pilot used an explicit subject and biller with
+`MayReadMcp` and `MayCreateMcpDrafts`. Do not add new user bindings.
 Use Identity's same-environment HTTPS origin. Preserve the existing workload
 Profile configuration and keep the OAuth key separate from recipient-link
 signing. Store the client's secret in its connection setup and configure only
@@ -238,10 +247,10 @@ independently before treating the preview as a tax calculation test.
 
 ### Production ChatGPT connection
 
-1. Confirm an existing username and password for the Invoicing integration
-   in production Niobium.Identity. Verify the authorized account, biller,
-   management group and [Profile grant](identity-profile-environments.md).
-   The sign-in form authenticates an existing account. It cannot create one.
+1. Confirm the registered application for each production group and the
+   [workload grant](identity-profile-environments.md). Prepare the client
+   separately. Defer activation until registration replaces the pilot.
+   A production smoke-test identity must never select eligible users.
 2. In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **+ → Add custom MCP server**.
    Use a separate private plugin such as **Niobium Invoicing - PROD**.
    Select OAuth with a predefined confidential client. Choose a unique
@@ -261,7 +270,7 @@ independently before treating the preview as a tax calculation test.
 | Registration URL | Leave blank for this static client |
 | Scopes and Base scopes | `invoicing.mcp.read` in both fields |
 
-3. Complete the [production settings](environment-configuration.md#production-mcp-oauth).
+3. After the public enrollment rollout, complete the [production settings](environment-configuration.md#production-mcp-oauth).
    Set `MCP_OAUTH_ACCESS` to `read` last, then [deploy the current release](delivery-and-operations.md#production-mcp-oauth).
    The five automated production checks cover health and invoice reads.
    Verify the ChatGPT connection separately.

@@ -11,8 +11,10 @@ For ChatGPT, use separate private plugins for [TEST](authentication-rollout.md#c
 and [production](authentication-rollout.md#production-chatgpt-connection).
 The client uses a static registration and the exact callback from ChatGPT.
 Invoicing hosts the sign-in form and authenticates the user through Niobium.Identity.
-The service maps the validated subject and application to an approved biller
-and management group. Customer Entra registrations and account mappings have
+The current pilot uses a fixed binding. The [public registration
+contract](identity-business-binding.md) derives the group from the verified
+registered app and the biller from the authenticated user. A first-time user
+completes registration before OAuth can continue. Customer Entra registrations and account mappings have
 no role in this flow. The separate Profile workload identity is still required.
 
 Send the access token in the `Authorization` header using the Bearer scheme.

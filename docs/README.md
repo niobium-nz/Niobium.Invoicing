@@ -1,5 +1,8 @@
 # Documentation index
 
+Start with [Identity applications and biller registration](identity-business-binding.md)
+for the interactive user and trusted website paths, Profile keys and current rollout limits.
+
 [Rich domains and repository usage](domain-data-access.md) explains the domain/data-access boundary and current framework limitations.
 
 These documents describe implementation and owner-confirmed product direction. Planned requirements are not implementation guarantees.

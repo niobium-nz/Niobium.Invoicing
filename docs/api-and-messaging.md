@@ -1,5 +1,14 @@
 # API and messaging contracts
 
+**Issuer identity.** An interactive biller signs in to the registered group
+and completes [Invoicing registration](identity-business-binding.md#interactive-biller).
+For a [trusted website](identity-business-binding.md#trusted-website-biller),
+operations provisions `(A1, W1)` in Identity Profile. The website needs no
+Login or User. Its RBAC-authorized backend supplies `Tenant=A1` and
+`BillerID=W1` on `issueinvoicecommand`. The consumer still validates the command
+and retrieves the billing profile when issuing a new invoice. Keep this bypass
+exclusive to the private queue.
+
 ## Effective HTTP surface
 
 The test-deployment suite now verifies invoice issuance, saved-token HTML, health identity and the manual email/debug-view key boundaries through the real Functions host. Token/resource-grant endpoints remain outside that deployed suite; see [integration evidence](integration-tests.md). [host.json](../src/Niobium.Invoicing.Server/host.json) sets `routePrefix` to empty, so there is no `/api` prefix. [Program.cs](../src/Niobium.Invoicing.Server/Program.cs) installs Niobium identity middleware. Anonymous Functions triggers can still have application checks.
