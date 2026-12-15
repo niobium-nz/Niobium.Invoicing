@@ -7,7 +7,8 @@ endpoint is `/mcp`. The Azure Functions route delegates protocol handling to the
 
 ## Access
 
-For ChatGPT, follow the [private TEST setup and verification steps](authentication-rollout.md#chatgpt-verification-before-cutover).
+For ChatGPT, use separate private plugins for [TEST](authentication-rollout.md#chatgpt-verification-before-cutover)
+and [production](authentication-rollout.md#production-chatgpt-connection).
 The client uses a static registration and the exact callback from ChatGPT.
 Invoicing hosts the sign-in form and authenticates the user through Niobium.Identity.
 The service maps the validated subject and application to an approved biller
@@ -63,4 +64,5 @@ token matching the retired customer configuration. Azure TEST verifies the regis
 grants, replay and ownership when the [pilot](environment-configuration.md#invoicing-owned-mcp-oauth-test-pilot)
 is selected. Verify the real ChatGPT connection separately and record the
 result in [issue #74](https://github.com/niobium-nz/Niobium.Invoicing/issues/74).
-Production verification remains limited to the [five read-only checks](integration-tests.md#read-only-production-suite).
+Automated production verification remains limited to the [five read-only checks](integration-tests.md#read-only-production-suite).
+For the private production plugin, verify an authorized invoice status read separately.

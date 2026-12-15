@@ -119,8 +119,9 @@ binds `InvoiceMcpOAuthOptions` with one issuer, one MCP resource and a static
 client registry. Every client needs an exact callback and S256 PKCE. The
 confidential ChatGPT registration also needs a secret. The service stores
 its SHA-256 digest. Keep the original in the protected connection and the
-matching GitHub environment secret. Use the [pilot inputs](environment-configuration.md#invoicing-owned-mcp-oauth-test-pilot)
-and the callback displayed by ChatGPT. No dynamic registration URL is required.
+matching GitHub environment secret. Use the [TEST pilot inputs](environment-configuration.md#invoicing-owned-mcp-oauth-test-pilot)
+or [production configuration](environment-configuration.md#production-mcp-oauth)
+and the callback displayed for that private plugin. No dynamic registration URL is required.
 
 ## Endpoint and discovery contract
 

@@ -31,12 +31,18 @@ one application/subject pair has one binding; a biller cannot be assigned to two
 groups. Several approved Identity subjects may share a biller in the same group.
 An empty binding array is accepted as configuration but denies every exchange.
 
-Also configure the published 5.0.0 `IdentityServiceOptions`: exact Identity issuer,
-public key and application audience; registered `TokenExchangeClientIds`; explicit
-Invoicing application HTTPS resource in `InvoiceIdentityBindingOptions:ExchangeResource`; the environment-specific existing API audience in `AccessTokenAudience`; service-specific issuer
-and secret; and appropriate token lifetime. Identity's legacy RSA builder reads
-its `AccessTokenIssuer` setting, so verify the actual emitted issuer rather than
-assuming configuration property names imply a different token contract.
+For [production ChatGPT access](environment-configuration.md#production-mcp-oauth),
+the workflow binds a single Identity application and subject to the approved
+biller and management group. Both the registered client and the binding must
+allow the requested access. The separate application exchange stays disabled.
+
+For application exchange, configure the published 5.0.0 `IdentityServiceOptions`
+with the exact Identity issuer, public key, application audience and registered
+`TokenExchangeClientIds`. Set the Invoicing HTTPS application resource in
+`InvoiceIdentityBindingOptions:ExchangeResource`. Supply the environment's
+existing API audience in `AccessTokenAudience`, the service issuer and secret,
+and an appropriate token lifetime. Identity's legacy RSA builder reads
+`AccessTokenIssuer`, so verify the issuer in the emitted assertion.
 
 The inbound Identity assertion, requested exchange resource, and issued token audience are three different things. The assertion is for this environment’s registered Identity integration. The caller must request exactly the one HTTPS application resource specified by this deployment. That external resource maps only to this Invoicing API’s own internal audience (for example, `Niobium.Invoicing.Client.Test` in TEST); the issued token carries that audience, which the existing API bearer validator checks. An absent or invalid resource does not fall back to the API audience, a request Host header, or another environment. The token issuer, signing material, allowed clients and approved business bindings are independently environment-specific. Profile calls use a separately configured workload identity and the same-environment Profile service; they do not use this assertion or exchange token. Do not infer Profile partition or biller identity from any token audience.
 
