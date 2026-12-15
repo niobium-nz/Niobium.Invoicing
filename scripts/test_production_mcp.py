@@ -10,7 +10,7 @@ import unittest
 import uuid
 
 GITHUB = Path(__file__).resolve().parents[1] / ".github"
-WORKFLOW = GITHUB / "reviewed-pipelines/azure-deploy.yml"
+WORKFLOW = GITHUB / "workflows/azure-deploy.yml"
 CLIENT = "APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__"
 BINDING = "APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__"
 IDENTITY = "APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKEN"
@@ -44,12 +44,44 @@ class ProductionMcpTests(unittest.TestCase):
             "MCP_MANAGEMENT_GROUP_ID": str(uuid.uuid4()),
         }
 
-    def test_staging_only_changes_production(self):
-        active = (GITHUB / "workflows/azure-deploy.yml").read_text()
-        self.assertEqual(self.feature, active.split("\n  prod:")[0])
+    def test_activation_is_production_only_and_requires_a_merged_pr(self):
+        self.assertNotIn("vars.MCP_OAUTH_ACCESS", self.feature)
+        self.assertNotIn("vars.MCP_BILLER_ID", self.feature)
+        self.assertNotIn("vars.MCP_MANAGEMENT_GROUP_ID", self.feature)
         self.assertIn("environment: prod", self.other_steps)
-        self.assertIn("github.event.pull_request.merged == true", self.other_steps)
+        self.assertIn("github.event_name == 'pull_request' && github.event.pull_request.merged == true "
+                      "&& github.event.pull_request.base.ref == 'main'", self.other_steps)
         self.assertIn("--require-fixture", self.other_steps)
+        self.assertIn("READONLY_API_URL: https://api.invoicing.niobium.co.nz", self.other_steps)
+
+    def test_rollback_keeps_transaction_expiry_independent_of_customer_login(self):
+        enabled = self.publish(self.settings)
+        self.assertEqual("true", enabled["APPSETTING_INVOICEMCPOAUTHOPTIONS__ENABLED"])
+        for access in ("disabled", ""):
+            disabled = self.publish(self.settings | {"MCP_OAUTH_ACCESS": access})
+            self.assertFalse(any("MCP" in name or "BINDINGS" in name for name in disabled))
+
+        # The deployment reserves these settings and replaces caller overrides.
+        # OAuthRetentionStorageTests exercises the corresponding worker with login off.
+        infra = GITHUB.parent / "infra"
+        self.assertIn("param maintainMcpOAuthTransactions = true\n", (infra / "main.bicepparam").read_text())
+        template = (infra / "main.bicep").read_text()
+        self.assertIn("var invoiceMcpOAuthCleanupEnabled = invoiceMcpOAuthEnabled || maintainMcpOAuthTransactions", template)
+        self.assertIn("var invoiceMcpOAuthTables = invoiceMcpOAuthCleanupEnabled &&", template)
+        self.assertIn("name: 'INVOICEMCPOAUTHOPTIONS__ENABLED'\n    value: invoiceMcpOAuthEnabled ? 'true' : 'false'", template)
+        self.assertIn("name: 'INVOICEMCPOAUTHOPTIONS__CLEANUPENABLED'\n    "
+                      "value: invoiceMcpOAuthCleanupEnabled ? 'true' : 'false'", template)
+        for switch in ("AzureWebJobs.InvoiceMcpOAuthCleanup.Disabled", "AzureWebJobs_InvoiceMcpOAuthCleanup_Disabled"):
+            self.assertIn(f"name: '{switch}'\n    value: invoiceMcpOAuthCleanupEnabled ? 'false' : 'true'", template)
+
+    def test_production_setup_uses_the_published_host(self):
+        docs = GITHUB.parent / "docs"
+        guide = (docs / "authentication-rollout.md").read_text().split(
+            "### Production ChatGPT connection")[1].split("### OAuth maintenance")[0]
+        origin = "https://" + self.settings["CUSTOM_DOMAIN_NAME"]
+        self.assertNotIn("test.api.", guide)
+        for suffix in ("", "/mcp", "/oauth/authorize", "/oauth/token"):
+            self.assertIn(f"`{origin}{suffix}`", guide)
 
     def test_production_inventory_lists_every_input_and_access_mode(self):
         inventory = (GITHUB.parent / "docs/environment-configuration.md").read_text().split(

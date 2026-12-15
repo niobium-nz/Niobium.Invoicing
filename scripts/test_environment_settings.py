@@ -110,14 +110,15 @@ class EnvironmentSettingTests(unittest.TestCase):
         for name in ("IDENTITY_MAPPED_SUBJECT_ID", "REFERENCE_MANAGEMENT_GROUP_ID"):
             self.assertIn(f"vars.{name}", self.test_job)
 
-    def test_only_selected_candidate_receives_oauth_secrets(self):
+    def test_only_selected_candidate_receives_test_oauth_secrets(self):
         for name in ("CLIENT_ID", "CALLBACK"):
             self.assertEqual(2, self.test_job.count("vars.MCP_OAUTH_" + name))
         for name, count in (("CLIENT_SECRET", 2), ("SIGNING_KEY", 1)):
             key = "secrets.MCP_OAUTH_" + name
-            self.assertEqual(count, self.workflow.count(key))
+            self.assertEqual(count, self.test_job.count(key))
+            self.assertNotIn(key, self.trusted)
             self.assertEqual(count, self.test_job.count(
                 "vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && " + key + " || ''"))
-        self.assertNotIn("vars.MCP_OAUTH_", self.trusted + self.prod)
-        self.assertNotIn("MCP_OAUTH", self.prod)
+        self.assertNotIn("vars.MCP_OAUTH_", self.trusted)
+        self.assertNotIn("TEST_MCP_OAUTH", self.prod)
         self.assertNotIn("secrets.TEST_MCP_OAUTH_", self.workflow)

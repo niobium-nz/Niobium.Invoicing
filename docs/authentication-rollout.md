@@ -98,12 +98,10 @@ MCP resource, static client registrations, a dedicated Base64 signing key and
 `MaximumStartsPerMinute`. OAuth admissions use one shared limit per registered
 client, with a total configuration limit tied to cleanup capacity. The function
 visits one of 256 storage shards each minute and deletes expired rows with their
-recorded ETags. A full rotation takes 256 minutes. TEST keeps the
-`OAuthTransaction` table and its cleanup schedule when the pilot is turned off,
-so outstanding rows can expire without keeping any client or signing settings.
-The production parameter file leaves this maintenance mode off. Any future
-environment that enables the authority must keep maintenance running after
-deactivation until expiry and cleanup are verified.
+recorded ETags. A full rotation takes 256 minutes. Both TEST and production
+keep the `OAuthTransaction` table and cleanup schedule when OAuth is turned
+off. Outstanding rows can expire without retaining client or signing settings
+in the application. Verify expiry and cleanup before retiring maintenance.
 
 Map the approved TEST Identity subject to the approved TEST biller. Set
 `MayReadMcp` on the binding and grant `MayCreateMcpDrafts` for the draft pilot.
@@ -237,6 +235,50 @@ The [preview](../src/Niobium.Invoicing.Core/Flows/InvoiceDraftPreviewFlow.cs)
 reads the current Identity TEST biller profile. Verify the expected rate
 independently before treating the preview as a tax calculation test.
 [Recorded ChatGPT results](implementation-progress.md#b10-invoicing-owned-mcp-oauth)
+
+### Production ChatGPT connection
+
+1. Confirm an existing username and password for the Invoicing integration
+   in production Niobium.Identity. Verify the authorized account, biller,
+   management group and [Profile grant](identity-profile-environments.md).
+   The sign-in form authenticates an existing account. It cannot create one.
+2. In [ChatGPT Plugins](https://chatgpt.com/plugins), choose **+ → Add custom MCP server**.
+   Use a separate private plugin such as **Niobium Invoicing - PROD**.
+   Select OAuth with a predefined confidential client. Choose a unique
+   production client ID and a new client secret. Copy the exact redirect URI
+   from this plugin to `MCP_OAUTH_CALLBACK`. If discovery is unavailable,
+   use manual configuration and defer connection until after deployment.
+   Never guess a redirect URI.
+
+| Field | Production setting for the first connection |
+| --- | --- |
+| Server URL and Resource | `https://api.invoicing.niobium.co.nz/mcp` |
+| Authorization server base | `https://api.invoicing.niobium.co.nz` |
+| Authorization URL | `https://api.invoicing.niobium.co.nz/oauth/authorize` |
+| Token URL | `https://api.invoicing.niobium.co.nz/oauth/token` |
+| Token endpoint auth method | `client_secret_basic` (HTTP Basic) |
+| Grant and PKCE | Authorization code with `S256` |
+| Registration URL | Leave blank for this static client |
+| Scopes and Base scopes | `invoicing.mcp.read` in both fields |
+
+3. Complete the [production settings](environment-configuration.md#production-mcp-oauth).
+   Set `MCP_OAUTH_ACCESS` to `read` last, then [deploy the current release](delivery-and-operations.md#production-mcp-oauth).
+   The five automated production checks cover health and invoice reads.
+   Verify the ChatGPT connection separately.
+4. Select **Connect**. Check that discovery identifies the server and
+   resource above. On the Invoicing sign-in page, verify the origin
+   `https://api.invoicing.niobium.co.nz`. Use the approved production
+   Niobium.Identity username and password. Keep the client secret in the
+   connection settings. Confirm ChatGPT reports a successful connection.
+5. Use `get_invoice_status` with an approved existing invoice owned by this
+   biller and group. Check the known status. The other read tools are
+   `preview_invoice_draft` and `get_invoice_draft`. Confirm the biller's
+   currency and tax policy before relying on a preview. Keep invoice tokens,
+   credentials, callback parameters and customer data out of the evidence.
+6. To allow saving real drafts, select `read-draft` and deploy again. Add
+   `invoicing.mcp.draft` as a second line in **Scopes**, select both base
+   scopes and reconnect. Check that `create_invoice_draft` is available.
+   Reserve synthetic draft writes and retry checks for TEST.
 
 ### OAuth maintenance
 

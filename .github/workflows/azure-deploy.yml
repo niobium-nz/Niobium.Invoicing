@@ -458,9 +458,141 @@ jobs:
           APPSETTING_KV_IDENTITYSERVICEOPTIONS__ACCESSTOKENSECRET: ${{ secrets.APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENSECRET }}
           APPSETTING_KV_RESENDSERVICEOPTIONS__GLOBALAPIKEY: ${{ secrets.APPSETTING_RESENDSERVICEOPTIONS__GLOBALAPIKEY }}
           APPSETTING_KV_STORAGETABLEOPTIONS__KEY: ${{ secrets.APPSETTING_STORAGETABLEOPTIONS__KEY }}
+          MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
+          MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
+          MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
+          MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
+          MCP_OAUTH_SIGNING_KEY: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_SIGNING_KEY || '' }}
+          IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
+          IDENTITY_ASSERTION_ISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
+          IDENTITY_ASSERTION_PUBLIC_KEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
+          IDENTITY_MAPPED_SUBJECT_ID: ${{ vars.IDENTITY_MAPPED_SUBJECT_ID }}
+          MCP_BILLER_ID: ${{ vars.MCP_BILLER_ID }}
+          MCP_MANAGEMENT_GROUP_ID: ${{ vars.MCP_MANAGEMENT_GROUP_ID }}
         run: |
+          # Existing production settings stay in effect until the owner selects a grant.
+          set -eo pipefail
+          signing_key=''
+          case "$MCP_OAUTH_ACCESS" in
+            ''|disabled) ;;
+            read|read-draft) ;;
+            *) echo "Invalid MCP_OAUTH_ACCESS" >&2; exit 1 ;;
+          esac
+          if [[ "$MCP_OAUTH_ACCESS" == read || "$MCP_OAUTH_ACCESS" == read-draft ]]; then
+            client_secret_digest="$(python3 - <<'PYOAUTH'
+          import base64
+          import hashlib
+          import os
+          import re
+          import subprocess
+          import uuid
+
+          def require(name, valid):
+              if not valid:
+                  raise SystemExit("Invalid or missing production setting: " + name)
+
+          env = os.environ
+          require("CUSTOM_DOMAIN_NAME", env["CUSTOM_DOMAIN_NAME"] == "api.invoicing.niobium.co.nz")
+          for name in ("IDENTITY_APPLICATION_ID", "IDENTITY_MAPPED_SUBJECT_ID", "MCP_BILLER_ID", "MCP_MANAGEMENT_GROUP_ID"):
+              try:
+                  value = uuid.UUID(env[name])
+              except ValueError:
+                  raise SystemExit("Invalid production GUID: " + name) from None
+              require(name, value.int and str(value) == env[name].lower())
+          issuer = env["IDENTITY_ASSERTION_ISSUER"]
+          require("IDENTITY_ASSERTION_ISSUER", issuer and issuer.isprintable() and issuer == issuer.strip())
+          pem = env["IDENTITY_ASSERTION_PUBLIC_KEY"].strip()
+          require("IDENTITY_ASSERTION_PUBLIC_KEY", re.fullmatch(
+              r"-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END PUBLIC KEY-----", pem))
+          check = subprocess.run(["openssl", "rsa", "-pubin", "-noout"], input=pem.encode(),
+                                 capture_output=True, env={"PATH": env["PATH"]})
+          require("IDENTITY_ASSERTION_PUBLIC_KEY", check.returncode == 0)
+          require("MCP_OAUTH_CLIENT_ID", re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", env["MCP_OAUTH_CLIENT_ID"]))
+          callback = env["MCP_OAUTH_CALLBACK"]
+          require("MCP_OAUTH_CALLBACK", len(callback) <= 2048 and re.fullmatch(r"https://chatgpt\.com/[^\s#*\\]+", callback))
+          secret = env["MCP_OAUTH_CLIENT_SECRET"]
+          require("MCP_OAUTH_CLIENT_SECRET", re.fullmatch(r"[!-~]{32,512}", secret))
+          try:
+              key = base64.b64decode(env["MCP_OAUTH_SIGNING_KEY"], validate=True)
+          except ValueError:
+              raise SystemExit("Invalid production setting: MCP_OAUTH_SIGNING_KEY") from None
+          require("MCP_OAUTH_SIGNING_KEY", len(key) >= 32 and secret != env["MCP_OAUTH_SIGNING_KEY"]
+                  and key != secret.encode() and key.hex() != secret.lower())
+          print(hashlib.sha256(secret.encode("utf-8")).hexdigest())
+          PYOAUTH
+            )"
+            export APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE="$IDENTITY_APPLICATION_ID"
+            export APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER="$IDENTITY_ASSERTION_ISSUER"
+            export APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY="$IDENTITY_ASSERTION_PUBLIC_KEY"
+            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYAPPLICATIONID="$IDENTITY_APPLICATION_ID"
+            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYSUBJECTID="$IDENTITY_MAPPED_SUBJECT_ID"
+            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__BILLERID="$MCP_BILLER_ID"
+            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MANAGEMENTGROUPID="$MCP_MANAGEMENT_GROUP_ID"
+            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MAYREADMCP=true
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__ENABLED=true
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__ISSUER="https://$CUSTOM_DOMAIN_NAME"
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__RESOURCE="https://$CUSTOM_DOMAIN_NAME/mcp"
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__MAXIMUMSTARTSPERMINUTE=16
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__TYPE=Confidential
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__CLIENTID="$MCP_OAUTH_CLIENT_ID"
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__REDIRECTURIS__0="$MCP_OAUTH_CALLBACK"
+            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__CLIENTSECRETSHA256="$client_secret_digest"
+            if [[ "$MCP_OAUTH_ACCESS" == read-draft ]]; then
+              export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__ALLOWEDSCOPES='invoicing.mcp.read invoicing.mcp.draft'
+              export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MAYCREATEMCPDRAFTS=true
+            else
+              export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__ALLOWEDSCOPES='invoicing.mcp.read'
+              export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MAYCREATEMCPDRAFTS=false
+            fi
+            signing_key="$MCP_OAUTH_SIGNING_KEY"
+          fi
+          unset MCP_OAUTH_CLIENT_SECRET MCP_OAUTH_SIGNING_KEY
           azd package --no-prompt
+          if [[ -n "${signing_key:-}" ]]; then
+            # ARM can restart the worker before the postprovision hook. Seed a missing
+            # key first, then require a readable key before publishing enabled settings.
+            vault=niobiuminvoicing-kv-prod
+            key_name=INVOICEMCPOAUTHOPTIONS--SIGNINGKEY
+            az keyvault show --resource-group "$AZURE_RESOURCE_GROUP" --name "$vault" --only-show-errors --output none
+            # Key Vault names are case-insensitive. Never treat a failed listing as an empty vault.
+            count="$(az keyvault secret list --vault-name "$vault" --only-show-errors --output json | python3 -c '
+          import json, sys
+          try:
+              records = json.load(sys.stdin)
+              if not isinstance(records, list):
+                  raise ValueError()
+              names = [record["name"].lower() for record in records]
+          except (ValueError, TypeError, KeyError, AttributeError):
+              raise SystemExit("Invalid production vault metadata") from None
+          print(names.count(sys.argv[1].lower()))
+          ' "$key_name")"
+            if [[ "$count" == 0 ]]; then
+              (
+                key_file="$(mktemp)"
+                trap 'rm -f "$key_file"' EXIT
+                printf '%s' "$signing_key" > "$key_file"
+                az keyvault secret set --vault-name "$vault" --name "$key_name" --file "$key_file" \
+                  --only-show-errors --output none
+              )
+            elif [[ "$count" != 1 ]]; then
+              echo "Unexpected production OAuth signing key metadata" >&2
+              exit 1
+            fi
+            az keyvault secret show --vault-name "$vault" --name "$key_name" --only-show-errors \
+              --query value --output tsv | python3 -c '
+          import base64, sys
+          try:
+              key = base64.b64decode(sys.stdin.buffer.read().strip(), validate=True)
+          except ValueError:
+              raise SystemExit("Invalid production OAuth vault key") from None
+          if len(key) < 32:
+              raise SystemExit("Missing or short production OAuth vault key")
+          '
+            # Keep rotation and reference refresh in the generic postprovision hook.
+            export APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY="$signing_key"
+          fi
           azd provision --no-state --no-prompt
+          unset APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY signing_key
           azd deploy --no-prompt
       # Use this environment’s existing invoice during the reference setting rename.
       - name: Run production read-only integration tests

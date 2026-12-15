@@ -126,12 +126,6 @@ signing. Clear the pilot commit and redeploy to disable the authority.
 
 ## Production MCP OAuth
 
-**Staged for review.** The [proposed publish step](../.github/reviewed-pipelines/azure-deploy.yml)
-is inactive. Keep `MCP_OAUTH_ACCESS` unset while preparing these inputs.
-Wait for a separate reviewed release to install this workflow and keep
-transaction expiry running after deactivation. The current production job
-continues to ignore these settings.
-
 Use [Invoicing → Settings → Environments → prod](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments).
 Prepare the settings before selecting a grant. Keep the production
 `REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID` and `REFERENCE_INVOICE_TOKEN`
@@ -170,13 +164,8 @@ Keep the signing key separate from invoice and recipient-link keys.
 To rotate the client secret, change it in both GitHub and the plugin,
 redeploy the current release and reconnect.
 
-Once that release is current, select `read` and deploy the current merge
-through Azure Deployment. Verify the five read-only checks and connect the
-private production plugin with the mapped account. Use the issuer
-`https://api.invoicing.niobium.co.nz` and resource
-`https://api.invoicing.niobium.co.nz/mcp`. Request only `invoicing.mcp.read`
-for the initial status check. For draft creation, select `read-draft`, redeploy
-and reconnect with both read and `invoicing.mcp.draft` scopes.
+[Production connection and verification](authentication-rollout.md#production-chatgpt-connection) ·
+[Deployment and rollback](delivery-and-operations.md#production-mcp-oauth)
 
 ## Invoice terminology and dependency mapping
 
