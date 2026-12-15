@@ -27,6 +27,26 @@ A3. A hostname, incoming request field, client ID or unverified claim cannot
 supply authority. Keep the group fixed through authorization, Profile lookup,
 draft preview and issuance. Check stored ownership on every protected access.
 
+### Selecting the group on a shared host
+
+The registration design uses a server-configured list of registered
+applications in the current environment. The browser offers only these
+groups. A sole entry can be selected automatically. With several groups,
+require an explicit selection before calling Identity. Store the selection
+on the server in the browser-bound OAuth transaction on the first login
+attempt. Retain it across retries, registration and code redemption.
+A client that needs a different group must start a new transaction.
+
+For application exchange and biller registration, require the app selector
+when several groups exist. Look up the selected app in the same registry
+and pin it to the request before validating the Identity assertion against
+that exact audience. Reject a missing or ambiguous selection.
+Require the signed application claim to match it and derive the biller
+from the authenticated user. Reject an unknown or conflicting selector.
+Never accept a request's biller or tenant as a substitute for these checks.
+This is the required behavior for [#95](https://github.com/niobium-nz/Niobium.Invoicing/issues/95).
+The current single-account deployment cannot exercise this sequence.
+
 ### What registration stores
 
 An example email login uses `60\|A1` and the trimmed row key

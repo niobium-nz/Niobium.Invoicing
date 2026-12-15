@@ -21,6 +21,18 @@ belong only in runners and must never authorize sign-in, MCP or API access.
 | Fixed subject, biller and management group settings | Retire in **both** environments. Use authenticated registration and the active app. |
 | Pilot commit selector | Retire in [#96](https://github.com/niobium-nz/Niobium.Invoicing/issues/96). Keep automatic verification of the deployed commit. |
 
+**TEST currently has a second use for its reference biller.** The
+[installed workflow](../.github/workflows/azure-deploy.yml) uses
+`REFERENCE_INVOICE_BILLER` and `REFERENCE_MANAGEMENT_GROUP_ID` with
+`IDENTITY_MAPPED_SUBJECT_ID` to build the live TEST authorization binding.
+Keep that pilot input intact until the service and the staged workflow
+retire the entire binding together. Never substitute `TEST_INVOICE_BILLER`
+or another fixture in the binding. The management group input has no
+runner use. Retire `REFERENCE_MANAGEMENT_GROUP_ID` without a replacement.
+The new logical group comes from the verified registered application.
+Production must retire its fixed subject, `MCP_BILLER_ID` and
+`MCP_MANAGEMENT_GROUP_ID` in the same change.
+
 Keep the existing values until the new workflow reads their replacements
 and both environments pass. Stage the verified token from the designated
 existing production invoice securely. Never generate a replacement link,
@@ -133,6 +145,13 @@ signing. Clear the pilot commit and redeploy to disable the authority.
 
 ## Production MCP OAuth
 
+**Existing pilot inventory only.** The deployed workflow still recognizes
+these fields for the previous sign-in model. Keep `MCP_OAUTH_ACCESS` unset
+or `disabled`. Do not create a per-user mapping or enable the pilot.
+Public enrollment requires a reviewed service and workflow release. The
+[staged inputs](delivery-and-operations.md#staged-public-registration-workflow)
+describe that proposal. They do not authorize production activation.
+
 Use [Invoicing → Settings → Environments → prod](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments).
 Keep sign-in disabled until [public enrollment](identity-business-binding.md) is available. Keep the production
 `REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID` and `REFERENCE_INVOICE_TOKEN`
@@ -152,25 +171,17 @@ a customer. The existing `CUSTOM_DOMAIN_NAME` secret must contain exactly
 | `MCP_OAUTH_CALLBACK` | Variable | Exact HTTPS redirect URI issued for this ChatGPT plugin under `https://chatgpt.com/`. Preserve the path and trailing slash. |
 | `MCP_OAUTH_CLIENT_SECRET` | Secret | Fresh confidential client secret shared only with the production plugin. Use 32 random bytes encoded as hex. |
 | `MCP_OAUTH_SIGNING_KEY` | Secret | Independent server key with at least 32 random bytes encoded as standard Base64 |
-| `MCP_OAUTH_ACCESS` | Variable | Set last. Leave unset or use `disabled` for no sign-in. Use `read` for the three read tools or `read-draft` to also allow saving drafts. |
+| `MCP_OAUTH_ACCESS` | Variable | Keep unset or `disabled`. The installed pilot also recognizes `read` and `read-draft`. |
 
 The fixed user, biller and group fields above document the existing pilot.
 Do not create additional bindings. Verify the registered management group
 and its [Profile grant](identity-profile-environments.md) per environment.
 Never copy TEST credentials or a user's password into production settings.
 
-Store both generated secrets securely before saving the GitHub values.
-The deployment supplies only the client's SHA-256 digest to the registry
-and initializes `INVOICEMCPOAUTHOPTIONS--SIGNINGKEY` in
-`niobiuminvoicing-kv-prod` if absent. Confirm the deployment identity can
-list, read and set secrets there, and the Function identity can read them.
-No manual secret creation is required.
-Keep the signing key separate from invoice and recipient-link keys.
-To rotate the client secret, change it in both GitHub and the plugin,
-redeploy the current release and reconnect.
-
-[Production connection and verification](authentication-rollout.md#production-chatgpt-connection) ·
-[Deployment and rollback](delivery-and-operations.md#production-mcp-oauth)
+Keep the client and signing secrets separate from each other and from
+invoice and recipient-link keys. Retain the production read-only fixture.
+See [plugin preparation](authentication-rollout.md#production-chatgpt-connection)
+and [rollback](delivery-and-operations.md#production-mcp-oauth).
 
 ## Invoice terminology and dependency mapping
 

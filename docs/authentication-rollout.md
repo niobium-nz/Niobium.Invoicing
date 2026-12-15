@@ -8,7 +8,9 @@
 and PROD. Each group has its own Identity app. A new interactive biller
 completes registration after sign-in and before OAuth resumes. An existing
 biller proceeds directly. Private Service Bus producers never use that form.
-The pilot evidence and connection fields below describe `5c51c47`.
+The installed workflow at `5c51c47` still implements a pilot.
+[The staged workflow](delivery-and-operations.md#staged-public-registration-workflow)
+prepares its replacement.
 Keep production sign-in disabled pending the public registration rollout.
 
 ## Baseline and remaining work
@@ -52,6 +54,12 @@ discovery returns HTTP 404 without advertising an alternate issuer.
 [Deployment procedure](delivery-and-operations.md#retiring-customer-entra-access)
 
 ### Invoicing OAuth implementation and TEST pilot (issue #74)
+
+**Installed pilot only.** The sign-in and TEST steps in this section
+describe the existing release during the transition. The staged workflow
+replaces the commit selector and fixed account expectations. Under the new
+policy both TEST accounts must be able to register and use their own data.
+Do not carry pilot-only grant inputs into the replacement workflow.
 
 The Core transaction model and domain implement pending browser sessions, bounded login attempts, S256-bound single-use authorization codes, short expiries and conditional Table updates. Independent workers can read the same transaction without sharing memory. The component expects already-validated requests and business grants; it does not itself register clients, verify Identity or authorize users.
 
@@ -206,7 +214,8 @@ The OAuth client secret belongs in the ChatGPT plugin configuration only.
    **niobiuminvoicing-kv-test** → **Secrets** →
    **INVOICING-EXCHANGE-TEST-SIGN-INS**. Open the current enabled version and
    choose **Show Secret Value**. Use the `mapped` object in the JSON.
-   The `unmapped` account is reserved for denial tests.
+   The installed pilot expects denial for the `unmapped` account. The
+   staged tests require independent access for both synthetic accounts.
 2. Start **Connect** from the private TEST plugin. Verify the address bar
    shows the exact origin `https://test.api.invoicing.niobium.co.nz`.
    Enter `mapped.username` in **Account** and `mapped.password` in
@@ -270,24 +279,15 @@ independently before treating the preview as a tax calculation test.
 | Registration URL | Leave blank for this static client |
 | Scopes and Base scopes | `invoicing.mcp.read` in both fields |
 
-3. After the public enrollment rollout, complete the [production settings](environment-configuration.md#production-mcp-oauth).
-   Set `MCP_OAUTH_ACCESS` to `read` last, then [deploy the current release](delivery-and-operations.md#production-mcp-oauth).
-   The five automated production checks cover health and invoice reads.
-   Verify the ChatGPT connection separately.
-4. Select **Connect**. Check that discovery identifies the server and
-   resource above. On the Invoicing sign-in page, verify the origin
-   `https://api.invoicing.niobium.co.nz`. Use the approved production
-   Niobium.Identity username and password. Keep the client secret in the
-   connection settings. Confirm ChatGPT reports a successful connection.
-5. Use `get_invoice_status` with an approved existing invoice owned by this
-   biller and group. Check the known status. The other read tools are
-   `preview_invoice_draft` and `get_invoice_draft`. Confirm the biller's
-   currency and tax policy before relying on a preview. Keep invoice tokens,
-   credentials, callback parameters and customer data out of the evidence.
-6. To allow saving real drafts, select `read-draft` and deploy again. Add
-   `invoicing.mcp.draft` as a second line in **Scopes**, select both base
-   scopes and reconnect. Check that `create_invoice_draft` is available.
-   Reserve synthetic draft writes and retry checks for TEST.
+3. **Stop before activation.** The fields above are for preparing the private
+   plugin. Keep production OAuth disabled. The installed workflow still
+   requires a fixed account. The staged workflow is under review and cannot
+   enable enrollment without the corresponding service release. Wait for
+   reviewed activation instructions covering [public users](https://github.com/niobium-nz/Niobium.Invoicing/issues/94),
+   [registered groups](https://github.com/niobium-nz/Niobium.Invoicing/issues/95)
+   and [biller enrollment](https://github.com/niobium-nz/Niobium.Invoicing/issues/98).
+   Never populate pilot bindings to connect a new account. Automated
+   production verification covers only health and read-only invoice requests.
 
 ### OAuth maintenance
 
@@ -327,7 +327,7 @@ authorization-code flow until replacements pass a live ChatGPT check.
 | --- | --- |
 | Exchange | Wrong method/content type, malformed/duplicate input, unsupported token/grant type, unregistered client, wrong resource, wrong issuer/audience/key/algorithm, expired/future assertion and cross-service token all rejected |
 | Authorization request | Unknown client, callback mismatch, absent/non-S256 challenge and invalid resource rejected before login; no redirect to untrusted callback |
-| Login transaction | Tampered, cross-browser or expired completion rejected; Identity application GUID cannot become management-group authority |
+| Login transaction | Tampered, cross-browser or expired completion rejected; only the verified registered application can identify the management group |
 | Code redemption | Wrong client/callback/resource/verifier, expired/replayed code and simultaneous double redemption rejected; at most one successful redemption |
 | Discovery | Protected-resource metadata identifies Invoicing AS; metadata issuer and callback `iss` agree; endpoint/resource values match deployment |
 | Scoped access | Read token cannot call draft creation even for a draft-capable user; token for a different resource rejected; missing/unauthorized scopes never added implicitly |

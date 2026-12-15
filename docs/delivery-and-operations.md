@@ -167,40 +167,14 @@ the selected code includes the browser flow and deployed OAuth case.
 
 ### Production MCP OAuth
 
-The [production publish step](../.github/workflows/azure-deploy.yml) reads
-the [production settings](environment-configuration.md#production-mcp-oauth).
-Customer sign-in defaults to disabled. An unrecognized access setting or
-incomplete enabled configuration fails before packaging. The approved origin
-is `https://api.invoicing.niobium.co.nz`. The workflow registers one
-confidential client with an exact callback and a limit of 16 authorization
-starts per minute. Client scopes and the account's permissions come from the
-same access selection. The app receives the client secret's SHA-256 digest.
-
-On first activation the Function App can restart as soon as its settings
-change. Before provisioning, the workflow checks the existing production vault
-in the selected resource group and creates the dedicated key if missing.
-It verifies that the deployment identity can read a Base64 value of at least
-32 bytes. If this check fails the workflow stops before changing app settings.
-Confirm the Function App's managed identity has its own vault read grant.
-The normal postprovision hook still writes the configured value and refreshes
-Key Vault references. A successful first deployment can create two versions
-of the same key. Keep their values out of logs.
-
-To activate or change access, set `MCP_OAUTH_ACCESS` in the Invoicing
-`prod` environment after verifying all inputs. Deploy through the normal
-merged-PR workflow. For a settings-only change, use **Re-run all jobs** on
-the Azure Deployment production run for the current merge commit on `main`.
-Confirm the workflow in that revision includes the production OAuth settings.
-An old run can redeploy obsolete code and a feature push selects TEST.
-Avoid editing the Function App directly because provisioning replaces those
-settings.
-
-Confirm the production job and its five read-only checks pass on that
-commit. Follow the [private plugin verification](authentication-rollout.md#production-chatgpt-connection)
-separately. Enabling the authority should make the public discovery metadata
-available. A 404 on the verified host is consistent with disabled OAuth.
-Check the selected environment, grant and deployed commit before rotating
-credentials.
+The installed [production workflow](../.github/workflows/azure-deploy.yml)
+still recognizes the [single-account inventory](environment-configuration.md#production-mcp-oauth).
+Leave `MCP_OAUTH_ACCESS` blank or `disabled`. The staged definition is
+inactive and is missing the corresponding registration service changes.
+Future activation instructions must accompany the reviewed release for
+#94, #95 and #98 after testing the registered apps, user registration,
+client callback, scopes and ownership in TEST. Do not use this pilot for
+that rollout. Production checks remain read-only.
 
 To withdraw access, select `disabled` and redeploy the current release.
 Disconnect the plugin. Changing `read-draft` to `read` affects new grants.
