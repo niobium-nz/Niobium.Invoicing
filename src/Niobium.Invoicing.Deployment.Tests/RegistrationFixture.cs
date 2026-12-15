@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -6,9 +5,8 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Azure;
 using Azure.Data.Tables;
-using Microsoft.AspNetCore.WebUtilities;
+using Niobium.Invoicing.Testing;
 using Microsoft.IdentityModel.JsonWebTokens;
 
 namespace Niobium.Invoicing.Deployment.Tests;
@@ -30,20 +28,17 @@ public sealed partial class DeployedInvoiceTests
     /// <summary>Only the test runner reads an exact synthetic Login row. The running service has no Table credential.</summary>
     private sealed class RegistrationFixture
     {
-        private const string TableHost = "https://niobiumidentitystdtest.table.core.windows.net";
-        private static string Prefix => Required("TEST_OAUTH_VERIFICATION") switch
-        {
-            "discovery" => "ivc+",
-            "interactive" => "ivt+",
-            _ => throw new InvalidOperationException("Unknown TEST runner."),
-        };
-        private readonly string email = Prefix + Guid.NewGuid().ToString("N") + "@test.invalid";
+        private readonly SyntheticLoginReader reader;
+        private string email => reader.Email;
         private Guid previous;
         internal Guid Application { get; }
         internal Guid User { get; private set; }
-        private string Partition => $"60|{Application:D}";
 
-        private RegistrationFixture(Guid application) => Application = application;
+        private RegistrationFixture(Guid application)
+        {
+            Application = application;
+            reader = new(application, Required("TEST_OAUTH_VERIFICATION"), Required("TEST_IDENTITY_LOGIN_READ_SAS"));
+        }
 
         private static HttpClient Client()
         {
@@ -57,54 +52,12 @@ public sealed partial class DeployedInvoiceTests
             };
         }
 
-        private TableClient Reader()
-        {
-            // Scope each SAS to this suite's synthetic email range, one app and read-only HTTPS.
-            // No CLI login, storage key or subscription-wide reader role is accepted.
-            const string failure = "TEST Identity Login reader must be a scoped, read-only Table service SAS for each app.";
-            try
-            {
-                using JsonDocument document = JsonDocument.Parse(Required("TEST_IDENTITY_LOGIN_READ_SAS"),
-                    new JsonDocumentOptions { MaxDepth = 2, AllowDuplicateProperties = false });
-                string raw = document.RootElement.GetProperty(Application.ToString("D")).GetString()!;
-                var fields = QueryHelpers.ParseQuery(raw);
-                if (fields.Values.Any(v => v.Count != 1) || fields["sp"] != "r" || fields["spr"] != "https"
-                    || !String.Equals(fields["tn"], "Login", StringComparison.OrdinalIgnoreCase)
-                    || fields["spk"] != Partition || fields["epk"] != Partition
-                    || fields["srk"] != Prefix || fields["erk"] != Prefix + "~"
-                    || fields.ContainsKey("si") || fields.ContainsKey("ss") || fields.ContainsKey("srt")
-                    || !DateTimeOffset.TryParse(fields["se"], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var expiry)
-                    || expiry <= DateTimeOffset.UtcNow || String.IsNullOrWhiteSpace(fields["sig"]))
-                    throw new InvalidOperationException(failure);
-                return new TableClient(new Uri(TableHost + "/Login"), new AzureSasCredential(raw.TrimStart('?')),
-                    new TableClientOptions { Diagnostics = { IsLoggingEnabled = false, IsDistributedTracingEnabled = false } });
-            }
-            catch (Exception)
-            {
-                throw new InvalidOperationException(failure);
-            }
-        }
-
-        private async Task<TableEntity?> ReadOwnRowAsync()
-        {
-            try
-            {
-                NullableResponse<TableEntity> row = await Reader().GetEntityIfExistsAsync<TableEntity>(Partition, email,
-                    select: ["Challenge", "TestEmailCode", "SentAt", "User", "RegistrationPending"]);
-                return row.HasValue ? row.Value : null;
-            }
-            catch (Exception)
-            {
-                throw new InvalidOperationException("Cannot read the generated TEST Login row. Verify reader scope and expiry.");
-            }
-        }
-
         internal static async Task<RegistrationFixture> CreateAsync(Guid app)
         {
             Assert.IsTrue(app != Guid.Empty && (app == FirstApplication || app == OtherApplication));
             using HttpClient client = Client();
             RegistrationFixture account = new(app);
-            var existing = await account.ReadOwnRowAsync();
+            var existing = await account.reader.ReadOwnRowAsync();
             Assert.IsNull(existing, "A new, dedicated TEST account is required.");
             await account.AssertionAsync();
             Directory.CreateDirectory("artifacts/deployed");
@@ -115,7 +68,7 @@ public sealed partial class DeployedInvoiceTests
 
         private async Task<(Guid Challenge, string Code)> ReadCodeAsync(Guid? expected)
         {
-            TableEntity? row = await ReadOwnRowAsync();
+            TableEntity? row = await reader.ReadOwnRowAsync();
             Guid challenge = row?.GetGuid("Challenge") ?? Guid.Empty;
             string? value = row?.GetString("TestEmailCode");
             Assert.IsTrue(challenge != Guid.Empty && challenge != previous && (!expected.HasValue || expected == challenge)
@@ -161,7 +114,7 @@ public sealed partial class DeployedInvoiceTests
             Guid subject = TestSubject(assertion);
             Assert.IsTrue(User == Guid.Empty || User == subject, "Returning sign-in must preserve the generated subject.");
             User = subject;
-            var verified = await ReadOwnRowAsync();
+            var verified = await reader.ReadOwnRowAsync();
             Assert.IsTrue(verified?.GetGuid("User") == User && verified.GetBoolean("RegistrationPending") == false
                 && String.IsNullOrEmpty(verified.GetString("TestEmailCode")), "The Login must have consumed this code.");
             return assertion;

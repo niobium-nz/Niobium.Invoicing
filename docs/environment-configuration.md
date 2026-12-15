@@ -67,10 +67,9 @@ An authorized storage operator issues it. Do not use an account SAS.
 | --- | --- | --- |
 | Permissions and transport | Read only, HTTPS | Read only, HTTPS |
 | Start and end partition | Both `60\|<app-guid>` | Both `60\|<app-guid>` |
-| Start and end row | `ivc+` through `ivc+~` | `ivt+` through `ivt+~` |
+| Start and end row | `ivc-` through `ivc-~` | `ivt-` through `ivt-~` |
 
-Reserve those ranges for synthetic records. Encode the plus as `%2B` in the
-SAS. The [reader](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
+Reserve both ranges for synthetic records. The [reader](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
 rejects the wrong range, missing expiry or another app. It only reads its
 random address ending in `@test.invalid`, first requiring the row to be absent.
 Renew before expiry. No production workflow, application setting or application
