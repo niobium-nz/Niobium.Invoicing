@@ -76,28 +76,118 @@ Keep the Profile workload grant, Function App managed identity and Azure
 deployment credentials. Follow the [reviewed workflow process](pr-approval-handoff.md)
 for changes to the protected deployment definition.
 
-### Requirements for public registration
+### Staged public registration workflow
 
-Keep the [installed workflow](../.github/workflows/azure-deploy.yml) inputs
-until the service and its replacement workflow have passed verification.
-The following items describe the planned release.
+The [reviewed deployment definition](../.github/reviewed-pipelines/azure-deploy.yml)
+is data for review. The [installed workflow](../.github/workflows/azure-deploy.yml)
+still controls deployment. Keep its current variables until activation succeeds.
 
-1. Confirm each environment's registered Identity applications and verify
-   a separate managed identity grant for every management group. Reading
-   a billing profile requires read access. Creating one requires explicit
-   write access. Preserve grants needed by existing queue integrations.
-2. Prepare the [integration settings](environment-configuration.md#transition-from-the-pilot).
-   Keep fixtures confined to the runner. Neither the application token
-   exchange nor MCP sign-in can select a biller from these settings.
-3. Replace the pilot commit selector with an environment policy. Verify
-   the deployment source independently before publishing an enabled
-   host. Keep interactive credentials on protected runners. Verify two
-   successive eligible deployments, the expected host and commit, and
-   deliberate disablement. See [#96](https://github.com/niobium-nz/Niobium.Invoicing/issues/96).
-4. Exercise first registration and returning users in TEST. Prove both
-   registered groups can preview and issue their own invoices. Reject
-   a signed assertion for the wrong group. Keep production checks
-   read-only. Publish activation instructions with the reviewed release.
+1. Review the staged file, [publisher checks](../scripts/test-publisher.cjs),
+   [settings projection](../scripts/deployment_identity.py) and both versions of
+   the deployed tests. The readiness controller compares all five current blobs
+   and accepts only this exact replacement workflow on an unchanged predecessor.
+   Neither runner may skip its deployed tests. The active workflow exercises the
+   current single-account expectations. The proposed workflow requires two
+   registered logical apps and two distinct users of the first app.
+2. Stage the [renamed integration inputs](environment-configuration.md#transition-from-the-pilot)
+   and verify the Identity managed identity grants for the same tier. The
+   primary `IDENTITY_APPLICATION_ID` and any comma-separated
+   `IDENTITY_ADDITIONAL_APPLICATION_IDS` are registered management groups.
+   Each needs its own read grant and an explicit write grant for enrollment.
+   Preserve separate grants needed by existing queue integrations.
+3. For shared TEST use `MCP_OAUTH_ACCESS` set to `read` or `read-draft` to
+   exercise sign-in, or `disabled` to verify discovery is absent. An empty
+   mode defaults to disabled. Configure a dedicated client in each enabled
+   environment. For application exchange, supply `IDENTITY_EXCHANGE_CLIENT_ID`
+   and `IDENTITY_EXCHANGE_RESOURCE` together. TEST requires both. PROD can
+   keep exchange off independently of MCP.
+4. Install the staged bytes with the registration endpoints in a second PR.
+   Retire the temporary predecessor exception and the old test expectations.
+   Verify both the default Function App URL and the approved public host at
+   the actual feature commit. Record interactive sign-in separately from
+   discovery and disabled tests. Verify a subsequent eligible revision with
+   the same TEST mode. Keep production verification read-only.
+
+#### Deployment authority
+
+GitHub environment review is the approved control for changes to the
+shared TEST login host. Configure these protections before activation.
+The workflow cannot add a reviewer or grant Azure privileges.
+
+1. Protect the `test` GitHub environment. Restrict deployment sources and
+   workflow changes at the repository level. Require independent deployment
+   review with self-review prevented for every deployment, including when
+   OAuth is blank or disabled. The workflow checks the exact run, feature
+   commit, repository, branch, current main revision, pipeline files and
+   the identities of the original publisher and rerun actor. Only repository
+   maintainers and administrators publishing `feature/` branches qualify.
+   A rejected, absent or self-approved deployment cannot prepare or
+   publish a release. The publish job repeats this check
+   using code from the same reviewed main revision before checking out the
+   candidate or signing in to Azure. Trusted verification checks it again.
+   Preparation captures one set of public app, issuer, verification key,
+   exchange, OAuth client, callback, Azure location and fixture settings.
+   Publication and both suites use those outputs throughout any approval
+   waits. The publisher identity and interactive client secret are checked
+   against the prepared fingerprints before use. After changing settings,
+   start a new run from preparation.
+   Environment protection must also apply if a branch attempts to replace
+   the workflow.
+2. Keep deployment privileges and signing-key access on the protected TEST
+   path. Its main-based preparation job supplies the digest and a versioned
+   Key Vault reference. Do not grant the candidate verifier access to the
+   OAuth signing key, client secret, stored test passwords, deployment keys,
+   changes to the Function App or rights to assign itself another role.
+   Retire the pilot sign-ins from the vault when the pilot is fully retired.
+3. The proposed `test-runner` GitHub environment is only a credential
+   boundary for tests against the same TEST host. Bind its OIDC subject
+   to a separate Azure principal. Never trust that subject as the TEST
+   publisher. Supply its `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
+   `AZURE_SUBSCRIPTION_ID` secrets, plus the existing approved
+   `TEST_NOTIFICATION_RECIPIENT` secret. The workflow refuses identical
+   publisher and verifier client IDs. This check cannot verify external RBAC.
+   Verify the runner's minimal permissions for the [existing test
+   resources](../scripts/test-resources.py), including only the designated
+   application test signing secret, test fixture storage, Service Bus
+   and diagnostics. Scope permissions separately from the OAuth material.
+4. Both runners use the same registered TEST app IDs, exchange settings and
+   designated invoice supplied by the TEST environment. The candidate
+   exercises public discovery. Only the fresh checkout of immutable main
+   receives the confidential OAuth client secret for the interactive test.
+   Verify the public origin and running commit before using it.
+
+#### Registration evidence and retention
+
+Configure `EMAIL_REGISTRATION_APP_IDS` for both logical applications in
+Identity and Invoicing. In TEST include the primary `IDENTITY_APPLICATION_ID`
+and the first entry in `IDENTITY_ADDITIONAL_APPLICATION_IDS`. Each requires
+its own explicit Profile read and write grant. Sign-up uses a verified email
+address and a one-time code. In TEST, Identity records the code in Login
+without sending email. Production delivers it through Niobium.Notification.
+
+The [fixture](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
+uses unique, run-owned synthetic accounts on the fixed TEST Identity host.
+Each suite requires a fresh Profile write, identical retry, refusal of a
+conflicting write and successful returning sign-in. It rejects both unknown
+and swapped registered applications. It issues a new invoice and verifies the
+saved biller and group. The interactive case checks the registration page,
+a returning login and preview under each registered application.
+
+Before provisioning a [TEST reader](environment-configuration.md#synthetic-login-reader),
+verify Identity isolates synthetic Login keys under `synthetic|` at both
+challenge creation and redemption. The runner credential permits only its
+own suite's synthetic range for each approved TEST app. Each fixture
+requests just its newly generated key. The
+fixture records only synthetic application and user GUIDs and the creation
+time in `synthetic-registration-ids.jsonl`. It never exports codes, SAS
+values, addresses or assertions. Existing cleanup covers the temporary invoice and customer
+records. The current service contracts do not retire synthetic Identity
+accounts or their Profiles. Agree and test retention and cleanup of these
+accounts and their Invoicing group reservations with the service owners
+before enabling recurring tests. The Invoicing application needs no Identity
+storage permissions. Never give a runner a storage account key, a table-wide
+role, write access or access to Profile or User storage. Do not reuse or reset
+any existing account.
 
 ### TEST Identity exchange workflow activation
 
@@ -139,8 +229,8 @@ the selected code includes the browser flow and deployed OAuth case.
 
 The installed [production workflow](../.github/workflows/azure-deploy.yml)
 still recognizes the [single-account inventory](environment-configuration.md#production-mcp-oauth).
-Leave `MCP_OAUTH_ACCESS` blank or `disabled`. The installed service
-does not yet support public registration.
+Leave `MCP_OAUTH_ACCESS` blank or `disabled`. The staged definition is
+inactive and is missing the corresponding registration service changes.
 Future activation instructions must accompany the reviewed release for
 #94, #95 and #98 after testing the registered apps, user registration,
 client callback, scopes and ownership in TEST. Do not use this pilot for

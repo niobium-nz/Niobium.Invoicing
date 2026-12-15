@@ -101,6 +101,26 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(checked(600L + tax), totals.GetProperty("grandTotalCents").GetInt64());
     }
 
+    private static async Task VerifyReadOnlyPreviewAsync(Guid owner, string bearer, HttpClient transport)
+    {
+        var customers = services.GetRequiredService<IRepository<Billee>>();
+        Billee target = Customer(owner);
+        target.ID = Guid.NewGuid();
+        await customers.CreateAsync([target], replaceIfExist: false);
+        Billee? created = await customers.RetrieveAsync(Billee.BuildPartitionKey(owner), Billee.BuildRowKey(target.ID));
+        Assert.IsNotNull(created);
+        Assert.IsTrue(created.Biller == owner && created.ID == target.ID
+            && !String.IsNullOrWhiteSpace(created.ETag) && created.ETag != "*");
+        try
+        {
+            await VerifyMcpPreviewAsync(created, bearer, transport);
+        }
+        finally
+        {
+            await customers.DeleteAsync([created], preconditionCheck: true, successIfNotExist: false);
+        }
+    }
+
     private static async Task VerifyMcpDraftAsync(Guid owner, Guid group, Guid actor,
         string readBearer, string draftBearer, HttpClient? transport = null, string? referenceCurrency = null)
     {
@@ -131,7 +151,7 @@ public sealed partial class DeployedInvoiceTests
         bool mayCleanUp = true;
         try
         {
-            // Only the approved reference biller has an Identity Profile for a live preview.
+            // Only profile-backed synthetic billers can perform a live preview.
             if (referenceCurrency != null)
                 await VerifyMcpPreviewAsync(ownedCustomer, readBearer, transport);
             string create = JsonSerializer.Serialize(new

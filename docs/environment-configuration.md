@@ -25,7 +25,7 @@ belong only in runners and must never authorize sign-in, MCP or API access.
 [installed workflow](../.github/workflows/azure-deploy.yml) uses
 `REFERENCE_INVOICE_BILLER` and `REFERENCE_MANAGEMENT_GROUP_ID` with
 `IDENTITY_MAPPED_SUBJECT_ID` to build the live TEST authorization binding.
-Keep that pilot input intact until the service and replacement workflow
+Keep that pilot input intact until the service and the staged workflow
 retire the entire binding together. Never substitute `TEST_INVOICE_BILLER`
 or another fixture in the binding. The management group input has no
 runner use. Retire `REFERENCE_MANAGEMENT_GROUP_ID` without a replacement.
@@ -40,6 +40,51 @@ reuse a TEST token or post a value in a ticket. The tables below inventory
 the **current pilot workflow**, including dependencies to remove in
 [#94](https://github.com/niobium-nz/Niobium.Invoicing/issues/94). Do not use
 that pilot to set up new customer accounts.
+
+### Synthetic Login reader
+
+This section applies to the [replacement workflow](delivery-and-operations.md#deployment-authority).
+Use `EMAIL_REGISTRATION_APP_IDS` for the comma-separated set of registered
+App IDs that offer verified email sign-up, with the same spelling in both tiers.
+Invoicing requires a subset of its configured logical applications. Identity
+controls its own list. The TEST suite needs two registered apps in both lists.
+Keep PROD email sign-up off until its Notification route and templates are ready.
+
+In TEST a code is available only by inspecting the Login record. No sign-up
+email goes through Resend. For an interactive check, the authorized operator
+uses the exact `60|<app-guid>` partition and the email row of their own
+synthetic login. Enter `TestEmailCode` in the original form. Do not paste a
+code into chat, GitHub, a query string or a test report.
+
+For scheduled or deployment tests use the runner-only environment secret
+`TEST_IDENTITY_LOGIN_READ_SAS`. Give each suite a separate secret with two
+entries, one for each test app. The value is a JSON object keyed by lowercase
+dashed App ID. Each value is a short-lived, percent-encoded Azure Table service
+SAS query string for `Login` at `niobiumidentitystdtest`, without the host.
+An authorized storage operator issues it. Do not use an account SAS.
+
+| Scope | Candidate in `test-runner` | Trusted in `test` |
+| --- | --- | --- |
+| Permissions and transport | Read only, HTTPS | Read only, HTTPS |
+| Start and end partition | Both `60\|<app-guid>` | Both `60\|<app-guid>` |
+| Start and end row | `synthetic\|ivc-` through `synthetic\|ivc-~` | `synthetic\|ivt-` through `synthetic\|ivt-~` |
+
+Before issuing a credential, deploy [Identity's TEST-only separation](https://github.com/niobium-nz/Niobium.Identity/issues/17)
+and verify that only generated emails of the exact form
+`<three lowercase letters>-<32 lowercase hex digits>@test.invalid` receive
+a `synthetic|<email>` Login key. Ordinary email keys cannot contain `|`.
+Never authorize a range of unprefixed email addresses. Before handing a
+reader to a runner, confirm the signed range against Azure TEST using
+a random unused fixture key and a point read outside the reserved range
+with only `PartitionKey` selected. The first read must be authorized and
+the second denied. Do not rely on emulator authorization. The service SAS
+permits the suite's synthetic range for one app across runs until expiry.
+The [reader](../test-support/SyntheticLoginReader.cs) rejects other ranges,
+missing expiry or another app. The [fixture](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
+only reads its own random key and first checks that the row is absent.
+Renew before expiry. No production workflow, application setting or application
+identity receives a reader. The approved invoice notification recipient
+continues to serve its separate purpose.
 
 ## Required environment settings
 
@@ -149,8 +194,11 @@ signing. Clear the pilot commit and redeploy to disable the authority.
 these fields for the previous sign-in model. Keep `MCP_OAUTH_ACCESS` unset
 or `disabled`. Do not create a per-user mapping or enable the pilot.
 Public enrollment requires a reviewed service and workflow release. The
-[release requirements](delivery-and-operations.md#requirements-for-public-registration)
-cover both environments.
+[staged inputs](delivery-and-operations.md#staged-public-registration-workflow)
+describe that proposal. They do not authorize production activation.
+The proposed [runner isolation and TEST prerequisites](delivery-and-operations.md#deployment-authority)
+are separate from runtime authorization. Do not change the installed pilot
+until the replacement is reviewed.
 
 Use [Invoicing → Settings → Environments → prod](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments).
 Keep sign-in disabled until [public enrollment](identity-business-binding.md) is available. Keep the production
