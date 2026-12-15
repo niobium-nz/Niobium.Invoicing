@@ -29,6 +29,8 @@ class ApplicationSettingsTests(unittest.TestCase):
             "MCP_OAUTH_CLIENT_ID": "example", "MCP_OAUTH_ACCESS": "read",
             "MCP_OAUTH_CALLBACK": "https://chatgpt.com/synthetic/callback",
         }
+        cls.inputs["EMAIL_REGISTRATION_APP_IDS"] = ",".join(
+            cls.inputs[key] for key in ("IDENTITY_APPLICATION_ID", "IDENTITY_ADDITIONAL_APPLICATION_IDS"))
         cls.credentials = {
             "MCP_OAUTH_CLIENT_SECRET": "synthetic-client-secret-0123456789",
             "MCP_OAUTH_SIGNING_KEY": base64.b64encode(b"k" * 32).decode(),
@@ -96,6 +98,21 @@ class ApplicationSettingsTests(unittest.TestCase):
                             ("MCP_OAUTH_CLIENT_SECRET", self.credentials["MCP_OAUTH_SIGNING_KEY"])):
             with self.assertRaises(SystemExit):
                 policy.digest(self.credentials | {name: value})
+
+    def test_email_signup_per_application_and_test_only_synthetic_access(self):
+        field = "EMAIL_REGISTRATION_APP_IDS"
+        prefix = "APPSETTING_INVOICEIDENTITYOPTIONS__SELFREGISTRATIONAPPS__"
+        for stage in ("test", "prod"):
+            env = self.env(stage) | {"TEST_IDENTITY_LOGIN_READ_SAS": "never a runtime setting"}
+            projected = policy.user_settings(env)
+            self.assertEqual(env["IDENTITY_ADDITIONAL_APPLICATION_IDS"], projected[prefix + "1"])
+            self.assertNotIn("never a runtime setting", projected.values())
+            for value in (str(uuid4()), env[field] + "," + env["IDENTITY_APPLICATION_ID"], env[field] + ","):
+                with self.assertRaisesRegex(SystemExit, field):
+                    policy.user_settings(env | {field: value})
+        with self.assertRaisesRegex(SystemExit, field):
+            policy.user_settings(self.env("test") | {field: self.inputs["IDENTITY_APPLICATION_ID"]})
+        self.assertNotIn(prefix + "0", policy.user_settings(self.env("prod") | {field: ""}))
 
     def test_production_can_enable_either_surface_separately_or_neither(self):
         env = self.env("prod")
@@ -209,6 +226,12 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertNotIn("keyvault", candidate)
         self.assertNotIn("python scripts/test-resources.py configure", candidate)
         self.assertNotIn("azd ", candidate)
+        self.assertEqual(2, workflow.count("TEST_IDENTITY_LOGIN_READ_SAS:"))
+        for runner in (trusted, candidate):
+            self.assertIn("TEST_IDENTITY_LOGIN_READ_SAS: ${{ secrets.TEST_IDENTITY_LOGIN_READ_SAS }}", runner)
+        for job in (prepare, deploy, production):
+            self.assertNotIn("TEST_IDENTITY_LOGIN_READ_SAS", job)
+            self.assertIn("EMAIL_REGISTRATION_APP_IDS: ${{ vars.EMAIL_REGISTRATION_APP_IDS }}", job)
         self.assertIn("TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS:", candidate)
         self.assertIn("TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS:", trusted)
         self.assertNotIn("steps.source.outputs.available", trusted)
@@ -236,4 +259,4 @@ class ApplicationSettingsTests(unittest.TestCase):
         for job in (deploy, production):
             publish = job.split("- name: Publish\n")[1].split("run: python3 scripts/deployment_identity.py publish")[0]
             self.assertNotRegex(publish, r"(?:vars|secrets)\.TEST_")
-            self.assertEqual(set(self.inputs), set(re.findall(r"vars\.((?:IDENTITY_|MCP_)\w+)", publish)))
+            self.assertEqual(set(self.inputs), set(re.findall(r"vars\.((?:IDENTITY_|MCP_|EMAIL_)\w+)", publish)))

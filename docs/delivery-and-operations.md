@@ -110,9 +110,9 @@ still controls deployment. Keep its current variables until activation succeeds.
 
 #### Deployment authority
 
-**Local proposal only.** Do not install the staged workflow before the
-deployment controls, account creation method and synthetic account lifecycle
-are agreed and verified. No grant or account policy is created by this file.
+GitHub environment review is the approved control for changes to the
+shared TEST login host. Configure these protections before activation.
+The workflow cannot add a reviewer or grant Azure privileges.
 
 1. Protect the `test` GitHub environment. Restrict deployment sources and
    workflow changes at the repository level. Require independent deployment
@@ -149,8 +149,14 @@ are agreed and verified. No grant or account policy is created by this file.
 
 #### Registration evidence and retention
 
-Before activation, both apps must support the selected free Identity signup
-method. The proposed [fixture](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
+Configure `EMAIL_REGISTRATION_APP_IDS` for both logical applications in
+Identity and Invoicing. In TEST include the primary `IDENTITY_APPLICATION_ID`
+and the first entry in `IDENTITY_ADDITIONAL_APPLICATION_IDS`. Each requires
+its own explicit Profile read and write grant. Sign-up uses a verified email
+address and a one-time code. In TEST, Identity records the code in Login
+without sending email. Production delivers it through Niobium.Notification.
+
+The [fixture](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
 uses unique, run-owned synthetic accounts on the fixed TEST Identity host.
 Each suite requires a fresh Profile write, identical retry, refusal of a
 conflicting write and successful returning sign-in. It rejects both unknown
@@ -158,15 +164,18 @@ and swapped registered applications. It issues a new invoice and verifies the
 saved biller and group. The interactive case checks the registration page,
 a returning login and preview under each registered application.
 
-The fixture records synthetic application and user GUIDs and the creation
-time in `synthetic-registration-ids.jsonl`. It never exports passwords or
-assertions. Existing cleanup covers the temporary invoice and customer
+Each runner reads only its newly generated Login key through a separate
+[TEST reader](environment-configuration.md#synthetic-login-reader). The
+fixture records only synthetic application and user GUIDs and the creation
+time in `synthetic-registration-ids.jsonl`. It never exports codes, SAS
+values, addresses or assertions. Existing cleanup covers the temporary invoice and customer
 records. The current service contracts do not retire synthetic Identity
 accounts or their Profiles. Agree and test retention and cleanup of these
 accounts and their Invoicing group reservations with the service owners
-before enabling these recurring tests. Do not give an Invoicing test runner
-direct access to Identity's tables. Do not reuse or reset a customer account
-or any account from the pilot.
+before enabling recurring tests. The Invoicing application needs no Identity
+storage permissions. Never give a runner a storage account key, a table-wide
+role, write access or access to Profile or User storage. Do not reuse or reset
+any existing account.
 
 ### TEST Identity exchange workflow activation
 

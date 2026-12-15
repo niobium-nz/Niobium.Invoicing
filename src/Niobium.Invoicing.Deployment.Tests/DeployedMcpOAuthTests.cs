@@ -229,7 +229,17 @@ public sealed partial class DeployedInvoiceTests
                     Assert.AreEqual(HttpStatusCode.Forbidden, noCookie.StatusCode);
                 }
                 if (fixture != null)
-                    fixture.AddBrowserCredentials(login);
+                {
+                    fixture.AddEmail(login);
+                    using HttpResponseMessage emailStep = await PostLoginAsync(login, cookies[0].Split(';', 2)[0], null, null);
+                    Assert.AreEqual(HttpStatusCode.OK, emailStep.StatusCode);
+                    string page = await emailStep.Content.ReadAsStringAsync();
+                    Assert.IsTrue(page.Contains("Verify your email", StringComparison.Ordinal)
+                        && page.Contains("No email is sent in TEST", StringComparison.Ordinal)
+                        && login["transaction"] == OAuthFormField(page, "transaction")
+                        && login["csrf"] == OAuthFormField(page, "csrf"), "Email verification must preserve the browser transaction.");
+                    await fixture.AddCodeAsync(login);
+                }
                 using HttpResponseMessage signedIn = await PostLoginAsync(login, cookies[0].Split(';', 2)[0],
                     fixture == null ? Required("TEST_MCP_OAUTH_LOGIN_ACCOUNT") : null,
                     fixture == null ? Required("TEST_MCP_OAUTH_LOGIN_PASSWORD") : null);

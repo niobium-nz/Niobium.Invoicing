@@ -41,6 +41,42 @@ the **current pilot workflow**, including dependencies to remove in
 [#94](https://github.com/niobium-nz/Niobium.Invoicing/issues/94). Do not use
 that pilot to set up new customer accounts.
 
+### Synthetic Login reader
+
+This section applies to the [replacement workflow](delivery-and-operations.md#deployment-authority).
+Use `EMAIL_REGISTRATION_APP_IDS` for the comma-separated set of registered
+App IDs that offer verified email sign-up, with the same spelling in both tiers.
+Invoicing requires a subset of its configured logical applications. Identity
+controls its own list. The TEST suite needs two registered apps in both lists.
+Keep PROD email sign-up off until its Notification route and templates are ready.
+
+In TEST a code is available only by inspecting the Login record. No sign-up
+email goes through Resend. For an interactive check, the authorized operator
+uses the exact `60|<app-guid>` partition and the email row of their own
+synthetic login. Enter `TestEmailCode` in the original form. Do not paste a
+code into chat, GitHub, a query string or a test report.
+
+For scheduled or deployment tests use the runner-only environment secret
+`TEST_IDENTITY_LOGIN_READ_SAS`. Give each suite a separate secret with two
+entries, one for each test app. The value is a JSON object keyed by lowercase
+dashed App ID. Each value is a short-lived, percent-encoded Azure Table service
+SAS query string for `Login` at `niobiumidentitystdtest`, without the host.
+An authorized storage operator issues it. Do not use an account SAS.
+
+| Scope | Candidate in `test-runner` | Trusted in `test` |
+| --- | --- | --- |
+| Permissions and transport | Read only, HTTPS | Read only, HTTPS |
+| Start and end partition | Both `60\|<app-guid>` | Both `60\|<app-guid>` |
+| Start and end row | `ivc+` through `ivc+~` | `ivt+` through `ivt+~` |
+
+Reserve those ranges for synthetic records. Encode the plus as `%2B` in the
+SAS. The [reader](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
+rejects the wrong range, missing expiry or another app. It only reads its
+random address ending in `@test.invalid`, first requiring the row to be absent.
+Renew before expiry. No production workflow, application setting or application
+identity receives a reader. The approved invoice notification recipient
+continues to serve its separate purpose.
+
 ## Required environment settings
 
 Use these names under [Settings → Environments](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments).
