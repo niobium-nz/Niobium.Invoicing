@@ -467,6 +467,19 @@ test('only current, trusted feature pushes can publish to shared TEST', async ()
   }
 });
 
+test('read both branch revisions before rejecting a superseded main commit', async () => {
+  const input = publisher();
+  const lookups = [];
+  input.state.branches.main = 'newer';
+  const getBranch = input.github.rest.repos.getBranch;
+  input.github.rest.repos.getBranch = async args => {
+    lookups.push(args.branch);
+    return getBranch(args);
+  };
+  await assert.rejects(authorizePublisher(input), /superseded/);
+  assert.deepEqual(lookups, ['main', 'feature/test']);
+});
+
 const { requireDeploymentReview } = require('./test-publisher.cjs');
 
 function reviewedDeployment() {

@@ -17,7 +17,8 @@ async function authorizePublisher({ github, context, trustedSha, triggeringActor
     }
   }
   const ref = async branch => (await github.rest.repos.getBranch({ owner, repo, branch })).data.commit.sha;
-  if (await ref('main') !== trustedSha || await ref(branch) !== context.sha) {
+  const [mainSha, candidateSha] = await Promise.all([ref('main'), ref(branch)]);
+  if (mainSha !== trustedSha || candidateSha !== context.sha) {
     throw new Error('The deployment or main revision has been superseded.');
   }
   const { data } = await github.rest.repos.compareCommits({ owner, repo, base: trustedSha, head: context.sha });
