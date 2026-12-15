@@ -36,8 +36,8 @@ async function authorizePublisher({ github, context, trustedSha, triggeringActor
 // permission check cannot stand in for independent review of the deployed code.
 async function requireDeploymentReview({ github, context, triggeringActor, mode, trustedSha }) {
   await authorizePublisher({ github, context, trustedSha, triggeringActor });
-  if (mode === '' || mode === 'disabled') return;
-  if (!['read', 'read-draft'].includes(mode)) throw new Error('Invalid TEST OAuth access policy.');
+  // The host and its Azure publisher are shared even when the OAuth endpoints are off.
+  if (!['', 'disabled', 'read', 'read-draft'].includes(mode)) throw new Error('Invalid TEST OAuth access policy.');
   const target = { ...context.repo, run_id: context.runId };
   const [environment, run, reviews] = await Promise.all([
     github.rest.repos.getEnvironment({ ...context.repo, environment_name: 'test' }),
@@ -50,7 +50,7 @@ async function requireDeploymentReview({ github, context, triggeringActor, mode,
       run.data.id !== context.runId || run.data.head_sha !== context.sha || run.data.event !== 'push' ||
       run.data.path !== '.github/workflows/azure-deploy.yml' || run.data.head_repository?.full_name !== context.payload.repository.full_name ||
       run.data.head_branch !== context.ref.slice('refs/heads/'.length) || !Array.isArray(reviews.data)) {
-    throw new Error('Interactive TEST requires an independently protected deployment for this exact revision.');
+    throw new Error('Publishing to TEST requires an independently protected deployment for this exact revision.');
   }
   const actors = new Set([context.actor.toLowerCase(), triggeringActor.toLowerCase()]);
   const decisions = reviews.data.filter(review => review.environments?.some(

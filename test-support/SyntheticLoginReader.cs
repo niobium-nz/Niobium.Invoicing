@@ -11,7 +11,11 @@ internal sealed class SyntheticLoginReader
 {
     private const string TableHost = "https://niobiumidentitystdtest.table.core.windows.net";
     private string Partition { get; }
+    // Identity alone assigns this reserved key to exact TEST fixtures. A normal
+    // mailbox can share the three-letter tag but cannot contain the separator.
+    private const string Synthetic = "synthetic|";
     private string Prefix { get; }
+    internal string RowKey => Synthetic + Email;
     private readonly TableClient table;
     internal string Email { get; }
 
@@ -19,14 +23,15 @@ internal sealed class SyntheticLoginReader
     {
         if (application == Guid.Empty)
             throw new InvalidOperationException("A registered TEST application is required.");
-        Prefix = suite switch
+        string tag = suite switch
         {
             "discovery" => "ivc-",
             "interactive" => "ivt-",
             _ => throw new InvalidOperationException("Unknown TEST runner."),
         };
         Partition = $"60|{application:D}";
-        Email = Prefix + Guid.NewGuid().ToString("N") + "@test.invalid";
+        Prefix = Synthetic + tag;
+        Email = tag + Guid.NewGuid().ToString("N") + "@test.invalid";
         table = Open(application, settings);
     }
 
@@ -62,7 +67,7 @@ internal sealed class SyntheticLoginReader
     {
         try
         {
-            NullableResponse<TableEntity> row = await table.GetEntityIfExistsAsync<TableEntity>(Partition, Email,
+            NullableResponse<TableEntity> row = await table.GetEntityIfExistsAsync<TableEntity>(Partition, RowKey,
                 select: ["Challenge", "TestEmailCode", "SentAt", "User", "RegistrationPending"]);
             return row.HasValue ? row.Value : null;
         }

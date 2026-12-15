@@ -493,14 +493,29 @@ function reviewedDeployment() {
   return input;
 }
 
-test('interactive TEST is released only with independent GitHub review of this run and environment', async () => {
-  await requireDeploymentReview(reviewedDeployment());
-  await requireDeploymentReview({ ...reviewedDeployment(), mode: 'read-draft' });
-  await requireDeploymentReview({ ...publisher(), mode: 'disabled' });
+test('TEST deployment requires GitHub review regardless of the selected OAuth policy', async () => {
+  for (const mode of ['', 'disabled', 'read', 'read-draft']) {
+    await requireDeploymentReview({ ...reviewedDeployment(), mode });
+    for (const change of [
+      i => i.env.protection_rules = [],
+      i => i.env.protection_rules[0].prevent_self_review = false,
+      i => i.decisions = [],
+      i => i.decisions[0].state = 'rejected',
+      i => i.decisions[0].user.login = 'OWNER',
+      i => i.decisions[0].user.login = 'maintainer',
+    ]) {
+      const input = reviewedDeployment();
+      input.mode = mode;
+      change(input);
+      await assert.rejects(requireDeploymentReview(input));
+    }
+  }
+});
+
+test('publishing rechecks the exact run and environment even after preparation succeeded', async () => {
   for (const change of [
     i => i.mode = 'yes',
     i => i.env.protection_rules = [],
-    i => i.env.protection_rules[0].prevent_self_review = false,
     i => i.env.name = 'prod',
     i => i.run.id = 77,
     i => i.run.head_sha = 'prior',
@@ -516,6 +531,7 @@ test('interactive TEST is released only with independent GitHub review of this r
     i => i.state.branches.main = 'changed',
   ]) {
     const input = reviewedDeployment();
+    await requireDeploymentReview(input);
     change(input);
     await assert.rejects(requireDeploymentReview(input));
   }

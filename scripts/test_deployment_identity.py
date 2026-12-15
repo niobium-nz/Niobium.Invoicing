@@ -1,5 +1,8 @@
 """Exercise the reviewed access policy with synthetic inputs and no Azure access."""
 import base64
+import hashlib
+import tempfile
+import textwrap
 import json
 from pathlib import Path
 import re
@@ -214,9 +217,16 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertIn("ref: refs/heads/main", verify)
         self.assertIn("authorizePublisher", verify)
         self.assertIn("needs: [publisher, runner]", prepare)
-        self.assertIn("requireDeploymentReview", prepare)
-        self.assertIn("requireDeploymentReview", trusted)
-        self.assertLess(prepare.index("requireDeploymentReview"), prepare.index("azure/login@"))
+        for job in (prepare, deploy, trusted):
+            self.assertIn("actions: read", job)
+            self.assertIn("deployments: read", job)
+            step = job.split("requireDeploymentReview", 1)[0].rsplit("\n      - ", 1)[-1]
+            self.assertIn("uses: actions/github-script@", step)
+            self.assertNotIn("if:", step)
+            self.assertLess(job.index("requireDeploymentReview"), job.index("azure/login@"))
+        self.assertLess(deploy.index("ref: ${{ needs.publisher.outputs.main }}"), deploy.index("requireDeploymentReview"))
+        self.assertLess(deploy.index("requireDeploymentReview"), deploy.index("ref: ${{ github.sha }}"))
+        self.assertLess(deploy.index("ref: ${{ github.sha }}"), deploy.index("azure/login@"))
         self.assertIn("environment: test-runner", candidate)
         self.assertIn("environment: test\n", deploy)
         self.assertIn("environment: test\n", trusted)
@@ -231,6 +241,7 @@ class ApplicationSettingsTests(unittest.TestCase):
             self.assertIn("TEST_IDENTITY_LOGIN_READ_SAS: ${{ secrets.TEST_IDENTITY_LOGIN_READ_SAS }}", runner)
         for job in (prepare, deploy, production):
             self.assertNotIn("TEST_IDENTITY_LOGIN_READ_SAS", job)
+        for job in (prepare, production):
             self.assertIn("EMAIL_REGISTRATION_APP_IDS: ${{ vars.EMAIL_REGISTRATION_APP_IDS }}", job)
         self.assertIn("TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS:", candidate)
         self.assertIn("TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS:", trusted)
@@ -251,7 +262,7 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertIn("secrets.MCP_OAUTH_CLIENT_SECRET", trusted)
         self.assertNotIn("secrets.TEST_INVOICE_TOKEN", prepare + candidate + trusted)
         self.assertIn("secrets.TEST_INVOICE_TOKEN", production)
-        for job in (trusted, prepare, production):
+        for job in (prepare, production):
             self.assertIn("vars.TEST_INVOICE_BILLER", job)
             self.assertIn("vars.TEST_INVOICE_ID", job)
         self.assertIn("TEST_INVOICE_BILLER: ${{ needs.prepare.outputs.biller }}", candidate)
@@ -259,4 +270,64 @@ class ApplicationSettingsTests(unittest.TestCase):
         for job in (deploy, production):
             publish = job.split("- name: Publish\n")[1].split("run: python3 scripts/deployment_identity.py publish")[0]
             self.assertNotRegex(publish, r"(?:vars|secrets)\.TEST_")
-            self.assertEqual(set(self.inputs), set(re.findall(r"vars\.((?:IDENTITY_|MCP_|EMAIL_)\w+)", publish)))
+            if job == production:
+                self.assertEqual(set(self.inputs), set(re.findall(r"vars\.((?:IDENTITY_|MCP_|EMAIL_)\w+)", publish)))
+            else:
+                self.assertEqual(set(self.inputs), set(re.findall(r"^          ((?:IDENTITY_|MCP_|EMAIL_)\w+):", publish, re.M)))
+
+    def test_jobs_share_one_public_configuration_after_approval(self):
+        before, body = WORKFLOW.read_text().split("\n  deploy-test:")
+        deploy, rest = body.split("\n  test:")
+        candidate, trusted = rest.split("\n  trusted-test:")
+        trusted = trusted.split("\n  prod:")[0]
+        prepared = before.split("\n  prepare:")[1]
+        self.assertNotIn("vars.", deploy + candidate + trusted)
+        sources = dict(re.findall(r"^      ([a-z-]+): \$\{\{ vars\.(\w+) \}\}", prepared, re.M))
+        self.assertEqual(set(self.inputs) - {"MCP_OAUTH_ACCESS"} |
+                         {"TEST_INVOICE_BILLER", "TEST_INVOICE_ID", "AZURE_LOCATION", "AZURE_RESOURCE_GROUP"},
+                         set(sources.values()))
+        for output, field in sources.items():
+            expression = "${{ needs.prepare.outputs." + output + " }}"
+            self.assertIn(field + ": " + expression, deploy)
+            if field.startswith(("IDENTITY_EXCHANGE_", "TEST_INVOICE_")) or field in (
+                    "IDENTITY_APPLICATION_ID", "IDENTITY_ADDITIONAL_APPLICATION_IDS", "AZURE_RESOURCE_GROUP"):
+                for verifier in (candidate, trusted):
+                    self.assertIn(field + ": " + expression, verifier)
+            if field.startswith("MCP_OAUTH_"):
+                self.assertIn("TEST_" + field + ": " + expression, trusted)
+        self.assertIn("publisher-fingerprint: ${{ steps.principals.outputs.fingerprint }}", prepared)
+        self.assertLess(deploy.index("PREPARED_PUBLISHER"), deploy.index("azure/login@"))
+        self.assertLess(trusted.index("*check_test_publisher"), trusted.index("azure/login@"))
+        self.assertLess(trusted.index("PREPARED_DIGEST"), trusted.index("azure/login@"))
+
+
+    def test_publisher_and_client_cannot_change_between_jobs(self):
+        workflow = WORKFLOW.read_text()
+
+        def execute(title, settings, success):
+            step = workflow.split("name: " + title, 1)[1]
+            script = textwrap.dedent(step.split("run: |" + "\n", 1)[1].split("\n          PY\n", 1)[0]) + "\nPY\n"
+            result = subprocess.run(["bash", "-e"], input=script, text=True, capture_output=True, env=settings)
+            self.assertEqual(success, result.returncode == 0, result.stderr)
+            for value in settings.values():
+                self.assertNotIn(value, result.stdout + result.stderr)
+
+        identity = {field: str(uuid4()) for field in
+                    ("PUBLISHER_CLIENT", "PUBLISHER_TENANT", "PUBLISHER_SUBSCRIPTION")}
+        runner = hashlib.sha256(uuid4().bytes).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "outputs"
+            execute("Require a separate candidate verification identity",
+                    identity | {"RUNNER_FINGERPRINT": runner, "GITHUB_OUTPUT": str(output)}, True)
+            fingerprint = output.read_text().strip().split("=", 1)[1]
+        protected = identity | {"PREPARED_PUBLISHER": fingerprint}
+        title = "Check the protected TEST publisher before Azure login"
+        execute(title, protected, True)
+        for field in protected:
+            execute(title, protected | {field: str(uuid4())}, False)
+
+        client = {"TEST_MCP_OAUTH_CLIENT_SECRET": self.credentials["MCP_OAUTH_CLIENT_SECRET"],
+                  "PREPARED_DIGEST": policy.digest(self.credentials)}
+        title = "Confirm the interactive client secret still matches the prepared registration"
+        execute(title, client, True)
+        execute(title, client | {"TEST_MCP_OAUTH_CLIENT_SECRET": "rotated-secret"}, False)

@@ -116,14 +116,23 @@ The workflow cannot add a reviewer or grant Azure privileges.
 
 1. Protect the `test` GitHub environment. Restrict deployment sources and
    workflow changes at the repository level. Require independent deployment
-   review with self-review prevented before using interactive OAuth. The
-   workflow checks the exact run, feature commit, repository, branch, current
-   main revision, pipeline files and the identities of the original publisher
-   and rerun actor. Only repository maintainers and administrators publishing
-   `feature/` branches qualify. A rejected, absent or self-approved deployment
-   cannot prepare an enabled release. The verifier repeats this check before
-   interactive tests. Environment protection must also apply if a branch
-   attempts to replace the workflow.
+   review with self-review prevented for every deployment, including when
+   OAuth is blank or disabled. The workflow checks the exact run, feature
+   commit, repository, branch, current main revision, pipeline files and
+   the identities of the original publisher and rerun actor. Only repository
+   maintainers and administrators publishing `feature/` branches qualify.
+   A rejected, absent or self-approved deployment cannot prepare or
+   publish a release. The publish job repeats this check
+   using code from the same reviewed main revision before checking out the
+   candidate or signing in to Azure. Trusted verification checks it again.
+   Preparation captures one set of public app, issuer, verification key,
+   exchange, OAuth client, callback, Azure location and fixture settings.
+   Publication and both suites use those outputs throughout any approval
+   waits. The publisher identity and interactive client secret are checked
+   against the prepared fingerprints before use. After changing settings,
+   start a new run from preparation.
+   Environment protection must also apply if a branch attempts to replace
+   the workflow.
 2. Keep deployment privileges and signing-key access on the protected TEST
    path. Its main-based preparation job supplies the digest and a versioned
    Key Vault reference. Do not grant the candidate verifier access to the
@@ -164,8 +173,11 @@ and swapped registered applications. It issues a new invoice and verifies the
 saved biller and group. The interactive case checks the registration page,
 a returning login and preview under each registered application.
 
-Each runner reads only its newly generated Login key through a separate
-[TEST reader](environment-configuration.md#synthetic-login-reader). The
+Before provisioning a [TEST reader](environment-configuration.md#synthetic-login-reader),
+verify Identity isolates synthetic Login keys under `synthetic|` at both
+challenge creation and redemption. The runner credential permits only its
+own suite's synthetic range for each approved TEST app. Each fixture
+requests just its newly generated key. The
 fixture records only synthetic application and user GUIDs and the creation
 time in `synthetic-registration-ids.jsonl`. It never exports codes, SAS
 values, addresses or assertions. Existing cleanup covers the temporary invoice and customer

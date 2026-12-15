@@ -67,11 +67,21 @@ An authorized storage operator issues it. Do not use an account SAS.
 | --- | --- | --- |
 | Permissions and transport | Read only, HTTPS | Read only, HTTPS |
 | Start and end partition | Both `60\|<app-guid>` | Both `60\|<app-guid>` |
-| Start and end row | `ivc-` through `ivc-~` | `ivt-` through `ivt-~` |
+| Start and end row | `synthetic\|ivc-` through `synthetic\|ivc-~` | `synthetic\|ivt-` through `synthetic\|ivt-~` |
 
-Reserve both ranges for synthetic records. The [reader](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
-rejects the wrong range, missing expiry or another app. It only reads its
-random address ending in `@test.invalid`, first requiring the row to be absent.
+Before issuing a credential, deploy [Identity's TEST-only separation](https://github.com/niobium-nz/Niobium.Identity/issues/17)
+and verify that only generated emails of the exact form
+`<three lowercase letters>-<32 lowercase hex digits>@test.invalid` receive
+a `synthetic|<email>` Login key. Ordinary email keys cannot contain `|`.
+Never authorize a range of unprefixed email addresses. Before handing a
+reader to a runner, confirm the signed range against Azure TEST using
+a random unused fixture key and a point read outside the reserved range
+with only `PartitionKey` selected. The first read must be authorized and
+the second denied. Do not rely on emulator authorization. The service SAS
+permits the suite's synthetic range for one app across runs until expiry.
+The [reader](../test-support/SyntheticLoginReader.cs) rejects other ranges,
+missing expiry or another app. The [fixture](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
+only reads its own random key and first checks that the row is absent.
 Renew before expiry. No production workflow, application setting or application
 identity receives a reader. The approved invoice notification recipient
 continues to serve its separate purpose.
