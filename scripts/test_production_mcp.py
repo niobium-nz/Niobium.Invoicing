@@ -1,0 +1,149 @@
+"""Exercise the production Publish shell with synthetic inputs and a local azd stub."""
+import base64
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import textwrap
+import unittest
+import uuid
+
+GITHUB = Path(__file__).resolve().parents[1] / ".github"
+WORKFLOW = GITHUB / "reviewed-pipelines/azure-deploy.yml"
+CLIENT = "APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__"
+BINDING = "APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__"
+IDENTITY = "APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKEN"
+KEY = "APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY"
+
+
+class ProductionMcpTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.workflow = WORKFLOW.read_text()
+        cls.feature, prod = cls.workflow.split("\n  prod:")
+        before, publish = prod.split("      - name: Publish\n")
+        publish, after = publish.split("      - name: Run production read-only integration tests")
+        cls.other_steps = before + after
+        cls.inputs, script = publish.split("        run: |\n")
+        cls.script = textwrap.dedent(script.split("\n      #")[0]) + "\n"
+        private = subprocess.check_output(["openssl", "genrsa", "2048"])
+        public = subprocess.check_output(["openssl", "pkey", "-pubout"], input=private).decode()
+        cls.settings = {
+            "CUSTOM_DOMAIN_NAME": "api.invoicing.niobium.co.nz",
+            "MCP_OAUTH_ACCESS": "read",
+            "MCP_OAUTH_CLIENT_ID": "sample-chatgpt",
+            "MCP_OAUTH_CALLBACK": "https://chatgpt.com/synthetic/callback/",
+            "MCP_OAUTH_CLIENT_SECRET": "synthetic-client-secret-0123456789",
+            "MCP_OAUTH_SIGNING_KEY": base64.b64encode(b"k" * 32).decode(),
+            "IDENTITY_APPLICATION_ID": str(uuid.uuid4()),
+            "IDENTITY_ASSERTION_ISSUER": "synthetic-issuer",
+            "IDENTITY_ASSERTION_PUBLIC_KEY": public,
+            "IDENTITY_MAPPED_SUBJECT_ID": str(uuid.uuid4()),
+            "MCP_BILLER_ID": str(uuid.uuid4()),
+            "MCP_MANAGEMENT_GROUP_ID": str(uuid.uuid4()),
+        }
+
+    def test_staging_only_changes_production(self):
+        active = (GITHUB / "workflows/azure-deploy.yml").read_text()
+        self.assertEqual(self.feature, active.split("\n  prod:")[0])
+        self.assertIn("environment: prod", self.other_steps)
+        self.assertIn("github.event.pull_request.merged == true", self.other_steps)
+        self.assertIn("--require-fixture", self.other_steps)
+
+    def test_only_opted_in_production_publish_receives_its_secrets(self):
+        self.assertNotIn("MCP_OAUTH", self.other_steps)
+        self.assertNotIn("REFERENCE_", self.inputs + self.script)
+        self.assertNotIn("TOKENEXCHANGECLIENTIDS", self.inputs + self.script)
+        self.assertNotIn("EXCHANGERESOURCE", self.inputs + self.script)
+        for name in self.settings:
+            if name in ("MCP_OAUTH_CLIENT_SECRET", "MCP_OAUTH_SIGNING_KEY"):
+                gate = "(vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft')"
+                self.assertIn(name + ": ${{ " + gate + " && secrets." + name + " || '' }}", self.inputs)
+                self.assertEqual(1, self.inputs.count("secrets." + name))
+            else:
+                context = "secrets" if name == "CUSTOM_DOMAIN_NAME" else "vars"
+                self.assertIn(name + ": ${{ " + context + "." + name + " }}", self.inputs)
+
+    def publish(self, settings, success=True):
+        # Emit only the names and selected non-secret projections of this isolated environment.
+        stub = """
+        azd() {
+          [[ -z "${MCP_OAUTH_CLIENT_SECRET+x}${MCP_OAUTH_SIGNING_KEY+x}" ]] || exit 33
+          if [[ "$1" == provision && "$MCP_OAUTH_ACCESS" == read* ]]; then
+            [[ "$APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY" == "$EXPECTED_KEY" ]] || exit 34
+          else
+            [[ -z "${APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY+x}" ]] || exit 35
+          fi
+          echo "$1"
+          if [[ "$1" == provision ]]; then
+            for name in ${!APPSETTING_@}; do
+              [[ "$name" == APPSETTING_KV_* || "$name" == *PUBLICKEY ]] || echo "$name=${!name}"
+            done
+            if [[ "$MCP_OAUTH_ACCESS" == read* ]]; then
+              [[ "$APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY" == "$IDENTITY_ASSERTION_PUBLIC_KEY" ]] || exit 36
+            fi
+          fi
+        }
+        """
+        env = {"PATH": os.environ["PATH"], IDENTITY + "AUDIENCE": "existing",
+               "EXPECTED_KEY": self.settings["MCP_OAUTH_SIGNING_KEY"], **settings}
+        result = subprocess.run(["bash", "-e"], input=textwrap.dedent(stub) + self.script,
+                                env=env, text=True, capture_output=True)
+        for name in ("MCP_OAUTH_CLIENT_SECRET", "MCP_OAUTH_SIGNING_KEY", "IDENTITY_ASSERTION_PUBLIC_KEY"):
+            self.assertNotIn(self.settings[name], result.stdout + result.stderr)
+        self.assertEqual(success, result.returncode == 0, result.stderr)
+        if not success:
+            self.assertEqual("", result.stdout, "validation must precede every azd command")
+            self.assertIn("Invalid", result.stderr)
+            return
+        lines = result.stdout.splitlines()
+        self.assertEqual(["package", "provision", "deploy"], [line for line in lines if "=" not in line])
+        return dict(line.split("=", 1) for line in lines if "=" in line)
+
+    def test_absent_or_disabled_preserves_existing_production_identity(self):
+        for settings in ({}, {**self.settings, "MCP_OAUTH_ACCESS": "disabled"}):
+            self.assertEqual({IDENTITY + "AUDIENCE": "existing"}, self.publish(settings))
+
+    def test_client_and_binding_agree_for_each_grant(self):
+        for access in ("read", "read-draft"):
+            values = self.settings | {"MCP_OAUTH_ACCESS": access}
+            actual = self.publish(values)
+            scopes = "invoicing.mcp.read" + (" invoicing.mcp.draft" if access == "read-draft" else "")
+            self.assertEqual({
+                IDENTITY + "AUDIENCE": values["IDENTITY_APPLICATION_ID"],
+                IDENTITY + "ISSUER": values["IDENTITY_ASSERTION_ISSUER"],
+                BINDING + "IDENTITYAPPLICATIONID": values["IDENTITY_APPLICATION_ID"],
+                BINDING + "IDENTITYSUBJECTID": values["IDENTITY_MAPPED_SUBJECT_ID"],
+                BINDING + "BILLERID": values["MCP_BILLER_ID"],
+                BINDING + "MANAGEMENTGROUPID": values["MCP_MANAGEMENT_GROUP_ID"],
+                BINDING + "MAYREADMCP": "true",
+                BINDING + "MAYCREATEMCPDRAFTS": str(access == "read-draft").lower(),
+                "APPSETTING_INVOICEMCPOAUTHOPTIONS__ENABLED": "true",
+                "APPSETTING_INVOICEMCPOAUTHOPTIONS__ISSUER": "https://api.invoicing.niobium.co.nz",
+                "APPSETTING_INVOICEMCPOAUTHOPTIONS__RESOURCE": "https://api.invoicing.niobium.co.nz/mcp",
+                "APPSETTING_INVOICEMCPOAUTHOPTIONS__MAXIMUMSTARTSPERMINUTE": "16",
+                CLIENT + "TYPE": "Confidential",
+                CLIENT + "CLIENTID": values["MCP_OAUTH_CLIENT_ID"],
+                CLIENT + "REDIRECTURIS__0": values["MCP_OAUTH_CALLBACK"],
+                CLIENT + "CLIENTSECRETSHA256": hashlib.sha256(values["MCP_OAUTH_CLIENT_SECRET"].encode()).hexdigest(),
+                CLIENT + "ALLOWEDSCOPES": scopes,
+            }, actual)
+
+    def test_partial_or_invalid_input_prevents_deployment(self):
+        cases = [(name, " ") for name in self.settings]
+        cases.extend([
+            ("MCP_OAUTH_ACCESS", "draft"),
+            ("CUSTOM_DOMAIN_NAME", "test.api.invoicing.niobium.co.nz"),
+            ("MCP_OAUTH_CALLBACK", "https://chatgpt.com.evil.invalid/callback"),
+            ("MCP_OAUTH_CALLBACK", "https://chatgpt.com/*"),
+            ("MCP_OAUTH_CALLBACK", "https://chatgpt.com/callback#fragment"),
+            ("MCP_OAUTH_CALLBACK", "http://chatgpt.com/callback"),
+            ("MCP_OAUTH_CLIENT_SECRET", "short"),
+            ("MCP_OAUTH_CLIENT_SECRET", self.settings["MCP_OAUTH_SIGNING_KEY"]),
+            ("MCP_OAUTH_SIGNING_KEY", base64.b64encode(b"k" * 31).decode()),
+            ("MCP_BILLER_ID", str(uuid.UUID(int=0))),
+            ("IDENTITY_ASSERTION_PUBLIC_KEY", "-----BEGIN PUBLIC KEY-----\nYQ==\n-----END PUBLIC KEY-----"),
+        ])
+        for name, bad in cases:
+            with self.subTest(name=name):
+                self.publish(self.settings | {name: bad}, success=False)
