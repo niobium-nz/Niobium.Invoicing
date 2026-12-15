@@ -139,6 +139,21 @@ class ApplicationSettingsTests(unittest.TestCase):
             self.assertEqual(1 if stage == "prod" else 0, vault.call_count)
             self.assertEqual(["package", "provision", "deploy"], commands)
 
+    def test_disabled_production_still_has_the_required_platform_verifier(self):
+        production = WORKFLOW.read_text().split("\n  prod:")[1]
+        key = "APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY"
+        match = re.search(r"^          " + key + r": '([^']+)'$", production, re.MULTILINE)
+        self.assertIsNotNone(match)
+        minimal = {"AZURE_ENV_NAME": "prod", "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1]}
+        with patch.object(subprocess, "run") as run:
+            policy.publish(minimal)
+            for call in run.call_args_list:
+                env = call.kwargs["env"]
+                self.assertEqual(match[1], env[key])
+                self.assertNotIn(APPS + "0", env)
+                self.assertNotIn(OAUTH + "ENABLED", env)
+        self.assertEqual(self.inputs["IDENTITY_ASSERTION_PUBLIC_KEY"].strip(), policy.user_settings(self.env("prod"))[key])
+
     def test_versioned_vault_creation_rotation_and_readback(self):
         env = self.env("test") | self.credentials
         for mode in ("absent", "matching", "rotate", "disabled", "forbidden", "mismatch"):
