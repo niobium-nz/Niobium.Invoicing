@@ -3,8 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { approvedHead, eligibleRun, testedRun, mergeEligibility, readiness, PIPELINE_FILES } = require('./delivery-policy.cjs');
+const { approvedHead, eligibleRun, testedRun, mergeEligibility, readiness, PIPELINE_FILES,
+  REVIEWED_WORKFLOW_PATH, REVIEWED_WORKFLOW_SHA, REVIEWED_PIPELINE_BASE } = require('./delivery-policy.cjs');
 const { contractsChanged } = require('./package-policy.cjs');
 const trustedSha = 'a'.repeat(40);
 const run = { id: 42, run_attempt: 1, head_sha: 'head', event: 'push', head_branch: 'feature/test', conclusion: 'success',
@@ -24,6 +26,7 @@ function fixture() {
     jobSnapshots: [], jobReads: [], jobReadError: null, evidenceWaits: [], runReads: [], runSnapshots: [],
     comparison: { status: 'ahead' },
     created: [], statuses: [], notices: [], contentReads: [], tamperedPath: null, missingTrustedPath: null,
+    mainPipeline: { ...REVIEWED_PIPELINE_BASE }, featureWorkflow: null, stagedWorkflow: null, stageError: null,
   };
   const github = {
     paginate: async (method, args) => {
@@ -53,7 +56,16 @@ function fixture() {
           state.contentReads.push(args);
           assert.ok(['head', trustedSha].includes(args.ref));
           if (args.ref === trustedSha && args.path === state.missingTrustedPath) throw new Error('Missing trusted file');
-          return { data: { type: 'file', sha: args.ref === 'head' && args.path === state.tamperedPath ? 'no-op-pipeline' : `blob:${args.path}` } };
+          if (args.path === REVIEWED_WORKFLOW_PATH) {
+            assert.equal(args.ref, trustedSha);
+            if (state.stageError) throw state.stageError;
+            if (state.stagedWorkflow === null) throw new Error('Missing staged workflow');
+            return { data: state.stagedWorkflow };
+          }
+          let sha = state.mainPipeline[args.path];
+          if (args.ref === 'head' && args.path === PIPELINE_FILES[0] && state.featureWorkflow) sha = state.featureWorkflow;
+          if (args.ref === 'head' && args.path === state.tamperedPath) sha = 'no-op-pipeline';
+          return { data: { type: 'file', sha } };
         },
         compareCommits: async () => ({ data: state.comparison }), createCommitStatus: async status => state.statuses.push(status),
       },
@@ -138,7 +150,7 @@ test('green job names cannot authenticate a modified workflow or pipeline helper
 test('a modified storage recovery reporter makes deployment ineligible', async () => {
   const input = fixture();
   input.state.tamperedPath = 'scripts/report-storage-recovery.py';
-  await assert.rejects(readiness(input), /Untrusted pipeline definition: scripts\/report-storage-recovery\.py/);
+  await assert.rejects(readiness(input), /Untrusted pipeline definition/);
   assert.deepEqual(input.state.statuses.map(status => status.state), ['failure']);
 });
 
@@ -153,6 +165,85 @@ test('pipeline proof pins both API reads to exact immutable commits', async () =
   const input = fixture(); await readiness(input);
   assert.equal(input.state.contentReads.length, PIPELINE_FILES.length * 2);
   assert.ok(input.state.contentReads.every(read => ['head', trustedSha].includes(read.ref)));
+});
+
+function stagedActivation() {
+  const input = fixture();
+  input.state.featureWorkflow = REVIEWED_WORKFLOW_SHA;
+  input.state.stagedWorkflow = { type: 'file', sha: REVIEWED_WORKFLOW_SHA };
+  return input;
+}
+
+test('the exact staged workflow is read only from the immutable main revision', async () => {
+  const input = stagedActivation();
+  await readiness(input);
+  assert.equal(input.state.statuses.at(-1).state, 'success');
+  assert.deepEqual(input.state.contentReads.filter(read => read.path === REVIEWED_WORKFLOW_PATH),
+    [{ owner: 'owner', repo: 'repo', path: REVIEWED_WORKFLOW_PATH, ref: trustedSha }]);
+});
+
+test('the staged workflow cannot activate with a modified storage recovery reporter', async () => {
+  const input = stagedActivation();
+  input.state.tamperedPath = 'scripts/report-storage-recovery.py';
+  await assert.rejects(readiness(input), /Untrusted pipeline definition/);
+  assert.deepEqual(input.state.statuses.map(status => status.state), ['failure']);
+});
+
+test('any change to the reviewed predecessor or feature pipeline expires the staged proof', async () => {
+  for (const pipeline of PIPELINE_FILES) {
+    const predecessor = stagedActivation();
+    predecessor.state.mainPipeline[pipeline] = 'different-base-blob';
+    await assert.rejects(readiness(predecessor), /Untrusted pipeline definition/);
+    assert.equal(predecessor.state.statuses.at(-1).state, 'failure');
+
+    const feature = stagedActivation();
+    feature.state.tamperedPath = pipeline;
+    await assert.rejects(readiness(feature), /Untrusted pipeline definition/);
+    assert.equal(feature.state.statuses.at(-1).state, 'failure');
+  }
+});
+
+test('missing or mismatched staged main evidence fails closed', async () => {
+  for (const staged of [null, { type: 'file', sha: 'wrong' }, { type: 'symlink', sha: REVIEWED_WORKFLOW_SHA }]) {
+    const input = stagedActivation();
+    input.state.stagedWorkflow = staged;
+    await assert.rejects(readiness(input), /Missing staged workflow|Untrusted pipeline definition/);
+    assert.deepEqual(input.state.statuses.map(status => status.state), ['failure']);
+  }
+  const dependencyFailure = stagedActivation();
+  dependencyFailure.state.stageError = new Error('GitHub contents unavailable');
+  await assert.rejects(readiness(dependencyFailure), /GitHub contents unavailable/);
+  assert.equal(dependencyFailure.state.statuses.at(-1).state, 'failure');
+});
+
+test('a staged workflow still needs successful candidate and immutable-main verification', async () => {
+  for (const job of [0, 1, 2]) {
+    const input = stagedActivation();
+    input.state.jobs[job].conclusion = 'skipped';
+    await assert.rejects(readiness(input), /no successful authenticated/);
+    assert.equal(input.state.statuses.at(-1).state, 'failure');
+  }
+  const staleHarness = stagedActivation();
+  staleHarness.state.jobs[2].steps[0].name = 'Run trusted deployed integration tests at feature';
+  await assert.rejects(readiness(staleHarness), /no successful authenticated/);
+  assert.equal(staleHarness.state.statuses.at(-1).state, 'failure');
+});
+
+test('ordinary exact-main authentication takes over once the reviewed workflow is installed', async () => {
+  const input = fixture();
+  input.state.mainPipeline[PIPELINE_FILES[0]] = REVIEWED_WORKFLOW_SHA;
+  await readiness(input);
+  assert.equal(input.state.statuses.at(-1).state, 'success');
+  assert.equal(input.state.contentReads.length, PIPELINE_FILES.length * 2);
+});
+
+test('the reviewed data file matches the pinned Git blob and the predecessor pins every protected path', () => {
+  const staged = fs.readFileSync(path.resolve(__dirname, '..', REVIEWED_WORKFLOW_PATH));
+  const sha = createHash('sha1').update(`blob ${staged.length}\0`).update(staged).digest('hex');
+  assert.equal(sha, REVIEWED_WORKFLOW_SHA);
+  assert.deepEqual(Object.keys(REVIEWED_PIPELINE_BASE).sort(), [...PIPELINE_FILES].sort());
+  for (const predecessor of Object.values(REVIEWED_PIPELINE_BASE)) assert.match(predecessor, /^[0-9a-f]{40}$/);
+  assert.ok(!REVIEWED_WORKFLOW_PATH.startsWith('.github/workflows/'));
 });
 
 test('feature contexts cannot invoke privileged repository writes', async () => {
@@ -327,5 +418,51 @@ test('untrusted repository and non-feature events cannot mint status', async () 
   ]) {
     const input = fixture(); input.context.payload = payload; await readiness(input);
     assert.equal(input.state.statuses.length, 0); assert.equal(input.state.created.length, 0);
+  }
+});
+
+const { authorizePublisher } = require('./test-publisher.cjs');
+
+function publisher() {
+  const input = fixture();
+  const { state, context, github } = input;
+  context.payload = { after: 'head', repository: { full_name: 'owner/repo', fork: false } };
+  context.ref = 'refs/heads/feature/test';
+  context.eventName = 'push';
+  context.sha = 'head';
+  context.actor = 'maintainer';
+  input.triggeringActor = 'owner';
+  state.branches = { main: trustedSha, 'feature/test': 'head' };
+  state.roles = { owner: 'admin', maintainer: 'maintain', other: 'write' };
+  github.rest.repos.getBranch = async ({ branch }) => ({ data: { commit: { sha: state.branches[branch] } } });
+  github.rest.repos.getCollaboratorPermissionLevel = async ({ username }) => ({ data: { role_name: state.roles[username] } });
+  const existing = github.rest.repos.getContent;
+  github.rest.repos.getContent = async args => args.path === 'scripts/deployment_identity.py'
+    ? { data: { type: 'file', sha: args.ref === 'head' && state.changeSettings ? 'different' : 'reviewed' } }
+    : existing(args);
+  return input;
+}
+
+test('only current, trusted feature pushes can publish to shared TEST', async () => {
+  await authorizePublisher(publisher());
+  for (const change of [
+    input => input.context.payload.repository.fork = true,
+    input => input.context.payload.repository.full_name = 'other/repo',
+    input => input.context.payload.deleted = true,
+    input => input.context.payload.after = 'older',
+    input => input.context.eventName = 'pull_request',
+    input => input.context.actor = 'other',
+    input => input.triggeringActor = 'other',
+    input => input.context.ref = 'refs/tags/feature/test',
+    input => input.state.branches.main = 'newer',
+    input => input.state.branches['feature/test'] = 'newer',
+    input => input.state.comparison.status = 'diverged',
+    input => input.state.tamperedPath = 'azure.yaml',
+    input => input.state.changeSettings = true,
+  ]) {
+    const input = publisher();
+    change(input);
+    await assert.rejects(authorizePublisher(input));
+    assert.equal(input.state.statuses.length, 0);
   }
 });

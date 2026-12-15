@@ -76,6 +76,59 @@ Keep the Profile workload grant, Function App managed identity and Azure
 deployment credentials. Follow the [reviewed workflow process](pr-approval-handoff.md)
 for changes to the protected deployment definition.
 
+### Staged public registration workflow
+
+The [reviewed deployment definition](../.github/reviewed-pipelines/azure-deploy.yml)
+is data for review. The [installed workflow](../.github/workflows/azure-deploy.yml)
+still controls deployment. Keep its current variables until activation succeeds.
+
+1. Review the staged file, [publisher checks](../scripts/test-publisher.cjs),
+   [settings projection](../scripts/deployment_identity.py) and both versions of
+   the deployed tests. The readiness controller compares all five current blobs
+   and accepts only this exact replacement workflow on an unchanged predecessor.
+   Neither runner may skip its deployed tests. The active workflow exercises the
+   current single-account expectations. The staged workflow passes the primary
+   registered App ID to enable the new two-user tests in both runners.
+2. Stage the [renamed integration inputs](environment-configuration.md#transition-from-the-pilot)
+   and verify the Identity managed identity grants for the same tier. The
+   primary `IDENTITY_APPLICATION_ID` and any comma-separated
+   `IDENTITY_ADDITIONAL_APPLICATION_IDS` are registered management groups.
+   Each needs its own read grant and an explicit write grant for enrollment.
+   Preserve separate grants needed by existing queue integrations.
+3. For shared TEST use `MCP_OAUTH_ACCESS` set to `read` or `read-draft` to
+   exercise sign-in, or `disabled` to verify discovery is absent. An empty
+   mode defaults to disabled. Configure a dedicated client in each enabled
+   environment. For application exchange, supply `IDENTITY_EXCHANGE_CLIENT_ID`
+   and `IDENTITY_EXCHANGE_RESOURCE` together. TEST requires both. PROD can
+   keep exchange off independently of MCP.
+4. Install the staged bytes with the registration endpoints in a second PR.
+   Retire the temporary predecessor exception and the old test expectations.
+   Verify both the default Function App URL and the approved public host at
+   the actual feature commit. Record interactive sign-in separately from
+   discovery and disabled tests. Verify a subsequent eligible revision with
+   the same TEST mode. Keep production verification read-only.
+
+#### Deployment authority
+
+Before deployment the new workflow checks the current branch and main
+revisions, main ancestry, pipeline contents, and both the push and rerun
+actors on a separate runner using main. Only repository maintainers and
+administrators publishing `feature/` branches qualify. The signing-key step
+uses that exact main revision and supplies a digest and a versioned Key Vault
+reference. On rotation, existing deployments retain their previous version
+until settings are republished. Only the fresh main runner passes the TEST
+OAuth client secret and interactive sign-in fields to the test process.
+The candidate runner exercises discovery and exchange with short-lived
+Identity assertions. The vault labels `mapped` and `unmapped` identify two
+existing synthetic sign-ins. Neither label grants access.
+
+The repository administrator must restrict writes to deployment branches
+and workflow definitions and protect access to the TEST environment and
+Azure deployment identity. An in-repository guard cannot control an
+arbitrary replacement workflow. Review these controls before enabling
+interactive TEST. Changing the active pipeline, including its settings
+helper, requires a fresh reviewed transition through main.
+
 ### TEST Identity exchange workflow activation
 
 The Invoicing application infrastructure selects the Identity TEST Profile
