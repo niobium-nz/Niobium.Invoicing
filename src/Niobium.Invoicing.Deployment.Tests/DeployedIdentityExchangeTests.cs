@@ -3,7 +3,10 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
+using Azure.Data.Tables;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Niobium.Invoicing.Items;
+using Niobium.Invoicing.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Identity;
 
@@ -166,36 +169,67 @@ public sealed partial class DeployedInvoiceTests
 
     private static async Task VerifyFirstIssueAsync(Guid owner, Guid app, string token, string business)
     {
+        long id = Invoice.ParseID(DateTimeOffset.UtcNow.AddMilliseconds(invoices.Count));
+        string seller = Invoice.BuildPartitionKey(owner);
+        string key = Invoice.BuildRowKey(id);
+        string marker = "Synthetic registration " + Guid.NewGuid().ToString("N");
+        await RequireUnsharedFixtureParent(owner, id, observedVersion: null);
+        await AssertEmptyItemPartition(nameof(InvoiceItem), InvoiceItem.BuildPartitionKey(id));
+        await AssertEmptyItemPartition(nameof(BillerInvoiceItem), BillerInvoiceItem.BuildPartitionKey(owner, id));
+        await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table), seller, key);
+
         Billee target = Customer(owner, String.Empty);
+        target.Name = marker;
         var customers = services.GetRequiredService<IRepository<Billee>>();
         await customers.CreateAsync([target], replaceIfExist: false);
         Billee? created = await customers.RetrieveAsync(Billee.BuildPartitionKey(owner), Billee.BuildRowKey(target.ID));
         Assert.IsNotNull(created);
-        Assert.IsTrue(created.Biller == owner && created.ID == target.ID
+        Assert.IsTrue(created.Biller == owner && created.ID == target.ID && created.Name == marker
             && !String.IsNullOrWhiteSpace(created.ETag) && created.ETag != "*");
+        HttpStatusCode? outcome = null;
         try
         {
-            long id = Invoice.ParseID(DateTimeOffset.UtcNow.AddMilliseconds(invoices.Count));
-            await foreach (var _ in tables.GetTableClient(nameof(InvoiceItem)).QueryAsync<Azure.Data.Tables.TableEntity>(
-                Azure.Data.Tables.TableClient.CreateQueryFilter($"PartitionKey eq {InvoiceItem.BuildPartitionKey(id)}"), maxPerPage: 1))
-                Assert.Fail("Refusing to issue over an existing invoice item.");
-            await RequireUnsharedFixtureParent(owner, id, observedVersion: null);
             IssueInvoiceRequest request = Request(id);
             request.BillerID = owner;
             request.Tenant = app;
             request.BilleeID = target.ID;
+            request.Terms = marker;
             request.NotifyBillee = false;
             using HttpResponseMessage issued = await Post(request, token);
-            Assert.AreEqual(HttpStatusCode.OK, issued.StatusCode);
+            outcome = issued.StatusCode;
+            Assert.AreEqual(HttpStatusCode.OK, outcome);
             var persisted = await Read(id, owner);
             Assert.AreEqual(target.ID, persisted.GetGuid(nameof(Invoice.Billee)));
-            invoices.Add((owner, id));
             Assert.AreEqual(app, persisted.GetGuid(nameof(Invoice.Tenant)));
             Assert.AreEqual(business, persisted.GetString(nameof(Invoice.BillerName)));
         }
         finally
         {
-            await customers.DeleteAsync([created], preconditionCheck: true, successIfNotExist: false);
+            // An interrupted POST can commit before the response is lost. Keep the
+            // customer when ownership or completion cannot be established.
+            var row = await tables.GetTableClient(nameof(Invoice)).GetEntityIfExistsAsync<TableEntity>(seller, key);
+            bool removeCustomer = !row.HasValue && outcome is HttpStatusCode.BadRequest or HttpStatusCode.NotFound
+                or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
+            if (row.HasValue && row.Value is TableEntity observed)
+            {
+                Assert.IsTrue(observed.GetGuid(nameof(Invoice.Billee)) == target.ID
+                    && observed.GetGuid(nameof(Invoice.Tenant)) == app && observed.GetString(nameof(Invoice.Terms)) == marker,
+                    "Cleanup requires this registration's exact synthetic invoice.");
+                if (InvoiceCheckpoint.ReadActive(observed) != PreparationCheckpoint.Preparing)
+                {
+                    bool scoped = InvoiceCheckpoint.HasBillerScopedItems(observed);
+                    if (scoped)
+                        Assert.IsTrue(scopedItemFixtures.Add((owner, id)));
+                    await DeleteOwnedInvoice(owner, id);
+                    if (scoped)
+                        Assert.IsTrue(scopedItemFixtures.Remove((owner, id)));
+                    removeCustomer = true;
+                }
+            }
+            if (removeCustomer)
+                await customers.DeleteAsync([created], preconditionCheck: true, successIfNotExist: false);
+            else
+                Assert.Fail($"Retained uncertain TEST issuance {id} and its synthetic customer for reconciliation.");
         }
     }
 
