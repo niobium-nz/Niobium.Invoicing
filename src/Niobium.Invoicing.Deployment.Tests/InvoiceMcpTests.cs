@@ -131,7 +131,7 @@ public sealed partial class DeployedInvoiceTests
         bool mayCleanUp = true;
         try
         {
-            // Only profile-backed synthetic billers can perform a live preview.
+            // Only the approved reference biller has an Identity Profile for a live preview.
             if (referenceCurrency != null)
                 await VerifyMcpPreviewAsync(ownedCustomer, readBearer, transport);
             string create = JsonSerializer.Serialize(new

@@ -9,8 +9,7 @@ and PROD. Each group has its own Identity app. A new interactive biller
 completes registration after sign-in and before OAuth resumes. An existing
 biller proceeds directly. Private Service Bus producers never use that form.
 The installed workflow at `5c51c47` still implements a pilot.
-[The staged workflow](delivery-and-operations.md#staged-public-registration-workflow)
-prepares its replacement.
+See the [release requirements](delivery-and-operations.md#requirements-for-public-registration).
 Keep production sign-in disabled pending the public registration rollout.
 
 ## Baseline and remaining work
@@ -56,8 +55,8 @@ discovery returns HTTP 404 without advertising an alternate issuer.
 ### Invoicing OAuth implementation and TEST pilot (issue #74)
 
 **Installed pilot only.** The sign-in and TEST steps in this section
-describe the existing release during the transition. The staged workflow
-replaces the commit selector and fixed account expectations. Under the new
+describe the existing release during the transition. The replacement must
+retire the commit selector and fixed account expectations. Under the new
 policy both TEST accounts must be able to register and use their own data.
 Do not carry pilot-only grant inputs into the replacement workflow.
 
@@ -215,7 +214,7 @@ The OAuth client secret belongs in the ChatGPT plugin configuration only.
    **INVOICING-EXCHANGE-TEST-SIGN-INS**. Open the current enabled version and
    choose **Show Secret Value**. Use the `mapped` object in the JSON.
    The installed pilot expects denial for the `unmapped` account. The
-   staged tests require independent access for both synthetic accounts.
+   new policy requires independent access for both synthetic accounts.
 2. Start **Connect** from the private TEST plugin. Verify the address bar
    shows the exact origin `https://test.api.invoicing.niobium.co.nz`.
    Enter `mapped.username` in **Account** and `mapped.password` in
@@ -281,8 +280,8 @@ independently before treating the preview as a tax calculation test.
 
 3. **Stop before activation.** The fields above are for preparing the private
    plugin. Keep production OAuth disabled. The installed workflow still
-   requires a fixed account. The staged workflow is under review and cannot
-   enable enrollment without the corresponding service release. Wait for
+   requires a fixed account. Public enrollment requires a new service
+   and workflow release. Wait for
    reviewed activation instructions covering [public users](https://github.com/niobium-nz/Niobium.Invoicing/issues/94),
    [registered groups](https://github.com/niobium-nz/Niobium.Invoicing/issues/95)
    and [biller enrollment](https://github.com/niobium-nz/Niobium.Invoicing/issues/98).
