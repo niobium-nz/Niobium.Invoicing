@@ -14,24 +14,25 @@ belong only in runners and must never authorize sign-in, MCP or API access.
 
 ### Transition from the pilot
 
-Both deployments use [registration for the authenticated user](identity-business-binding.md).
-The feature workflow and production workflow use the same input names.
-No subject, biller, reference invoice or single management group selects
-who can log in. The Azure module retains unspecified settings. The workflow
-[verifies authorization settings](delivery-and-operations.md#removing-obsolete-authorization-settings)
-and removes obsolete group entries and pilot bindings before publishing.
+Both environments use [free registration for the authenticated user](identity-business-binding.md).
+Use the following list to interpret older runbooks and screenshots. The
+[deployment workflow](../.github/workflows/azure-deploy.yml) reads the current
+names directly. There is no compatibility fallback to a retired name.
 
-- Copy each tier's existing reference invoice identifiers into `TEST_INVOICE_BILLER`
-  and `TEST_INVOICE_ID`. Restore the existing production token privately
-  as `TEST_INVOICE_TOKEN`. Keep old values until both replacements pass.
-- After the new workflow passes in both environments, retire the old
-  `REFERENCE_INVOICE_*` names, `REFERENCE_MANAGEMENT_GROUP_ID`,
-  `IDENTITY_MAPPED_SUBJECT_ID`, `MCP_BILLER_ID`, `MCP_MANAGEMENT_GROUP_ID` and
-  `TEST_MCP_OAUTH_PILOT_COMMIT`. There are no runtime aliases.
-- A historical pilot biller and a user's Identity ID may differ. Never give a
-  user ownership of that biller's invoices by adding an environment mapping
-  or changing stored keys. Use the user's own profile and fixtures for
-  interactive tests. Preserve the trusted queue path for a website.
+| Earlier setting or instruction | Current action |
+| --- | --- |
+| `REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID` | Use `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` in each environment for that tier's existing reference invoice. |
+| `REFERENCE_INVOICE_TOKEN` | Use the `prod` secret `TEST_INVOICE_TOKEN`. [Recover the saved token](#recovering-a-deleted-production-token) if lost. |
+| `REFERENCE_MANAGEMENT_GROUP_ID` or `TEST_REFERENCE_MANAGEMENT_GROUP_ID` | Retire with **no replacement**. The [fixture](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs) reads `Invoice.Tenant` from the reference invoice. Choose the logical application independently. |
+| `IDENTITY_MAPPED_SUBJECT_ID`, `MCP_BILLER_ID`, `MCP_MANAGEMENT_GROUP_ID` and their old prefixed variants | Remove in both tiers. Derive the interactive biller from the signed user ID and the group from the verified app. Never assign an older pilot biller's invoices to a new user. |
+| `TEST_MCP_OAUTH_PILOT_COMMIT` | Retire without a replacement SHA. Use `MCP_OAUTH_ACCESS` and [publisher and build verification](delivery-and-operations.md#deployment-authority). |
+| Environment-prefixed Identity assertion, exchange and ChatGPT client settings | Use the [shared names](#production-mcp-oauth) below in each tier. A runner variable such as `TEST_MCP_OAUTH_CLIENT_SECRET` is supplied by the workflow from `MCP_OAUTH_CLIENT_SECRET` when needed. Do not add it to GitHub settings. |
+| `APPSETTING_INVOICEMCPENTRACONFIGURATION` and the old TEST sign-in bundle | Neither supplies credentials to the current workflow. See [retired clients](delivery-and-operations.md#retiring-customer-entra-access). |
+
+Removing an input from GitHub alone does not clear the deployed Function
+settings. The workflow [removes known stale bindings and checks the result](delivery-and-operations.md#removing-obsolete-authorization-settings).
+Changing an application GUID selects a different login and Profile partition.
+It does not move historical data or update existing grants.
 
 ### Synthetic Login reader
 
@@ -59,7 +60,9 @@ trusted addresses begin with `ivc-` and `ivt-` respectively. The
 checks absence before creation, checks the challenge and confirms code
 consumption. Never log an address, assertion or code. For manual TEST sign-in
 inspect only your own Login row, using your exact email as the row key for an
-ordinary TEST address. Enter `TestEmailCode` in the original form.
+ordinary TEST address. If it is absent, try the address with the domain
+lowercased. Enter `TestEmailCode` privately in the original form. Successful
+verification clears the code. [Identity inspection rules](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/email-registration.md#test-inspection)
 
 Use `IDENTITY_APPLICATION_ID` for the current group. Leave
 `IDENTITY_ADDITIONAL_APPLICATION_IDS` unset until adding a group.
@@ -81,7 +84,7 @@ inputs only**. Missing inputs stop verification. They never grant access.
 | `TEST_NOTIFICATION_RECIPIENT` | Secret | Approved TEST notification mailbox |
 
 Keep the existing neutral deployment names. Variables include `AZURE_LOCATION`
-and `AZURE_RESOURCE_GROUP`. The replacement workflow reads `AZURE_CLIENT_ID`,
+and `AZURE_RESOURCE_GROUP`. The workflow reads `AZURE_CLIENT_ID`,
 `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` from repository Actions
 variables. A same-named secret works if no variable is present. Use one source
 per name. Keep `CUSTOM_DOMAIN_NAME` and the existing `APPSETTING_*` secret
@@ -111,6 +114,37 @@ Invoicing registers logical applications, each with its own Identity audience
 and matching management group. Use the same identifiers for Profile calls
 and invoice ownership. The service never authorizes a group from its
 hostname alone. [Application contract](identity-business-binding.md)
+
+### Choosing the assertion settings
+
+Configure the following together for **each** tier. These values identify
+the trusted authority and application for every eligible user of that app.
+
+1. Set `IDENTITY_APPLICATION_ID` to the management group GUID used by
+   the intended accounts. For an existing group check the second component
+   of the Login partition and the corresponding Profile partition. For a
+   new group choose the GUID before enrollment. A single group needs no
+   `IDENTITY_ADDITIONAL_APPLICATION_IDS`. Do not restore an older pilot ID
+   to satisfy an obsolete sign-in fixture.
+2. Set `IDENTITY_ASSERTION_ISSUER` to the exact issuer used by that
+   environment's Niobium.Identity signer. In [framework 5.0.0](https://github.com/niobium-nz/Niobium/blob/15f1f77b19f4880993d32459e706adbaa0ca22cc/Niobium.Platform.Identity/BearerTokenBuilder.cs#L76)
+   the builder reads `AccessTokenIssuer` even for an RSA assertion.
+   The [default](https://github.com/niobium-nz/Niobium/blob/15f1f77b19f4880993d32459e706adbaa0ca22cc/Niobium.Identity/Constants.cs)
+   is `niobium.platform`. Confirm any override with the Identity operator.
+   The Invoicing URL identifies the MCP issuer and serves a different purpose.
+3. Obtain the matching **public** RSA key from that Identity deployment.
+   Paste the multiline PEM into `IDENTITY_ASSERTION_PUBLIC_KEY` as a variable
+   with real line breaks. Keep all private material in Identity. Validate
+   the format locally with `openssl rsa -pubin -in identity-public.pem -noout`.
+   This checks syntax only. Verify the key against the signer and exercise
+   a signed assertion in TEST.
+
+The [deployment helper](../scripts/deployment_identity.py) requires the issuer
+and key whenever the primary application is configured, **even with MCP OAuth
+disabled**. A legacy key elsewhere in the workflow cannot fill either input.
+TEST also requires both exchange fields. In PROD set both for application
+exchange or leave both blank if unused. Leaving exchange off does not disable
+registration for a configured app.
 
 ## Invoicing-owned MCP OAuth in TEST
 
@@ -157,6 +191,9 @@ OAuth-only deployment. No integration sign-in credentials are needed in PROD.
 | `MCP_OAUTH_CLIENT_SECRET` | Secret | Same random secret used by ChatGPT, 32–512 printable ASCII characters without spaces |
 | `MCP_OAUTH_SIGNING_KEY` | Secret | Separate random Base64 key decoding to at least 32 bytes |
 
+Use a client ID of 1–128 ASCII letters, digits or `._~-`. Copy the exact
+HTTPS callback on `chatgpt.com` without a wildcard or fragment. Keep the
+[signing credentials](#runner-inputs-versus-service-configuration) independent.
 The app receives a SHA-256 digest of the client secret and a versioned
 Key Vault reference for the signing key. Rotating the client secret
 requires redeployment and updating the plugin's protected client credentials.

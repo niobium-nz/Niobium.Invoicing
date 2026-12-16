@@ -13,15 +13,15 @@ exclusive to the private queue.
 
 Use [`POST /biller/registration`](identity-business-binding.md#register-a-biller)
 with a signed Niobium.Identity assertion for the selected registered app.
-The server derives the biller, group and billing Profile keys. Multiple
-application deployments require `X-Invoicing-Application` on registration and
+The server derives the biller, group and billing Profile keys. Hosts serving several
+logical applications require `X-Invoicing-Application` on registration and
 exchange. A missing Profile at `POST /token` returns `registration_required`.
 The [MCP sign-in](authentication-and-mcp-oauth.md) handles this through
 `POST /oauth/register` and resumes the original authorization request.
 
 ## Effective HTTP surface
 
-The test-deployment suite now verifies invoice issuance, saved-token HTML, health identity and the manual email/debug-view key boundaries through the real Functions host. Token/resource-grant endpoints remain outside that deployed suite; see [integration evidence](integration-tests.md). [host.json](../src/Niobium.Invoicing.Server/host.json) sets `routePrefix` to empty, so there is no `/api` prefix. [Program.cs](../src/Niobium.Invoicing.Server/Program.cs) installs Niobium identity middleware. Anonymous Functions triggers can still have application checks.
+The [deployed suites](integration-tests.md#deployed-test-environment-suite) exercise registration and application exchange in TEST, together with issuance, public links, health and the key-protected debug routes. Interactive OAuth checks depend on access mode. [host.json](../src/Niobium.Invoicing.Server/host.json) sets an empty route prefix. [Program.cs](../src/Niobium.Invoicing.Server/Program.cs) installs the application exchange ahead of generic Identity middleware. Anonymous Functions triggers still have application checks.
 
 | Method / path | Handler and input | Controls | Success / side effects |
 | --- | --- | --- | --- |
@@ -37,9 +37,13 @@ The test-deployment suite now verifies invoice issuance, saved-token HTML, healt
 | `POST /{issuer}/invoices/{invoice}/soft-delete` | `SoftDeleteInvoiceRequest` | Same owning-biller/group checks, stable operation and reason | Conditional archive with committed audit evidence. Exact replay returns the original result. |
 | `POST /{issuer}/invoices/{invoice}/cancel` | `CancelInvoiceRequest` | Same owning-biller/group boundary; stable operation/reason and known no-payment history | Conditional cancellation plus atomic audit; exact replay returns status |
 | `POST /{issuer}/invoices/{invoice}/payment-history/reconcile` | `ReconcileInvoicePaymentHistoryRequest` | Same boundary; stable operation, historical finding, reason and evidence reference | Records immutable eligibility evidence; known payments cannot be erased |
-| `POST /mcp` | [Invoice MCP](invoice-mcp.md) using stateless Streamable HTTP | Signed biller/group claims and `invoicing.mcp.read` | Authenticated invoice status and draft calculation with `Cache-Control: no-store` |
+| `POST /mcp` | [Invoice MCP](invoice-mcp.md) over Streamable HTTP | Check biller, group and `invoicing.mcp.read`. Saving also requires `invoicing.mcp.draft`. | Status, preview, draft retrieval and draft creation. No issuance or notification. |
+| `GET /oauth/authorize` and `POST /oauth/login` | [Browser sign-in](authentication-and-mcp-oauth.md#browser-authorization-sequence) | Registered client, exact callback, resource, scopes and S256, followed by a browser-bound login for the chosen app | Continue to registration or return a single-use authorization code after authentication and authorization. |
+| `POST /oauth/register` | [Biller form](identity-business-binding.md#register-a-biller) | Bound user, transaction, cookie and CSRF proof | Register and resume authorization, or cancel without issuing a code. |
+| `POST /oauth/token` | [MCP code redemption](authentication-and-mcp-oauth.md#endpoint-and-discovery-contract) | Client authentication as registered, callback, resource and PKCE verifier | Scoped MCP access token in a JSON response. |
+| `POST /biller/registration` | [Registration API](identity-business-binding.md#register-a-biller) | Identity assertion for the selected app | 201 on creation, 200 on identical retry. Does not issue a token. |
 | `GET /health` | [DeploymentInfo.Run](../src/Niobium.Invoicing.Server/DeploymentInfo.cs) | Anonymous, no credentials or runtime settings returned | 200 JSON `status` and build `commit`; deployed tests require the exact pushed SHA. Not a dependency health probe. |
-| `GET /token` | [Placeholder.Auth](../src/Niobium.Invoicing.Server/Placeholder.cs), intercepted by AccessTokenMiddleware | ID-token verification and Sid/GroupSid; roles/entitlements lookup | 200 with access token in Authorization response header; fallback placeholder returns empty 200. |
+| `POST /token` | [InvoiceAccessTokenMiddleware](../src/Niobium.Invoicing.Server/InvoiceAccessTokenMiddleware.cs) handles [RFC 8693 form exchange](identity-business-binding.md#application-exchange) | Registered client and resource, valid Identity assertion, active billing profile | Application access token in JSON. GET returns 405. The [fallback binding](../src/Niobium.Invoicing.Server/Placeholder.cs) fails with 503 if reached. |
 | `GET /rsas` | [Placeholder.RSAS](../src/Niobium.Invoicing.Server/Placeholder.cs), intercepted by ResourceTokenMiddleware | Access principal, requested resource entitlement/control | 200 JSON StorageSignature; fallback placeholder returns empty 200. |
 
 Middleware endpoint names are configurable, but placeholder trigger routes are compiled from default constants. Invoice listing historically used direct table access. The [history guide](invoice-history.md#authenticated-history-reading) describes bounded revision pagination and cursor compatibility. The [manual payments guide](invoice-payments.md) describes receipt, reversal and balance routes.
@@ -56,7 +60,7 @@ Error paths differ:
 
 - `NewInvoice` validation failure returns 400 `application/json`, a dictionary mapping member names to arrays of messages.
 - Framework HTTP error middleware catches Niobium `ApplicationException`, returns numeric `code`, `message`, and `reference` (or a validation payload for a validation reference), using HTTP status equal to its code when valid, otherwise 500.
-- Missing biller/billee causes the domain's NotFound error; delivered-domain update causes Conflict; missing or mismatched saved link token causes Forbidden; missing embedded template causes InternalServerError.
+- Missing biller/billee causes the domain's NotFound error; delivered-domain update causes Conflict; a rejected link credential causes Forbidden in the domain; missing embedded template causes InternalServerError.
 - Framework/Azure/JSON/timezone/culture exceptions outside that exception type propagate to the host. Do not promise one universal error schema.
 - Queue handlers throw on invalid parse/validation; HTTP middleware does not turn queue failures into HTTP responses.
 
@@ -105,7 +109,7 @@ Production verification retains its existing five GET checks.
 
 Q26 restores the historical `EmailInvoice` function, which the owner referred to as SendEmail. Call `GET /email/<BILLER_GUID>/invoices/<INVOICE_ID>` on the intended environment, with its existing Functions key in the `x-functions-key` header. There is no `/api` prefix, request body or recipient override. The invoice ID uses the existing reverse-timestamp encoding. Keep the key out of URLs, logs and saved examples. A bearer token alone does not authorize this route.
 
-The handler delegates to the current `EmailFlow`: load the saved invoice/items, skip a blank recipient, preserve or create the saved link token, freeze verified content, enqueue to the existing Notification service, then save the enqueue acknowledgement. It returns an empty 201 only after that flow completes; exceptions and cancellation propagate. A 201 also covers the historical missing-recipient skip and does not prove recipient delivery. Repeat calls may enqueue again under Q11; they do not rotate an existing saved token. A function key is privileged operational access and is not scoped to a biller's JWT claims.
+The handler calls [EmailFlow](../src/Niobium.Invoicing.Core/Flows/EmailFlow.cs). It skips a blank recipient, freezes verified content and its link before the first enqueue, and records acknowledgement after enqueueing. Eligible retries keep the original notification link. An expired, revoked or replaced managed generation cannot be sent again. An empty 201 can include a skipped notification and cannot confirm recipient delivery. Exceptions and cancellation propagate. The Functions key grants privileged operational access across billers.
 
 This historical GET has side effects. Invoke it deliberately for authorized debugging; never use it as a health check, preview link or read-only production integration target. The restoration introduces no new key, Azure resource, package version or alternate sending implementation.
 
@@ -115,7 +119,7 @@ Q27 adds `DebugInvoice`, `GET /debug/<BILLER_GUID>/invoices/<INVOICE_ID>`, with 
 
 The endpoint renders saved draft or frozen invoice data using the same HTML encoding and template as public viewing. It returns 200 `text/html` with `Cache-Control: no-store`. Empty biller/nonpositive ID and missing invoices return 404; other domain/rendering errors propagate through the existing middleware. It never generates or exposes a saved link token, freezes an invoice, changes storage, or sends a notification. A draft remains editable after debug viewing.
 
-The public `GET /{issuer}/invoices/{invoice}` still requires its matching saved token, even if a Functions key is supplied. Tokenless public viewing remains denied. Separate invoice/item reads are a diagnostic view of persisted data, not a transaction or a finalized snapshot; an in-progress update may be observed. Production verification keeps its existing GET-only health/designated-invoice allowlist and does not call this privileged debug route.
+Public `GET /{issuer}/invoices/{invoice}` requires a matching saved legacy token or a valid current [managed link](invoice-recipient-links.md#managed-link-validation), even with a Functions key. Separate invoice and item reads can observe an update in progress. Production verification stays on the GET-only health and designated-invoice allowlist and never calls the privileged debug route.
 
 ## Resource-token and direct-table contract
 
@@ -172,9 +176,9 @@ Inherited NotifyCommand domain-event metadata (Occurried, Source, Target) is ign
 
 Both `MessagingEntry.ID` and `NotifyCommand.ID` use the full invoice identity. The matched broker maps the envelope ID to ServiceBus `MessageId`, sends JSON and may include a type marker and available bearer token in application properties. This app sets no explicit correlation ID, session ID, schedule or retry counter. SDK send retries default to five attempts beyond the original request with configured maximum delay; they do not create business idempotency.
 
-The flow skips blank recipient email. Otherwise it reuses the saved link token or persists a new token before enqueueing, and records Delivered after enqueueing. Token-save failure prevents publishing; enqueue failure leaves the saved token available for retry; status-save failure can still follow an accepted message. It does not wait for provider acceptance or recipient receipt. Development messaging may only log the payload. See [Notification source boundary](niobium-integration.md#notification-boundary) and [link compatibility](security.md#invoice-link-compatibility).
+The flow skips blank recipient email. A failed freeze prevents publication. Enqueue failure leaves the frozen state for an eligible retry. Saving the legacy `Delivered` timestamp can fail after the queue has accepted the message. [Delivery receipts](invoice-lifecycle.md#provider-delivery-receipts) track mail-server acceptance separately. See [link compatibility](security.md#invoice-link-compatibility).
 
-**Q11 implementation:** persisted snapshots, item order, formatting culture, saved token and endpoint support stable exact replays. Changed frozen content receives 409. Exact retries republish the same message, including after an uncertain enqueue result. See [preparation/recovery](invoice-recovery.md) for checkpoint and compatibility limits. Downstream inbox/provider recovery remains B02 in Notification; repeated publication is intentional.
+**Q11 replay** preserves the snapshot, item order, formatting culture, original link and endpoint. Changed frozen content receives 409. Eligible exact retries republish the same message, including after an uncertain enqueue result. [Managed-link changes](invoice-recipient-links.md#replacement-revocation-and-notification-replay) can prevent further enqueues. Notification owns downstream inbox and provider recovery. See [preparation and recovery](invoice-recovery.md).
 
 **Q28 requirements:** Notification must retry uncertain provider submissions multiple times with exponential backoff and jitter within the 24-hour provider window using the same idempotency key and frozen payload. Persist the attempt/window state across restarts. After the window, hold unknown outcomes for investigation; require an explicit resend decision when provider evidence cannot resolve them. Durable suppression of confirmed submissions outlives that window. A deliberate extra copy needs a separate operation identity. Verify concurrency, restart, lost-response and time-boundary cases; SDK send retries and Functions redelivery do not implement this policy.
 

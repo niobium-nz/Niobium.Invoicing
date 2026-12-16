@@ -36,9 +36,9 @@ intervening writer produces a conflict rather than silently lending its version
 to this operation. Local Azurite integration tests exercise this actual adapter.
 
 Before enqueue, `EmailFlow` verifies the persisted items and conditionally saves
-the frozen state, fingerprint, link token and invoice endpoint. It then constructs
+the frozen state, fingerprint, link representation and invoice endpoint. It then constructs
 the notification from that snapshot with stable item order and culture formatting.
-An exact replay republishes the same message identity and content. `Delivered`
+An eligible exact replay republishes the same message identity and content. [Managed-link replay](invoice-recipient-links.md#replacement-revocation-and-notification-replay) stops when the original generation expires, is revoked or is replaced. `Delivered`
 remains the first successfully saved enqueue completion time, not provider or
 recipient confirmation. No downstream exactly-once guarantee is introduced (B02).
 

@@ -27,6 +27,14 @@ pipeline. Production data mutations and migrations remain outside this authority
 | PR closed without merging | No production deployment or package publication |
 | Direct push to main | Prohibited. It is not a deployment trigger; branch protection must prevent it. |
 
+The owner authorized normal production deployment after reviewed merges
+while the service has no live customers. **Revisit the production approval
+policy before the first customer launch.** This decision covers deployment
+and read-only verification. It does not authorize changing customer data,
+turning on public OAuth or bypassing repository protections. An external
+tool may still require explicit authorization for a specific action. A tool
+permission check is separate from GitHub's formal PR review.
+
 The production job has no dependency on a second review/verification gate. Its trigger is the merged-PR event and it checks out that event's merge SHA. Production deployment and its tests share the production concurrency lock. Feature pushes never select production. Manual dispatch is not configured. Test, production and package-release concurrency groups all use `cancel-in-progress: false` and `queue: max`, preserving running and pending work instead of replacing an earlier pending run. GitHub supports up to 100 pending entries per group; overflow is a platform cancellation that must be reported, not treated as success. Queue order is entry order, not a guarantee about dispatch timing.
 
 The package workflow fetches the merge commit and its first parent, then compares their Contracts trees with `git diff`. Additions, deletions and renames into or out of Contracts are detected without the PR-files API's 3,000-file response cap. Missing history fails instead of silently skipping publication. Feature prerelease publication remains removed.
@@ -67,6 +75,25 @@ tokens. Preserve the separate Profile workload grant, Function App managed
 identity and Azure deployment credentials. Removing a workflow reference
 does not delete stored secrets or app registrations.
 
+The original ChatGPT trial used two Entra registrations. Use purpose and
+actual client configuration to identify them, since display names can change.
+
+| Historical item | Role and disposition |
+| --- | --- |
+| **Niobium Invoicing TEST ChatGPT** | Entra OAuth client with the pilot callback and credentials. The current confidential client is configured in Invoicing and ChatGPT. |
+| **Niobium Invoicing TEST MCP API** | Entra resource exposing the pilot delegated read and draft scopes. Invoicing now issues access tokens for the exact `/mcp` resource. |
+| **Niobium Invoicing TEST** | Earlier plugin configured for Entra. Disconnect or replace a connection still configured with that issuer. |
+| **Niobium Invoicing - TEST** | Name used for the later Invoicing OAuth check. Reuse it if the [current settings](authentication-rollout.md#chatgpt-verification-before-cutover) match, then reconnect. |
+
+The owner required no period of parallel customer access for this pre-launch
+change. Neither customer Entra registration is required for the new flow.
+Before deleting any Azure registration, check for unrelated dependencies.
+Keep the Profile API resource, managed identities and Actions OIDC setup.
+The historical `INVOICING-EXCHANGE-TEST-SIGN-INS` vault entry no longer
+selects the application or provides a shared test password. The current
+[TEST flow](environment-configuration.md#synthetic-login-reader) uses fresh
+synthetic accounts. No deletion of external resources is implied here.
+
 ### Public registration workflow
 
 The [Azure deployment](../.github/workflows/azure-deploy.yml) uses
@@ -96,6 +123,8 @@ reviewer or **Prevent self-review** setting is needed. GitHub still honors any
 rules an administrator chooses to enable. Request `5he11` for PRs authored by
 `niobium-nz`. Any permitted reviewer can provide the one current-head PR
 approval. A PR review and a deployment decision are separate events.
+This supersedes the proposed mandatory TEST deployment review. Check
+the publication restrictions below before enabling shared TEST sign-in.
 
 1. The workflow checks the exact run, feature commit, repository, branch,
    main revision, pipeline files, original publisher and rerun actor. Only
@@ -324,7 +353,12 @@ hostname when it is bound, so the replacement URL addresses the public host
 directly.
 The TEST application composition enables managed issuance with the
 compatible deployed harness.
-Production activation uses an independently provisioned key after the TEST pilot.
+For the [TEST activation](https://github.com/niobium-nz/Niobium.Invoicing/pull/70),
+the operator verified that the secret was enabled in `niobiuminvoicing-kv-test`
+and decoded to 32 bytes. The Function identity `niobiuminvoicing-id-test` had
+the vault-scoped **Key Vault Secrets User** role. Recheck the current grant
+and reference resolution if signing fails. Keep the value private.
+Production activation uses an independently provisioned key.
 
 ### Table SAS configuration
 
@@ -384,7 +418,12 @@ or a general throughput guarantee.
 
 Matched Niobium service defaults configure OpenTelemetry logs (formatted messages/scopes), ASP.NET/HTTP client/runtime metrics and tracing, service name/version/environment attributes, optional OTLP and Azure Monitor exporters. App code does not establish a durable correlation ID connecting request, invoice, queue and downstream provider. Message ID/full invoice identity help investigation, but do not constitute a complete tracing policy.
 
-`GET /health` identifies the responding binary; `/alive` is not mapped. Framework health-check registration does not by itself test dependencies through this endpoint. No application alert rules, on-call procedure, queue replay tool, backup export, restore automation or disaster-recovery test is tracked. Platform capabilities and configured operations must be distinguished.
+`GET /health` identifies the responding binary. The host has no `/alive` route. Framework health-check registration does not by itself test dependencies through this endpoint. No application alert rules, on-call procedure or queue replay tool are tracked here.
+
+The [TEST recovery workflow](../.github/workflows/invoice-recovery-rehearsal.yml)
+captures and restores an owned fixture. Production backup scheduling,
+whole-account restoration and on-call ownership still require operational
+evidence. A successful health response does not establish recoverability.
 
 **Proposed investigation procedure, not a verified recovery runbook:** identify the affected stage and full invoice identity; inspect authorized sanitized telemetry; compare invoice/items and enqueue/status outcomes; establish whether Notification/provider may already have accepted a send; then agree replay or repair with the owner. Do not automatically replay a dead-letter message or mark Delivered based on queue acceptance. Each may repeat side effects. Inspect message age, attempt history and failure cause before an authorized replay.
 
@@ -393,3 +432,66 @@ Q28 requires inventorying actual backup settings and proving restores in the exi
 The accepted downstream B02 policy retries uncertain provider submissions multiple times with exponential backoff and jitter within the 24-hour window using the same key and frozen payload. Hold unresolved outcomes afterward for investigation and an explicit resend decision when evidence is inconclusive. Retain confirmed-send suppression beyond the provider window; queue SDK retries do not implement this business recovery. Keep Q21's abandoned-writer safety rule. Before these changes in Niobium.Notification, establish equivalent feature/test/review/merge/production safeguards and appropriate reviewer permissions there (Q28 #5). Source approval does not configure external rules or authorize unsafe PR-triggered production jobs.
 
 Rollback and environment promotion are not implemented as dedicated runbooks. A proposed redeploy of a prior artifact still needs known artifact/version, compatibility review and authorization; package publication and storage schema changes cannot be treated as automatically reversible. Feature changes invoke the test workflow; reviewed PR merges trigger production deployment and read-only verification.
+
+### Proposed TEST backup schedule
+
+The [two recovery rehearsals](implementation-progress.md#b08-retained-copy-recovery-drill)
+measured recovery of one owned invoice. They leave account loss and
+sustained capture frequency untested.
+
+A proposal from the recovery review is to start a TEST capture every
+20 minutes and allow 15 minutes to complete and verify it. With one
+missed start, the previous verified copy would be up to **55 minutes old**
+just before the next one becomes usable. That estimate assumes a cutoff
+at capture start, two 20-minute intervals, no extra scheduling delay
+and completion within budget. It leaves five minutes against the one-hour
+recovery point target. Measure the age of the latest verified cutoff
+directly. A delayed or failed capture can exceed the target.
+
+This schedule is a proposal. Before a wider rehearsal, identify an
+approved TEST backup destination with independent access control and
+a recovery operator. Rehearse loss of access to the original account,
+verify restored data and measure elapsed time against the four-hour
+recovery target. The proposal establishes no production schedule,
+retention guarantee or SLA.
+
+#### Comparing capture intervals and cost
+
+The earlier 30-minute proposal allowed 20 minutes from scheduled start
+to verification. One missed start could leave the newest verified copy
+80 minutes old. Both scenarios below assume the cutoff matches
+the scheduled start and the next successful capture finishes within budget.
+Monitor the age of the **newest verified** copy. The earlier proposal
+suggested an alert at 50 minutes. [Scheduled jobs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+can be delayed or dropped.
+
+| Start interval | Verification budget | Maximum age on schedule | Maximum age with one miss | Captures in 30 days | Azure estimate in NZD | Runner estimate in USD |
+| --- | --- | --- | --- | --- | --- | --- |
+| 30 minutes | 20 minutes | 50 minutes | 80 minutes | 1,440 | 0.03 or 0.30 | 17.28 |
+| 20 minutes | 15 minutes | 35 minutes | 55 minutes | 2,160 | 0.04 or 0.45 | 25.92 |
+
+These are historical planning estimates for **one synthetic invoice**.
+The model uses the [224,265-byte copy](implementation-progress.md#b08-retained-copy-recovery-drill),
+seven days of active copies and seven further days of
+[billed soft deletion](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-blob-overview#pricing-and-billing).
+Steady-state storage is about 0.151 or 0.226 decimal GB respectively.
+The 14-day cost assumption is separate from the [invoice retention
+requirement](decisions-and-risks.md#proposed-retention-review).
+
+The Australia East budget used [Azure retail prices](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices)
+recorded on 1 December 2026 NZDT. Each capture assumes 80 Table reads,
+four scans or lists, one Hot LRS Blob write and one verification read.
+The two Azure values in each row use different Table meters.
+
+| Historical meter in NZD | Per 10,000 reads | Per 10,000 scans or lists | Per 10,000 writes | Per GB-month |
+| --- | --- | --- | --- | --- |
+| Table Standard LRS | 0.0006 | 0.0006 | — | — |
+| Table Account Encrypted LRS | 0.0129 | 0.2313 | — | — |
+| Hot LRS Blob | 0.0078 | — | 0.0979 | 0.0356 |
+
+The [Linux runner](https://docs.github.com/en/billing/reference/actions-runner-pricing)
+estimate assumes two fully billed minutes per capture at US$0.006 per
+minute. Verify current rates, applicable meters, actual reads and scans,
+transfer, monitoring, export size and runner duration before budgeting
+for an account. These figures establish neither a cloud bill nor an
+approved schedule.

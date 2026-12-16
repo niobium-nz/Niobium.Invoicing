@@ -1,32 +1,51 @@
 # Testing, conventions and change recipes
 
-Current cancellation/payment-history behavior and the versioned checkpoint fence are documented in [invoice lifecycle](invoice-lifecycle.md). Historical evidence below retains its original scope.
+Current cancellation/payment-history behavior and the versioned checkpoint fence are documented in [invoice lifecycle](invoice-lifecycle.md). Use the [public registration evidence](implementation-progress.md#public-registration-verification) for the two-user API checks and the [ChatGPT checklist](authentication-rollout.md#chatgpt-verification-before-cutover) for interactive verification. Historical counts below describe their named revisions.
 
 ## Executable evidence
+
+The build for PR #104 passed 340 Core and 326 local integration
+cases. The candidate and trusted suites each passed 86 cases against Azure
+TEST. The [release record](implementation-progress.md#public-registration-verification)
+identifies the exact commit and distinguishes the tested API from live
+ChatGPT sign-in. Check the results for each new revision before release.
+
+### Earlier test milestones
 
 The 2026-11-12 exporter-verification follow-up passed 123 unit and 51 local
 integration cases, zero skips, after preserving explicit telemetry service
 identity across the installed Functions resource detector. Four new cases verify
 configured/absent name and version settings for metrics and traces. Both Release
-builds passed with zero warnings/errors. Coverage is 92.25% combined: Contracts
-100.00%, Core 90.92%, Server 91.61%. The candidate deployed suite has 28 cases,
-including an actual current-deployment Application Insights assertion; live
-results for the latest head are recorded in PR #18.
+builds passed with zero warnings/errors. Combined coverage reached 92.25%
+(Contracts 100.00%, Core 90.92%, Server 91.61%). The candidate suite had
+28 cases, including an Application Insights check for the deployed revision.
+PR #18 records those results.
 
 The B07 / Q28 #13 queue-measurement continuation on 2026-11-11 passed all 123
 unit cases and 47 component/storage integration cases with zero skips. Nine new
 cases collect the actual consumer's measurements through OpenTelemetry and cover
 failure/cancellation, wall-clock changes, repeated delivery and enqueue metadata
-boundaries. Combined authored line coverage is 92.14% (Contracts 100.00%, Core
-90.92%, Server 90.84%). These are local results; deployed telemetry ingestion and
-current-head CI require separate evidence. The 2026-11-12 delivery correction
-resumes the already authorized normal feature pipeline. See
-[queue measurements](queue-observability.md) and the latest
+boundaries. Combined authored line coverage was 92.14% (Contracts 100.00%, Core
+90.92%, Server 90.84%). These local results required separate evidence for
+deployed telemetry ingestion. The 2026-11-12 delivery correction resumed
+the feature pipeline. See [queue measurements](queue-observability.md) and the
 [progress checkpoint](implementation-progress.md#queue-measurements-continuation-2026-11-11).
 
 [Core.Tests.csproj](../src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj) uses MSTest.Sdk 4.4.0, Moq 4.20.72, FluentAssertions 8.10.0, AutoFixture/AutoFixture.AutoMoq 4.18.1. [MSTestSettings.cs](../src/Niobium.Invoicing.Core.Tests/MSTestSettings.cs) enables method-level parallelization. `global.json` selects Microsoft.Testing.Platform. Use the verified [commands](configuration-and-development.md#toolchain-and-safe-commands), not guessed VSTest switches.
 
-**Verified current local suite:** the unchanged unit suite passed 123 cases at the current main baseline; the resource-token follow-up passed 38 local integration cases, zero skipped in the opted-in run. Four new local cases cover the real registered item ownership controls. The main baseline had 60 unit cases; original discovery had 26. Counts include data rows. The preceding debug-view change's authored application line coverage was 91.82%: Contracts 100.00%, Core 90.92%, Server 87.88%. New live CI evidence must be verified for the pushed head separately. CI enforces 90% combined and 80% per module using the union of local suite coverage; generated sources are excluded. The conflict-resolution follow-up verified the earlier 114/16 suites against a normal Release build with style enforcement enabled. Exact commands, historical baseline results and remaining blockers are in the [implementation ledger](implementation-progress.md).
+At the resource-token milestone the unit suite passed 123 cases and the
+local integration suite passed 38 with storage enabled and zero skips.
+Four new local cases covered registered item ownership controls. Earlier
+baselines had 60 unit cases on main and 26 at discovery. Counts include
+data rows. The preceding debug-view change measured 91.82% application
+line coverage (Contracts 100.00%, Core 90.92%, Server 87.88%). The earlier
+conflict-resolution follow-up verified the 114 unit and 16 integration
+cases with Release style enforcement. The [implementation ledger](implementation-progress.md)
+records the commands, results and remaining blockers.
+
+The following historical inventory describes those scenarios. For new
+revisions CI requires 90% combined and 80% per module using the union of
+local suite coverage, excluding generated sources.
 
 | Suite | Count | Evidence | Limits |
 | --- | --- | --- | --- |
@@ -43,9 +62,18 @@ resumes the already authorized normal feature pipeline. See
 | EmailInvoiceTests | 3 | Await shared flow before empty 201, forward biller/invoice/cancellation and propagate failures | Controlled flow; real Functions key enforcement is checked by the deployed suite |
 | DebugInvoiceTests | 7 | Function-key GET binding, executed HTML/no-store result, invalid IDs, awaiting/cancellation and missing-invoice errors | Controlled flow; real key enforcement is checked by the deployed suite |
 
-The [integration guide](integration-tests.md) documents opt-in isolation, cleanup and commands. Storage tests skip without the emulator endpoint; skips are not passing storage evidence. The deployed suite uses the actual test host, storage, incoming queue and Notification enqueue path. External profile provisioning and provider receipts are outside its assertions. Twenty Node policy tests and thirteen Python tooling tests cover pre-merge validation, authenticated readiness without workflow PR creation, coverage union, real test resource configuration and read-only production request boundaries.
+The [integration guide](integration-tests.md) covers local isolation,
+cleanup and commands. Without the emulator endpoint the storage cases skip.
+Only an opted-in run verifies storage behavior. At the debug-view
+milestone, 20 Node and 13 Python tests covered delivery policy, readiness,
+coverage, fixture configuration and production request boundaries.
 
-Seven deployed cases passed after test deployment in [run 41039036249](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/41039036249), zero failed/skipped. Their terminal CI result must still be verified for every subsequent feature commit. Still outside their coverage: direct-resource authorization in Azure, external profiles, Notification inbox/provider crash recovery, delivery confirmations and backup/restore. No load-test result, recovery SLA or production guarantee is claimed.
+An [earlier deployment](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/41039036249)
+passed seven tests with no skips. That run did not exercise Azure resource
+authorization, external profiles, provider recovery, delivery confirmations
+or restores. The [deployed suite](integration-tests.md#deployed-test-environment-suite)
+now exercises verified email registration, Profile operations and user
+isolation. Check the scope of each run before relying on it for release.
 
 An additional outside-repository S01 verification used the built Server registrations, matched resource controls/signature issuer, synthetic claims/credentials and mocked invoice lookup. Eight assertions checked the absence of an application InvoiceItem descriptor, owned-partition bounds in the grant and locally generated SAS, rejection of omitted/empty/unowned/biller-key partitions, and preservation of the Invoice personalized grant. The external entitlement store was replaced with an empty synthetic provider. This is recorded evidence, not a tracked CI test or an audit of deployed identities/entitlements.
 
@@ -78,6 +106,12 @@ Compatibility/versioning rules beyond current workflow version strings are Unkno
 
 The owner now requires tested feature deployment before PR creation and one valid approval of the current PR head before merging, followed by automatic production deployment and read-only verification. See [delivery](delivery-and-operations.md) for enforcement and the remaining repository protection administration; no externally enforced branch rules or release SLA is assumed. [LICENSE.md](../LICENSE.md) contains an MIT license with its existing Microsoft copyright notice. Preserve license notices; the notice is observed text, not proof of provenance for every dependency. Dependency license/distribution obligations need their own review when changing or distributing packages, including the resolved assertion library; no compliance conclusion was reached here.
 
-The 2026-10-31 correction replaces the deployed sink case with real queue ingestion and real Notification enqueue, adds owner-requested persistent test-fixture generation, and adds the production read-only client. Run [41053195543](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/41053195543) passed all eight deployed cases and all five read-only checks against test, but its automatic-PR job failed on the repository's Actions setting. The follow-up adds a ninth deployed case for fixture-ID collisions and stronger cleanup ownership checks; its latest-head CI result must be verified separately.
+### Earlier delivery pipeline checks
 
-PR #6 review adds two deployed reference-lifecycle cases, bringing the suite to eleven, and expands the Node policy suite to seventeen cases. The latter reject forged green workflow names, altered/missing trusted pipeline files, privileged feature contexts and stale successful runs; they also cover package-file renames in both directions. The Python suite remains thirteen cases. Local policy/build results and live results for each updated head are recorded separately in the implementation ledger and PR.
+The 2026-10-31 correction replaced the deployed sink case with real queue ingestion and real Notification enqueue, added persistent test fixtures and introduced the production read-only client. Run [41053195543](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/41053195543) passed all eight deployed cases and all five read-only checks against test, but its automatic-PR job failed on the repository's Actions setting. The follow-up added a ninth deployed case for fixture-ID collisions and stronger cleanup ownership checks.
+
+PR #6 added two deployed invoice fixture lifecycle cases, bringing the
+suite to eleven. It also expanded the Node policy suite to seventeen tests
+covering forged workflow names, altered or missing pipeline files,
+privileged feature contexts, stale runs and package file renames in both
+directions. The Python suite then had thirteen tests.

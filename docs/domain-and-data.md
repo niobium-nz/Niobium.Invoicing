@@ -66,7 +66,7 @@ The table adapter groups transactions by partition and at most 100 operations, e
 
 `Invoice.BuildNew` snapshots biller contact/address/tax data and billee identity/address/email/currency/culture/timezone. It creates particulars/reference and sets `DueBy = UtcNow + 7 days`. Update preserves the default due date when no override is supplied and rejects dates before issue. Terms, billing period, totals and settlement are applied. Particulars, Reference and PaymentInstructions accept trimmed overrides; null inherits defaults and an empty string clears the value. Replays preserve the stored snapshots and original defaults (Q11/Q20).
 
-`Delivered` stores enqueue-related completion time. Internal preparation/freeze columns are distinct from a delivery lifecycle. There is no public Delivering/Cancelled state, payment ledger or audit-version collection. Q28 requires future verified recipient mail-server acceptance to be recorded separately from legacy enqueue evidence and invoice cancellation. Cancellation must check whether any payment ever occurred, not merely whether Settled is zero; a refund does not erase that history. These are accepted requirements, not current safeguards.
+`Delivered` records enqueue completion. [Delivery receipts and cancellation](invoice-lifecycle.md), [payment records](invoice-payments.md) and [committed history](invoice-history.md) have separate evidence. A refund or reversal preserves prior payment history and cannot restore cancellation eligibility.
 
 Q28 replaces five-year retention with ten years and requires committed material-change versions with invoice/line snapshots, actor, reason and timestamps for edits, freeze, cancellation and settlement changes. Soft deletion hides ordinary use while retaining history. Invoice/history share a deadline; validate the candidate financial-year clock and hold/privacy handling for AU/NZ before any automatic purge. No version store, expiry, migration or backup mechanism is inferred from table storage.
 
@@ -76,7 +76,10 @@ Q28 replaces five-year retention with ten years and requires committed material-
 
 [InvoiceTemplate.html](../src/Niobium.Invoicing.Core/InvoiceTemplate.html) is the embedded resource actually selected; saved `Template` is not used. `BuildTemplateParameters` creates upper snake-case strings, blank strings for optional text and special keys including INVOICE_ID, BILL_DATE, BILLING_PERIOD, SUBTOTAL, TAX_AMOUNT, TAX_RATE, TAX_KIND, GRAND_TOTAL, SETTLED, DUE and DUE_BY. Notification adds INVOICE_URL and INVOICE_ITEM arrays. The renderer extracts the marked invoice-item block, renders each line and replaces that block. No general-purpose localization or template-selection engine is present.
 
-`HtmlTemplate.Render` encodes values once at HTML output and does not expand placeholders contained in supplied text. The HTML path prepares logo/contact URLs separately; shared notification parameter values remain unencoded. Text fields containing stored markup are displayed as literal text. Public rendering requires a matching saved token; saved legacy tokens remain authoritative and are not regenerated from totals or line data. See [security](security.md#invoice-link-compatibility).
+`HtmlTemplate.Render` encodes values once at HTML output and does not expand placeholders contained in supplied text. The HTML path prepares logo and contact URLs separately. Shared notification parameter values remain unencoded. Text fields containing stored markup are displayed as literal text. Public rendering requires either a matching saved legacy token or the current
+[managed credential](invoice-recipient-links.md#managed-link-validation). A managed
+invoice stores the digest and lifecycle metadata. The public reader never
+regenerates a saved token from totals or line data. See [security](security.md#invoice-link-compatibility).
 
 HTML and newly frozen emails format line and invoice amounts directly from stored
 integer cents using the currency's existing display convention.
@@ -216,7 +219,7 @@ Source: [Invoice.cs](../src/Niobium.Invoicing.Contracts/Invoice.cs).
 | `RecipientEmail` | `string?` | Captured customer email address; a blank value skips notification enqueueing. |
 | `SettledCents` | `long` | Reported amount already settled in cents; nonzero settlement must use the invoice currency; zero is currency-neutral and overpayment remains allowed. |
 | `Delivered` | `DateTimeOffset?` | UTC time recorded after notification enqueueing succeeds and this invoice is saved; not recipient-delivery confirmation. |
-| `Token` | `string?` | Saved bearer link token required for public viewing and reused on resend. New v2 tokens are saved before enqueueing; legacy saved values remain valid. No explicit expiry field is present. |
+| `Token` | `string?` | Legacy bearer token, reused on resend. Absent for a [managed link](invoice-recipient-links.md#managed-link-validation), whose digest, dates, generation and revocation live in lifecycle state. |
 | `Template` | `string?` | Copied profile template reference; current HTML rendering ignores it in favor of the embedded template. |
 
 ### InvoiceItem

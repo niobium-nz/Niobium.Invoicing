@@ -44,22 +44,22 @@ merge through the normal process before a lifecycle implementation can be certif
 
 ## Cancellation and historical-payment verification
 
-The lifecycle implementation adds 46 unit cases and twelve component/storage cases.
-With the installed checkpoint verifier, the local suites contain 169 unit and 77
-integration cases. The latter opt into actual loopback Table storage and include
-the pinned prior-writer controls described in [invoice lifecycle](invoice-lifecycle.md).
-The combined authored application coverage is 93.40%; both solution and deployed
-harness builds pass without warnings/errors.
+The cancellation release added 46 unit cases and twelve component/storage
+cases. At that milestone, the suites contained 169 unit and 77 local
+integration cases. The integration tests used loopback Table storage and
+the pinned prior writers described in [invoice lifecycle](invoice-lifecycle.md).
+Combined application coverage reached 93.40%. Both the solution and deployed
+harness built without warnings or errors.
 
-Nine candidate deployed cases extend the existing 28 cases: four identity modes
-exercise all three lifecycle routes, then owned fixtures verify legacy-history
-reconciliation/cancellation/saved links, immutable historical-payment evidence and
-competing cancellation operations. Two further cases verify that reconciliation
-defers during active preparation; the cancelled-link case also retains newly
-discovered payment evidence and both earlier audits. Existing test cleanup removes only these owned
-records. No additional notification is sent by these cases. The trusted suite from
-main retains its reviewed active-invoice checks. Production still uses only its
-five existing GET-only checks; local evidence is not a deployed pass.
+That release extended the 28 deployed cases with nine lifecycle checks.
+Four identity modes exercised all three routes. Owned fixtures covered
+legacy reconciliation, cancellation, saved links, historical payments and
+competing operations. Two further cases checked that reconciliation defers
+during active preparation. Cancellation retained newly discovered payment
+evidence and both earlier audits. These cases clean up only their own
+records and send no notifications. The production suite uses five read-only
+checks. See the [registration release](implementation-progress.md#public-registration-verification)
+for later suite counts and the scope of the deployed checks.
 
 ## Biller-scoped item layout
 
@@ -169,6 +169,9 @@ wrong scopes and cross-user invoice access. The reference invoice grants
 no privileges. The trusted [OAuth verification](authentication-rollout.md)
 checks registration and a returning browser on each app when interactive
 access is enabled. A disabled-mode pass confirms that discovery is absent.
+[Release evidence](implementation-progress.md#public-registration-verification)
+distinguishes the configured groups, deployed API tests and interactive results.
+For one configured group, do not add another just to populate a test setting.
 
 `Niobium.Invoicing.Deployment.Tests` is outside the solution and runs explicitly after test deployment. Missing required configuration fails instead of skipping. It uses the existing MSTest SDK and installed Azure/Niobium versions.
 
@@ -180,7 +183,7 @@ The suite uses the **existing environment's real services and configuration**. I
 dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --report-trx --results-directory artifacts/deployed
 ```
 
-Fifteen cases cover four HTTP authentication/ownership rejection cases; successful issuance with persistence, validation, exact replay and saved-token HTML; ingestion and update through the real incoming queue; enqueue through the real Notification service to the approved mailbox; safe fixture-ID collision rejection; reference retention after successful issuance and cleanup after rejected issuance; and manual email behavior: missing/invalid keys and bearer-only calls rejected, valid-key notification enqueue, and a valid-key missing-recipient skip. The health response must first identify the exact feature commit. Notification tests leave the downstream queue to its real consumer; they do not receive/complete unrelated messages or assert provider delivery from an enqueue acknowledgement.
+The initial fifteen cases covered four HTTP authentication/ownership rejection cases; successful issuance with persistence, validation, exact replay and saved-token HTML; ingestion and update through the real incoming queue; enqueue through the real Notification service to the approved mailbox; safe fixture-ID collision rejection; reference retention after successful issuance and cleanup after rejected issuance; and manual email behavior: missing/invalid keys and bearer-only calls rejected, valid-key notification enqueue, and a valid-key missing-recipient skip. The health response must first identify the exact feature commit. Notification tests leave the downstream queue to its real consumer; they do not receive/complete unrelated messages or assert provider delivery from an enqueue acknowledgement.
 
 The queue issuance case waits for both the expected total and the `Ready`
 checkpoint in the same invoice read before checking the result or sending the
@@ -301,7 +304,10 @@ Six deployed cases exercise `GET /rsas` through the real test host: missing/inva
 
 The complete resource-token response is a credential. These tests never log it or the SAS, and storage-probe failures report only status codes. They reuse existing signing/storage configuration and synthetic invoices; they create no Azure resources or external entitlements and never call this route in production. Q16's same-ID cross-biller key collision remains deferred: the tests establish the existing ownership boundary for distinct invoice IDs, not a migrated key schema or an audit of historical tokens/external role grants.
 
-The candidate deployed suite now contains 28 cases. Local component/storage integration contains 51 cases, including nine queue-measurement and four Functions resource-identity cases. A successful local build/test run does not establish the deployed result; the exact feature run must pass both candidate and trusted suites before PR creation.
+At the exporter-verification milestone, the deployed suite had 28 cases and
+local integration had 51, including nine queue measurement and four Functions
+resource identity cases. Each new feature commit must pass both deployed
+suites before PR creation.
 
 ### Proposed biller-scoped item keys (B05)
 
@@ -346,11 +352,11 @@ Collection does not change test verdicts, retry requests, extend request timeout
 or replace either deployed suite. This helper runs only in the test harness;
 production retains the existing five GET-only checks.
 
-The capacity correction adds a candidate case with two outstanding 100,000-line
-requests. Both must return 400, leave their owned invoice ETags and history
-unchanged, and permit a normal invoice write afterward. The candidate suite now
-has 44 cases; the immutable-main suite still has 39. These live requests are not
-assumed to land on the same Azure instance. No notification is added by this case.
+The capacity correction introduced two outstanding 100,000-line requests.
+Both must return 400, leave their owned invoice ETags and history unchanged,
+and permit a normal invoice write afterward. At that revision the candidate
+suite had 44 cases and the suite from main had 39. Azure may route the
+requests to different instances. The case sends no notification.
 
 ### Test storage recovery evidence
 
@@ -524,4 +530,10 @@ The route allowlist permits only GET health and invoice HTML reads on the config
 
 See [delivery policy](delivery-and-operations.md) for author-created PRs after successful verification, the designated reviewer request, one current-head approval, review fixes, merging and production monitoring. Q25 assigns PR creation to the human or Codex branch author; the workflow only publishes readiness. Earlier owner corrections removed the extra production gate, independent-reviewer restriction and separate sink.
 
-The resource-token cases above cover the application's invoice-item ownership grant for synthetic principals. External entitlement administration and profile provisioning, provider receipt/inbox behavior, delivery confirmation and operational recovery remain separate integration work. B07's full research acceptance is not claimed solely from these cases. [Progress](implementation-progress.md) distinguishes historical verified runs from the current changed code and its pending CI evidence.
+The resource-token cases verify invoice-item ownership for synthetic
+principals. The [deployed registration tests](#deployed-test-environment-suite)
+also exercise real Identity Profile creation and retrieval. Separate TEST
+cases cover Notification receipts and individual invoice recovery. These
+checks do not establish external entitlement administration, inbox delivery
+or recovery of the whole account. The [progress ledger](implementation-progress.md)
+records the limits of each result.

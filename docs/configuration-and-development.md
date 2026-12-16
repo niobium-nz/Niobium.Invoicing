@@ -104,9 +104,11 @@ Names below use `:`; environment equivalents use `__`. “Required” means need
 
 | Key / section members | Consumer and purpose | Required / default | Secret? |
 | --- | --- | --- | --- |
-| `BillingOptions:InvoiceTokenSecretSalt` | InvoiceDomain new v2 link-token derivation, called by EmailFlow | Nonblank when creating a new token; use a high-entropy secret. No default or startup validation. Saved-token validation/reuse does not depend on this value. | Yes |
+| `BillingOptions:InvoiceTokenSecretSalt` | Legacy v2 link-token derivation on freeze | Use a high-entropy secret when issuing new legacy tokens. No default or startup validation. Saved-token validation/reuse does not depend on this value. | Yes |
+| `BillingOptions:ManagedRecipientLinksEnabled`, `ManagedRecipientLinkBillerAllowlist` | Select [managed issuance](invoice-recipient-links.md#policy-for-new-links) on freeze. The optional biller list affects only link issuance. | TEST enabled, production activation separate | No |
+| `BillingOptions:RecipientLinkSigningSecrets:<version>` | Derive managed credentials and reproduce eligible retries | Independent [Key Vault secret](delivery-and-operations.md#managed-recipient-link-signing-in-test) per version and tier | Yes |
 | `BillingOptions:GetInvoiceEndpoint` | InvoiceDomain notification URL base | Required for useful links; no default | No |
-| `IdentityServiceOptions:IDTokenPublicKey` | PrincipalParser RSA ID-token verification | Required in this verifier configuration | Public key; redact examples |
+| `IdentityServiceOptions:IDTokenPublicKey` | RSA verification of Identity assertions | Required in this verifier configuration | Public key; redact examples |
 | `IdentityServiceOptions:AccessTokenSecret` | Access token signing/verification | Required for this server path; no default | Yes |
 | `IdentityServiceOptions:IDTokenIssuer` | Exact Identity issuer for this environment | Required for user flows | No |
 | `InvoiceIdentityOptions:Applications` | Registry of logical app GUIDs used for assertion audience, group and Profile partition | Empty disables enrollment and exchange. OAuth requires at least one entry | No |
@@ -116,7 +118,7 @@ Names below use `:`; environment equivalents use `__`. “Required” means need
 | `IdentityServiceOptions:AccessTokenAudience`, `AccessTokenIssuer` | Access-token scope/issuer | Same framework defaults; environment-specific workflow overrides | No |
 | `IdentityServiceOptions:TokenValidity` | Access-token lifetime | 8 hours | No |
 | `IdentityServiceOptions:DefaultRole` | Base entitlement role | `User` | No |
-| `IdentityServiceOptions:AccessTokenEndpoint`, `ResourceTokenEndpoint` | Middleware path matching | `token`, `rsas`; placeholder routes remain compiled defaults | No |
+| `IdentityServiceOptions:AccessTokenEndpoint`, `ResourceTokenEndpoint` | Middleware path matching | `token` for [POST exchange](identity-business-binding.md#application-exchange), `rsas` for resource grants. Keep the configured routes aligned with Functions bindings | No |
 | `IdentityServiceOptions:IDTokenEndpoint` | Shared identity option | `auth`; no ID-token issuing route registered here | No |
 | `IdentityServiceOptions:IDTokenPrivateKey`, `IDTokenPrivateKeyPasscode` | Shared issuer-side options | Optional; no requirement to provision a private signing key for this app's ID-token verification | Yes |
 | `StorageTableOptions:FullyQualifiedDomainName` | Table endpoint / entitlement configuration | Client fallback to AzureWebJobsStorage table URI; verify resource path separately | No |
@@ -126,7 +128,7 @@ Names below use `:`; environment equivalents use `__`. “Required” means need
 | `StorageTableOptions:EnableInteractiveIdentity` | DefaultAzureCredential interactive option | False; platform post-configures true in development | No |
 | `ProfileOptions:ProfileServiceHost` | External profile HTTP base URL | Required, normalized by Validate | No |
 | `ProfileOptions:ProfileServiceEndpoint` | Profile route prefix | `profile`, normalized with leading slash | No |
-| `ProfileOptions:ProfileAppID` | Entra scope `api://<APP_ID>/.default` | Required for selected service-principal implementation | Identifier, not secret |
+| `ProfileOptions:ProfileAppID` | Entra scope `api://<Profile API resource GUID>/.default`. See [identifier roles](identity-profile-environments.md#which-ids-belong-where) | Required for selected service-principal implementation | Identifier, not secret |
 | `ProfileOptions:TestMode` | Profile credential interactive allowance | False; distinct from host development flag | No |
 | `NotificationQueueOptions:FullyQualifiedNamespace` | Destination Notification namespace | Needed for external notification routing; source fallback exists | No |
 | `ServiceBusOptions:FullyQualifiedNamespace` | Generic framework queue namespace | Fallback to AzureWebJobsServiceBus namespace | No |
