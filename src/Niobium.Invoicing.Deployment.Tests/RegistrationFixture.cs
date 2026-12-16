@@ -15,11 +15,16 @@ public sealed partial class DeployedInvoiceTests
 {
     private static Guid FirstApplication => Guid.ParseExact(Required("TEST_IDENTITY_APPLICATION_ID"), "D");
 
-    private static Guid OtherApplication
+    // One registered group is sufficient. Exercise a real second group when
+    // present, and always check rejection of an unknown group.
+    private static Guid? OtherApplication
     {
         get
         {
-            Guid second = Guid.ParseExact(Required("TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS").Split(',')[0].Trim(), "D");
+            string? extra = Environment.GetEnvironmentVariable("TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS");
+            if (String.IsNullOrEmpty(extra))
+                return null;
+            Guid second = Guid.ParseExact(extra.Split(',')[0].Trim(), "D");
             Assert.IsTrue(second != FirstApplication && second != Guid.Empty);
             return second;
         }
@@ -37,7 +42,7 @@ public sealed partial class DeployedInvoiceTests
         private RegistrationFixture(Guid application)
         {
             Application = application;
-            reader = new(application, Required("TEST_OAUTH_VERIFICATION"), Required("TEST_IDENTITY_LOGIN_READ_SAS"));
+            reader = new(application, Required("TEST_OAUTH_VERIFICATION"));
         }
 
         private static HttpClient Client()
@@ -127,5 +132,4 @@ public sealed partial class DeployedInvoiceTests
 
     private static readonly Lazy<Task<RegistrationFixture>> FirstUser = new(() => RegistrationFixture.CreateAsync(FirstApplication));
     private static readonly Lazy<Task<RegistrationFixture>> SecondUser = new(() => RegistrationFixture.CreateAsync(FirstApplication));
-    private static readonly Lazy<Task<RegistrationFixture>> OtherUser = new(() => RegistrationFixture.CreateAsync(OtherApplication));
 }

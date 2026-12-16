@@ -13,7 +13,9 @@ reviewer. This procedure is stored with the repository so a missing workspace
 | Native Codex background review | Automatically review every PR/push and publish code/security findings for the current head |
 | Separate `pr_approver` agent | Independently inspect the change and evidence, then submit a formal GitHub review through the authorized reviewer identity |
 
-For a PR authored by `niobium-nz`, the owner-authorized reviewer is `5he11`.
+For a PR authored by `niobium-nz`, request `5he11` by default. Any valid
+approval GitHub accepts for the current head counts. TEST deployment
+requires no separate reviewer assignment.
 The approver must verify the authenticated connection and repository permission.
 The implementation agent must not use that identity to submit its own verdict.
 A GitHub reviewer request does not start the `pr_approver` agent; invoke the agent

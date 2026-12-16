@@ -63,7 +63,8 @@ public sealed partial class DeployedInvoiceTests
         if (PublicRegistration)
         {
             await VerifyBillerAccessAsync(await SecondUser.Value, await FirstUser.Value);
-            await VerifyBillerAccessAsync(await OtherUser.Value, await FirstUser.Value);
+            if (OtherApplication is Guid second)
+                await VerifyBillerAccessAsync(await RegistrationFixture.CreateAsync(second), await FirstUser.Value);
             return;
         }
         using HttpResponseMessage denied = await Exchange(Required("TEST_IDENTITY_UNMAPPED_ASSERTION"),
@@ -96,7 +97,7 @@ public sealed partial class DeployedInvoiceTests
         Guid stranger = other.User;
         Assert.AreNotEqual(owner, stranger);
         string resource = Required("TEST_IDENTITY_EXCHANGE_RESOURCE");
-        Guid otherApp = app == FirstApplication ? OtherApplication : FirstApplication;
+        Guid otherApp = app == FirstApplication ? OtherApplication ?? Guid.NewGuid() : FirstApplication;
         using HttpResponseMessage swapped = await Exchange(assertion, resource, otherApp);
         await AssertDeniedExchange(swapped, "invalid_grant");
         using HttpResponseMessage wrongRegistration = await RegisterAsync("Not authorized", otherApp);

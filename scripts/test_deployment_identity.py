@@ -32,8 +32,6 @@ class ApplicationSettingsTests(unittest.TestCase):
             "MCP_OAUTH_CLIENT_ID": "example", "MCP_OAUTH_ACCESS": "read",
             "MCP_OAUTH_CALLBACK": "https://chatgpt.com/synthetic/callback",
         }
-        cls.inputs["EMAIL_REGISTRATION_APP_IDS"] = ",".join(
-            cls.inputs[key] for key in ("IDENTITY_APPLICATION_ID", "IDENTITY_ADDITIONAL_APPLICATION_IDS"))
         cls.credentials = {
             "MCP_OAUTH_CLIENT_SECRET": "synthetic-client-secret-0123456789",
             "MCP_OAUTH_SIGNING_KEY": base64.b64encode(b"k" * 32).decode(),
@@ -41,7 +39,7 @@ class ApplicationSettingsTests(unittest.TestCase):
 
     def env(self, stage):
         return dict(self.inputs, AZURE_ENV_NAME=stage, CUSTOM_DOMAIN_NAME=policy.HOSTS[stage],
-                    AZURE_RESOURCE_GROUP="synthetic")
+                    AZURE_RESOURCE_GROUP="rg-niobium-invoicing-" + stage)
 
     def reference(self, stage):
         return f"https://niobiuminvoicing-kv-{stage}.vault.azure.net/secrets/{policy.KEY_NAME}/" + "a" * 32
@@ -102,20 +100,17 @@ class ApplicationSettingsTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 policy.digest(self.credentials | {name: value})
 
-    def test_email_signup_per_application_and_test_only_synthetic_access(self):
-        field = "EMAIL_REGISTRATION_APP_IDS"
-        prefix = "APPSETTING_INVOICEIDENTITYOPTIONS__SELFREGISTRATIONAPPS__"
+    def test_one_application_is_sufficient_and_all_registered_apps_support_signup(self):
         for stage in ("test", "prod"):
-            env = self.env(stage) | {"TEST_IDENTITY_LOGIN_READ_SAS": "never a runtime setting"}
-            projected = policy.user_settings(env)
-            self.assertEqual(env["IDENTITY_ADDITIONAL_APPLICATION_IDS"], projected[prefix + "1"])
-            self.assertNotIn("never a runtime setting", projected.values())
-            for value in (str(uuid4()), env[field] + "," + env["IDENTITY_APPLICATION_ID"], env[field] + ","):
-                with self.assertRaisesRegex(SystemExit, field):
-                    policy.user_settings(env | {field: value})
-        with self.assertRaisesRegex(SystemExit, field):
-            policy.user_settings(self.env("test") | {field: self.inputs["IDENTITY_APPLICATION_ID"]})
-        self.assertNotIn(prefix + "0", policy.user_settings(self.env("prod") | {field: ""}))
+            env = self.env(stage)
+            extra = env.pop("IDENTITY_ADDITIONAL_APPLICATION_IDS")
+            single = policy.user_settings(env)
+            self.assertEqual(single[APPS + "0"], env["IDENTITY_APPLICATION_ID"])
+            self.assertNotIn(APPS + "1", single)
+            self.assertEqual(single, policy.user_settings(env | {"IDENTITY_ADDITIONAL_APPLICATION_IDS": ""}))
+            multi = policy.user_settings(env | {"IDENTITY_ADDITIONAL_APPLICATION_IDS": extra})
+            self.assertEqual(multi, single | {APPS + "1": extra})
+            self.assertFalse(any("SELFREGISTRATION" in key for key in multi))
 
     def test_production_can_enable_either_surface_separately_or_neither(self):
         env = self.env("prod")
@@ -129,6 +124,87 @@ class ApplicationSettingsTests(unittest.TestCase):
                          policy.user_settings(minimal))
         with self.assertRaises(SystemExit):
             policy.user_settings(minimal | {"MCP_OAUTH_ACCESS": "read"})
+
+    def test_wrong_target_stops_preparation_and_publication_before_any_command(self):
+        for stage, other in (("test", "prod"), ("prod", "test")):
+            for mode in ("disabled", "read-draft"):
+                env = self.env(stage) | self.credentials | {"MCP_OAUTH_ACCESS": mode}
+                for mismatch in ({"AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-" + other},
+                                 {"AZURE_RESOURCE_GROUP": ""}, {"CUSTOM_DOMAIN_NAME": policy.HOSTS[other]},
+                                 {"AZURE_ENV_NAME": "dev"}):
+                    for action in (policy.prepare, policy.publish):
+                        with self.subTest(stage=stage, mode=mode, mismatch=mismatch, action=action.__name__):
+                            with patch.object(subprocess, "run") as run:
+                                with self.assertRaisesRegex(SystemExit, "deployment target"):
+                                    action(env | mismatch)
+                                run.assert_not_called()
+
+    def test_provisioning_reconciles_only_owned_authorization_settings(self):
+        for stage in ("test", "prod"):
+            env = self.env(stage)
+            credentials = policy.oauth_settings(env, policy.digest(self.credentials), self.reference(stage))
+            before = policy.user_settings(env) | credentials
+            env.pop("IDENTITY_ADDITIONAL_APPLICATION_IDS")
+            if stage == "prod":
+                del env["IDENTITY_EXCHANGE_RESOURCE"], env["IDENTITY_EXCHANGE_CLIENT_ID"]
+            after = policy.user_settings(env) | (credentials if stage == "test" else {})
+            enabled = "INVOICEMCPOAUTHOPTIONS__ENABLED"
+            after[OAUTH + "ENABLED"] = "true" if stage == "test" else "false"
+            current = {k.removeprefix("APPSETTING_"): v for k, v in (before | after).items()}
+            pilot = "INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYSUBJECTID"
+            current[pilot] = str(uuid4())
+            current["OTHER_SETTING"] = "unrelated"
+            snapshot = current.copy()
+            removed = []
+            apply = False
+
+            def run(args, **kwargs):
+                self.assertTrue(kwargs["capture_output"])
+                self.assertIn(env["AZURE_RESOURCE_GROUP"], args)
+                self.assertIn("niobiuminvoicing-func-" + stage, args)
+                self.assertNotIn(env["IDENTITY_APPLICATION_ID"], str(args))
+                if "delete" in args:
+                    self.assertEqual("none", args[args.index("--output") + 1])
+                    batch = args[args.index("--setting-names") + 1:]
+                    removed.append(batch)
+                    if apply:
+                        for key in batch:
+                            del current[key]
+                    return subprocess.CompletedProcess(args, 0)
+                query = args[-1]
+                entries = list(current) if query == "[].name" else [
+                    {"name": name, "value": value} for name, value in current.items()
+                    if name in json.loads(query.split("`")[1])]
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(entries))
+
+            with patch.object(subprocess, "run", side_effect=run):
+                with self.assertRaisesRegex(SystemExit, "deployment target"):
+                    policy.reconcile_authorization(env | {"AZURE_RESOURCE_GROUP": "wrong"}, after)
+                for bad in ({enabled: "wrong"}, {"InvoiceIdentityOptions:Applications:1": "alias"},
+                            {"INVOICEIDENTITYOPTIONS__UNKNOWN": "unknown"}):
+                    current = snapshot | bad
+                    with self.assertRaises(SystemExit):
+                        policy.reconcile_authorization(env, after)
+                current = snapshot.copy()
+                del current[enabled]
+                with self.assertRaises(SystemExit):
+                    policy.reconcile_authorization(env, after)
+                self.assertFalse(removed)
+                current = snapshot.copy()
+                with self.assertRaisesRegex(SystemExit, "after removal"):
+                    policy.reconcile_authorization(env, after)
+                apply = True
+                policy.reconcile_authorization(env, after)
+                policy.reconcile_authorization(env, after)
+                self.assertEqual(2, len(removed))
+                retired = {pilot, "INVOICEIDENTITYOPTIONS__APPLICATIONS__1"}
+                if stage == "prod":
+                    retired.update(("INVOICEIDENTITYOPTIONS__EXCHANGERESOURCE",
+                                    "IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__0",
+                                    "IDENTITYSERVICEOPTIONS__ACCESSTOKENENDPOINT"))
+                    retired.update(k.removeprefix("APPSETTING_") for k in credentials if k.startswith(CLIENT))
+                self.assertEqual(sorted(retired), removed[-1])
+                self.assertEqual({k: v for k, v in snapshot.items() if k not in retired}, current)
 
     def test_only_a_digest_and_versioned_reference_reach_azd(self):
         for stage in ("test", "prod"):
@@ -153,19 +229,27 @@ class ApplicationSettingsTests(unittest.TestCase):
                 self.assertEqual(policy.digest(self.credentials), projected[CLIENT + "CLIENTSECRETSHA256"])
                 self.assertIn(reference, projected[OAUTH + "SIGNINGKEY"])
 
-            with patch.object(policy, "signing_reference", return_value=reference) as vault, \
+            def check_access(actual, projected):
+                self.assertEqual(["package", "provision"], commands)
+                self.assertEqual(env, actual)
+                self.assertIn(APPS + "0", projected)
+                commands.append("reconcile")
+
+            with patch.object(policy, "reconcile_authorization", side_effect=check_access), \
+                    patch.object(policy, "signing_reference", return_value=reference) as vault, \
                     patch.object(subprocess, "run", side_effect=run):
                 policy.publish(env)
             self.assertEqual(1 if stage == "prod" else 0, vault.call_count)
-            self.assertEqual(["package", "provision", "deploy"], commands)
+            self.assertEqual(["package", "provision", "reconcile", "deploy"], commands)
 
     def test_disabled_production_still_has_the_required_platform_verifier(self):
         production = WORKFLOW.read_text().split("\n  prod:")[1]
         key = "APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY"
         match = re.search(r"^          " + key + r": '([^']+)'$", production, re.MULTILINE)
         self.assertIsNotNone(match)
-        minimal = {"AZURE_ENV_NAME": "prod", "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1]}
-        with patch.object(subprocess, "run") as run:
+        minimal = {"AZURE_ENV_NAME": "prod", "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-prod",
+                   "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1]}
+        with patch.object(subprocess, "run") as run, patch.object(policy, "reconcile_authorization"):
             policy.publish(minimal)
             for call in run.call_args_list:
                 env = call.kwargs["env"]
@@ -216,39 +300,48 @@ class ApplicationSettingsTests(unittest.TestCase):
         trusted, production = trusted.split("\n  prod:")
         self.assertIn("ref: refs/heads/main", verify)
         self.assertIn("authorizePublisher", verify)
-        self.assertIn("needs: [publisher, runner]", prepare)
-        for job in (prepare, deploy, trusted):
+        self.assertIn("needs: publisher", prepare)
+        for job in (prepare, deploy, candidate, trusted):
             self.assertIn("actions: read", job)
-            self.assertIn("deployments: read", job)
-            step = job.split("requireDeploymentReview", 1)[0].rsplit("\n      - ", 1)[-1]
+            self.assertNotIn("deployments:", job)
+            self.assertIn("environment: test\n", job)
+            step = job.split("verifyTestRun", 1)[0].rsplit("\n      - ", 1)[-1]
             self.assertIn("uses: actions/github-script@", step)
             self.assertNotIn("if:", step)
-            self.assertLess(job.index("requireDeploymentReview"), job.index("azure/login@"))
-        self.assertLess(deploy.index("ref: ${{ needs.publisher.outputs.main }}"), deploy.index("requireDeploymentReview"))
-        self.assertLess(deploy.index("requireDeploymentReview"), deploy.index("ref: ${{ github.sha }}"))
+            self.assertLess(job.index("verifyTestRun"), job.index("azure/login@"))
+        self.assertLess(deploy.index("ref: ${{ needs.publisher.outputs.main }}"), deploy.index("verifyTestRun"))
+        self.assertLess(deploy.index("verifyTestRun"), deploy.index("ref: ${{ github.sha }}"))
         self.assertLess(deploy.index("ref: ${{ github.sha }}"), deploy.index("azure/login@"))
-        self.assertIn("environment: test-runner", candidate)
-        self.assertIn("environment: test\n", deploy)
-        self.assertIn("environment: test\n", trusted)
-        self.assertIn("Confirm the verification identity", candidate)
-        self.assertIn("Separate verification and publisher principals", prepare)
+        self.assertIn("*check_test_publisher", candidate)
+        self.assertLess(candidate.index("verifyTestRun"), candidate.index("ref: ${{ github.sha }}"))
+        self.assertIn("Record the shared TEST Azure identity", prepare)
         self.assertNotIn("INVOICING-EXCHANGE-TEST-SIGN-INS", workflow)
         self.assertNotIn("keyvault", candidate)
         self.assertNotIn("python scripts/test-resources.py configure", candidate)
         self.assertNotIn("azd ", candidate)
-        self.assertEqual(2, workflow.count("TEST_IDENTITY_LOGIN_READ_SAS:"))
+        for name in ("TEST_IDENTITY_LOGIN_READ_SAS", "EMAIL_REGISTRATION_APP_IDS", "test-runner",
+                     "REQUIRED_IDENTITY_ADDITIONAL_APPLICATION_IDS"):
+            self.assertNotIn(name, workflow)
+        for job in (prepare, deploy, candidate, trusted, production):
+            for name in ("AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID"):
+                self.assertIn("vars." + name + " || secrets." + name, job)
         for runner in (trusted, candidate):
-            self.assertIn("TEST_IDENTITY_LOGIN_READ_SAS: ${{ secrets.TEST_IDENTITY_LOGIN_READ_SAS }}", runner)
-        for job in (prepare, deploy, production):
-            self.assertNotIn("TEST_IDENTITY_LOGIN_READ_SAS", job)
-        for job in (prepare, production):
-            self.assertIn("EMAIL_REGISTRATION_APP_IDS: ${{ vars.EMAIL_REGISTRATION_APP_IDS }}", job)
+            self.assertIn("TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}", runner)
+        self.assertEqual(1, workflow.count("infra/test-login-reader.bicep"))
+        self.assertIn("az deployment group create --resource-group rg-niobium-identity-test", prepare)
+        self.assertLess(prepare.index("verifyTestRun"), prepare.index("infra/test-login-reader.bicep"))
+        reader = (ROOT / "infra/test-login-reader.bicep").read_text()
+        for expected in ("deployer().objectId", "76199698-9eea-4c19-bc75-cec21354c6b6",
+                         "scope: login", "name: 'Login'", "name: 'niobiumidentitystdtest'",
+                         "resourceGroup().name == 'rg-niobium-identity-test'"):
+            self.assertIn(expected, reader)
+        self.assertEqual(1, reader.count("roleAssignments@"))
         self.assertIn("TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS:", candidate)
         self.assertIn("TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS:", trusted)
         self.assertNotIn("steps.source.outputs.available", trusted)
         self.assertIn("ref: ${{ needs.publisher.outputs.main }}", prepare)
         self.assertIn("needs: [publisher, prepare]", deploy)
-        self.assertIn("needs: [publisher, runner, prepare, deploy-test]", candidate)
+        self.assertIn("needs: [publisher, prepare, deploy-test]", candidate)
         self.assertIn("TEST_OAUTH_VERIFICATION: discovery", candidate)
         self.assertIn("TEST_OAUTH_VERIFICATION: interactive", trusted)
         self.assertIn("ref: ${{ steps.source.outputs.sha }}", trusted)
@@ -275,13 +368,14 @@ class ApplicationSettingsTests(unittest.TestCase):
             else:
                 self.assertEqual(set(self.inputs), set(re.findall(r"^          ((?:IDENTITY_|MCP_|EMAIL_)\w+):", publish, re.M)))
 
-    def test_jobs_share_one_public_configuration_after_approval(self):
+    def test_jobs_share_one_public_configuration_after_preparation(self):
         before, body = WORKFLOW.read_text().split("\n  deploy-test:")
         deploy, rest = body.split("\n  test:")
         candidate, trusted = rest.split("\n  trusted-test:")
         trusted = trusted.split("\n  prod:")[0]
         prepared = before.split("\n  prepare:")[1]
-        self.assertNotIn("vars.", deploy + candidate + trusted)
+        self.assertEqual({"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID"},
+                         set(re.findall(r"vars\.(\w+)", deploy + candidate + trusted)))
         sources = dict(re.findall(r"^      ([a-z-]+): \$\{\{ vars\.(\w+) \}\}", prepared, re.M))
         self.assertEqual(set(self.inputs) - {"MCP_OAUTH_ACCESS"} |
                          {"TEST_INVOICE_BILLER", "TEST_INVOICE_ID", "AZURE_LOCATION", "AZURE_RESOURCE_GROUP"},
@@ -314,11 +408,10 @@ class ApplicationSettingsTests(unittest.TestCase):
 
         identity = {field: str(uuid4()) for field in
                     ("PUBLISHER_CLIENT", "PUBLISHER_TENANT", "PUBLISHER_SUBSCRIPTION")}
-        runner = hashlib.sha256(uuid4().bytes).hexdigest()
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "outputs"
-            execute("Require a separate candidate verification identity",
-                    identity | {"RUNNER_FINGERPRINT": runner, "GITHUB_OUTPUT": str(output)}, True)
+            execute("Record the shared TEST Azure identity",
+                    identity | {"GITHUB_OUTPUT": str(output)}, True)
             fingerprint = output.read_text().strip().split("=", 1)[1]
         protected = identity | {"PREPARED_PUBLISHER": fingerprint}
         title = "Check the protected TEST publisher before Azure login"

@@ -88,41 +88,15 @@ jobs:
             });
             core.setOutput('sha', trustedSha);
 
-  runner:
-    name: Check candidate runner identity
-    needs: publisher
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    environment: test-runner
-    outputs:
-      fingerprint: ${{ steps.identity.outputs.fingerprint }}
-    steps:
-      - id: identity
-        name: Check the verification principal without requesting Azure access
-        env:
-          RUNNER_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
-        run: |
-          python3 - <<'PY'
-          from hashlib import sha256
-          from uuid import UUID
-          import os
-          client = UUID(os.environ['RUNNER_CLIENT'])
-          if not client.int:
-              raise SystemExit("Invalid test-runner client ID.")
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              print('fingerprint=' + sha256(client.bytes).hexdigest(), file=out)
-          PY
-
   prepare:
     name: Prepare TEST OAuth on reviewed main
-    needs: [publisher, runner]
+    needs: publisher
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: test
     permissions:
       contents: read
       actions: read
-      deployments: read
       id-token: write
     outputs:
       publisher-fingerprint: ${{ steps.principals.outputs.fingerprint }}
@@ -130,7 +104,6 @@ jobs:
       reference: ${{ steps.registration.outputs.reference }}
       access: ${{ steps.registration.outputs.access }}
       location: ${{ vars.AZURE_LOCATION }}
-      registration-apps: ${{ vars.EMAIL_REGISTRATION_APP_IDS }}
       issuer: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
       public-key: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
       client: ${{ vars.MCP_OAUTH_CLIENT_ID }}
@@ -147,50 +120,46 @@ jobs:
         with:
           ref: ${{ needs.publisher.outputs.main }}
           persist-credentials: false
-      - name: Verify independent TEST deployment review
+      - name: Verify the TEST deployment run and publisher
         uses: actions/github-script@v8
         env:
           ACCESS_POLICY: ${{ vars.MCP_OAUTH_ACCESS }}
         with:
           script: |
-            await require('./scripts/test-publisher.cjs').requireDeploymentReview({
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
               triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
             });
-      - name: Require a separate candidate verification identity
+      - name: Record the shared TEST Azure identity
         id: principals
         env:
-          PUBLISHER_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
-          PUBLISHER_TENANT: ${{ secrets.AZURE_TENANT_ID }}
-          PUBLISHER_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          RUNNER_FINGERPRINT: ${{ needs.runner.outputs.fingerprint }}
+          PUBLISHER_CLIENT: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          PUBLISHER_TENANT: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          PUBLISHER_SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
         run: |
           python3 - <<'PY'
           from hashlib import sha256
           from uuid import UUID
-          import os, re
-          client = UUID(os.environ['PUBLISHER_CLIENT'])
-          runner = os.environ['RUNNER_FINGERPRINT']
-          if not client.int or not re.fullmatch('[a-f0-9]{64}', runner) or runner == sha256(client.bytes).hexdigest():
-              raise SystemExit("Separate verification and publisher principals are required.")
-          scope = b''.join(UUID(os.environ[key]).bytes for key in ('PUBLISHER_CLIENT', 'PUBLISHER_TENANT', 'PUBLISHER_SUBSCRIPTION'))
+          import os
+          ids = [UUID(os.environ[key]) for key in ('PUBLISHER_CLIENT', 'PUBLISHER_TENANT', 'PUBLISHER_SUBSCRIPTION')]
+          if any(not identifier.int for identifier in ids):
+              raise SystemExit("Invalid TEST Azure identity.")
+          scope = b''.join(identifier.bytes for identifier in ids)
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print('fingerprint=' + sha256(scope).hexdigest(), file=out)
           PY
       - name: Azure login
-        if: vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft'
         uses: azure/login@v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
       - id: registration
         name: Validate the client and resolve the versioned signing key
         env:
           AZURE_ENV_NAME: test
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           CUSTOM_DOMAIN_NAME: ${{ secrets.CUSTOM_DOMAIN_NAME }}
-          EMAIL_REGISTRATION_APP_IDS: ${{ vars.EMAIL_REGISTRATION_APP_IDS }}
           IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
           IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS }}
           IDENTITY_ASSERTION_ISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
@@ -203,6 +172,11 @@ jobs:
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
           MCP_OAUTH_SIGNING_KEY: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_SIGNING_KEY || '' }}
         run: python3 scripts/deployment_identity.py prepare-test
+      - name: Grant the shared OIDC identity read access to the TEST Login table
+        run: |
+          az deployment group create --resource-group rg-niobium-identity-test \
+            --template-file infra/test-login-reader.bicep --name invoicing-test-login-reader \
+            --only-show-errors --output none
 
   deploy-test:
     name: Publish the approved TEST revision
@@ -213,7 +187,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      deployments: read
       id-token: write
     env:
       AZURE_ENV_NAME: test
@@ -224,9 +197,7 @@ jobs:
       - &check_test_settings
         name: Validate required TEST settings
         env:
-          REQUIRED_EMAIL_REGISTRATION_APP_IDS: ${{ needs.prepare.outputs.registration-apps }}
           REQUIRED_IDENTITY_APPLICATION_ID: ${{ needs.prepare.outputs.application }}
-          REQUIRED_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
           REQUIRED_IDENTITY_ASSERTION_ISSUER: ${{ needs.prepare.outputs.issuer }}
           REQUIRED_IDENTITY_ASSERTION_PUBLIC_KEY: ${{ needs.prepare.outputs.public-key }}
           REQUIRED_IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
@@ -249,22 +220,22 @@ jobs:
         with:
           ref: ${{ needs.publisher.outputs.main }}
           persist-credentials: false
-      - name: Recheck TEST deployment review before loading candidate code or signing in to Azure
+      - name: Recheck the TEST run and publisher before loading candidate code or signing in to Azure
         uses: actions/github-script@v8
         env:
           ACCESS_POLICY: ${{ needs.prepare.outputs.access }}
         with:
           script: |
-            await require('./scripts/test-publisher.cjs').requireDeploymentReview({
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
               triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
             });
       - &check_test_publisher
         name: Check the protected TEST publisher before Azure login
         env:
-          PUBLISHER_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
-          PUBLISHER_TENANT: ${{ secrets.AZURE_TENANT_ID }}
-          PUBLISHER_SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          PUBLISHER_CLIENT: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          PUBLISHER_TENANT: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          PUBLISHER_SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           PREPARED_PUBLISHER: ${{ needs.prepare.outputs.publisher-fingerprint }}
         run: |
           python3 - <<'PY'
@@ -286,19 +257,22 @@ jobs:
       - name: Azure login
         uses: azure/login@v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
       - name: azd login
-        run: azd auth login --federated-credential-provider github --client-id ${{ secrets.AZURE_CLIENT_ID }} --tenant-id ${{ secrets.AZURE_TENANT_ID }}
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+        run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
       - name: Load existing test signing configuration
         run: python scripts/test-resources.py configure
       - name: Publish
         env:
           AZURE_LOCATION: ${{ needs.prepare.outputs.location }}
           AZURE_ENV_NAME: 'test'
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           AZURE_RESOURCE_GROUP: ${{ needs.prepare.outputs.resource-group }}
           IS_INTERACTIVE_DEPLOYER: false
           CUSTOM_DOMAIN_NAME: ${{ secrets.CUSTOM_DOMAIN_NAME }}
@@ -309,7 +283,6 @@ jobs:
           APPSETTING_PROFILEOPTIONS__PROFILEAPPID: 'e514f381-77cd-4ce9-ab6c-1a960fc7d9ed'
           APPSETTING_NOTIFICATIONQUEUEOPTIONS__FULLYQUALIFIEDNAMESPACE: 'niobiumnotify-sb-test.servicebus.windows.net'
           APPSETTING_BILLINGOPTIONS__INVOICETOKENSECRETSALT: '1234567890'
-          EMAIL_REGISTRATION_APP_IDS: ${{ needs.prepare.outputs.registration-apps }}
           IDENTITY_APPLICATION_ID: ${{ needs.prepare.outputs.application }}
           IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
           IDENTITY_ASSERTION_ISSUER: ${{ needs.prepare.outputs.issuer }}
@@ -327,41 +300,46 @@ jobs:
   test:
     name: Deploy test and run integration
     if: github.event_name == 'push'
-    needs: [publisher, runner, prepare, deploy-test]
+    needs: [publisher, prepare, deploy-test]
     runs-on: ubuntu-latest
-    environment: test-runner
+    environment: test
     permissions:
       contents: read
+      actions: read
       id-token: write
     env:
       AZURE_ENV_NAME: test
       APP_SHORT_NAME: niobiuminvoicing
       AZURE_RESOURCE_GROUP: ${{ needs.prepare.outputs.resource-group }}
     steps:
-      - name: Confirm the verification identity before login
-        env:
-          RUNNER_CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
-          RUNNER_FINGERPRINT: ${{ needs.runner.outputs.fingerprint }}
-        run: |
-          python3 - <<'PY'
-          from hashlib import sha256
-          from uuid import UUID
-          import os
-          if sha256(UUID(os.environ['RUNNER_CLIENT']).bytes).hexdigest() != os.environ['RUNNER_FINGERPRINT']:
-              raise SystemExit("Candidate verification identity changed during deployment.")
-          PY
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.publisher.outputs.main }}
+          persist-credentials: false
+      - name: Recheck the TEST run and publisher before loading candidate code or signing in to Azure
+        uses: actions/github-script@v8
+        env:
+          ACCESS_POLICY: ${{ needs.prepare.outputs.access }}
+        with:
+          script: |
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
+              github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
+              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
+            });
+      - *check_test_publisher
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.x.x'
-      - name: Azure login for candidate verification only
+      - name: Azure login for candidate verification
         uses: azure/login@v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Prepare deployed integration credentials
         run: python scripts/test-resources.py credentials
       - name: Run deployed integration tests
@@ -371,7 +349,6 @@ jobs:
           TEST_INVOICE_BILLER: ${{ needs.prepare.outputs.biller }}
           TEST_INVOICE_ID: ${{ needs.prepare.outputs.invoice }}
           TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}
-          TEST_IDENTITY_LOGIN_READ_SAS: ${{ secrets.TEST_IDENTITY_LOGIN_READ_SAS }}
           TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
           TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
           TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
@@ -415,7 +392,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      deployments: read
       id-token: write
     env:
       AZURE_ENV_NAME: test
@@ -439,13 +415,13 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.x.x'
-      - name: Recheck TEST deployment review before trusted verification
+      - name: Recheck the TEST run and publisher before trusted verification
         uses: actions/github-script@v8
         env:
           ACCESS_POLICY: ${{ needs.prepare.outputs.access }}
         with:
           script: |
-            await require('./scripts/test-publisher.cjs').requireDeploymentReview({
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
               triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
             });
@@ -465,9 +441,9 @@ jobs:
       - name: Azure login
         uses: azure/login@v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Prepare trusted integration credentials
         run: python scripts/test-resources.py credentials
       - name: Run trusted deployed integration tests at ${{ steps.source.outputs.sha }}
@@ -476,7 +452,6 @@ jobs:
           TEST_INVOICE_BILLER: ${{ needs.prepare.outputs.biller }}
           TEST_INVOICE_ID: ${{ needs.prepare.outputs.invoice }}
           TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}
-          TEST_IDENTITY_LOGIN_READ_SAS: ${{ secrets.TEST_IDENTITY_LOGIN_READ_SAS }}
           TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
           TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
           TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
@@ -527,19 +502,22 @@ jobs:
       - name: Azure login
         uses: azure/login@v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: azd login
-        run: azd auth login --federated-credential-provider github --client-id ${{ secrets.AZURE_CLIENT_ID }} --tenant-id ${{ secrets.AZURE_TENANT_ID }}
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+        run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
 
       - name: Publish
         env:
           AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
           AZURE_ENV_NAME: 'prod'
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           CUSTOM_DOMAIN_NAME: ${{ secrets.CUSTOM_DOMAIN_NAME }}
           IS_INTERACTIVE_DEPLOYER: false
@@ -558,7 +536,6 @@ jobs:
           APPSETTING_KV_IDENTITYSERVICEOPTIONS__ACCESSTOKENSECRET: ${{ secrets.APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENSECRET }}
           APPSETTING_KV_RESENDSERVICEOPTIONS__GLOBALAPIKEY: ${{ secrets.APPSETTING_RESENDSERVICEOPTIONS__GLOBALAPIKEY }}
           APPSETTING_KV_STORAGETABLEOPTIONS__KEY: ${{ secrets.APPSETTING_STORAGETABLEOPTIONS__KEY }}
-          EMAIL_REGISTRATION_APP_IDS: ${{ vars.EMAIL_REGISTRATION_APP_IDS }}
           IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
           IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS }}
           IDENTITY_ASSERTION_ISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}

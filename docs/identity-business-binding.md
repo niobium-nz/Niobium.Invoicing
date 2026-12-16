@@ -9,8 +9,8 @@ See [the implementation boundary](#implementation-boundary) before rollout.
 ## One logical application per management group
 
 A1 and A2 represent distinct, nonempty GUIDs. They can share one Function App.
-The host locates the service. Each group has a separate logical registration
-in the same environment's Niobium.Identity.
+The host locates the service. Each group has its own logical App ID in Invoicing.
+Identity uses that ID in the account and Profile keys.
 
 | Stage | First group | Second group |
 | --- | --- | --- |
@@ -105,14 +105,17 @@ apply. Public callers cannot select W1 or borrow this registration bypass.
 
 ## Service configuration
 
-The [Identity grant](identity-profile-environments.md) pairs
-`PROFILE_APP_CLIENT_ID` (the serving workload's managed identity client ID)
-and `PROFILE_APP_ID` (A1). Grant A2 separately, even for the same workload.
-Grant read for lookup and write to the registering workload only where
-required. Retain any app-role requirements. Granting Service Bus send access
-does not grant a Profile operation. The Entra API resource, directory and
-ChatGPT client have separate identifiers. Use each environment's own origins,
-registrations, cryptographic keys, data and test fixtures.
+Configure the management group in Invoicing as `IDENTITY_APPLICATION_ID`.
+For another group on this host, add the GUID to
+`IDENTITY_ADDITIONAL_APPLICATION_IDS`. Both groups use one backend client.
+The [Identity grant](identity-profile-environments.md) uses
+`PROFILE_APP_CLIENT_IDS` to identify trusted backend clients in this tier.
+Their Profile permissions apply across every logical app. Invoicing must
+enforce its own application selection and record ownership for each user.
+Never let a user supply an arbitrary Profile partition or row.
+Service Bus send access is a separate trust decision. The Entra API
+resource, directory and ChatGPT client have separate identifiers.
+Use each environment's own origins, keys, data and test fixtures.
 
 ## Implementation boundary
 
@@ -150,7 +153,8 @@ include an MCP permission.
 
 ## Verification
 
-Use synthetic TEST data to verify two unrelated users, two registered groups,
+Use synthetic TEST data to verify two unrelated users. Also exercise two
+registered groups locally and in TEST when a second group exists. Check
 same-row isolation across applications, returning and first-time logins,
 competing sign-ups, denial of foreign records, client and resource mismatch,
 expired assertions, stale browser transactions and a website queue producer.
