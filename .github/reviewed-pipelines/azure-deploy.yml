@@ -465,8 +465,8 @@ jobs:
           TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
           TEST_MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
           TEST_OAUTH_VERIFICATION: interactive
-          TEST_MCP_OAUTH_CLIENT_ID: ${{ needs.prepare.outputs.client }}
-          TEST_MCP_OAUTH_CALLBACK: ${{ needs.prepare.outputs.callback }}
+          TEST_MCP_OAUTH_CLIENT_ID: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && needs.prepare.outputs.client || '' }}
+          TEST_MCP_OAUTH_CALLBACK: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && needs.prepare.outputs.callback || '' }}
           TEST_MCP_OAUTH_CLIENT_SECRET: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
         run: *run_deployed_tests
       - name: Upload trusted deployed test results

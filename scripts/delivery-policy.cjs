@@ -11,7 +11,7 @@ const PIPELINE_FILES = [
   'scripts/report-storage-recovery.py',
 ];
 const REVIEWED_WORKFLOW_PATH = '.github/reviewed-pipelines/azure-deploy.yml';
-const REVIEWED_WORKFLOW_SHA = '52ef334ed3a81a26db71c691286f41dede5f0251';
+const REVIEWED_WORKFLOW_SHA = '1260ddf47578dcca077b69f061188620e47ee9dc';
 const REVIEWED_PIPELINE_BASE = Object.freeze({
   [WORKFLOW_PATH]: 'd2bb839a267e9b08590ba0b65af16e3a542f848d',
   'azure.yaml': '0fd9ff346f436cd831d8b07e1707e4f94fc70253',
