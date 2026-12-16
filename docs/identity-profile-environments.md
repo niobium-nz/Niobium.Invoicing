@@ -1,16 +1,32 @@
 # Which Identity service does Invoicing use?
 
-**Workload registration.** Pair the Invoicing managed identity client ID
-(`PROFILE_APP_CLIENT_ID`) with `PROFILE_APP_ID` in Identity. For one group
-use its GUID. For several, use the comma-separated GUIDs with the same
-client. Each GUID is a management group, assertion audience and Profile
-partition. One workload needs GET and PUT on each for lookup and
+## Which IDs belong where?
+
+| Setting | Owner | Value |
+| --- | --- | --- |
+| `IDENTITY_APPLICATION_ID` | Invoicing | Management group GUID, signed assertion audience and Profile partition |
+| `IDENTITY_ADDITIONAL_APPLICATION_IDS` | Invoicing | Optional comma-separated group GUIDs on the same host. Leave unset for one group. |
+| `PROFILE_APP_CLIENT_IDS` | Identity | Comma-separated client GUIDs of trusted managed identities for this environment. One GUID works. |
+| `ProfileOptions.ProfileAppID` | Profile SDK | Entra API resource used to obtain the workload token |
+
+In Identity, include the **client ID** of the managed identity attached to
+this environment's Invoicing Function App. Keep the deployment principal
+and the ChatGPT OAuth client out of that list. All listed services share
+the same Profile permissions across **every logical app** in that tier.
+Invoicing needs GET and PUT for lookup and
 [safe registration](https://github.com/niobium-nz/Niobium.Identity/issues/14).
-The same workload cannot access an unregistered A3. The separate SDK
-`ProfileOptions.ProfileAppID` selects the Entra API resource.
-See [independent grants](https://github.com/niobium-nz/Niobium.Identity/issues/11),
-[the provider contract](https://github.com/niobium-nz/Niobium.Identity/issues/12)
+Entra authenticates the caller. Identity checks the signed caller ID,
+operation and any required role before looking up the supplied keys.
+
+Invoicing selects the allowed groups. For example, adding A2 beside A1
+requires only the Invoicing group setting for that host. A user presenting
+an A1 assertion cannot act in A2, and Invoicing rejects an unconfigured A3
+even though the trusted backend can address its partition. A direct Identity
+user assertion remains limited to the user's own app and row. See
+[the provider contract](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/profile-applications.md)
 and [the two biller paths](identity-business-binding.md).
+
+## Environment boundaries
 
 **Niobium rule:** A deployed service calls dependencies in its own environment. TEST calls TEST; PROD calls PROD. A missing TEST or DEV dependency is a deployment blocker, not permission to use production. Use a separate service, storage account and workload grant even when two environments intentionally share an Entra resource audience. Keep the normal table keys; do not add environment prefixes to simulate isolation.
 
@@ -18,7 +34,7 @@ This page documents enforcement for **Invoicing → Identity Profile**. It does 
 
 | Caller | Profile origin | Data and permission boundary |
 | --- | --- | --- |
-| Invoicing TEST | `https://test.api.identity.niobium.co.nz` | Identity TEST Function, TEST data account, TEST workload's approved read grant |
+| Invoicing TEST | `https://test.api.identity.niobium.co.nz` | Identity TEST Function, TEST data account, TEST workload's read and write permissions |
 | Invoicing PROD | `https://api.identity.niobium.co.nz` | Identity PROD Function, PROD data account, independently approved caller |
 | Local development | Inject a mock; an explicitly configured HTTP(S) loopback emulator is also supported | Synthetic fixtures/credentials only; never use a cloud bearer with an emulator |
 | Deployed DEV or new environments | None registered here | Block provisioning/startup until an owner verifies the same-environment provider and approves its origin in the policy. Do not infer a hostname from a naming pattern. |
@@ -26,11 +42,11 @@ This page documents enforcement for **Invoicing → Identity Profile**. It does 
 ```mermaid
 flowchart LR
   subgraph Test["TEST"]
-    TI["Invoicing TEST"] -->|Profile read| TP["Identity TEST"]
+    TI["Invoicing TEST"] -->|Profile GET and PUT| TP["Identity TEST"]
     TP --> TT["TEST data account · Profile table"]
   end
   subgraph Prod["PROD"]
-    PI["Invoicing PROD"] -->|Profile read| PP["Identity PROD"]
+    PI["Invoicing PROD"] -->|Profile GET and PUT| PP["Identity PROD"]
     PP --> PT["PROD data account · Profile table"]
   end
   TI -.->|"blocked: wrong destination"| STOP["No production call"]
@@ -48,7 +64,7 @@ sequenceDiagram
   participant T as TEST Profile table
   R->>I: Issue invoice for configured biller and management group
   I->>P: GET /profile/{group}/{biller} with workload token
-  P->>P: Validate issuer, audience, app identity, partition and read grant
+  P->>P: Validate issuer, audience, app-only caller, read permission and required role
   P->>T: Read partition = group GUID, row = biller GUID
   T-->>P: Biller profile (or no matching row)
   P-->>I: Profile, 404 if missing, or 403 before table access if denied
@@ -65,7 +81,7 @@ The route is `/profile/{tenant}/{user}`. In [new-invoice issuance](../src/Niobiu
 
 ## Deployment and acceptance checklist
 
-- Verify the expected TEST custom hostname is bound to the running TEST Function. Verify the deployed Identity TEST audience, its TEST data-account binding and its scoped read grant for the actual Invoicing TEST workload. Do not treat a healthy public endpoint or a resource group name as proof of the grant or row.
+- Verify the expected TEST custom hostname is bound to the running TEST Function. Verify the deployed Identity TEST audience, its TEST data-account binding and its read and write permissions for the actual Invoicing TEST workload. Do not treat a healthy public endpoint or a resource group name as proof of the grant or row.
 - With the provider owner, confirm the agreed TEST biller already has a synthetic profile under the reference invoice's management group in Identity **TEST**, or arrange separately authorized TEST-only seeding. The [deployed issuance test](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs) reads its TEST reference invoice and creates a synthetic invoice customer; it does **not** create the Identity biller profile. Never copy a production record, broaden production access, or replace this check with a stub. Reconcile any earlier retained fixture under the standard procedure.
 - Run the candidate deployment and the main-branch trusted test suite against that same deployed TEST instance. Verify the actual dependency target from the TEST issuance trace and that scoped invoice issuance and cleanup succeeded. A 403 before table access is different from an authorized lookup with no matching row (404). Neither is permission to fall back.
 - These guardrails do not change the reviewed exchange deployment workflow or its trust controls. Any future revision to the protected delivery pipeline requires reviewed activation; do not weaken the readiness controller or merge solely on local results. Older uncorrected branches can redeploy their old configuration to shared TEST. Coordinate the rollout and update or withhold stale branches before another feature run. No PROD rollout, access grant, automatic fixture edit or customer cutover follows from this checklist.

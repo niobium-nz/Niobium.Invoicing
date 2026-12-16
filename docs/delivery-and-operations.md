@@ -93,7 +93,8 @@ still controls deployment. Keep its current variables until activation succeeds.
    and verify the Identity managed identity grants for the same tier. The
    primary `IDENTITY_APPLICATION_ID` and any comma-separated
    `IDENTITY_ADDITIONAL_APPLICATION_IDS` are registered management groups.
-   One managed identity reads and writes Profiles for each named app.
+   Identity trusts the managed identity for Profile operations across all
+   apps in this tier. Invoicing authorizes the selected user and group.
    Preserve separate grants needed by existing queue integrations.
 3. For shared TEST use `MCP_OAUTH_ACCESS` set to `read` or `read-draft` to
    exercise sign-in, or `disabled` to verify discovery is absent. An empty
@@ -107,6 +108,16 @@ still controls deployment. Keep its current variables until activation succeeds.
    the actual feature commit. Record interactive sign-in separately from
    discovery and disabled tests. Verify a subsequent eligible revision with
    the same TEST mode. Keep production verification read-only.
+
+#### Removing obsolete authorization settings
+
+The Azure site module retains omitted settings. The registration workflow
+checks the deployed group list, exchange settings, OAuth enablement and
+client configuration after provisioning. It removes only known stale
+entries, including the old fixed bindings, and verifies the result before
+publishing code. Unexpected names, aliases, missing settings and mismatched
+values stop publication. The first switch can briefly disable pilot sign-in.
+Removing a group changes authorization and leaves existing records intact.
 
 #### Deployment authority
 
@@ -126,7 +137,12 @@ approval. A PR review and a deployment decision are separate events.
    secret against the prepared fingerprints. Start a new run from preparation
    after changing settings.
 2. The publisher and both suites use the same Actions Azure client, tenant
-   and subscription. A qualifying push can run code with those privileges
+   and subscription. The deployment also uses these repository Actions
+   variables in PROD. Each variable takes precedence over a same-named
+   secret, including an environment secret. The shared principal has its
+   combined Azure permissions from both tiers even when the GitHub
+   federation subjects differ. Keep the runtime managed identities
+   separate. A qualifying push can run code with those privileges
    and replace the TEST sign-in host before PR review. Limit repository
    write access, review changes before pushing and keep production data and
    credentials out of TEST. Checks in this workflow cannot constrain an
@@ -148,7 +164,9 @@ approval. A PR review and a deployment decision are separate events.
 
 A single `IDENTITY_APPLICATION_ID` is sufficient in TEST. All registered
 apps offer verified email. The Invoicing service uses one Azure managed
-identity for Profile GET and PUT in the registered groups. In TEST the
+identity for Profile GET and PUT. Identity trusts this client across all
+apps in the tier. Invoicing enforces group membership and ownership before
+using that access. In TEST the
 Identity service stores the code in Login and sends no sign-up email.
 Production uses Niobium.Notification. Production verification is read-only.
 

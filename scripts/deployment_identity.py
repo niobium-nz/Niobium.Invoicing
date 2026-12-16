@@ -155,6 +155,63 @@ def prepare(env):
     return hashed, reference
 
 
+def reconcile_authorization(env, settings):
+    """The AVM site merges settings. Remove only obsolete authorization entries after provisioning."""
+    stage = env["AZURE_ENV_NAME"]
+    group = f"rg-niobium-invoicing-{stage}"
+    require("Invoicing deployment target", stage in HOSTS and env.get("AZURE_RESOURCE_GROUP") == group
+            and env.get("CUSTOM_DOMAIN_NAME") == HOSTS[stage])
+    target = ["--resource-group", group, "--name", f"niobiuminvoicing-func-{stage}", "--only-show-errors"]
+    command = ["az", "functionapp", "config", "appsettings"]
+    scopes = ("INVOICEIDENTITYOPTIONS__", "INVOICEIDENTITYBINDINGOPTIONS__",
+              "IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__", "INVOICEMCPOAUTHOPTIONS__CLIENTS__")
+    switches = ("INVOICEMCPOAUTHOPTIONS__ENABLED", "IDENTITYSERVICEOPTIONS__ACCESSTOKENENDPOINT")
+
+    def owned(key):
+        return key.startswith(scopes) or key in switches
+
+    expected = {name.removeprefix("APPSETTING_"): value for name, value in settings.items()
+                if owned(name.removeprefix("APPSETTING_"))}
+    # main.bicep explicitly projects false on disabled deployments.
+    expected.setdefault("INVOICEMCPOAUTHOPTIONS__ENABLED", "false")
+
+    def read(query):
+        result = subprocess.run([*command, "list", *target, "--output", "json", "--query", query],
+                                capture_output=True, timeout=90)
+        require("authorization settings readback", result.returncode == 0)
+        try:
+            data = json.loads(result.stdout)
+        except ValueError:
+            raise SystemExit("Invalid authorization settings readback.") from None
+        require("authorization settings readback", isinstance(data, list))
+        return data
+
+    def check():
+        names = [name for name in read("[].name") if owned(name.upper().replace(":", "__"))]
+        require("authorization setting names", len(names) == len(set(names)) and expected.keys() <= set(names))
+        # Limit the values returned to those managed by this deployment. Never print them.
+        query = "[?contains(`" + json.dumps(list(expected)) + "`, name)].{name:name,value:value}"
+        entries = read(query)
+        require("authorization setting values", len(entries) == len(expected) and
+                {item["name"]: item["value"] for item in entries} == expected)
+        return sorted(set(names) - expected.keys())
+
+    stale = check()
+    if stale:
+        known = (r"INVOICEIDENTITYOPTIONS__(?:APPLICATIONS__[0-9]+|EXCHANGERESOURCE)"
+                 r"|INVOICEIDENTITYBINDINGOPTIONS__(?:EXCHANGERESOURCE|BINDINGS__[0-9]+__(?:IDENTITYAPPLICATIONID"
+                 r"|IDENTITYSUBJECTID|BILLERID|MANAGEMENTGROUPID|MAYREADMCP|MAYCREATEMCPDRAFTS))"
+                 r"|IDENTITYSERVICEOPTIONS__(?:TOKENEXCHANGECLIENTIDS__[0-9]+|ACCESSTOKENENDPOINT)"
+                 r"|INVOICEMCPOAUTHOPTIONS__CLIENTS__[0-9]+__(?:CLIENTID|TYPE|REDIRECTURIS__[0-9]+"
+                 r"|CLIENTSECRETSHA256|ALLOWEDSCOPES)")
+        require("retired authorization setting names", all(re.fullmatch(known, name) for name in stale))
+        result = subprocess.run([*command, "delete", *target, "--output", "none", "--setting-names", *stale],
+                                capture_output=True, timeout=90)
+        require("authorization setting removal", result.returncode == 0)
+        require("authorization settings after removal", not check())
+    print("Verified the deployed Invoicing group, exchange and OAuth client settings.")
+
+
 def publish(env):
     settings = user_settings(env)
     if env["AZURE_ENV_NAME"] == "prod":
@@ -166,6 +223,8 @@ def publish(env):
     environment = {name: value for name, value in env.items() if not name.startswith(("MCP_OAUTH_", "REVIEWED_", "TEST_"))}
     for command in (["package"], ["provision", "--no-state"], ["deploy"]):
         subprocess.run(["azd", *command, "--no-prompt"], check=True, env=environment | settings)
+        if command[0] == "provision":
+            reconcile_authorization(env, settings)
 
 
 if __name__ == "__main__":

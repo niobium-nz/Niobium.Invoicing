@@ -7,7 +7,8 @@ This is the fixture-setting reference for agents, DevOps and developer onboardin
 Use the **same runtime names** in each environment, with independent values.
 For example, configure `MCP_OAUTH_CLIENT_ID` and `MCP_OAUTH_CALLBACK` in
 each environment where the client is enabled. Keep runtime values scoped to their environment.
-The Azure deployment identity can be shared at repository level. Use **`TEST_` for testing purposes**,
+The Azure deployment identity is shared at repository level.
+Review [the permissions it carries](delivery-and-operations.md#deployment-authority). Use **`TEST_` for testing purposes**,
 including integration and smoke tests running against production. Fixtures
 belong only in runners and must never authorize sign-in, MCP or API access.
 
@@ -120,14 +121,17 @@ and `NUGET_USER` retain their current scopes and names. Production uses
 `APPSETTING_RESENDSERVICEOPTIONS__GLOBALAPIKEY` and
 `APPSETTING_STORAGETABLEOPTIONS__KEY` as secrets. Keep those names unchanged.
 
-The Profile grant belongs in [Niobium.Identity](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/identity-profile-environments.md).
-Use `PROFILE_APP_CLIENT_ID` and `PROFILE_APP_ID` in Identity under the
-[generic grant rollout](https://github.com/niobium-nz/Niobium.Identity/issues/10).
-One Invoicing managed identity has read and write access for every registered
-group in that tier. Identity accepts one GUID or a comma-separated list in
-`PROFILE_APP_ID`. Its primary grant covers both operations by default.
-No additional grant is needed for the same workload and permissions.
-Never copy these settings into Invoicing.
+Configure the [trusted Profile clients in Niobium.Identity](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/identity-profile-environments.md#profile-grants)
+once per environment. Include the client ID of that environment's Invoicing
+Function App managed identity in `PROFILE_APP_CLIENT_IDS`. One GUID works.
+Separate additional trusted **backend client IDs** with commas. Each client
+can read and write Profiles across **all** logical apps by default. Check
+the required role if configured. Keep TEST and PROD clients separate.
+
+Only Invoicing needs its management group settings. Adding another group
+on this host does not require another workload entry in Identity. Invoicing
+validates the group, user and operation before calling Profile.
+See [what each identifier controls](identity-profile-environments.md).
 
 ## Existing Invoicing settings
 
