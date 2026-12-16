@@ -25,7 +25,7 @@ CLAIMS_2005 = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/"
 CLAIMS_2008 = "http://schemas.microsoft.com/ws/2008/06/identity/claims/"
 HTTP_FUNCTIONS = (
     "DeploymentInfo", "GetHTMLInvoice", "NewInvoice", "DebugInvoice",
-    "InvoiceMcp", "InvoiceMcpProtectedResource", "InvoiceMcpOAuthAuthorizationServer", "Auth", "RSAS",
+    "RegisterBiller", "InvoiceMcp", "InvoiceMcpProtectedResource", "InvoiceMcpOAuthAuthorizationServer", "Auth", "RSAS",
 )
 termination_signal = None
 
@@ -94,11 +94,13 @@ def listening(port):
         return True
 
 
-def request(port, method, path, payload=None, bearer=None):
+def request(port, method, path, payload=None, bearer=None, application=None):
     check_for_termination()
     headers = {"Accept": "application/json, text/event-stream"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
+    if application is not None:
+        headers["X-Invoicing-Application"] = str(application)
     if bearer is not None:
         headers["Authorization"] = f"Bearer {bearer}"
     connection = HTTPConnection("127.0.0.1", port, timeout=5)
@@ -135,6 +137,39 @@ def expect_status(name, expected, response):
     return {header.lower(): value for header, value in headers.items()}, body
 
 
+def verify_registration(port, root, private_key, applications):
+    # Exercise both app audiences through the real worker. An incomplete registration
+    # reaches field validation but never requests a workload token or a Profile write.
+    key = root / "local-assertion.pem"
+    key.write_bytes(private_key)
+    key.chmod(0o600)
+
+    def encoded(value):
+        return base64.urlsafe_b64encode(value).rstrip(b"=")
+
+    def assertion(app):
+        now = int(time.time())
+        header = encoded(b'{"alg":"RS256","kid":"0","typ":"JWT"}')
+        claims = encoded(json.dumps({
+            "iss": "invoicing-smoke-identity", "aud": str(app), "exp": now + 300, "nbf": now - 30, "iat": now,
+            CLAIMS_2005 + "sid": str(uuid4()), CLAIMS_2008 + "groupsid": str(app),
+        }).encode())
+        payload = header + b"." + claims
+        signature = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(key)],
+                                   input=payload, capture_output=True, check=True, timeout=15).stdout
+        return (payload + b"." + encoded(signature)).decode()
+
+    first, second = applications
+    for app in applications:
+        _, body = expect_status("App-specific registration validation", 400,
+                                request(port, "POST", "/biller/registration", {}, assertion(app), app))
+        if "businessname" not in {name.lower() for name in json.loads(body)}:
+            raise RuntimeError("The verified user did not reach biller field validation.")
+    for selection in (None, second, uuid4()):
+        expect_status("Missing, mismatched or unknown registration app", 401,
+                      request(port, "POST", "/biller/registration", {}, assertion(first), selection))
+
+
 def verify_http(port, signing_key):
     biller, group, customer = uuid4(), uuid4(), uuid4()
     invoice = {
@@ -150,6 +185,11 @@ def verify_http(port, signing_key):
     if headers.get("allow") != "POST" or headers.get("cache-control") != "no-store":
         raise RuntimeError("Token exchange must require POST and prevent caching.")
     expect_status("Application exchange with JSON", 400, request(port, "POST", "/token", {}))
+    for label, credential in (("no credential", None), ("application token", token(signing_key, biller, group))):
+        headers, _ = expect_status(f"Biller registration with {label}", 401,
+                                   request(port, "POST", "/biller/registration", {}, credential))
+        if headers.get("cache-control") != "no-store":
+            raise RuntimeError("Biller registration must not cache authentication errors.")
     expect_status("Resource grant without credentials", 401, request(port, "GET", "/rsas?type=1&resource=Invoice"))
 
     issuance_cases = (
@@ -218,6 +258,7 @@ def smoke(root, func, azurite, expected_commit):
         "DefaultEndpointsProtocol=http", f"AccountName={account}", f"AccountKey={account_key}",
         *(f"{service}Endpoint={endpoint}" for service, endpoint in endpoints.items()),
     ])
+    applications = (uuid4(), uuid4())
     settings = {
         **environment,
         "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
@@ -225,6 +266,10 @@ def smoke(root, func, azurite, expected_commit):
         "AzureWebJobsSecretStorageType": "files",
         "FUNCTIONS_SECRETS_PATH": str(root / "secrets"),
         "AzureWebJobsStorage": connection,
+        "AzureWebJobsStorage__clientId": str(uuid4()),
+        "InvoiceIdentityOptions__Applications__0": str(applications[0]),
+        "InvoiceIdentityOptions__Applications__1": str(applications[1]),
+        "IdentityServiceOptions__IDTokenIssuer": "invoicing-smoke-identity",
         "StorageTableOptions__FullyQualifiedDomainName": endpoints["Table"],
         "IdentityServiceOptions__AccessTokenAudience": AUDIENCE,
         "IdentityServiceOptions__AccessTokenIssuer": ISSUER,
@@ -255,6 +300,7 @@ def smoke(root, func, azurite, expected_commit):
                     "Unexpected health response. Build with -p:SourceRevisionId set to the expected commit."
                 )
             verify_http(host_port, signing_key)
+            verify_registration(host_port, root, key.stdout, applications)
 
 
 def main():

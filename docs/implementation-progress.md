@@ -17,6 +17,14 @@
 
 ## B10 Invoicing-owned MCP OAuth
 
+The [public registration contract](identity-business-binding.md) supersedes
+the single-account setup below. The historical ChatGPT test verified the
+earlier pilot. Reverify enrollment, ownership across users, shared-host
+group selection and consecutive TEST deployments under the [current
+procedure](authentication-rollout.md) before claiming public readiness.
+
+### Earlier single-account verification
+
 The application exchange and the interactive MCP login are separate flows.
 PR #73 shipped the application exchange and explicit business bindings.
 Azure TEST verified an owned read and denied cross-biller and MCP use of that
@@ -1537,7 +1545,7 @@ The owner supplied the complete thirteen-item recommendation text after the firs
 
 ## Existing fixture configuration inventory (2026-11-06)
 
-Baseline: main `50df240f8212af33a152a13bcce11c848d6b51a8`. The owner reconfirmed the existing test biller (now configured by `REFERENCE_INVOICE_BILLER`) and approved mailbox secret `TEST_NOTIFICATION_RECIPIENT`. The [configuration inventory](environment-configuration.md) records repository/environment scope, stored versus runner names, dependency mapping, production fixture requirements and the separation from runtime Bicep settings. Repository and workspace agent memory preserve reuse of these identities. The production token (now `REFERENCE_INVOICE_TOKEN`) is consumed as `READONLY_INVOICE_TOKEN` by the required existing-invoice GET check. No values, runtime behavior, workflows, infrastructure or packages change in this documentation follow-up.
+Baseline: main `50df240f8212af33a152a13bcce11c848d6b51a8`. The owner reconfirmed the existing test biller (now configured by `TEST_INVOICE_BILLER`) and approved mailbox secret `TEST_NOTIFICATION_RECIPIENT`. The [configuration inventory](environment-configuration.md) records repository/environment scope, stored versus runner names, dependency mapping, production fixture requirements and the separation from runtime Bicep settings. Repository and workspace agent memory preserve reuse of these identities. The production token (now `TEST_INVOICE_TOKEN`) is consumed as `READONLY_INVOICE_TOKEN` by the required existing-invoice GET check. No values, runtime behavior, workflows, infrastructure or packages change in this documentation follow-up.
 
 Local validation: `git diff --check` passed, and every relative Markdown target in the changed guides and new inventory resolved. Source mappings were checked against `azure-deploy.yml`, `EnsureReferenceInvoice` and `read-only-deployment.py`. Exact-head feature deployment, candidate/trusted suites, approval and merge/production results belong in the delivery checkpoint and PR; documentation-only work still follows the normal pipeline. The separate Notification workflow correction reuses the stored names, but its repository-scoped binding and first-installation protections remain independent delivery prerequisites.
 

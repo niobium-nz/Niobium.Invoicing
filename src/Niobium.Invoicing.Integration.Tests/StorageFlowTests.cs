@@ -42,7 +42,7 @@ public sealed partial class StorageFlowTests
         nameof(Invoice), nameof(InvoiceItem), nameof(BillerInvoiceItem), nameof(Billee), nameof(InvoiceDraft),
         InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable,
         nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table,
-        nameof(OAuthTransaction),
+        nameof(OAuthTransaction), nameof(BillerHome),
         LegacyInventoryParents, LegacyInventoryLines,
     ];
     private static readonly Dictionary<(Guid, Guid), Biller> profiles = [];
@@ -388,13 +388,14 @@ public sealed partial class StorageFlowTests
         Assert.HasCount(1, messages);
     }
 
-    private static async Task<IssueInvoiceRequest> NewRequest()
+    private static async Task<IssueInvoiceRequest> NewRequest(BillerAccount? account = null)
     {
-        Guid tenant = Guid.NewGuid();
-        Guid biller = Guid.NewGuid();
+        Guid tenant = account?.ApplicationId ?? Guid.NewGuid();
+        Guid biller = account?.UserId ?? Guid.NewGuid();
         Guid customer = Guid.NewGuid();
         long id = Invoice.ParseID(DateTimeOffset.UtcNow);
-        profiles[(tenant, biller)] = new Biller { PartitionKey = tenant, RowKey = biller, BusinessName = "Synthetic biller", Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland", TaxRatePercentile = 1500 };
+        if (account == null)
+            profiles[(tenant, biller)] = new Biller { PartitionKey = tenant, RowKey = biller, BusinessName = "Synthetic biller", Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland", TaxRatePercentile = 1500 };
         await host!.Services.GetRequiredService<IRepository<Billee>>().CreateAsync([new Billee
         {
             Biller = biller, ID = customer, Name = "Synthetic customer", Currency = "NZD", Culture = "en-NZ",

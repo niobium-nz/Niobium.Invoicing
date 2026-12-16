@@ -1,5 +1,5 @@
 using System.Net.Http.Headers;
-using System.Security.Claims;
+using Niobium.Invoicing.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
@@ -17,11 +17,17 @@ public sealed class InvoiceAccessTokenMiddleware(
     IInvoiceApplicationRoles rolesReader,
     Lazy<IEnumerable<IEntitlementDescriptor>> descriptors,
     ITokenBuilder tokenBuilder,
-    PrincipalParser principalParser,
+    IBillerRegistration registration,
     InvoiceIdentityResolver identityResolver,
-    IOptions<InvoiceIdentityBindingOptions> bindingOptions,
+    IOptions<InvoiceIdentityOptions> applications,
     IOptions<IdentityServiceOptions> options) : IMiddleware
 {
+    private static readonly HashSet<string> OwnershipFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "biller", "billerId", "tenant", "tenantId", "managementGroup", "managementGroupId",
+        "subject", "userId", "appId", "application", "applicationId",
+    };
+
     private const string ExchangeResourceClaimName = "InvoicingExchangeResource";
     internal const string ExchangeResourceClaim = Niobium.Identity.Constants.ClaimKeyPrefix + ExchangeResourceClaimName;
 
@@ -37,7 +43,7 @@ public sealed class InvoiceAccessTokenMiddleware(
             return;
         }
 
-        // A failed service binding must never fall through to the generic exchange.
+        // A failed Invoicing exchange must never fall through to the generic exchange.
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.Pragma = "no-cache";
         if (!HttpMethods.IsPost(request.Method))
@@ -74,6 +80,12 @@ public sealed class InvoiceAccessTokenMiddleware(
             await ErrorAsync(context, "invalid_request");
             return;
         }
+        // The registered application is selected by the header. Ownership comes from the signed assertion.
+        if (form.Keys.Any(OwnershipFields.Contains))
+        {
+            await ErrorAsync(context, "invalid_request");
+            return;
+        }
         if (!TokenExchangeRequest.TryParse(form, out TokenExchangeRequest? exchange, out string error))
         {
             await ErrorAsync(context, error);
@@ -86,7 +98,7 @@ public sealed class InvoiceAccessTokenMiddleware(
         }
         // The registered external resource identifies this API; its existing bearer validator
         // requires the internal audience for this deployment. Never use a caller-supplied audience.
-        string? resource = bindingOptions.Value.ExchangeResource;
+        string? resource = applications.Value.ExchangeResource;
         if (resource == null || !TokenExchangeProtocol.IsResourceIdentifier(resource) || String.IsNullOrWhiteSpace(configured.AccessTokenAudience)
             || !String.Equals(exchange.Resource, resource, StringComparison.Ordinal))
         {
@@ -100,35 +112,34 @@ public sealed class InvoiceAccessTokenMiddleware(
             return;
         }
 
-        ClaimsPrincipal assertion;
-        try
-        {
-            assertion = await principalParser.ParseIdentityAssertionAsync(exchange.SubjectToken, configured.IDTokenAudience, context.RequestAborted);
-        }
-        catch (Niobium.ApplicationException)
+        Guid? selected = identityResolver.Select(request);
+        BillerAccount? account = await identityResolver.AuthenticateAsync(exchange.SubjectToken, selected, context.RequestAborted);
+        if (account == null)
         {
             await ErrorAsync(context, "invalid_grant");
             return;
         }
-        InvoiceIdentityBinding? binding = identityResolver.Resolve(assertion);
-        if (binding == null)
+        RegistrationStatus status = await registration.CheckAsync(account, context.RequestAborted);
+        if (status != RegistrationStatus.Active)
         {
-            await ErrorAsync(context, "invalid_grant");
+            if (status == RegistrationStatus.Unavailable)
+                await ErrorAsync(context, "temporarily_unavailable", StatusCodes.Status503ServiceUnavailable);
+            else
+                await ErrorAsync(context, status == RegistrationStatus.Missing ? "registration_required" : "invalid_grant");
             return;
         }
 
-        // Every entitlement lookup uses the mapped business identities, never the
-        // Identity application GUID or an unvalidated request-body tenant/biller.
+        // Roles and entitlements use only the verified app and the registered user's own biller.
         List<string> roles = [configured.DefaultRole];
-        roles.AddRange(await rolesReader.ForBillerAsync(binding.ManagementGroupId, binding.BillerId, context.RequestAborted));
+        roles.AddRange(await rolesReader.ForBillerAsync(account.ApplicationId, account.UserId, context.RequestAborted));
         List<EntitlementDescription> entitlements = [];
         foreach (IEntitlementDescriptor descriptor in descriptors.Value.OrderBy(d => d.IsHighOverhead))
         {
             foreach (string role in roles)
             {
-                if (descriptor.CanDescribe(binding.ManagementGroupId, binding.BillerId, role))
+                if (descriptor.CanDescribe(account.ApplicationId, account.UserId, role))
                 {
-                    IEnumerable<EntitlementDescription> grants = await descriptor.DescribeAsync(binding.ManagementGroupId, binding.BillerId, role);
+                    IEnumerable<EntitlementDescription> grants = await descriptor.DescribeAsync(account.ApplicationId, account.UserId, role);
                     entitlements.AddRange(grants);
                 }
             }
@@ -136,10 +147,10 @@ public sealed class InvoiceAccessTokenMiddleware(
         List<KeyValuePair<string, string>> claims = [.. entitlements
             .GroupBy(e => $"{Niobium.Platform.Identity.Constants.CustomClaimPrefix}{(int)e.Type}://{e.Resource}")
             .Select(g => new KeyValuePair<string, string>(g.Key, String.Join(Entitlements.ValueSplitor[0], g.Select(e => e.Permission))))];
-        claims.Add(new("IdentitySubject", binding.IdentitySubjectId.ToString("D")));
-        claims.Add(new("IdentityApplication", binding.IdentityApplicationId.ToString("D")));
+        claims.Add(new("IdentitySubject", account.UserId.ToString("D")));
+        claims.Add(new("IdentityApplication", account.ApplicationId.ToString("D")));
         claims.Add(new(ExchangeResourceClaimName, resource));
-        string token = await tokenBuilder.BuildAsync(binding.ManagementGroupId, binding.BillerId.ToKey(), claims,
+        string token = await tokenBuilder.BuildAsync(account.ApplicationId, account.UserId.ToKey(), claims,
             audience: configured.AccessTokenAudience, roles: roles);
         long expires = (long)Math.Floor((new JsonWebToken(token).ValidTo - DateTime.UtcNow).TotalSeconds);
         if (expires <= 0)

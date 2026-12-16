@@ -1,40 +1,39 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Security.Claims;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
-using Microsoft.Extensions.Options;
+using System.Text.Json;
 using Niobium.Identity;
 using Niobium.Invoicing.Authentication;
-using Niobium.Platform.Identity;
 
 namespace Niobium.Invoicing.Server;
 
-/// <summary>Authenticates the registered Invoicing integration through Identity's password contract.</summary>
-public sealed class InvoiceMcpIdentityLogin(HttpClient identity, PrincipalParser parser, InvoiceIdentityResolver resolver,
-    IOptions<IdentityServiceOptions> options) : IInvoiceMcpLogin
+/// <summary>Authenticates the registered Invoicing integration through Identity's password and verified email contracts.</summary>
+public sealed class InvoiceMcpIdentityLogin(HttpClient identity, InvoiceIdentityResolver resolver) : IInvoiceMcpLogin
 {
-    public async Task<OAuthBusinessGrant?> AuthenticateAsync(string account, string password, string scope, CancellationToken cancellationToken)
-    {
-        if (!Guid.TryParseExact(options.Value.IDTokenAudience, "D", out Guid application) || application == Guid.Empty
-            || String.IsNullOrWhiteSpace(account) || account.Any(value => Char.IsControl(value) || value is '|' or ':')
-            || String.IsNullOrEmpty(password) || password.Any(Char.IsControl))
-            return null;
-        string[] requestedScopes = scope.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (!requestedScopes.Contains(InvoiceMcpTools.ReadRole, StringComparer.Ordinal)
-            || requestedScopes.Any(value => value != InvoiceMcpTools.ReadRole && value != InvoiceMcpTools.DraftRole))
-            return null;
+    public Task<BillerAccount?> AuthenticateAsync(Guid application, string account, string password, CancellationToken cancellationToken)
+        => String.IsNullOrEmpty(password) ? Task.FromResult<BillerAccount?>(null)
+            : SignInAsync(application, account, "PIN:" + password, cancellationToken);
 
-        Uri? origin = identity.BaseAddress;
-        if (origin == null || origin.Scheme != Uri.UriSchemeHttps || origin.AbsolutePath != "/"
-            || origin.UserInfo.Length != 0 || origin.Query.Length != 0 || origin.Fragment.Length != 0)
-            throw new InvalidOperationException("The same-environment HTTPS Identity origin must be configured for browser sign-in.");
+    public Task<BillerAccount?> VerifyEmailAsync(Guid application, string email, Guid challenge, string code, CancellationToken cancellationToken)
+        => challenge != Guid.Empty && code.Length == 8 && code.All(Char.IsAsciiDigit)
+            ? SignInAsync(application, email, $"EMAIL:{challenge:N}:{code}", cancellationToken)
+            : Task.FromResult<BillerAccount?>(null);
+
+    private async Task<BillerAccount?> SignInAsync(Guid application, string account, string credential, CancellationToken cancellationToken)
+    {
+        if (resolver.Select(application.ToString("D")) != application
+            || String.IsNullOrWhiteSpace(account) || account.Any(value => Char.IsControl(value) || value is '|' or ':')
+            || credential.Any(Char.IsControl))
+            return null;
+        Uri origin = IdentityOrigin();
         using HttpRequestMessage request = new(HttpMethod.Post, new Uri(origin, "/auth"));
         request.Headers.CacheControl = new CacheControlHeaderValue
         {
             NoStore = true,
         };
-        byte[] credentials = Encoding.UTF8.GetBytes(IdentityHelper.BuildIdentity(application, account) + ":PIN:" + password);
+        byte[] credentials = Encoding.UTF8.GetBytes(IdentityHelper.BuildIdentity(application, account) + ":" + credential);
         try
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(credentials));
@@ -53,21 +52,44 @@ public sealed class InvoiceMcpIdentityLogin(HttpClient identity, PrincipalParser
             || assertion.Parameter is not { Length: > 0 and <= 8192 } token)
             return null;
 
-        ClaimsPrincipal authenticated;
+        return await resolver.AuthenticateAsync(token, application, cancellationToken);
+    }
+
+    public async Task<EmailRequest> RequestEmailAsync(Guid application, string email, CancellationToken cancellationToken)
+    {
+        if (resolver.Select(application.ToString("D")) != application)
+            return new(HttpStatusCode.NotFound);
+        Uri origin = IdentityOrigin();
+        using HttpRequestMessage request = new(HttpMethod.Post, new Uri(origin, $"/applications/{application:D}/email-challenges"));
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
+        request.Content = JsonContent.Create(new { email });
+        using HttpResponseMessage response = await identity.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (response.StatusCode != HttpStatusCode.Accepted)
+            return new(response.StatusCode);
+        if (response.Content.Headers.ContentLength > 1024 || response.Content.Headers.ContentType?.MediaType != "application/json")
+            return new(HttpStatusCode.BadGateway);
         try
         {
-            authenticated = await parser.ParseIdentityAssertionAsync(token, application.ToString("D"), cancellationToken);
+            await response.Content.LoadIntoBufferAsync(1024, cancellationToken);
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken);
+            if (body.ValueKind == JsonValueKind.Object && body.EnumerateObject().Count() == 1
+                && body.TryGetProperty("challengeId", out var id) && id.ValueKind == JsonValueKind.String
+                && id.TryGetGuid(out Guid value) && value != Guid.Empty)
+                return new(HttpStatusCode.Accepted, value);
         }
-        catch (Niobium.ApplicationException)
+        catch (JsonException)
         {
-            return null;
+            return new(HttpStatusCode.BadGateway);
         }
+        return new(HttpStatusCode.BadGateway);
+    }
 
-        InvoiceIdentityBinding? binding = resolver.Resolve(authenticated);
-        if (binding?.MayReadMcp != true)
-            return null;
-        string granted = binding.MayCreateMcpDrafts && requestedScopes.Contains(InvoiceMcpTools.DraftRole, StringComparer.Ordinal)
-            ? InvoiceMcpTools.ReadRole + " " + InvoiceMcpTools.DraftRole : InvoiceMcpTools.ReadRole;
-        return new OAuthBusinessGrant(binding.IdentitySubjectId, binding.BillerId, binding.ManagementGroupId, granted);
+    private Uri IdentityOrigin()
+    {
+        Uri? origin = identity.BaseAddress;
+        if (origin == null || origin.Scheme != Uri.UriSchemeHttps || origin.AbsolutePath != "/"
+            || origin.UserInfo.Length != 0 || origin.Query.Length != 0 || origin.Fragment.Length != 0)
+            throw new InvalidOperationException("The same-environment HTTPS Identity origin must be configured for browser sign-in.");
+        return origin;
     }
 }

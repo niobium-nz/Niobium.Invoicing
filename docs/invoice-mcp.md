@@ -11,7 +11,7 @@ For ChatGPT, use separate private plugins for [TEST](authentication-rollout.md#c
 and [production](authentication-rollout.md#production-chatgpt-connection).
 The client uses a static registration and the exact callback from ChatGPT.
 Invoicing hosts the sign-in form and authenticates the user through Niobium.Identity.
-The current pilot uses a fixed binding. The [public registration
+The [public registration
 contract](identity-business-binding.md) derives the group from the verified
 registered app and the biller from the authenticated user. A first-time user
 completes registration before OAuth can continue. Customer Entra registrations and account mappings have
@@ -19,7 +19,7 @@ no role in this flow. The separate Profile workload identity is still required.
 
 Send the access token in the `Authorization` header using the Bearer scheme.
 The OAuth token must target this environment's exact MCP resource. It grants
-only the requested scopes allowed by the client and account. Each tool also
+only the requested scopes allowed by the registered client for this biller. Each tool also
 checks the biller and management group. A read-only token cannot create a draft.
 
 The service continues to accept an authenticated Invoicing principal with
@@ -63,8 +63,8 @@ an alternate issuer.
 
 Local HTTP tests check both modes, including rejection of a synthetic
 token matching the retired customer configuration. Azure TEST verifies the registered client, sign-in, separate scope
-grants, replay and ownership when the [pilot](environment-configuration.md#invoicing-owned-mcp-oauth-test-pilot)
-is selected. Verify the real ChatGPT connection separately and record the
-result in [issue #74](https://github.com/niobium-nz/Niobium.Invoicing/issues/74).
+grants, replay and ownership when [interactive OAuth](environment-configuration.md#invoicing-owned-mcp-oauth-in-test)
+is enabled. Verify the real ChatGPT connection separately and record the
+result in [issue #96](https://github.com/niobium-nz/Niobium.Invoicing/issues/96).
 Automated production verification remains limited to the [five read-only checks](integration-tests.md#read-only-production-suite).
 For the private production plugin, verify an authorized invoice status read separately.

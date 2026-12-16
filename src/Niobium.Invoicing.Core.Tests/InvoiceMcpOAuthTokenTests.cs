@@ -8,6 +8,7 @@ namespace Niobium.Invoicing.Core.Tests;
 [TestClass]
 public sealed class InvoiceMcpOAuthTokenTests
 {
+    private static readonly Guid Application = Guid.NewGuid();
     private const string Issuer = "https://invoicing.example.invalid";
     private const string Resource = Issuer + "/mcp";
     private const string ReadScope = "invoicing.mcp.read";
@@ -19,9 +20,10 @@ public sealed class InvoiceMcpOAuthTokenTests
     [DataRow(true)]
     public async Task A_valid_scoped_token_projects_only_its_granted_roles_and_business_identity(bool canDraft)
     {
-        InvoiceMcpOAuthTokenService service = new(Issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System);
+        InvoiceMcpOAuthTokenService service = new(Issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Application]);
         string scope = canDraft ? ReadScope + " " + DraftScope : ReadScope;
-        OAuthBusinessGrant grant = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), scope);
+        Guid user = Guid.NewGuid();
+        OAuthBusinessGrant grant = new(user, user, Application, scope);
         InvoiceMcpAccessToken issued = service.Issue(new OAuthRedeemedCode(Client, Resource, grant));
         Assert.AreEqual(Client, new JsonWebToken(issued.AccessToken).GetPayloadValue<string>("client_id"));
         ClaimsPrincipal? principal = await service.AuthenticateAsync(issued.AccessToken);
@@ -41,21 +43,27 @@ public sealed class InvoiceMcpOAuthTokenTests
     [DataRow("#metadata")]
     public void OAuth_issuer_rejects_a_query_or_fragment(string suffix)
         => Assert.ThrowsExactly<ArgumentException>(() => new InvoiceMcpOAuthTokenService(Issuer + suffix, Resource,
-            RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System));
+            RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Application]));
 
     [TestMethod]
     public async Task Resource_issuer_signing_key_and_lifetime_are_checked_by_the_scoped_validator()
     {
         byte[] key = RandomNumberGenerator.GetBytes(32);
         FixedClock clock = new();
-        InvoiceMcpOAuthTokenService correct = new(Issuer, Resource, key, 300, clock);
-        InvoiceMcpOAuthTokenService wrongResource = new(Issuer, Resource + "/", key, 300, clock);
-        InvoiceMcpOAuthTokenService wrongIssuer = new("https://other.example.invalid", Resource, key, 300, clock);
-        InvoiceMcpOAuthTokenService wrongKey = new(Issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, clock);
-        OAuthBusinessGrant grant = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), ReadScope);
+        InvoiceMcpOAuthTokenService correct = new(Issuer, Resource, key, 300, clock, [Application]);
+        InvoiceMcpOAuthTokenService wrongResource = new(Issuer, Resource + "/", key, 300, clock, [Application]);
+        InvoiceMcpOAuthTokenService wrongIssuer = new("https://other.example.invalid", Resource, key, 300, clock, [Application]);
+        InvoiceMcpOAuthTokenService wrongKey = new(Issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, clock, [Application]);
+        Guid user = Guid.NewGuid();
+        OAuthBusinessGrant grant = new(user, user, Application, ReadScope);
         OAuthRedeemedCode redemption = new(Client, Resource, grant);
         InvoiceMcpAccessToken issued = correct.Issue(redemption);
 
+        InvoiceMcpOAuthTokenService removed = new(Issuer, Resource, key, 300, clock, [Guid.NewGuid()]);
+        Assert.IsNull(await removed.AuthenticateAsync(issued.AccessToken));
+        Assert.ThrowsExactly<ArgumentException>(() => removed.Issue(redemption));
+        Assert.ThrowsExactly<ArgumentException>(() => correct.Issue(new OAuthRedeemedCode(Client, Resource,
+            grant with { Biller = Guid.NewGuid() })));
         Assert.ThrowsExactly<ArgumentException>(() => wrongResource.Issue(redemption));
         Assert.IsNull(await wrongResource.AuthenticateAsync(issued.AccessToken));
         Assert.IsNull(await wrongIssuer.AuthenticateAsync(issued.AccessToken));

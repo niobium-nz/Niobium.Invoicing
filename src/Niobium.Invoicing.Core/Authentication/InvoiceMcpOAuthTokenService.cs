@@ -38,6 +38,7 @@ public sealed class InvoiceMcpOAuthTokenService
     private const string GroupClaim = "management_group";
     private const string ScopeClaim = "scope";
     private const string ClientClaim = "client_id";
+    private readonly HashSet<Guid> applications;
     private readonly string issuer;
     private readonly string resource;
     private readonly int lifetimeSeconds;
@@ -50,7 +51,7 @@ public sealed class InvoiceMcpOAuthTokenService
 
     public string Resource => resource;
 
-    public InvoiceMcpOAuthTokenService(string issuer, string resource, byte[] signingKey, int lifetimeSeconds, TimeProvider clock)
+    public InvoiceMcpOAuthTokenService(string issuer, string resource, byte[] signingKey, int lifetimeSeconds, TimeProvider clock, IEnumerable<Guid> applications)
     {
         ArgumentNullException.ThrowIfNull(signingKey);
         ArgumentNullException.ThrowIfNull(clock);
@@ -61,6 +62,10 @@ public sealed class InvoiceMcpOAuthTokenService
         if (signingKey.Length < 32)
             throw new ArgumentException("The MCP access-token signing key must contain at least 32 bytes.", nameof(signingKey));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(lifetimeSeconds);
+
+        this.applications = new HashSet<Guid>(applications);
+        if (this.applications.Count == 0 || this.applications.Contains(Guid.Empty))
+            throw new ArgumentException("Registered MCP applications are required.", nameof(applications));
 
         this.issuer = issuer;
         this.resource = resource;
@@ -90,6 +95,9 @@ public sealed class InvoiceMcpOAuthTokenService
         };
     }
 
+    public bool Accepts(OAuthBusinessGrant grant)
+        => grant.Subject != Guid.Empty && grant.Subject == grant.Biller && applications.Contains(grant.ManagementGroup);
+
     public InvoiceMcpAccessToken Issue(OAuthRedeemedCode redemption)
     {
         ArgumentNullException.ThrowIfNull(redemption);
@@ -99,8 +107,7 @@ public sealed class InvoiceMcpOAuthTokenService
         OAuthBusinessGrant grant = redemption.Grant;
         InvoiceMcpScopes scopes = InvoiceMcpScopePolicy.Parse(grant.Scope);
         if (redemption.ClientId is not { Length: > 0 and <= 128 } || String.IsNullOrWhiteSpace(redemption.ClientId)
-            || grant.Biller == Guid.Empty || grant.ManagementGroup == Guid.Empty
-            || grant.Subject == Guid.Empty || !InvoiceMcpScopePolicy.Allows(scopes, scopes))
+            || !Accepts(grant) || !InvoiceMcpScopePolicy.Allows(scopes, scopes))
             throw new ArgumentException("The authorized MCP grant is invalid.", nameof(redemption));
 
         bool draft = (scopes & InvoiceMcpScopes.Draft) != 0;
@@ -142,7 +149,7 @@ public sealed class InvoiceMcpOAuthTokenService
         if (!result.IsValid || result.SecurityToken is not JsonWebToken token
             || !ReadIdentity(token, JwtRegisteredClaimNames.Sub, out Guid subject)
             || !ReadIdentity(token, BillerClaim, out Guid biller)
-            || !ReadIdentity(token, GroupClaim, out Guid group)
+            || !ReadIdentity(token, GroupClaim, out Guid group) || subject != biller || !applications.Contains(group)
             || !token.TryGetPayloadValue(ClientClaim, out string clientId) || String.IsNullOrWhiteSpace(clientId)
             || clientId.Length > 128 || !token.TryGetPayloadValue(ScopeClaim, out string scope))
             return null;

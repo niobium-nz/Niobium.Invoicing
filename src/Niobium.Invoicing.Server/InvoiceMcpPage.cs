@@ -1,0 +1,43 @@
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Http;
+
+namespace Niobium.Invoicing.Server;
+
+public sealed partial class InvoiceMcpOAuthBrowser
+{
+    // Connect and registration pages have no scripts, external resources or third-party fonts.
+    private static string PageStyle(HttpResponse response, string callbackOrigin)
+    {
+        string nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
+        response.Headers["Content-Security-Policy"] =
+            $"default-src 'none'; form-action 'self' {callbackOrigin}; style-src 'nonce-{nonce}'; base-uri 'none'; frame-ancestors 'none'";
+        return $$"""
+            <style nonce="{{nonce}}">
+            * { box-sizing: border-box }
+            body { background: #f4f7fa; color: #152b3f; font: 1rem/1.5 system-ui, sans-serif; margin: 0; padding: 4vh 1rem }
+            main { max-width: 34rem; margin: auto; background: #fff; padding: clamp(1rem,5vw,2.25rem);
+              border: 1px solid #d7e1e7; border-radius: 1rem; box-shadow: 0 .4rem 1.5rem #183e5710 }
+            h1 { font-size: 1.6rem; line-height: 1.2; margin: .5rem 0 }
+            .brand { font-weight: 700; color: #00665d; margin: 0 0 1rem }
+            fieldset { border: 0; padding: 0; margin: 1.25rem 0; min-width: 0 }
+            legend, summary { font-weight: 650; font-size: 1.05rem; padding: 0 }
+            form + details { margin-top: 1.25rem }
+            strong { overflow-wrap: anywhere }
+            details { border-top: 1px solid #d7e1e7 }
+            summary { padding: .85rem 0; cursor: pointer }
+            label { display: block; font-weight: 550 }
+            input, textarea, select, button { font: inherit; color: inherit; padding: .65rem .8rem;
+              border: 1px solid #7891a3; border-radius: .5rem; width: 100%; min-height: 2.8rem; margin-top: .35rem }
+            input, textarea, select { background: white }
+            textarea { resize: vertical }
+            button { background: #00665d; color: white; font-weight: 650; border: 0; cursor: pointer }
+            button:hover { background: #004c45 }
+            button[value=cancel] { background: transparent; color: #175365 }
+            button[value=cancel]:hover { background: #edf4f7 }
+            :focus-visible { outline: 3px solid #2162ca; outline-offset: 3px }
+            [role=alert] { display: block; color: #a3222e; margin-top: .4rem }
+            [aria-invalid=true] { border-color: #a3222e }
+            </style>
+            """;
+    }
+}

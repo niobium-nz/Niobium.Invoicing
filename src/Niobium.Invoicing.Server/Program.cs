@@ -17,11 +17,7 @@ FunctionsApplicationBuilder builder = FunctionsApplication.CreateBuilder(args);
 if (!CheckProfileEnvironment(builder.Configuration)) return 1;
 builder.ConfigureFunctionsWebApplication();
 builder.AddInvoicing();
-builder.Services.AddOptions<InvoiceIdentityBindingOptions>()
-    .Bind(builder.Configuration.GetSection(nameof(InvoiceIdentityBindingOptions)))
-    .Validate(options => options.IsValid(), "The Invoicing Identity bindings are invalid.")
-    .ValidateOnStart();
-builder.Services.AddSingleton<InvoiceIdentityResolver>();
+builder.Services.AddBillerRegistration(builder.Configuration);
 builder.Services.AddTransient<IInvoiceApplicationRoles, InvoiceApplicationRoles>();
 builder.Services.AddTransient<InvoiceAccessTokenMiddleware>();
 builder.Services.AddInvoiceMcpOAuth(builder.Configuration);

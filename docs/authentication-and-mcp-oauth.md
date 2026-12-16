@@ -49,9 +49,12 @@ sequenceDiagram
 
 [The browser handler](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthBrowser.cs)
 returns the sign-in form directly. It verifies the transaction, browser cookie
-and CSRF value before the [password adapter](../src/Niobium.Invoicing.Server/InvoiceMcpIdentityLogin.cs)
-calls the same environment's Identity service. The pilot uses password login.
-Additional Identity challenges would need a transaction-bound continuation.
+and CSRF value before the [Identity adapter](../src/Niobium.Invoicing.Server/InvoiceMcpIdentityLogin.cs)
+calls the same environment's Identity service. The browser offers password login
+and [verified email](identity-business-binding.md#sign-up-or-return-with-a-verified-email)
+for registered apps. Store only the challenge handle and a browser-bound
+digest of the submitted address in the pending transaction. Clear both
+when the user enters registration or completes authorization.
 
 Validate the client and callback **before** redirecting to login. An invalid or unknown callback must not receive an OAuth error redirect. Bind the browser transaction to the validated request and protect completion against tampering and login CSRF. Keep assertions and credentials out of callback URLs. Only the authorization code, preserved state and consistent issuer belong in the successful client callback.
 
@@ -78,8 +81,7 @@ flowchart LR
 ```
 
 The diagram shows the [public enrollment contract](identity-business-binding.md)
-for both TEST and PROD. The single-user pilot at `5c51c47` still requires a
-configured binding. Each group is a separate application. A2 on the same host
+for both TEST and PROD. Each group is a separate application. A2 on the same host
 requires an A2 assertion. No caller can use a request field to switch groups
 or bill for another user. The trusted website path runs through Service Bus
 and never confers interactive access.
@@ -126,7 +128,7 @@ binds `InvoiceMcpOAuthOptions` with one issuer, one MCP resource and a static
 client registry. Every client needs an exact callback and S256 PKCE. The
 confidential ChatGPT registration also needs a secret. The service stores
 its SHA-256 digest. Keep the original in the protected connection and the
-matching GitHub environment secret. Use the [TEST pilot inputs](environment-configuration.md#invoicing-owned-mcp-oauth-test-pilot)
+matching GitHub environment secret. Use the [TEST inputs](environment-configuration.md#invoicing-owned-mcp-oauth-in-test)
 or [production configuration](environment-configuration.md#production-mcp-oauth)
 and the callback displayed for that private plugin. No dynamic registration URL is required.
 
@@ -135,8 +137,10 @@ and the callback displayed for that private plugin. No dynamic registration URL 
 | Route | Behavior |
 | --- | --- |
 | `GET /oauth/authorize` | Validate the client, callback, resource, requested scopes and S256 challenge before displaying the form. |
-| `POST /oauth/login` | Authenticate and check the business binding. Return the code, supplied state and configured issuer to the validated callback. |
+| `POST /oauth/login` | Authenticate the selected app and check the user’s billing profile. Show registration when absent, otherwise complete the verified callback. |
 | `POST /oauth/token` | [Redeem the authorization code](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthToken.cs) once for an MCP access token. Only the authorization-code grant is supported. |
+| `POST /oauth/register` | Validate browser and CSRF state, register the first-time user or cancel, then return to the registered callback. |
+| `POST /biller/registration` | [Register the authenticated user](identity-business-binding.md#register-a-biller) using their Identity assertion. |
 | `POST /token` | [Exchange an Identity assertion](identity-business-binding.md) for application access. This exchange rejects MCP scopes and its token cannot authorize MCP. |
 | `GET /.well-known/oauth-authorization-server` | Publish the configured issuer, authorization and token URLs, S256 support and client authentication methods. |
 | `GET /.well-known/oauth-protected-resource/mcp` | Advertise the exact MCP resource, Invoicing authorization server and available scopes. |
@@ -167,9 +171,9 @@ stateDiagram-v2
 ```
 
 The Table transaction stores the validated request, browser binding and
-expiry. Sign-in binds the approved subject and grant. Redemption verifies
+expiry. Sign-in binds the verified user, selected app and requested scopes. Redemption verifies
 the client, exact callback, resource and S256 verifier before a conditional
-update. Only one competing redemption can commit. [Storage and cleanup](authentication-rollout.md#invoicing-oauth-implementation-and-test-pilot-issue-74)
+update. Only one competing redemption can commit. [Storage and cleanup](authentication-rollout.md#invoicing-oauth-implementation)
 
 Return OAuth errors without echoing assertions, code verifiers or sensitive validation details. Protect token and callback responses against caching and credential leakage. A failed/expired/replayed code must not create another access token. Define and test persistence failure behavior explicitly; do not report successful redemption when durable state is uncertain.
 

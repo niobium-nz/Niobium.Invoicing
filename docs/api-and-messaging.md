@@ -9,6 +9,16 @@ Login or User. Its RBAC-authorized backend supplies `Tenant=A1` and
 and retrieves the billing profile when issuing a new invoice. Keep this bypass
 exclusive to the private queue.
 
+## Registering a biller
+
+Use [`POST /biller/registration`](identity-business-binding.md#register-a-biller)
+with a signed Niobium.Identity assertion for the selected registered app.
+The server derives the biller, group and billing Profile keys. Multiple
+application deployments require `X-Invoicing-Application` on registration and
+exchange. A missing Profile at `POST /token` returns `registration_required`.
+The [MCP sign-in](authentication-and-mcp-oauth.md) handles this through
+`POST /oauth/register` and resumes the original authorization request.
+
 ## Effective HTTP surface
 
 The test-deployment suite now verifies invoice issuance, saved-token HTML, health identity and the manual email/debug-view key boundaries through the real Functions host. Token/resource-grant endpoints remain outside that deployed suite; see [integration evidence](integration-tests.md). [host.json](../src/Niobium.Invoicing.Server/host.json) sets `routePrefix` to empty, so there is no `/api` prefix. [Program.cs](../src/Niobium.Invoicing.Server/Program.cs) installs Niobium identity middleware. Anonymous Functions triggers can still have application checks.
