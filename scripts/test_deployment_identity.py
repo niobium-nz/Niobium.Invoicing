@@ -397,8 +397,15 @@ class ApplicationSettingsTests(unittest.TestCase):
                     "IDENTITY_APPLICATION_ID", "IDENTITY_ADDITIONAL_APPLICATION_IDS", "AZURE_RESOURCE_GROUP"):
                 for verifier in (candidate, trusted):
                     self.assertIn(field + ": " + expression, verifier)
-            if field.startswith("MCP_OAUTH_"):
-                self.assertIn("TEST_" + field + ": " + expression, trusted)
+        # A saved plugin may remain configured while OAuth is disabled.
+        # Only the trusted, enabled runner gets the complete client.
+        gate = "(needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft')"
+        for suffix, value in (("CLIENT_ID", "needs.prepare.outputs.client"),
+                              ("CALLBACK", "needs.prepare.outputs.callback"),
+                              ("CLIENT_SECRET", "secrets.MCP_OAUTH_CLIENT_SECRET")):
+            key = "TEST_MCP_OAUTH_" + suffix
+            self.assertNotIn(key + ":", candidate)
+            self.assertIn(key + ": ${{ " + gate + " && " + value + " || '' }}", trusted)
         self.assertIn("publisher-fingerprint: ${{ steps.principals.outputs.fingerprint }}", prepared)
         self.assertLess(deploy.index("PREPARED_PUBLISHER"), deploy.index("azure/login@"))
         self.assertLess(trusted.index("*check_test_publisher"), trusted.index("azure/login@"))
