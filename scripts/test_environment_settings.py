@@ -24,7 +24,8 @@ class EnvironmentSettingTests(unittest.TestCase):
         self.assertIn("secrets.AZURE_CLIENT_ID", self.prod)
 
     def test_environment_specific_inputs_are_explicit(self):
-        allowed = {"secrets.TEST_NOTIFICATION_RECIPIENT", "vars.TEST_MCP_OAUTH_PILOT_COMMIT"}
+        allowed = {"secrets.TEST_NOTIFICATION_RECIPIENT", "vars.TEST_INVOICE_BILLER",
+                   "vars.TEST_INVOICE_ID", "secrets.TEST_INVOICE_TOKEN"}
         for path in GITHUB.glob("workflows/*.yml"):
             scoped = set(re.findall(r"(?:vars|secrets)\.(?:TEST|PROD)_\w+", path.read_text()))
             self.assertFalse(scoped - allowed, path)
@@ -33,17 +34,22 @@ class EnvironmentSettingTests(unittest.TestCase):
         self.assertIn("- *check_test_settings", self.trusted)
         self.assertIn("run: *check_settings", self.prod)
         script = textwrap.dedent(self.test_job.split("run: &check_settings |\n")[1].split("          PY\n")[0]) + "PY\n"
-        common = {"REFERENCE_INVOICE_BILLER", "REFERENCE_INVOICE_ID"}
+        common = {"TEST_INVOICE_BILLER", "TEST_INVOICE_ID"}
         identity = {"IDENTITY_" + field for field in (
             "APPLICATION_ID", "ASSERTION_ISSUER", "ASSERTION_PUBLIC_KEY", "EXCHANGE_CLIENT_ID",
-            "EXCHANGE_RESOURCE", "MAPPED_SUBJECT_ID")}
-        for job, names in ((self.test_job, common | identity | {"REFERENCE_MANAGEMENT_GROUP_ID"}),
-                           (self.prod, common | {"REFERENCE_INVOICE_TOKEN"})):
+            "EXCHANGE_RESOURCE")}
+        for job, names in ((self.test_job, common | identity),
+                           (self.prod, common | {"TEST_INVOICE_TOKEN"})):
             settings = {}
             for name in names:
-                context = "secrets" if name == "REFERENCE_INVOICE_TOKEN" else "vars"
                 key = "REQUIRED_" + name
-                self.assertIn(key + ": ${{ " + context + "." + name + " }}", job.split("azd package")[0])
+                if job == self.test_job:
+                    source = re.search(r"^      ([a-z-]+): \$\{\{ vars\." + name + r" \}\}$", job, re.M)
+                    self.assertIsNotNone(source, name)
+                    expected = "needs.prepare.outputs." + source[1]
+                else:
+                    expected = ("secrets." if name == "TEST_INVOICE_TOKEN" else "vars.") + name
+                self.assertIn(key + ": ${{ " + expected + " }}", job.split("azd package")[0])
                 settings[key] = "synthetic-" + name
             for missing in [None, *settings]:
                 with self.subTest(missing=missing):
@@ -66,59 +72,23 @@ class EnvironmentSettingTests(unittest.TestCase):
             for host in re.findall(r"https://([a-z0-9.-]+\.api\.invoicing\.niobium\.co\.nz)", doc):
                 self.assertEqual("https://" + host, origin, name)
 
-    def test_published_test_origin_matches_the_verified_host(self):
-        publish = self.test_job.split("      - name: Publish\n")[1]
-        self.assertIn("CUSTOM_DOMAIN_NAME: ${{ secrets.CUSTOM_DOMAIN_NAME }}", publish)
-        self.assertNotIn("TEST_MCP_OAUTH_ISSUER", self.workflow)
-        self.assertNotIn("TEST_MCP_OAUTH_RESOURCE", self.workflow)
-        # Exercise the actual publication script with a stub in place of Azure.
-        shell = textwrap.dedent(publish.split("run: |\n")[1].split("      - name:")[0])
-        inputs = re.findall(r"APPSETTING_[A-Z_0-9]+", shell.split("for setting in")[1].split("; do")[0])
-        environment = {**dict.fromkeys(inputs, "fixture"), "PATH": os.environ["PATH"],
-                       "GITHUB_SHA": "a" * 40, "TEST_MCP_OAUTH_PILOT_COMMIT": "a" * 40,
-                       "TEST_MCP_OAUTH_CLIENT_ID": "client", "TEST_MCP_OAUTH_CLIENT_SECRET": "fixture-secret",
-                       "TEST_MCP_OAUTH_CALLBACK": "https://example.invalid/callback",
-                       "TEST_MCP_OAUTH_SIGNING_KEY": "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="}
-        stub = ('azd() { echo "$APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT" '
-                '"$APPSETTING_INVOICEMCPOAUTHOPTIONS__ISSUER" "$APPSETTING_INVOICEMCPOAUTHOPTIONS__RESOURCE"; }\n')
-        host = "test.api.invoicing.niobium.co.nz"
-        for domain in (host, "", "api.invoicing.niobium.co.nz", "other.example", host + "/"):
-            result = subprocess.run(["bash", "-e"], input=stub + shell, text=True, capture_output=True,
-                                    env={**environment, "CUSTOM_DOMAIN_NAME": domain})
-            self.assertEqual(domain == host, result.returncode == 0, result.stderr)
-            self.assertNotIn("fixture-secret", result.stdout + result.stderr)
-            origin = "https://" + host
-            expected = [f"{origin} {origin} {origin}/mcp"] * 3 if domain == host else []
-            self.assertEqual(expected, result.stdout.splitlines())
-
     def test_reference_settings_follow_each_job_environment(self):
         for job in (self.test_job, self.trusted, self.prod):
             self.assertIn("environment: " + ("prod" if job == self.prod else "test"), job)
             for field in ("BILLER", "ID"):
-                self.assertIn("vars.REFERENCE_INVOICE_" + field, job)
-        self.assertIn("secrets.REFERENCE_INVOICE_TOKEN", self.prod)
-        self.assertNotIn("secrets.REFERENCE_INVOICE_TOKEN", self.test_job + self.trusted)
+                source = "needs.prepare.outputs." + ("invoice" if field == "ID" else "biller") if job == self.trusted else "vars.TEST_INVOICE_" + field
+                self.assertIn(source, job)
+        self.assertIn("secrets.TEST_INVOICE_TOKEN", self.prod)
+        self.assertNotIn("secrets.TEST_INVOICE_TOKEN", self.test_job + self.trusted)
         self.assertNotIn("TEST_NOTIFICATION_RECIPIENT", self.prod)
         self.assertIn("--require-fixture", self.prod)
 
     def test_exchange_settings_use_the_same_names_in_both_test_suites(self):
-        for suffix in ("APPLICATION_ID", "ASSERTION_ISSUER", "ASSERTION_PUBLIC_KEY",
-                       "EXCHANGE_CLIENT_ID", "EXCHANGE_RESOURCE"):
-            lookup = f"vars.IDENTITY_{suffix}"
+        for suffix, output in (("APPLICATION_ID", "application"), ("ADDITIONAL_APPLICATION_IDS", "additional"),
+                               ("EXCHANGE_CLIENT_ID", "exchange-client"), ("EXCHANGE_RESOURCE", "exchange-resource")):
+            self.assertIn(output + ": ${{ vars.IDENTITY_" + suffix + " }}", self.test_job)
             for job in (self.test_job, self.trusted):
-                self.assertIn(lookup, job)
-        for name in ("IDENTITY_MAPPED_SUBJECT_ID", "REFERENCE_MANAGEMENT_GROUP_ID"):
-            self.assertIn(f"vars.{name}", self.test_job)
-
-    def test_only_selected_candidate_receives_test_oauth_secrets(self):
-        for name in ("CLIENT_ID", "CALLBACK"):
-            self.assertEqual(2, self.test_job.count("vars.MCP_OAUTH_" + name))
-        for name, count in (("CLIENT_SECRET", 2), ("SIGNING_KEY", 1)):
-            key = "secrets.MCP_OAUTH_" + name
-            self.assertEqual(count, self.test_job.count(key))
-            self.assertNotIn(key, self.trusted)
-            self.assertEqual(count, self.test_job.count(
-                "vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && " + key + " || ''"))
-        self.assertNotIn("vars.MCP_OAUTH_", self.trusted)
-        self.assertNotIn("TEST_MCP_OAUTH", self.prod)
-        self.assertNotIn("secrets.TEST_MCP_OAUTH_", self.workflow)
+                self.assertIn("TEST_IDENTITY_" + suffix + ": ${{ needs.prepare.outputs." + output + " }}", job)
+        for name in ("TEST_INVOICE_BILLER", "TEST_INVOICE_ID", "TEST_IDENTITY_APPLICATION_ID"):
+            self.assertIn(name + ":", self.test_job)
+            self.assertIn(name + ":", self.trusted)

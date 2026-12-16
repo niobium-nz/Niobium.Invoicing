@@ -42,21 +42,16 @@ public sealed class InvoiceMcpOAuthCompositionTests
             ["InvoiceMcpOAuthOptions:Clients:0:AllowedScopes"] = "invoicing.mcp.read",
             ["InvoiceMcpOAuthOptions:Clients:0:RedirectUris:0"] = "https://client.example.invalid/callback",
             ["ProfileOptions:ProfileServiceHost"] = "https://localhost",
-            ["IdentityServiceOptions:IDTokenAudience"] = application,
             ["IdentityServiceOptions:IDTokenIssuer"] = "https://identity.example.invalid",
             ["IdentityServiceOptions:IDTokenPublicKey"] = assertionKey.ExportSubjectPublicKeyInfoPem(),
-            ["InvoiceIdentityBindingOptions:Bindings:0:IdentityApplicationId"] = application,
-            ["InvoiceIdentityBindingOptions:Bindings:0:IdentitySubjectId"] = Guid.NewGuid().ToString("D"),
-            ["InvoiceIdentityBindingOptions:Bindings:0:BillerId"] = Guid.NewGuid().ToString("D"),
-            ["InvoiceIdentityBindingOptions:Bindings:0:ManagementGroupId"] = Guid.NewGuid().ToString("D"),
-            ["InvoiceIdentityBindingOptions:Bindings:0:MayReadMcp"] = "true",
+            ["InvoiceIdentityOptions:Applications:0"] = application,
         });
         ServiceCollection services = [];
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(Mock.Of<IRepository<OAuthTransaction>>(MockBehavior.Strict));
         services.AddSingleton(Mock.Of<IAzureTableClientFactory>(MockBehavior.Strict));
         services.AddOptions<IdentityServiceOptions>().Bind(configuration.GetSection(nameof(IdentityServiceOptions)));
-        services.AddOptions<InvoiceIdentityBindingOptions>().Bind(configuration.GetSection(nameof(InvoiceIdentityBindingOptions)));
+        services.AddOptions<InvoiceIdentityOptions>().Bind(configuration.GetSection(nameof(InvoiceIdentityOptions)));
         services.AddSingleton<PrincipalParser>();
         services.AddSingleton<InvoiceIdentityResolver>();
         services.AddInvoiceMcpOAuth(configuration);
@@ -71,9 +66,9 @@ public sealed class InvoiceMcpOAuthCompositionTests
         Assert.IsNotNull(provider.GetRequiredService<InvoiceMcpOAuthMetadata>());
         Assert.IsNotNull(provider.GetRequiredService<OAuthTransactionRetention>());
 
-        configuration["InvoiceIdentityBindingOptions:Bindings:0:MayReadMcp"] = "false";
+        configuration["InvoiceIdentityOptions:Applications:0"] = Guid.Empty.ToString();
         Assert.ThrowsExactly<InvalidOperationException>(() => new ServiceCollection().AddInvoiceMcpOAuth(configuration));
-        configuration["InvoiceIdentityBindingOptions:Bindings:0:MayReadMcp"] = "true";
+        configuration["InvoiceIdentityOptions:Applications:0"] = application;
         configuration["InvoiceMcpOAuthOptions:MaximumStartsPerMinute"] = "129";
         Assert.ThrowsExactly<InvalidOperationException>(() => new ServiceCollection().AddInvoiceMcpOAuth(configuration));
     }

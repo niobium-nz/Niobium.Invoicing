@@ -22,9 +22,12 @@ public sealed partial class StorageFlowTests
         const string readScope = "invoicing.mcp.read";
         const string draftScope = readScope + " invoicing.mcp.draft";
         IssueInvoiceRequest fixture = await NewRequest();
-        Guid subject = Guid.NewGuid();
+        Guid subject = fixture.BillerID;
+        IssueInvoiceRequest unrelated = await NewRequest();
+        Guid otherGroup = unrelated.Tenant;
+        Guid otherUser = unrelated.BillerID;
         Guid draftId = Guid.NewGuid();
-        InvoiceMcpOAuthTokenService tokens = new(issuer, resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System);
+        InvoiceMcpOAuthTokenService tokens = new(issuer, resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [fixture.Tenant, otherGroup]);
         OAuthTransactionDomain transactions = new(host!.Services.GetRequiredService<IRepository<OAuthTransaction>>(), TimeProvider.System);
         OAuthAuthorizationCodeFlow flow = new(transactions, resource,
         [
@@ -62,7 +65,6 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(600L, totals.GetProperty("subtotalCents").GetInt64());
         Assert.AreEqual(90L, totals.GetProperty("taxCents").GetInt64());
         Assert.AreEqual(690L, totals.GetProperty("grandTotalCents").GetInt64());
-        IssueInvoiceRequest unrelated = await NewRequest();
         JsonElement unrelatedCustomer = await InvokeAsync(read, "preview_invoice_draft", new
         {
             customerId = unrelated.BilleeID,
@@ -98,7 +100,7 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(draftId, owned.GetProperty("structuredContent").GetProperty("draftId").GetGuid());
         JsonElement foreignBiller = await InvokeAsync(read with
         {
-            Biller = Guid.NewGuid()
+            Biller = otherUser, Subject = otherUser
         }, "get_invoice_draft", new
         {
             draftId
@@ -106,7 +108,7 @@ public sealed partial class StorageFlowTests
         Assert.IsTrue(foreignBiller.GetProperty("isError").GetBoolean());
         JsonElement foreignGroup = await InvokeAsync(read with
         {
-            ManagementGroup = Guid.NewGuid()
+            ManagementGroup = otherGroup
         }, "get_invoice_draft", new
         {
             draftId

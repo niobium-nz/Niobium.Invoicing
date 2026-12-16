@@ -14,11 +14,6 @@ namespace Niobium.Invoicing.Deployment.Tests;
 
 public sealed partial class DeployedInvoiceTests
 {
-    // Only the next reviewed workflow sets this input. Keep the existing assertions for the
-    // current deployment until that same workflow is installed.
-    private static bool PublicRegistration => Environment.GetEnvironmentVariable("TEST_IDENTITY_APPLICATION_ID") != null;
-    private static string FirstAssertion => Required("TEST_IDENTITY_MAPPED_ASSERTION");
-
     private static Guid TestSubject(string assertion)
     {
         JsonWebToken token = new(assertion);
@@ -27,55 +22,23 @@ public sealed partial class DeployedInvoiceTests
         return Guid.Parse(subject!);
     }
 
-    // This suite's ClassInitialize already pins the exact TEST host, commit and environment.
-    // Use short-lived synthetic TEST assertions from the runner. Never log a form or token.
     [TestMethod]
     public async Task Test_identity_exchange_reads_only_the_authenticated_billers_invoice()
-    {
-        string resource = Required("TEST_IDENTITY_EXCHANGE_RESOURCE");
-        if (PublicRegistration)
-        {
-            await VerifyBillerAccessAsync(await FirstUser.Value, await SecondUser.Value);
-            return;
-        }
-        string assertion = FirstAssertion;
-        using HttpResponseMessage mapped = await Exchange(assertion, resource);
-        Assert.AreEqual(HttpStatusCode.OK, mapped.StatusCode);
-        Assert.IsTrue(mapped.Headers.CacheControl?.NoStore == true);
-        using JsonDocument payload = JsonDocument.Parse(await mapped.Content.ReadAsStreamAsync());
-        Assert.AreEqual("Bearer", payload.RootElement.GetProperty("token_type").GetString());
-        Assert.AreEqual(TokenExchangeProtocol.AccessTokenType, payload.RootElement.GetProperty("issued_token_type").GetString());
-        string token = payload.RootElement.GetProperty("access_token").GetString()
-            ?? throw new InvalidOperationException("The mapped TEST exchange returned no access token.");
-        Assert.AreEqual(resource, new JsonWebToken(token).GetPayloadValue<string>("NB-InvoicingExchangeResource"));
-
-        using HttpResponseMessage owned = await LifecycleRequest(referenceInvoice, "status", null, token, referenceBiller);
-        Assert.AreEqual(HttpStatusCode.OK, owned.StatusCode);
-        using HttpResponseMessage unrelated = await LifecycleRequest(referenceInvoice, "status", null, token, Guid.NewGuid());
-        Assert.AreEqual(HttpStatusCode.Forbidden, unrelated.StatusCode);
-        using HttpResponseMessage mcp = await McpRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", token);
-        Assert.AreEqual(HttpStatusCode.Forbidden, mcp.StatusCode);
-    }
+        => await VerifyBillerAccessAsync(await FirstUser.Value, await SecondUser.Value);
 
     [TestMethod]
     public async Task Test_second_identity_has_only_its_own_authority()
     {
-        if (PublicRegistration)
-        {
-            await VerifyBillerAccessAsync(await SecondUser.Value, await FirstUser.Value);
-            if (OtherApplication is Guid second)
-                await VerifyBillerAccessAsync(await RegistrationFixture.CreateAsync(second), await FirstUser.Value);
-            return;
-        }
-        using HttpResponseMessage denied = await Exchange(Required("TEST_IDENTITY_UNMAPPED_ASSERTION"),
-            Required("TEST_IDENTITY_EXCHANGE_RESOURCE"));
-        await AssertDeniedExchange(denied, "invalid_grant");
+        await VerifyBillerAccessAsync(await SecondUser.Value, await FirstUser.Value);
+        if (OtherApplication is Guid second)
+            await VerifyBillerAccessAsync(await RegistrationFixture.CreateAsync(second), await FirstUser.Value);
     }
 
     [TestMethod]
     public async Task Test_exchange_denies_an_unregistered_resource()
     {
-        string assertion = PublicRegistration ? await (await FirstUser.Value).AssertionAsync() : FirstAssertion;
+        var account = await FirstUser.Value;
+        string assertion = await account.AssertionAsync();
         using HttpResponseMessage denied = await Exchange(assertion, "https://unregistered-resource.example.invalid/invoicing");
         await AssertDeniedExchange(denied, "invalid_target");
     }
@@ -241,8 +204,7 @@ public sealed partial class DeployedInvoiceTests
         if (scope != null)
             parameters.Add("scope", scope);
         using HttpRequestMessage request = new(HttpMethod.Post, "/token") { Content = new FormUrlEncodedContent(parameters) };
-        if (PublicRegistration)
-            request.Headers.Add("X-Invoicing-Application", app?.ToString("D") ?? Required("TEST_IDENTITY_APPLICATION_ID"));
+        request.Headers.Add("X-Invoicing-Application", (app ?? FirstApplication).ToString("D"));
         return await http.SendAsync(request);
     }
 }

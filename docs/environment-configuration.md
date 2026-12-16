@@ -14,33 +14,24 @@ belong only in runners and must never authorize sign-in, MCP or API access.
 
 ### Transition from the pilot
 
-| Existing input at `5c51c47` | Destination after the workflow switch |
-| --- | --- |
-| `REFERENCE_INVOICE_BILLER` and `REFERENCE_INVOICE_ID` | `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` in both environments |
-| `REFERENCE_INVOICE_TOKEN` | `TEST_INVOICE_TOKEN` secret for the production read-only runner |
-| `TEST_NOTIFICATION_RECIPIENT` | Unchanged, only for approved TEST email checks |
-| Fixed subject, biller and management group settings | Retire in **both** environments. Use authenticated registration and the active app. |
-| Pilot commit selector | Retire in [#96](https://github.com/niobium-nz/Niobium.Invoicing/issues/96). Keep automatic verification of the deployed commit. |
+Both deployments use [registration for the authenticated user](identity-business-binding.md).
+The feature workflow and production workflow use the same input names.
+No subject, biller, reference invoice or single management group selects
+who can log in. The Azure module retains unspecified settings. The workflow
+[verifies authorization settings](delivery-and-operations.md#removing-obsolete-authorization-settings)
+and removes obsolete group entries and pilot bindings before publishing.
 
-**TEST currently has a second use for its reference biller.** The
-[installed workflow](../.github/workflows/azure-deploy.yml) uses
-`REFERENCE_INVOICE_BILLER` and `REFERENCE_MANAGEMENT_GROUP_ID` with
-`IDENTITY_MAPPED_SUBJECT_ID` to build the live TEST authorization binding.
-Keep that pilot input intact until the service and the staged workflow
-retire the entire binding together. Never substitute `TEST_INVOICE_BILLER`
-or another fixture in the binding. The management group input has no
-runner use. Retire `REFERENCE_MANAGEMENT_GROUP_ID` without a replacement.
-The new logical group comes from the verified registered application.
-Production must retire its fixed subject, `MCP_BILLER_ID` and
-`MCP_MANAGEMENT_GROUP_ID` in the same change.
-
-Keep the existing values until the new workflow reads their replacements
-and both environments pass. Stage the verified token from the designated
-existing production invoice securely. Never generate a replacement link,
-reuse a TEST token or post a value in a ticket. The tables below inventory
-the **current pilot workflow**, including dependencies to remove in
-[#94](https://github.com/niobium-nz/Niobium.Invoicing/issues/94). Do not use
-that pilot to set up new customer accounts.
+- Copy each tier's existing reference invoice identifiers into `TEST_INVOICE_BILLER`
+  and `TEST_INVOICE_ID`. Restore the existing production token privately
+  as `TEST_INVOICE_TOKEN`. Keep old values until both replacements pass.
+- After the new workflow passes in both environments, retire the old
+  `REFERENCE_INVOICE_*` names, `REFERENCE_MANAGEMENT_GROUP_ID`,
+  `IDENTITY_MAPPED_SUBJECT_ID`, `MCP_BILLER_ID`, `MCP_MANAGEMENT_GROUP_ID` and
+  `TEST_MCP_OAUTH_PILOT_COMMIT`. There are no runtime aliases.
+- A historical pilot biller and a user's Identity ID may differ. Never give a
+  user ownership of that biller's invoices by adding an environment mapping
+  or changing stored keys. Use the user's own profile and fixtures for
+  interactive tests. Preserve the trusted queue path for a website.
 
 ### Synthetic Login reader
 
@@ -78,35 +69,16 @@ Check that setup before enabling production OAuth.
 
 ## Required environment settings
 
-Use these names under [Settings → Environments](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments).
-The two TEST jobs require the nine variables below and the approved mailbox
-secret. Production requires the reference pair and its own saved token.
-Set each group before publishing. Correct missing inputs in the selected
-environment using the original approved values. Leave the pilot selector
-unset until the ChatGPT client is ready.
+In [Settings → Environments](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments),
+configure each value under its own environment. The following are **runner
+inputs only**. Missing inputs stop verification. They never grant access.
 
-| Setting | Kind | Environment |
+| Setting | Kind | Purpose |
 | --- | --- | --- |
-| `REFERENCE_INVOICE_BILLER` | Variable | test and prod |
-| `REFERENCE_INVOICE_ID` | Variable | test and prod |
-| `REFERENCE_INVOICE_TOKEN` | Secret | prod read-only check |
-| `IDENTITY_APPLICATION_ID` | Variable | test and enabled prod OAuth |
-| `IDENTITY_ASSERTION_ISSUER` | Variable | test and enabled prod OAuth |
-| `IDENTITY_ASSERTION_PUBLIC_KEY` | Variable | test and enabled prod OAuth |
-| `IDENTITY_EXCHANGE_CLIENT_ID` | Variable | test |
-| `IDENTITY_EXCHANGE_RESOURCE` | Variable | test |
-| `IDENTITY_MAPPED_SUBJECT_ID` | Variable | test and enabled prod OAuth |
-| `REFERENCE_MANAGEMENT_GROUP_ID` | Variable | test |
-| `TEST_NOTIFICATION_RECIPIENT` | Secret | test |
-
-Configure the [five pilot inputs](#invoicing-owned-mcp-oauth-test-pilot)
-separately when enabling customer OAuth in TEST.
-
-Production keeps its existing Identity settings with customer OAuth off.
-For [production MCP OAuth](#production-mcp-oauth), supply production values
-for the four shared Identity variables and the settings below. The application
-exchange at `/token` remains separate. Its TEST settings are unnecessary for
-ChatGPT.
+| `TEST_INVOICE_BILLER` | Variable | Existing invoice owner in this tier, TEST and PROD |
+| `TEST_INVOICE_ID` | Variable | Matching invoice ID in this tier, TEST and PROD |
+| `TEST_INVOICE_TOKEN` | Secret | Existing PROD invoice's read-only test token |
+| `TEST_NOTIFICATION_RECIPIENT` | Secret | Approved TEST notification mailbox |
 
 Keep the existing neutral deployment names. Variables include `AZURE_LOCATION`
 and `AZURE_RESOURCE_GROUP`. The replacement workflow reads `AZURE_CLIENT_ID`,
@@ -135,99 +107,63 @@ See [what each identifier controls](identity-profile-environments.md).
 
 ## Existing Invoicing settings
 
-In `test`, keep the existing approved notification mailbox in the secret
-`TEST_NOTIFICATION_RECIPIENT`. Use the approved reference invoice and biller
-together. Configure Identity's audience, issuer, verification key, exchange
-client and resource for that environment. The existing workflow still creates a single binding from the mapped
-subject, reference biller and group. This is being retired.
-The [business binding guide](identity-business-binding.md) explains the IDs.
+Invoicing registers logical applications, each with its own Identity audience
+and matching management group. Use the same identifiers for Profile calls
+and invoice ownership. The service never authorizes a group from its
+hostname alone. [Application contract](identity-business-binding.md)
 
-Both test runners receive `REFERENCE_INVOICE_BILLER` and `REFERENCE_INVOICE_ID`
-as `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID`. The [deployed fixture](../src/Niobium.Invoicing.Deployment.Tests/DeployedInvoiceTests.cs)
-rejects partial pairs. Workflow deployment requires the biller for the
-Identity binding. Preserve the existing reference. Test cases clean up their
-own temporary records.
+## Invoicing-owned MCP OAuth in TEST
 
-## Invoicing-owned MCP OAuth TEST pilot
+Use `https://test.api.invoicing.niobium.co.nz` and the exact resource
+`https://test.api.invoicing.niobium.co.nz/mcp`. Use the shared inputs below
+with TEST values. Configure both exchange fields for the deployed tests.
+The service verifies assertions in TEST even if OAuth is off.
 
-The TEST workflow projects these inputs for the selected reviewed commit.
-Use the existing Invoicing TEST environment and its approved Identity
-application, mapped test biller, management group and reference invoice.
-
-| Stored TEST name | Kind | Purpose |
-| --- | --- | --- |
-| `TEST_MCP_OAUTH_PILOT_COMMIT` | Variable | Exact reviewed commit to deploy with the OAuth authority enabled. Leave unset until the other pilot values are ready. |
-| `MCP_OAUTH_CLIENT_ID` | Variable | Confidential client ID configured in the ChatGPT test app. |
-| `MCP_OAUTH_CALLBACK` | Variable | Exact callback supplied by that ChatGPT app. |
-| `MCP_OAUTH_CLIENT_SECRET` | Secret | Credential entered in the ChatGPT connection setup. The service receives its SHA-256 digest and the enabled test runner uses it for the token request. |
-| `MCP_OAUTH_SIGNING_KEY` | Secret | Dedicated Base64 value decoding to at least 32 bytes. Provisioned as `INVOICEMCPOAUTHOPTIONS--SIGNINGKEY` in `niobiuminvoicing-kv-test` and read by the existing Function App identity. |
-
-After rotating `MCP_OAUTH_CLIENT_SECRET`, enter the same new value in the
-plugin's client settings. Rerun all jobs on the Azure Deployment **push**
-selected by `TEST_MCP_OAUTH_PILOT_COMMIT`. The deployment computes and
-publishes the digest. Editing a GitHub secret alone leaves the existing
-deployment unchanged. Verify the registered-client sign-in and code redemption
-in the new attempt. The signing key and [mapped TEST account](authentication-rollout.md#sign-in-with-the-mapped-test-account)
-are independent of this rotation.
-
-The TEST environment secret `CUSTOM_DOMAIN_NAME` contains only
-`test.api.invoicing.niobium.co.nz` without a scheme, path or trailing slash.
-The reviewed workflow builds the public invoice origin and OAuth settings
-from this hostname. The issuer is `https://test.api.invoicing.niobium.co.nz`
-and the resource is
-`https://test.api.invoicing.niobium.co.nz/mcp`. The existing
-mapped Identity fixture receives MCP read and draft grants for the pilot.
-The verifier reads that fixture from the existing TEST vault entry and
-passes its credentials only to the candidate test process for the selected
-commit. The reviewed-main suite receives its existing exchange assertions
-and may check public OAuth discovery. The browser verifier checks the exact
-deployment and reference invoice before submitting credentials.
-Keep this signing key separate from recipient-link
-signing. Clear the pilot commit and redeploy to disable the authority.
-[ChatGPT form and acceptance steps](authentication-rollout.md#chatgpt-verification-before-cutover) · [Workflow activation](delivery-and-operations.md#invoicing-owned-mcp-oauth-test-workflow)
+1. Check the Invoicing TEST managed identity against Identity TEST's client
+   list and confirm read, write and any required role. Verify the selected
+   Invoicing group against the existing TEST sign-ins and Profile partition.
+2. Configure the confidential client, callback and independent keys.
+   Set `MCP_OAUTH_ACCESS` last. Use `read-draft` to verify all four tools.
+   Keep `disabled` if the client or delivery protections are not ready.
+3. Deploy a current eligible `feature/` revision under the
+   [deployment rules](delivery-and-operations.md#deployment-authority).
+   The setting persists across eligible pushes. There is no commit variable.
+   Check the candidate's public discovery result, then the trusted runner's
+   interactive result, then [connect ChatGPT](authentication-rollout.md#chatgpt-verification-before-cutover).
+4. For settings-only changes, rerun **all jobs** on the current eligible TEST
+   revision. Do not replay an older workflow. Review the public `/health`
+   commit and each test outcome. Disabled discovery is a separate test.
 
 ## Production MCP OAuth
 
-**Existing pilot inventory only.** The deployed workflow still recognizes
-these fields for the previous sign-in model. Keep `MCP_OAUTH_ACCESS` unset
-or `disabled`. Do not create a per-user mapping or enable the pilot.
-Public enrollment requires a reviewed service and workflow release. The
-[staged inputs](delivery-and-operations.md#staged-public-registration-workflow)
-describe that proposal. They do not authorize production activation.
-The proposed [runner isolation and TEST prerequisites](delivery-and-operations.md#deployment-authority)
-are separate from runtime authorization. Do not change the installed pilot
-until the replacement is reviewed.
+Use the same names in TEST and PROD with separate values. In PROD keep
+customer OAuth disabled until sign-in, user enrollment, Profile permissions
+and the client's callback have been verified. Supply both exchange inputs
+to enable application exchange independently. Leave both empty for an
+OAuth-only deployment. No integration sign-in credentials are needed in PROD.
 
-Use [Invoicing → Settings → Environments → prod](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments).
-Keep sign-in disabled until [public enrollment](identity-business-binding.md) is available. Keep the production
-`REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID` and `REFERENCE_INVOICE_TOKEN`
-for read-only checks. The workflow never uses those inputs to authorize
-a customer. The existing `CUSTOM_DOMAIN_NAME` secret must contain exactly
-`api.invoicing.niobium.co.nz`.
-
-| Name | Kind | Value for this environment |
+| Setting | Kind | Value |
 | --- | --- | --- |
-| `IDENTITY_APPLICATION_ID` | Variable | Registered production Invoicing application GUID in Niobium.Identity |
-| `IDENTITY_ASSERTION_ISSUER` | Variable | Exact issuer of the signed production Identity assertion |
-| `IDENTITY_ASSERTION_PUBLIC_KEY` | Variable | Matching multiline RSA public key in PEM format with BEGIN PUBLIC KEY and END PUBLIC KEY lines |
-| `IDENTITY_MAPPED_SUBJECT_ID` | Variable | Authenticated Identity user's GUID for that application |
-| `MCP_BILLER_ID` | Variable | GUID of the production biller explicitly authorized for this account |
-| `MCP_MANAGEMENT_GROUP_ID` | Variable | GUID of that biller's management group in Invoicing and Profile partition in Identity |
-| `MCP_OAUTH_CLIENT_ID` | Variable | Dedicated production client ID, 1 to 128 letters, digits or `._~-` |
-| `MCP_OAUTH_CALLBACK` | Variable | Exact HTTPS redirect URI issued for this ChatGPT plugin under `https://chatgpt.com/`. Preserve the path and trailing slash. |
-| `MCP_OAUTH_CLIENT_SECRET` | Secret | Fresh confidential client secret shared only with the production plugin. Use 32 random bytes encoded as hex. |
-| `MCP_OAUTH_SIGNING_KEY` | Secret | Independent server key with at least 32 random bytes encoded as standard Base64 |
-| `MCP_OAUTH_ACCESS` | Variable | Keep unset or `disabled`. The installed pilot also recognizes `read` and `read-draft`. |
+| `CUSTOM_DOMAIN_NAME` | Secret | Approved hostname only. Production uses `api.invoicing.niobium.co.nz` |
+| `IDENTITY_APPLICATION_ID` | Variable | Primary registered app GUID for this tier. Required for registration, exchange or OAuth |
+| `IDENTITY_ADDITIONAL_APPLICATION_IDS` | Variable | Comma-separated additional registered management group GUIDs. Optional in both tiers. Omit for one app. No duplicate or empty entries |
+| `IDENTITY_ASSERTION_ISSUER` | Variable | Exact issuer from this tier's Identity service |
+| `IDENTITY_ASSERTION_PUBLIC_KEY` | Variable | Matching multiline RSA public key in PEM format, including the BEGIN PUBLIC KEY and END PUBLIC KEY lines |
+| `IDENTITY_EXCHANGE_CLIENT_ID` | Variable | Registered application exchange client, separate from ChatGPT |
+| `IDENTITY_EXCHANGE_RESOURCE` | Variable | Exact HTTPS application resource, separate from the MCP URL |
+| `MCP_OAUTH_ACCESS` | Variable | Blank or `disabled` for no MCP OAuth, `read` for three read tools, `read-draft` to permit draft creation too |
+| `MCP_OAUTH_CLIENT_ID` | Variable | Dedicated confidential client identifier for this ChatGPT plugin |
+| `MCP_OAUTH_CALLBACK` | Variable | Exact HTTPS ChatGPT callback copied from this plugin |
+| `MCP_OAUTH_CLIENT_SECRET` | Secret | Same random secret used by ChatGPT, 32–512 printable ASCII characters without spaces |
+| `MCP_OAUTH_SIGNING_KEY` | Secret | Separate random Base64 key decoding to at least 32 bytes |
 
-The fixed user, biller and group fields above document the existing pilot.
-Do not create additional bindings. Verify the registered management group
-and its [Profile grant](identity-profile-environments.md) per environment.
-Never copy TEST credentials or a user's password into production settings.
-
-Keep the client and signing secrets separate from each other and from
-invoice and recipient-link keys. Retain the production read-only fixture.
-See [plugin preparation](authentication-rollout.md#production-chatgpt-connection)
-and [rollback](delivery-and-operations.md#production-mcp-oauth).
+The app receives a SHA-256 digest of the client secret and a versioned
+Key Vault reference for the signing key. Rotating the client secret
+requires redeployment and updating the plugin's protected client credentials.
+Changing the signing key invalidates existing access tokens after deployment.
+Select `disabled` and redeploy to turn off interactive access. Keep transaction
+cleanup running. [Production deployment](delivery-and-operations.md#production-mcp-oauth)
+· [ChatGPT setup](authentication-rollout.md#production-chatgpt-connection)
 
 ## Invoice terminology and dependency mapping
 
@@ -241,22 +177,22 @@ GitHub environment settings are **repository scoped**, but scope alone is not a 
 
 ## Why the production token is still needed
 
-The production workflow maps `REFERENCE_INVOICE_BILLER`,
-`REFERENCE_INVOICE_ID` and the `REFERENCE_INVOICE_TOKEN` secret to
+The production workflow maps `TEST_INVOICE_BILLER`,
+`TEST_INVOICE_ID` and the `TEST_INVOICE_TOKEN` secret to
 `READONLY_INVOICE_BILLER_ID`, `READONLY_INVOICE_ID` and
 `READONLY_INVOICE_TOKEN` respectively.
 
 It then runs `python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json`. The [client](../scripts/read-only-deployment.py) requires all three values. It performs five GET-only checks: deployed merge SHA, a missing invoice, a missing link token, successful HTML for the designated existing invoice, and rejection of a wrong token for that invoice. The two negative missing-invoice checks use a synthetic absent ID; they do not seed a record.
 
-`REFERENCE_INVOICE_TOKEN` authenticates the successful existing-invoice read. It is not a Functions key, bearer token, storage credential or `BillingOptions:InvoiceTokenSecretSalt`. It must match the token already saved on the designated production invoice. Removing it makes required production verification fail; it cannot be replaced with an arbitrary value. The test reports no token or invoice body.
+`TEST_INVOICE_TOKEN` authenticates the successful existing-invoice read. It is not a Functions key, bearer token, storage credential or `BillingOptions:InvoiceTokenSecretSalt`. It must match the token already saved on the designated production invoice. Removing it makes required production verification fail; it cannot be replaced with an arbitrary value. The test reports no token or invoice body.
 
 Keep this secret configured. If the fixture needs maintenance, establish the correct existing production biller/invoice/token pair through the authorized administrative process; do not generate or rotate a production token, seed an invoice, send email or invoke a debug endpoint to make a test pass. Production verification has no write or cleanup path. In test, the read-only client receives a temporary case's saved token from the deployed suite; it does not need production's secret.
 
 ### Recovering a deleted production token
 
 GitHub cannot show or restore a deleted secret. In the Invoicing `prod`
-environment, confirm the designated `REFERENCE_INVOICE_BILLER` and
-`REFERENCE_INVOICE_ID` first. An authorized operator can recover the
+environment, confirm the designated `TEST_INVOICE_BILLER` and
+`TEST_INVOICE_ID` first. An authorized operator can recover the
 **same** token from either of these sources.
 
 - Use the approved original production invoice link for that exact biller
@@ -271,7 +207,7 @@ environment, confirm the designated `REFERENCE_INVOICE_BILLER` and
   row or token is missing, stop and consult the approved fixture owner.
 
 Save the raw value directly in the `prod` environment secret
-`REFERENCE_INVOICE_TOKEN`. Never share it in chat, a screenshot, a shell
+`TEST_INVOICE_TOKEN`. Never share it in chat, a screenshot, a shell
 command or a log. Leave the invoice and signing material unchanged. The
 required verification checks both successful HTML and rejection of an
 invalid token. If a release failed its configuration check, re-run the
@@ -279,11 +215,12 @@ production deployment for that merge only if it is still current.
 
 ## Runner inputs versus service configuration
 
-The test mailbox, reference invoice ID and production read token are
-runner inputs. The biller also configures the TEST Identity binding.
-The selected OAuth pilot publishes the client configuration and sends the
-dedicated signing key through the Key Vault hook. Keep storage SAS signing,
-recipient-link signing and OAuth signing separate.
+All invoice fixtures and notification recipients stay in verification
+steps. Only a verified Identity subject can choose its own billing profile
+through registration. OAuth signing, storage SAS signing and recipient-link
+signing use separate credentials. The deployment helper supplies a versioned
+vault reference for OAuth. The generic vault hook continues to handle other
+runtime credentials.
 
 For service configuration, preserve the [infrastructure composition](delivery-and-operations.md#provisioning-and-settings-flow): the workflow explicitly projects GitHub inputs, `infra/scripts` builds the generic `appSettings` parameter, `infra/main.bicep` owns application-specific resources, and `infra/function-app.bicep` owns host-bound resources and unions internal settings with the caller's settings. Ordinary `APPSETTING_` values follow the generic parameter path; `APPSETTING_KV_` values are written directly from the runner into the existing vault with only names/placeholders entering Bicep. Environment suffixes and input values select resources. Do not add test-only secret resources or application-specific parameters to the reusable host module.
 
@@ -299,7 +236,7 @@ See the [runtime configuration catalog](configuration-and-development.md#runtime
 
 Update this inventory and [agent memory](../AGENTS.md) when a setting's owner, consumer or scope changes. Record verification in the normal PR and delivery checkpoint; retain the [delivery process](delivery-and-operations.md) for documentation changes too.
 
-The application provisioning adds `InvoiceDraft` and `BillerInvoiceItem` when
+The application provisioning adds `InvoiceDraft`, `BillerInvoiceItem` and `BillerHome` when
 composing the storage table list, including deployments with a
 `STORAGE_TABLE_NAMES` override. It sets
 `BillingOptions__UseBillerScopedItemsForNewInvoices` from the deployment

@@ -3,7 +3,7 @@
 [Public biller registration](identity-business-binding.md) is the agreed product
 rule in both environments. A valid Identity user can enroll for free after
 sign-in. A private ChatGPT client registration controls client access. It
-does not select customers. The current single-account pilot is transitional.
+does not select customers. Registration works from a valid app-specific Identity assertion.
 
 ## Purpose, people and scope
 

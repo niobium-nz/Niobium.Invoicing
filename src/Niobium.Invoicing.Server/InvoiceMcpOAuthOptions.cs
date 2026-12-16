@@ -42,7 +42,7 @@ public static class InvoiceMcpOAuthComposition
         if (!Uri.TryCreate(configuration["ProfileOptions:ProfileServiceHost"], UriKind.Absolute, out Uri? identityOrigin)
             || identityOrigin.Scheme != Uri.UriSchemeHttps)
             throw new InvalidOperationException("MCP OAuth requires the same-environment HTTPS Identity origin.");
-        ValidateIdentity(configuration);
+        Guid[] applications = ValidateIdentity(configuration);
 
         byte[] key;
         try
@@ -56,7 +56,7 @@ public static class InvoiceMcpOAuthComposition
         try
         {
             services.AddSingleton(new InvoiceMcpOAuthTokenService(options.Issuer, options.Resource, key,
-                options.AccessTokenLifetimeSeconds, TimeProvider.System));
+                options.AccessTokenLifetimeSeconds, TimeProvider.System, applications));
         }
         finally
         {
@@ -82,18 +82,18 @@ public static class InvoiceMcpOAuthComposition
         return services;
     }
 
-    private static void ValidateIdentity(IConfiguration configuration)
+    private static Guid[] ValidateIdentity(IConfiguration configuration)
     {
         IdentityServiceOptions? identity = configuration.GetSection(nameof(IdentityServiceOptions)).Get<IdentityServiceOptions>();
-        InvoiceIdentityBindingOptions? bindings = configuration.GetSection(nameof(InvoiceIdentityBindingOptions)).Get<InvoiceIdentityBindingOptions>();
-        if (identity == null || !Guid.TryParseExact(identity.IDTokenAudience, "D", out Guid application) || application == Guid.Empty
-            || String.IsNullOrWhiteSpace(identity.IDTokenIssuer) || String.IsNullOrWhiteSpace(identity.IDTokenPublicKey)
-            || bindings == null || !bindings.IsValid() || !bindings.Bindings.Any(binding => binding.IdentityApplicationId == application && binding.MayReadMcp))
-            throw new InvalidOperationException("MCP OAuth requires Identity assertion settings and an approved read binding for that integration.");
+        InvoiceIdentityOptions? apps = configuration.GetSection(nameof(InvoiceIdentityOptions)).Get<InvoiceIdentityOptions>();
+        if (identity == null || String.IsNullOrWhiteSpace(identity.IDTokenIssuer) || String.IsNullOrWhiteSpace(identity.IDTokenPublicKey)
+            || apps == null || !apps.IsValid() || apps.Applications.Length == 0)
+            throw new InvalidOperationException("MCP OAuth requires Identity assertion settings and registered applications.");
         using RSA verifier = RSA.Create();
         try
         {
             verifier.ImportFromPem(identity.IDTokenPublicKey);
+            return apps.Applications;
         }
         catch (Exception error) when (error is ArgumentException or CryptographicException)
         {

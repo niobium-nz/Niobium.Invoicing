@@ -206,7 +206,7 @@ public sealed class InvoiceMcpHttpTests
     public async Task Scoped_discovery_publishes_the_configured_issuer_resource_and_client_authentication(bool allClientsAllowDrafts)
     {
         const string issuer = "https://auth.example.invalid";
-        InvoiceMcpOAuthTokenService tokens = new(issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System);
+        InvoiceMcpOAuthTokenService tokens = new(issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Guid.NewGuid()]);
         OAuthTransactionDomain transactions = new(Mock.Of<IRepository<OAuthTransaction>>(MockBehavior.Strict), TimeProvider.System);
         OAuthAuthorizationCodeFlow codes = new(transactions, Resource,
         [
@@ -276,7 +276,7 @@ public sealed class InvoiceMcpHttpTests
             SigningCredentials = new SigningCredentials(new RsaSecurityKey(signing), SecurityAlgorithms.RsaSha256),
         });
         InvoiceMcpOAuthTokenService? tokens = enableOAuth
-            ? new("https://invoices.example.invalid", Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System)
+            ? new("https://invoices.example.invalid", Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Guid.NewGuid()])
             : null;
         (int status, string body, _) = await SendAsync(host, new ClaimsPrincipal(), "POST", false,
             """{"jsonrpc":"2.0","id":4,"method":"tools/list"}""", bearer, tokens);

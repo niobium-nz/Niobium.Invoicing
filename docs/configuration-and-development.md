@@ -108,7 +108,11 @@ Names below use `:`; environment equivalents use `__`. “Required” means need
 | `BillingOptions:GetInvoiceEndpoint` | InvoiceDomain notification URL base | Required for useful links; no default | No |
 | `IdentityServiceOptions:IDTokenPublicKey` | PrincipalParser RSA ID-token verification | Required in this verifier configuration | Public key; redact examples |
 | `IdentityServiceOptions:AccessTokenSecret` | Access token signing/verification | Required for this server path; no default | Yes |
-| `IdentityServiceOptions:IDTokenAudience`, `IDTokenIssuer` | ID-token acceptance | Defaults `niobium.client`, `niobium.platform`; workflows override audience | No |
+| `IdentityServiceOptions:IDTokenIssuer` | Exact Identity issuer for this environment | Required for user flows | No |
+| `InvoiceIdentityOptions:Applications` | Registry of logical app GUIDs used for assertion audience, group and Profile partition | Empty disables enrollment and exchange. OAuth requires at least one entry | No |
+| `InvoiceIdentityOptions:ExchangeResource` | Application API resource for `POST /token` | Requires a registered exchange client. Separate from the MCP resource | No |
+| `InvoiceMcpOAuthOptions:Enabled` | Browser sign-in and discovery | Disabled by default. See [OAuth settings](environment-configuration.md#production-mcp-oauth) | No |
+| `InvoiceMcpOAuthOptions:SigningKey` | MCP token signing | Versioned Key Vault reference while enabled | Yes |
 | `IdentityServiceOptions:AccessTokenAudience`, `AccessTokenIssuer` | Access-token scope/issuer | Same framework defaults; environment-specific workflow overrides | No |
 | `IdentityServiceOptions:TokenValidity` | Access-token lifetime | 8 hours | No |
 | `IdentityServiceOptions:DefaultRole` | Base entitlement role | `User` | No |

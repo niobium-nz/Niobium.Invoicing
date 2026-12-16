@@ -17,7 +17,7 @@ using Niobium.Invoicing.Server;
 namespace Niobium.Invoicing.Integration.Tests;
 
 [TestClass]
-public sealed class OAuthTransactionStorageTests
+public sealed partial class OAuthTransactionStorageTests
 {
     [TestMethod]
     public async Task Actual_Table_ETags_allow_exactly_one_concurrent_code_redemption()
@@ -230,7 +230,8 @@ public sealed class OAuthTransactionStorageTests
             OAuthLoginTicket? ticket = (await flow.BeginAsync(request, "code", "S256", default)).Ticket;
             Assert.IsNotNull(ticket);
             Assert.AreEqual(request, await domain.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default));
-            OAuthBusinessGrant expected = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), read);
+            Guid user = Guid.NewGuid();
+            OAuthBusinessGrant expected = new(user, user, Guid.NewGuid(), read);
             OAuthBusinessGrant excessive = expected with
             {
                 Scope = read + " invoicing.mcp.draft",
@@ -248,7 +249,7 @@ public sealed class OAuthTransactionStorageTests
                 ["code_verifier"] = verifier,
             };
             InvoiceMcpOAuthTokenService tokens = new("https://invoicing.example.invalid", resource,
-                RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System);
+                RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [expected.ManagementGroup]);
             InvoiceMcpOAuthToken endpoint = new(flow, tokens);
             string? authorization = null;
             form["client_secret"] = "wrong-synthetic-credentials";
@@ -342,7 +343,18 @@ public sealed class OAuthTransactionStorageTests
     }
 
     [TestMethod]
-    public async Task Browser_login_binds_credentials_and_callback_to_the_validated_transaction()
+    [DataRow("returning")]
+    [DataRow("signup")]
+    [DataRow("throttled")]
+    [DataRow("wrong-code")]
+    [DataRow("email-returning")]
+    [DataRow("mismatch")]
+    [DataRow("new")]
+    [DataRow("cancel")]
+    [DataRow("denied")]
+    [DataRow("save-failed")]
+    [DataRow("expired")]
+    public async Task Browser_login_binds_credentials_and_callback_to_the_validated_transaction(string scenario)
     {
         const string issuer = "https://invoicing.example.invalid";
         const string resource = issuer + "/mcp";
@@ -356,11 +368,12 @@ public sealed class OAuthTransactionStorageTests
         await service.CreateTableAsync(tableName);
         try
         {
+            TestClock clock = new();
             OAuthTransactionDomain transactions = new(new CloudTableRepository<OAuthTransaction>(new Factory(service),
                 NullLogger<CloudTableRepository<OAuthTransaction>>.Instance)
             {
                 TableName = tableName,
-            }, TimeProvider.System);
+            }, clock);
             OAuthAuthorizationCodeFlow codes = new(transactions, resource,
             [
                 new OAuthClientRegistration
@@ -371,11 +384,36 @@ public sealed class OAuthTransactionStorageTests
                     AllowedScopes = scope,
                 },
             ], maximumStartsPerMinute: 10);
-            OAuthBusinessGrant grant = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), scope);
+            Guid user = Guid.NewGuid();
+            OAuthBusinessGrant grant = new(user, user, Guid.NewGuid(), scope);
+            BillerAccount account = new(grant.ManagementGroup, grant.Subject);
+            Mock<IBillerRegistration> registration = new(MockBehavior.Strict);
+            registration.Setup(service => service.CheckAsync(account, It.IsAny<CancellationToken>())).ReturnsAsync(scenario switch
+            {
+                "returning" or "email-returning" => RegistrationStatus.Active,
+                "denied" => RegistrationStatus.Unavailable,
+                _ => RegistrationStatus.Missing,
+            });
+            registration.Setup(service => service.RegisterAsync(account, It.Is<BillerRegistration>(d => d.BusinessName == "Example" && d.TaxRatePercentile == 1500),
+                It.IsAny<CancellationToken>())).ReturnsAsync(scenario == "save-failed" ? RegistrationStatus.Unavailable : RegistrationStatus.Created);
+            bool signup = scenario is "signup" or "throttled" or "mismatch" or "wrong-code" or "email-returning";
+            InvoiceIdentityResolver identities = new(Microsoft.Extensions.Options.Options.Create(
+                new InvoiceIdentityOptions { Applications = [grant.ManagementGroup] }),
+                new Niobium.Platform.Identity.PrincipalParser(Microsoft.Extensions.Options.Options.Create(new Niobium.Platform.Identity.IdentityServiceOptions())));
             Mock<IInvoiceMcpLogin> login = new(MockBehavior.Strict);
-            login.Setup(i => i.AuthenticateAsync("owner", "test-only-password", scope, It.IsAny<CancellationToken>())).ReturnsAsync(grant);
-            InvoiceMcpOAuthTokenService tokens = new(issuer, resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System);
-            InvoiceMcpOAuthBrowser browser = new(codes, transactions, login.Object, tokens);
+            const string address = "person@example.invalid";
+            Guid challenge = Guid.NewGuid();
+            if (signup)
+            {
+                login.Setup(i => i.RequestEmailAsync(grant.ManagementGroup, address, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(scenario == "throttled" ? new EmailRequest(HttpStatusCode.TooManyRequests)
+                        : new EmailRequest(HttpStatusCode.Accepted, challenge));
+                login.Setup(i => i.VerifyEmailAsync(grant.ManagementGroup, address, challenge, "01234567", It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(scenario == "wrong-code" ? null : account);
+            }
+            login.Setup(i => i.AuthenticateAsync(grant.ManagementGroup, "owner", "test-only-password", It.IsAny<CancellationToken>())).ReturnsAsync(account);
+            InvoiceMcpOAuthTokenService tokens = new(issuer, resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [grant.ManagementGroup]);
+            InvoiceMcpOAuthBrowser browser = new(codes, transactions, login.Object, tokens, identities, registration.Object);
 
             var rejected = await AuthorizeAsync(callback + "/unregistered");
             Assert.IsInstanceOfType<BadRequestResult>(rejected.Result);
@@ -397,6 +435,7 @@ public sealed class OAuthTransactionStorageTests
             var pending = await AuthorizeAsync(callback);
             Assert.IsInstanceOfType<ContentResult>(pending.Result);
             string html = ((ContentResult)pending.Result).Content!;
+            StringAssert.Contains(html, "Sign in or create a free account with email");
             string transaction = Hidden(html, "transaction");
             string csrf = Hidden(html, "csrf");
             string setCookie = pending.Context.Response.Headers.SetCookie.ToString();
@@ -415,6 +454,92 @@ public sealed class OAuthTransactionStorageTests
             login.VerifyNoOtherCalls();
 
             var completed = await SignInAsync(cookie, csrf);
+            if (signup)
+            {
+                var page = (ContentResult)completed.Result;
+                Assert.IsFalse(completed.Context.Response.Headers.ContainsKey("Location"));
+                Assert.IsFalse(page.Content!.Contains("01234567"));
+                Assert.IsFalse(page.Content!.Contains(challenge.ToString("D")));
+                registration.VerifyNoOtherCalls();
+                if (scenario == "throttled")
+                {
+                    Assert.AreEqual(429, page.StatusCode);
+                    return;
+                }
+                Assert.AreEqual(200, page.StatusCode);
+                StringAssert.Contains(page.Content, "Verify your email");
+                StringAssert.Contains(page.Content, "autocomplete=\"one-time-code\"");
+                completed = await SignInAsync(cookie, csrf, true);
+                if (scenario == "mismatch")
+                {
+                    Assert.AreEqual(403, ((StatusCodeResult)completed.Result).StatusCode);
+                    login.Verify(i => i.VerifyEmailAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(),
+                        It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+                    registration.VerifyNoOtherCalls();
+                    return;
+                }
+                if (scenario == "wrong-code")
+                {
+                    var retry = (ContentResult)completed.Result;
+                    Assert.AreEqual(401, retry.StatusCode);
+                    Assert.IsFalse(retry.Content!.Contains("01234567"));
+                    registration.VerifyNoOtherCalls();
+                    return;
+                }
+            }
+            if (scenario == "denied")
+            {
+                Assert.AreEqual(503, ((ContentResult)completed.Result).StatusCode);
+                Assert.IsFalse(completed.Context.Response.Headers.ContainsKey("Location"));
+                return;
+            }
+            if (scenario is not ("returning" or "email-returning"))
+            {
+                string page = ((ContentResult)completed.Result).Content!;
+                StringAssert.Contains(page, "Register as a biller");
+                StringAssert.Contains(page, "Billing details (required)");
+                StringAssert.Contains(page, "Tax and payment (optional)");
+                StringAssert.Contains(completed.Context.Response.Headers["Content-Security-Policy"].ToString(), "style-src 'nonce-");
+                Assert.IsFalse(page.Contains("test-only-password") || page.Contains(grant.Biller.ToString()));
+                Assert.IsFalse(completed.Context.Response.Headers.ContainsKey("Location"));
+                Assert.AreEqual(403, ((StatusCodeResult)(await RegisterAsync("save", false, "invalid")).Result).StatusCode);
+                Assert.AreEqual(400, ((BadRequestResult)(await RegisterAsync("save", true, csrf)).Result).StatusCode);
+                var invalid = await RegisterAsync("save", false, csrf, badCurrency: true);
+                Assert.AreEqual(400, ((ContentResult)invalid.Result).StatusCode);
+                StringAssert.Contains(((ContentResult)invalid.Result).Content!, "Choose NZD or AUD.");
+                Assert.IsFalse(((ContentResult)invalid.Result).Content!.Contains("<unsafe>"));
+                var invalidRate = await RegisterAsync("save", false, csrf, rate: "15.123");
+                string taxPage = ((ContentResult)invalidRate.Result).Content!;
+                StringAssert.Contains(taxPage, "Enter a percentage");
+                StringAssert.Contains(taxPage, "<details open>");
+                StringAssert.Contains(taxPage, "value=\"Example\"");
+                if (scenario == "expired")
+                    clock.Advance(TimeSpan.FromMinutes(11));
+                completed = await RegisterAsync(scenario == "cancel" ? "cancel" : "save", false, csrf);
+                var repeated = await RegisterAsync("save", false, csrf);
+                Assert.AreEqual(403, ((StatusCodeResult)repeated.Result).StatusCode);
+                registration.Verify(r => r.RegisterAsync(account, It.IsAny<BillerRegistration>(), It.IsAny<CancellationToken>()),
+                    scenario is "expired" or "cancel" ? Times.Never() : Times.Once());
+                if (scenario == "expired")
+                {
+                    Assert.AreEqual(403, ((StatusCodeResult)completed.Result).StatusCode);
+                    return;
+                }
+                if (scenario == "save-failed")
+                {
+                    Assert.AreEqual(503, ((ContentResult)completed.Result).StatusCode);
+                    Assert.IsFalse(completed.Context.Response.Headers.ContainsKey("Location"));
+                    return;
+                }
+                if (scenario == "cancel")
+                {
+                    Assert.AreEqual(303, ((StatusCodeResult)completed.Result).StatusCode);
+                    var declined = QueryHelpers.ParseQuery(new Uri(completed.Context.Response.Headers.Location.ToString()).Query);
+                    Assert.AreEqual("access_denied", declined["error"].ToString());
+                    Assert.IsFalse(declined.ContainsKey("code"));
+                    return;
+                }
+            }
             Assert.AreEqual(303, ((StatusCodeResult)completed.Result).StatusCode);
             Uri target = new(completed.Context.Response.Headers.Location.ToString());
             Assert.AreEqual("https://client.example.invalid/callback", target.GetLeftPart(UriPartial.Path));
@@ -435,7 +560,12 @@ public sealed class OAuthTransactionStorageTests
             Assert.AreEqual(grant, redeemed.Code.Grant);
             var replay = await SignInAsync(cookie, csrf);
             Assert.AreEqual(403, ((StatusCodeResult)replay.Result).StatusCode);
-            login.Verify(i => i.AuthenticateAsync("owner", "test-only-password", scope, It.IsAny<CancellationToken>()), Times.Once);
+            login.Verify(i => i.RequestEmailAsync(grant.ManagementGroup, address,
+                It.IsAny<CancellationToken>()), signup ? Times.Once() : Times.Never());
+            login.Verify(i => i.AuthenticateAsync(grant.ManagementGroup, "owner", "test-only-password", It.IsAny<CancellationToken>()),
+                signup ? Times.Never() : Times.Once());
+            login.Verify(i => i.VerifyEmailAsync(grant.ManagementGroup, address, challenge, "01234567", It.IsAny<CancellationToken>()),
+                signup ? Times.Once() : Times.Never());
 
             async Task<(IActionResult Result, DefaultHttpContext Context)> AuthorizeAsync(string redirect, string responseType = "code")
             {
@@ -455,15 +585,27 @@ public sealed class OAuthTransactionStorageTests
                 return (await browser.InvoiceMcpOAuthAuthorize(context.Request, default), context);
             }
 
-            async Task<(IActionResult Result, DefaultHttpContext Context)> SignInAsync(string browserCookie, string proof)
+            async Task<(IActionResult Result, DefaultHttpContext Context)> SignInAsync(string browserCookie, string proof, bool verify = false)
             {
-                using FormUrlEncodedContent request = new(new Dictionary<string, string>
+                Dictionary<string, string> values = new()
                 {
                     ["transaction"] = transaction,
                     ["csrf"] = proof,
                     ["account"] = "owner",
                     ["password"] = "test-only-password",
-                });
+                };
+                if (signup)
+                {
+                    values.Remove("account");
+                    values.Remove("password");
+                    values["email"] = verify && scenario == "mismatch" ? "other@example.invalid" : address;
+                    if (verify)
+                    {
+                        values["application"] = grant.ManagementGroup.ToString("D");
+                        values["code"] = "01234567";
+                    }
+                }
+                using FormUrlEncodedContent request = new(values);
                 using Stream body = await request.ReadAsStreamAsync();
                 DefaultHttpContext context = new();
                 context.Request.Method = "POST";
@@ -471,6 +613,27 @@ public sealed class OAuthTransactionStorageTests
                 context.Request.Body = body;
                 context.Request.Headers.Cookie = browserCookie;
                 return (await browser.InvoiceMcpOAuthSignIn(context.Request, default), context);
+            }
+
+            async Task<(IActionResult Result, DefaultHttpContext Context)> RegisterAsync(string action, bool spoof, string proof,
+                bool badCurrency = false, string rate = "15")
+            {
+                Dictionary<string, string> fields = new()
+                {
+                    ["transaction"] = transaction, ["csrf"] = proof, ["action"] = action,
+                    ["BusinessName"] = badCurrency ? "<unsafe>" : "Example", ["Currency"] = badCurrency ? "USD" : "NZD",
+                    ["Culture"] = "en-NZ", ["TimeZone"] = "Pacific/Auckland", ["TaxKind"] = "2", ["TaxRate"] = rate,
+                };
+                if (spoof)
+                    fields["BillerID"] = Guid.NewGuid().ToString();
+                using FormUrlEncodedContent request = new(fields);
+                using Stream body = await request.ReadAsStreamAsync();
+                DefaultHttpContext context = new();
+                context.Request.Method = "POST";
+                context.Request.ContentType = request.Headers.ContentType!.ToString();
+                context.Request.Body = body;
+                context.Request.Headers.Cookie = cookie;
+                return (await browser.InvoiceMcpRegisterBiller(context.Request, default), context);
             }
 
             static string Hidden(string html, string name)

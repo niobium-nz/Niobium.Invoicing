@@ -16,7 +16,13 @@ internal static class InvoiceMcpOAuthForm
         ValueLengthLimit = 4096,
     };
 
-    internal static async Task<IFormCollection?> ReadAsync(HttpRequest request, CancellationToken cancellationToken)
+    private static readonly FormOptions RegistrationForm = new()
+    {
+        BufferBody = true, BufferBodyLengthLimit = MaxBody, ValueCountLimit = 24,
+        KeyLengthLimit = 64, ValueLengthLimit = 4096,
+    };
+
+    internal static async Task<IFormCollection?> ReadAsync(HttpRequest request, CancellationToken cancellationToken, bool registration = false)
     {
         if (request.QueryString.HasValue || request.ContentLength is > MaxBody
             || (request.Body.CanSeek && request.Body.Length > MaxBody)
@@ -26,7 +32,7 @@ internal static class InvoiceMcpOAuthForm
             return null;
         try
         {
-            return await request.ReadFormAsync(RequestForm, cancellationToken);
+            return await request.ReadFormAsync(registration ? RegistrationForm : RequestForm, cancellationToken);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or BadHttpRequestException)
         {

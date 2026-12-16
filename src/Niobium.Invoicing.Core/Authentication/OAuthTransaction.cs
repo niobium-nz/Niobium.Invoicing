@@ -41,7 +41,19 @@ public enum OAuthTransactionState
     Pending,
     Authorized,
     Redeemed,
+    AwaitingRegistration,
+    Registering,
+    Cancelled,
 }
+
+public enum RegistrationAction
+{
+    Inspect,
+    Submit,
+    Cancel,
+}
+
+public sealed record OAuthRegistration(OAuthAuthorizationRequest Request, OAuthBusinessGrant Grant);
 
 /// <summary>Owns the stored representation of a short-lived, browser-bound authorization transaction.</summary>
 public sealed class OAuthTransaction
@@ -233,8 +245,18 @@ public sealed class OAuthTransaction
     }
 
     internal sealed record StoredTransaction(OAuthAuthorizationRequest Request, string BrowserDigest,
-        OAuthTransactionState State, int Attempts, string? CodeDigest, OAuthBusinessGrant? Grant)
+        OAuthTransactionState State, int Attempts, string? CodeDigest, OAuthBusinessGrant? Grant, Guid? Application = null,
+        Guid? EmailChallenge = null, string? EmailDigest = null)
     {
+        internal StoredTransaction WithEmail(string browserSecret, string email, Guid challenge) => this with
+        {
+            EmailChallenge = challenge,
+            EmailDigest = Digest($"{browserSecret}|{Application:D}|{email}|{challenge:N}"),
+        };
+
+        internal Guid? EmailFor(string browserSecret, string email) => EmailDigest is { } expected && EmailChallenge is Guid id
+            && FixedEquals(expected, Digest($"{browserSecret}|{Application:D}|{email}|{id:N}")) ? id : null;
+
         internal bool MatchesBrowser(string secret) => IsHandle(secret) && FixedEquals(BrowserDigest, Digest(secret));
 
         internal bool MatchesAuthorizationCode(string code) => CodeDigest is { } digest && FixedEquals(digest, Digest(code));

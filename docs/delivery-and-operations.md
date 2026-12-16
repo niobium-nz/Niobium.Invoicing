@@ -56,58 +56,25 @@ The listener becomes active only when installed on the default branch. The initi
 ### GitHub environment setting names
 
 Use common runtime names with independent values. Prefix inputs used only for
-verification with `TEST_` even for production smoke tests. See [the migration
-table](environment-configuration.md#transition-from-the-pilot). The pilot
-descriptions below document the release at `5c51c47`. Keep customer sign-in
-disabled in production until [public enrollment](identity-business-binding.md)
-replaces the existing binding. Never assign customers through fixtures.
+verification with `TEST_` even for production smoke tests. Keep
+[runner inputs](environment-configuration.md#required-environment-settings)
+out of authorization, Profile permissions and app settings.
 
 ### Retiring customer Entra access
 
-Record [real ChatGPT verification](authentication-rollout.md#chatgpt-verification-before-cutover)
-before deploying the removal. A new feature deployment with a different SHA
-switches off the selected TEST pilot. The replacement workflow stops projecting
-`APPSETTING_INVOICEMCPENTRACONFIGURATION` into Key Vault. The worker ignores
-any remaining customer Entra configuration. Removing a workflow reference
+The customer flow uses Identity assertions and Invoicing-issued MCP access
+tokens. Preserve the separate Profile workload grant, Function App managed
+identity and Azure deployment credentials. Removing a workflow reference
 does not delete stored secrets or app registrations.
 
-Check the disabled discovery responses and Profile access in Azure TEST.
-Keep the Profile workload grant, Function App managed identity and Azure
-deployment credentials. Follow the [reviewed workflow process](pr-approval-handoff.md)
-for changes to the protected deployment definition.
+### Public registration workflow
 
-### Staged public registration workflow
-
-The [reviewed deployment definition](../.github/reviewed-pipelines/azure-deploy.yml)
-is data for review. The [installed workflow](../.github/workflows/azure-deploy.yml)
-still controls deployment. Keep its current variables until activation succeeds.
-
-1. Review the staged file, [publisher checks](../scripts/test-publisher.cjs),
-   [settings projection](../scripts/deployment_identity.py) and both versions of
-   the deployed tests. The readiness controller compares all five current blobs
-   and accepts only this exact replacement workflow on an unchanged predecessor.
-   Neither runner may skip its deployed tests. The active workflow exercises the
-   current single-account expectations. The proposed workflow tests two distinct
-   users under the primary app. It also tests a second app when configured.
-2. Stage the [renamed integration inputs](environment-configuration.md#transition-from-the-pilot)
-   and verify the Identity managed identity grants for the same tier. The
-   primary `IDENTITY_APPLICATION_ID` and any comma-separated
-   `IDENTITY_ADDITIONAL_APPLICATION_IDS` are registered management groups.
-   Identity trusts the managed identity for Profile operations across all
-   apps in this tier. Invoicing authorizes the selected user and group.
-   Preserve separate grants needed by existing queue integrations.
-3. For shared TEST use `MCP_OAUTH_ACCESS` set to `read` or `read-draft` to
-   exercise sign-in, or `disabled` to verify discovery is absent. An empty
-   mode defaults to disabled. Configure a dedicated client in each enabled
-   environment. For application exchange, supply `IDENTITY_EXCHANGE_CLIENT_ID`
-   and `IDENTITY_EXCHANGE_RESOURCE` together. TEST requires both. PROD can
-   keep exchange off independently of MCP.
-4. Install the staged bytes with the registration endpoints in a second PR.
-   Retire the temporary predecessor exception and the old test expectations.
-   Verify both the default Function App URL and the approved public host at
-   the actual feature commit. Record interactive sign-in separately from
-   discovery and disabled tests. Verify a subsequent eligible revision with
-   the same TEST mode. Keep production verification read-only.
+The [Azure deployment](../.github/workflows/azure-deploy.yml) uses
+[the settings projection](../scripts/deployment_identity.py) in TEST and PROD.
+Changes to a protected pipeline must be reviewed before activation. Stage the
+new bytes as data in a separate PR. The main controller can then verify the
+exact replacement against its immutable predecessor. After activation,
+retire the one-time allowance and verify equality with main.
 
 #### Removing obsolete authorization settings
 
@@ -194,50 +161,58 @@ Never reuse or reset an existing account for these tests.
 
 ### TEST Identity exchange workflow activation
 
-The Invoicing application infrastructure selects the Identity TEST Profile
-origin and the Function App's managed identity for the TEST deployment. This
-lets the existing first-issuance test exercise the permanent reference biller
-against its approved TEST Profile grant.
-
-The active workflow projects the approved Identity TEST issuer, signing public
-key, application, exchange client, resource and biller binding. Its candidate
-and immutable-main runners each use Azure login to read the two dedicated
-sign-in fixtures in the TEST vault, sign in to the fixed Identity TEST origin
-and pass freshly issued assertions to the deployed test process. Passwords and
-assertions stay in the protected runner processes.
-
-The activation installs the reviewed staged Git blob and retires its temporary
-pins. Later feature runs authenticate their active pipeline against exact main.
+Use the [approved TEST hostname](authentication-rollout.md#chatgpt-verification-before-cutover)
+and confirm the actual revision before accessing any synthetic fixture. Run
+the application exchange checks with freshly verified users under two
+registered applications. Require a new profile in each suite and a successful
+repeat sign-in. Keep the production invoice verification read-only.
 
 ### Invoicing-owned MCP OAuth TEST workflow
 
-The TEST deployment uses the environment's `CUSTOM_DOMAIN_NAME` for the
-public invoice URL, OAuth issuer and MCP resource. Check the hostname against
-the approved TEST origin before publishing. The deployed test checks the
-commit on [the public host](https://test.api.invoicing.niobium.co.nz/health)
-as well as the Azure default host. A working Azure hostname alone cannot
-verify public DNS, TLS, discovery or sign-in.
-
-The reviewed workflow projects the approved OAuth registration and signing key
-for one configured TEST commit. It uses the existing TEST Identity mapping and
-passes the mapped sign-in to the candidate test process for that commit. The
-reviewed-main runner receives a public-pilot marker for discovery verification.
-The activation installs the reviewed workflow against the pinned predecessor.
-Subsequent runs authenticate the pipeline against the immutable main commit.
-Before setting the pilot commit, confirm the ChatGPT registration and verify that
-the selected code includes the browser flow and deployed OAuth case.
-[Deployment workflow](../.github/workflows/azure-deploy.yml) · [TEST settings](environment-configuration.md#invoicing-owned-mcp-oauth-test-pilot)
+Use the [TEST settings](environment-configuration.md#invoicing-owned-mcp-oauth-in-test).
+The desired mode stays in the GitHub environment across deployments.
+Both runners verify the expected HTTPS origin and commit before testing
+discovery. An enabled run requires the trusted runner to complete sign-in and
+code redemption. A disabled run must prove that discovery is unavailable.
+Verify [ChatGPT](authentication-rollout.md#chatgpt-verification-before-cutover)
+separately. Scope changes and rotation require deployment and reconnection.
 
 ### Production MCP OAuth
 
-The installed [production workflow](../.github/workflows/azure-deploy.yml)
-still recognizes the [single-account inventory](environment-configuration.md#production-mcp-oauth).
-Leave `MCP_OAUTH_ACCESS` blank or `disabled`. The staged definition is
-inactive and is missing the corresponding registration service changes.
-Future activation instructions must accompany the reviewed release for
-#94, #95 and #98 after testing the registered apps, user registration,
-client callback, scopes and ownership in TEST. Do not use this pilot for
-that rollout. Production checks remain read-only.
+The [production publish step](../.github/workflows/azure-deploy.yml) reads
+the [production settings](environment-configuration.md#production-mcp-oauth).
+Customer sign-in defaults to disabled. An unrecognized access setting or
+incomplete enabled configuration fails before packaging. The approved origin
+is `https://api.invoicing.niobium.co.nz`. The workflow registers one
+confidential client with an exact callback and a limit of 16 authorization
+starts per minute. The selected mode limits the client's scopes. The verified
+user can act only for their own registered biller. The app receives the client secret's SHA-256 digest.
+
+On first activation the Function App can restart as soon as its settings
+change. Before provisioning, the workflow checks the existing production vault
+in the selected resource group and creates the dedicated key if missing.
+It verifies that the deployment identity can read a Base64 value of at least
+32 bytes. If this check fails the workflow stops before changing app settings.
+Confirm the Function App's managed identity has its own vault read grant.
+The reviewed helper compares the configured key to the current value and
+writes a new version only when needed. The Function App uses an explicit
+versioned reference. Confirm readback and keep key material out of logs.
+
+To activate or change access, set `MCP_OAUTH_ACCESS` in the Invoicing
+`prod` environment after verifying all inputs. Deploy through the normal
+merged-PR workflow. For a settings-only change, use **Re-run all jobs** on
+the Azure Deployment production run for the current merge commit on `main`.
+Confirm the workflow in that revision includes the production OAuth settings.
+An old run can redeploy obsolete code and a feature push selects TEST.
+Avoid editing the Function App directly because provisioning replaces those
+settings.
+
+Confirm the production job and its five read-only checks pass on that
+commit. Follow the [private plugin verification](authentication-rollout.md#production-chatgpt-connection)
+separately. Enabling the authority should make the public discovery metadata
+available. A 404 on the verified host is consistent with disabled OAuth.
+Check the selected environment, grant and deployed commit before rotating
+credentials.
 
 To withdraw access, select `disabled` and redeploy the current release.
 Disconnect the plugin. Changing `read-draft` to `read` affects new grants.
@@ -280,7 +255,7 @@ The connected GitHub identity cannot administer repository rules or Actions perm
 
 ## Real-environment integration and configuration
 
-The [GitHub environment configuration inventory](environment-configuration.md) is the operator and onboarding reference for the existing `REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID`, `TEST_NOTIFICATION_RECIPIENT` and production `REFERENCE_INVOICE_TOKEN` settings. Reuse the approved identities in Invoicing-owned tests. Keep invoice-specific end-to-end checks here; Notification owns generic service tests and must not import these invoice fixtures. The production token is still required by the read-only client.
+The [GitHub environment configuration inventory](environment-configuration.md) is the operator and onboarding reference for the existing `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID`, `TEST_NOTIFICATION_RECIPIENT` and production `TEST_INVOICE_TOKEN` settings. Reuse the approved identities in Invoicing-owned tests. Keep invoice-specific end-to-end checks here; Notification owns generic service tests and must not import these invoice fixtures. The production token is still required by the read-only client.
 
 The test function uses its normal `niobiumnotify-sb-test.servicebus.windows.net` namespace. Tests never receive or complete messages from the Notification service's queue. They send one invoice notification to the approved `TEST_NOTIFICATION_RECIPIENT` **environment secret**, using a test biller, and wait for Invoicing's persisted enqueue acknowledgement. That verifies the real outgoing transport; `Delivered` still does not prove the email provider accepted or delivered a message. Provider receipts remain outside this repository's observable contract.
 
@@ -288,13 +263,11 @@ The test workflow reads and preserves its existing signing key instead of rotati
 
 Before test provisioning, `scripts/test-resources.py configure` reads the existing data-account key with the workflow's Azure identity and exports the masked runner setting `APPSETTING_KV_STORAGETABLEOPTIONS__KEY`. The generic settings and Key Vault hooks supply the runtime SAS issuer through the existing vault. No application-specific secret parameter or test-only setting is declared in the reusable Function App module. This does not rotate a storage key or add a resource. Production keeps its existing GitHub environment-secret projection. The deployed resource-token case must prove the returned credential reads only its owned partition and rejects writes; a 503 response is a failure, not an unavailable-test skip.
 
-Supply `REFERENCE_INVOICE_BILLER` and `REFERENCE_INVOICE_ID` together.
-The deployment also uses the biller for the approved Identity binding.
-Both suites receive the existing runner names `TEST_INVOICE_BILLER` and
-`TEST_INVOICE_ID`. Keep the approved reference invoice in place.
+Supply `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` together.
+Both suites use the pair only to exercise existing invoice behavior. Keep the approved reference invoice in place.
 Temporary case records are cleaned up separately.
 
-Production requires its **own existing** test fixture using environment variables `REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID` and environment secret `REFERENCE_INVOICE_TOKEN`. The production test command is:
+Production requires its **own existing** test fixture using environment variables `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID` and environment secret `TEST_INVOICE_TOKEN`. The production test command is:
 
 ```sh
 python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json

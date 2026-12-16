@@ -14,7 +14,7 @@ from uuid import uuid4
 import deployment_identity as policy
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github/reviewed-pipelines/azure-deploy.yml"
+WORKFLOW = ROOT / ".github/workflows/azure-deploy.yml"
 OAUTH = "APPSETTING_INVOICEMCPOAUTHOPTIONS__"
 APPS = "APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__"
 CLIENT = OAUTH + "CLIENTS__0__"

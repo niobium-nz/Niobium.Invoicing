@@ -18,21 +18,18 @@ using Niobium.Platform.Identity;
 namespace Niobium.Invoicing.Integration.Tests;
 
 [TestClass]
-public sealed class InvoiceIdentityExchangeTests
+public sealed partial class InvoiceIdentityExchangeTests
 {
     [TestMethod]
-    public async Task Exchange_uses_business_binding_for_roles_entitlements_and_issued_identity()
+    public async Task Exchange_uses_verified_ownership_for_roles_entitlements_and_issued_identity()
     {
         using Fixture fixture = new();
         Dictionary<string, string> form = fixture.Form();
-        // These untrusted inputs and assertion roles must not become authority.
-        form["biller"] = Guid.NewGuid().ToString();
-        form["tenant"] = Guid.NewGuid().ToString();
         DefaultHttpContext context = await fixture.Invoke(form);
         Assert.AreEqual(StatusCodes.Status200OK, context.Response.StatusCode);
         Assert.AreEqual(fixture.Group, fixture.IssuedTenant);
         Assert.AreEqual(fixture.Biller.ToKey(), fixture.IssuedSubject);
-        Assert.AreNotEqual(fixture.App, fixture.IssuedTenant);
+        Assert.AreEqual(fixture.App, fixture.IssuedTenant);
         CollectionAssert.AreEqual(new[] { "User" }, fixture.IssuedRoles!);
         Assert.IsTrue(fixture.IssuedClaims!.Any(c => c.Key == "IdentitySubject" && c.Value == fixture.Subject.ToString("D")));
         Assert.IsTrue(fixture.IssuedClaims!.Any(c => c.Key == "InvoicingExchangeResource" && c.Value == fixture.Bindings.ExchangeResource));
@@ -49,20 +46,15 @@ public sealed class InvoiceIdentityExchangeTests
     }
 
     [TestMethod]
-    [DataRow("read", "invoicing.mcp.read", "invoicing.mcp.read")]
-    [DataRow("read", "invoicing.mcp.read invoicing.mcp.draft", "invoicing.mcp.read")]
-    [DataRow("draft", "invoicing.mcp.read", "invoicing.mcp.read")]
-    [DataRow("draft", "invoicing.mcp.read invoicing.mcp.draft", "invoicing.mcp.read invoicing.mcp.draft")]
-    [DataRow("unmapped", "invoicing.mcp.read", null)]
-    [DataRow("bad-signature", "invoicing.mcp.read", null)]
-    [DataRow("challenge", "invoicing.mcp.read", null)]
-    [DataRow("unentitled", "invoicing.mcp.read", null)]
-    [DataRow("unicode", "invoicing.mcp.read", "invoicing.mcp.read")]
-    public async Task Browser_password_sign_in_grants_only_the_approved_mapped_scopes(string scenario, string scopes, string? expected)
+    [DataRow("registered", true)]
+    [DataRow("new-user", true)]
+    [DataRow("bad-signature", false)]
+    [DataRow("other-application", false)]
+    [DataRow("challenge", false)]
+    [DataRow("unicode", true)]
+    public async Task Browser_login_verifies_the_selected_application_and_accepts_any_valid_user(string scenario, bool expected)
     {
         using Fixture fixture = new();
-        fixture.Bindings.Bindings[0].MayReadMcp = scenario != "unentitled";
-        fixture.Bindings.Bindings[0].MayCreateMcpDrafts = scenario == "draft";
         string account = scenario == "unicode" ? "mātauranga" : "synthetic-account";
         string password = scenario == "unicode" ? "téstpässwórd" : "test-only-password";
         int calls = 0;
@@ -82,7 +74,8 @@ public sealed class InvoiceIdentityExchangeTests
             else
                 response.Headers.TryAddWithoutValidation("Authorization", "Bearer " + fixture.Assertion(scenario switch
                 {
-                    "unmapped" => "subject",
+                    "new-user" => "subject",
+                    "other-application" => "application",
                     "bad-signature" => "signature",
                     _ => "valid",
                 }));
@@ -91,17 +84,47 @@ public sealed class InvoiceIdentityExchangeTests
         {
             BaseAddress = new Uri("https://identity.example.invalid"),
         };
-        InvoiceMcpIdentityLogin login = new(client, fixture.Parser,
-            new InvoiceIdentityResolver(Microsoft.Extensions.Options.Options.Create(fixture.Bindings)), fixture.ConfiguredIdentity);
-
-        OAuthBusinessGrant? grant = await login.AuthenticateAsync(account, password, scopes, default);
+        InvoiceMcpIdentityLogin login = new(client, fixture.Resolver);
+        BillerAccount? result = await login.AuthenticateAsync(fixture.App, account, password, default);
         Assert.AreEqual(1, calls);
-        if (expected == null)
+        if (!expected)
+            Assert.IsNull(result);
+        else
         {
-            Assert.IsNull(grant);
-            return;
+            Assert.AreEqual(fixture.App, result!.ApplicationId);
+            Assert.AreEqual(scenario == "new-user" ? fixture.SecondSubject : fixture.Subject, result.UserId);
         }
-        Assert.AreEqual(new OAuthBusinessGrant(fixture.Subject, fixture.Biller, fixture.Group, expected), grant);
+    }
+
+    [TestMethod]
+    public async Task Email_is_available_on_each_registered_app_and_rejects_unknown_apps()
+    {
+        using Fixture fixture = new();
+        fixture.Bindings.Applications = [fixture.App, fixture.OtherApp];
+        Guid challenge = Guid.NewGuid();
+        int count = 0;
+        using HttpClient client = new(new IdentityResponse(request =>
+        {
+            ++count;
+            Assert.AreEqual(HttpMethod.Post, request.Method);
+            Guid expected = count == 1 ? fixture.App : fixture.OtherApp;
+            Assert.AreEqual($"https://identity.example.invalid/applications/{expected:D}/email-challenges", request.RequestUri!.AbsoluteUri);
+            Assert.IsTrue(request.Headers.CacheControl?.NoStore == true);
+            Assert.IsNull(request.Headers.Authorization);
+            return new HttpResponseMessage(HttpStatusCode.Accepted)
+            {
+                Content = System.Net.Http.Json.JsonContent.Create(new { challengeId = challenge }),
+            };
+        })) { BaseAddress = new Uri("https://identity.example.invalid") };
+        InvoiceMcpIdentityLogin login = new(client, fixture.Resolver);
+        const string email = "person@example.invalid";
+        Assert.AreEqual(HttpStatusCode.NotFound, (await login.RequestEmailAsync(Guid.NewGuid(), email, default)).Status);
+        Assert.IsNull(await login.VerifyEmailAsync(Guid.NewGuid(), email, challenge, "12345678", default));
+        Assert.IsNull(await login.VerifyEmailAsync(fixture.OtherApp, email, challenge, "1234567", default));
+        Assert.AreEqual(0, count);
+        foreach (var app in fixture.Bindings.Applications)
+            Assert.AreEqual(new EmailRequest(HttpStatusCode.Accepted, challenge), await login.RequestEmailAsync(app, email, default));
+        Assert.AreEqual(2, count);
     }
 
     [TestMethod]
@@ -116,23 +139,22 @@ public sealed class InvoiceIdentityExchangeTests
     }
 
     [TestMethod]
-    public async Task Missing_binding_never_falls_back_to_framework_application_as_tenant_issuance()
+    public async Task Missing_registration_never_falls_back_to_framework_issuance()
     {
         using Fixture fixture = new();
-        fixture.Bindings.Bindings = [];
+        fixture.Bindings.Applications = [];
         DefaultHttpContext context = await fixture.Invoke(fixture.Form());
         fixture.AssertDenied(context, "invalid_grant");
     }
 
     [TestMethod]
     [DataRow("application")]
-    [DataRow("subject")]
     [DataRow("issuer")]
     [DataRow("signature")]
     [DataRow("expired")]
     [DataRow("future")]
     [DataRow("algorithm")]
-    public async Task Invalid_or_unmapped_assertions_cannot_read_entitlements(string variant)
+    public async Task Invalid_assertions_cannot_read_entitlements(string variant)
     {
         using Fixture fixture = new();
         Dictionary<string, string> form = fixture.Form();
@@ -148,6 +170,10 @@ public sealed class InvoiceIdentityExchangeTests
     [DataRow("grant_type", "authorization_code", "unsupported_grant_type")]
     [DataRow("subject_token_type", "urn:ietf:params:oauth:token-type:id_token", "invalid_request")]
     [DataRow("actor_token", "synthetic", "invalid_request")]
+    [DataRow("biller", "spoof", "invalid_request")]
+    [DataRow("tenant", "spoof", "invalid_request")]
+    [DataRow("ManagementGroupID", "spoof", "invalid_request")]
+    [DataRow("application", "spoof", "invalid_request")]
     [DataRow("client_secret", "synthetic", "invalid_client")]
     public async Task Unsupported_client_target_or_protocol_cannot_obtain_a_token(string field, string value, string error)
     {
@@ -200,20 +226,53 @@ public sealed class InvoiceIdentityExchangeTests
     }
 
     [TestMethod]
-    public void Duplicate_bindings_or_conflicting_business_groups_fail_validation()
+    public void Empty_or_duplicated_application_identifiers_fail_validation()
     {
         using Fixture fixture = new();
-        InvoiceIdentityBinding original = fixture.Bindings.Bindings[0];
-        fixture.Bindings.Bindings = [original, original];
+        fixture.Bindings.Applications = [fixture.App, fixture.App];
         Assert.IsFalse(fixture.Bindings.IsValid());
-        fixture.Bindings.Bindings = [original, new InvoiceIdentityBinding
-        {
-            IdentityApplicationId = fixture.App, IdentitySubjectId = Guid.NewGuid(),
-            BillerId = fixture.Biller, ManagementGroupId = Guid.NewGuid(),
-        }];
+        fixture.Bindings.Applications = [Guid.Empty];
         Assert.IsFalse(fixture.Bindings.IsValid());
-        fixture.Bindings.Bindings = [new InvoiceIdentityBinding()];
-        Assert.IsFalse(fixture.Bindings.IsValid());
+    }
+
+    [TestMethod]
+    public async Task Application_selection_is_mandatory_with_multiple_groups_and_cannot_override_signed_claims()
+    {
+        using Fixture fixture = new();
+        fixture.Bindings.Applications = [fixture.App, fixture.OtherApp];
+        fixture.AssertDenied(await fixture.Invoke(fixture.Form()), "invalid_grant");
+        fixture.AssertDenied(await fixture.Invoke(fixture.Form(), configure: c =>
+            c.Request.Headers[InvoiceIdentityResolver.ApplicationHeader] = fixture.OtherApp.ToString()), "invalid_grant");
+        fixture.AssertDenied(await fixture.Invoke(fixture.Form(), configure: c =>
+            c.Request.Headers[InvoiceIdentityResolver.ApplicationHeader] = Guid.NewGuid().ToString()), "invalid_grant");
+        Dictionary<string, string> second = fixture.Form();
+        second["subject_token"] = fixture.Assertion("second");
+        var response = await fixture.Invoke(second, configure: c =>
+            c.Request.Headers[InvoiceIdentityResolver.ApplicationHeader] = fixture.OtherApp.ToString());
+        Assert.AreEqual(200, response.Response.StatusCode);
+        Assert.AreEqual(fixture.OtherApp, fixture.IssuedTenant);
+        Assert.AreEqual(fixture.SecondSubject.ToKey(), fixture.IssuedSubject);
+        var first = await fixture.Invoke(fixture.Form(), configure: c =>
+            c.Request.Headers[InvoiceIdentityResolver.ApplicationHeader] = fixture.App.ToString());
+        Assert.AreEqual(200, first.Response.StatusCode);
+        Assert.AreEqual(fixture.App, fixture.IssuedTenant);
+        Assert.AreEqual(fixture.Subject.ToKey(), fixture.IssuedSubject);
+    }
+
+    [TestMethod]
+    public async Task A_second_user_can_register_and_exchange_without_configuration_changes()
+    {
+        using Fixture fixture = new();
+        var form = fixture.Form();
+        form["subject_token"] = fixture.Assertion("subject");
+        var account = new BillerAccount(fixture.App, fixture.SecondSubject);
+        fixture.Registration.Setup(r => r.CheckAsync(account, It.IsAny<CancellationToken>())).ReturnsAsync(RegistrationStatus.Missing);
+        fixture.AssertDenied(await fixture.Invoke(form), "registration_required");
+        fixture.Registration.Setup(r => r.CheckAsync(account, It.IsAny<CancellationToken>())).ReturnsAsync(RegistrationStatus.Active);
+        var response = await fixture.Invoke(form);
+        Assert.AreEqual(200, response.Response.StatusCode);
+        Assert.AreEqual(fixture.SecondSubject.ToKey(), fixture.IssuedSubject);
+        fixture.Roles.Verify(r => r.ForBillerAsync(fixture.App, fixture.SecondSubject, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     private sealed class IdentityResponse(Func<HttpRequestMessage, HttpResponseMessage> createResponse) : HttpMessageHandler
@@ -225,7 +284,7 @@ public sealed class InvoiceIdentityExchangeTests
         }
     }
 
-    private sealed class Fixture : IDisposable
+    internal sealed class Fixture : IDisposable
     {
         private const string ApiAudience = "Niobium.Invoicing.Client.Test";
         private const string Resource = "https://invoicing.example.invalid/api";
@@ -236,12 +295,16 @@ public sealed class InvoiceIdentityExchangeTests
         private readonly InvoiceAccessTokenMiddleware middleware;
         public readonly Guid App = Guid.NewGuid();
         public readonly Guid Subject = Guid.NewGuid();
-        public readonly Guid Biller = Guid.NewGuid();
-        public readonly Guid Group = Guid.NewGuid();
+        public Guid Biller => Subject;
+        public Guid Group => App;
+        public readonly Guid SecondSubject = Guid.NewGuid();
+        public readonly Guid OtherApp = Guid.NewGuid();
+        public readonly Mock<IBillerRegistration> Registration = new(MockBehavior.Strict);
+        public readonly InvoiceIdentityResolver Resolver;
         public readonly Mock<IInvoiceApplicationRoles> Roles = new(MockBehavior.Strict);
         public readonly Mock<IEntitlementDescriptor> Descriptor = new();
         public readonly Mock<ITokenBuilder> Builder = new(MockBehavior.Strict);
-        public readonly InvoiceIdentityBindingOptions Bindings;
+        public readonly InvoiceIdentityOptions Bindings;
         public readonly IOptions<IdentityServiceOptions> ConfiguredIdentity;
         public readonly PrincipalParser Parser;
         public Guid IssuedTenant { get; private set; }
@@ -261,15 +324,16 @@ public sealed class InvoiceIdentityExchangeTests
             };
             ConfiguredIdentity = Microsoft.Extensions.Options.Options.Create(options);
             Parser = new PrincipalParser(ConfiguredIdentity);
-            Bindings = new InvoiceIdentityBindingOptions
+            Bindings = new InvoiceIdentityOptions
             {
                 ExchangeResource = Resource,
-                Bindings = [new InvoiceIdentityBinding
-                {
-                    IdentityApplicationId = App, IdentitySubjectId = Subject,
-                    BillerId = Biller, ManagementGroupId = Group,
-                }],
+                Applications = [App],
             };
+            Resolver = new InvoiceIdentityResolver(Microsoft.Extensions.Options.Options.Create(Bindings), Parser);
+            Registration.Setup(r => r.CheckAsync(It.IsAny<BillerAccount>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(RegistrationStatus.Active);
+            Roles.Setup(r => r.ForBillerAsync(It.IsAny<Guid>(), SecondSubject, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Array.Empty<string>());
             Roles.Setup(r => r.ForBillerAsync(Group, Biller, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Array.Empty<string>());
             Descriptor.Setup(d => d.CanDescribe(Group, Biller, "User")).Returns(true);
@@ -289,7 +353,7 @@ public sealed class InvoiceIdentityExchangeTests
                 }).ReturnsAsync(issued);
             middleware = new InvoiceAccessTokenMiddleware(Roles.Object,
                 new Lazy<IEnumerable<IEntitlementDescriptor>>(() => [Descriptor.Object]), Builder.Object,
-                Parser, new InvoiceIdentityResolver(Microsoft.Extensions.Options.Options.Create(Bindings)),
+                Registration.Object, Resolver,
                 Microsoft.Extensions.Options.Options.Create(Bindings), ConfiguredIdentity);
         }
 
@@ -298,7 +362,7 @@ public sealed class InvoiceIdentityExchangeTests
 
         public string Assertion(string variant = "valid")
         {
-            Guid app = variant == "application" ? Guid.NewGuid() : App;
+            Guid app = variant == "application" ? Guid.NewGuid() : variant == "second" ? OtherApp : App;
             return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
             {
                 Issuer = variant == "issuer" ? "https://other.example.invalid" : Issuer,
@@ -306,7 +370,7 @@ public sealed class InvoiceIdentityExchangeTests
                 Claims = new Dictionary<string, object>
                 {
                     [ClaimTypes.GroupSid] = app.ToString(),
-                    [ClaimTypes.Sid] = (variant == "subject" ? Guid.NewGuid() : Subject).ToString(),
+                    [ClaimTypes.Sid] = (variant is "subject" or "second" ? SecondSubject : Subject).ToString(),
                     [ClaimTypes.Role] = "UNTRUSTED-ADMIN",
                 },
                 IssuedAt = DateTime.UtcNow.AddHours(-1),

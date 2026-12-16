@@ -66,33 +66,144 @@ jobs:
           path: artifacts/
           if-no-files-found: error
 
-  test:
-    name: Deploy test and run integration
-    if: github.event_name == 'push'
+  publisher:
+    name: Verify deployment source on reviewed main
     needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      main: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - id: source
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const trustedSha = (await exec.getExecOutput('git', ['rev-parse', 'HEAD'])).stdout.trim();
+            await require('./scripts/test-publisher.cjs').authorizePublisher({
+              github, context, trustedSha, triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR
+            });
+            core.setOutput('sha', trustedSha);
+
+  prepare:
+    name: Prepare TEST OAuth on reviewed main
+    needs: publisher
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: test
     permissions:
       contents: read
+      actions: read
+      id-token: write
+    outputs:
+      publisher-fingerprint: ${{ steps.principals.outputs.fingerprint }}
+      digest: ${{ steps.registration.outputs.digest }}
+      reference: ${{ steps.registration.outputs.reference }}
+      access: ${{ steps.registration.outputs.access }}
+      location: ${{ vars.AZURE_LOCATION }}
+      issuer: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
+      public-key: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
+      client: ${{ vars.MCP_OAUTH_CLIENT_ID }}
+      callback: ${{ vars.MCP_OAUTH_CALLBACK }}
+      resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
+      biller: ${{ vars.TEST_INVOICE_BILLER }}
+      invoice: ${{ vars.TEST_INVOICE_ID }}
+      application: ${{ vars.IDENTITY_APPLICATION_ID }}
+      additional: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS }}
+      exchange-client: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
+      exchange-resource: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.publisher.outputs.main }}
+          persist-credentials: false
+      - name: Verify the TEST deployment run and publisher
+        uses: actions/github-script@v8
+        env:
+          ACCESS_POLICY: ${{ vars.MCP_OAUTH_ACCESS }}
+        with:
+          script: |
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
+              github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
+              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
+            });
+      - name: Record the shared TEST Azure identity
+        id: principals
+        env:
+          PUBLISHER_CLIENT: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          PUBLISHER_TENANT: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          PUBLISHER_SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          from uuid import UUID
+          import os
+          ids = [UUID(os.environ[key]) for key in ('PUBLISHER_CLIENT', 'PUBLISHER_TENANT', 'PUBLISHER_SUBSCRIPTION')]
+          if any(not identifier.int for identifier in ids):
+              raise SystemExit("Invalid TEST Azure identity.")
+          scope = b''.join(identifier.bytes for identifier in ids)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              print('fingerprint=' + sha256(scope).hexdigest(), file=out)
+          PY
+      - name: Azure login
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+      - id: registration
+        name: Validate the client and resolve the versioned signing key
+        env:
+          AZURE_ENV_NAME: test
+          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          CUSTOM_DOMAIN_NAME: ${{ secrets.CUSTOM_DOMAIN_NAME }}
+          IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
+          IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS }}
+          IDENTITY_ASSERTION_ISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
+          IDENTITY_ASSERTION_PUBLIC_KEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
+          IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
+          IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
+          MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
+          MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
+          MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
+          MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
+          MCP_OAUTH_SIGNING_KEY: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_SIGNING_KEY || '' }}
+        run: python3 scripts/deployment_identity.py prepare-test
+      - name: Grant the shared OIDC identity read access to the TEST Login table
+        run: |
+          az deployment group create --resource-group rg-niobium-identity-test \
+            --template-file infra/test-login-reader.bicep --name invoicing-test-login-reader \
+            --only-show-errors --output none
+
+  deploy-test:
+    name: Publish the approved TEST revision
+    if: github.event_name == 'push'
+    needs: [publisher, prepare]
+    runs-on: ubuntu-latest
+    environment: test
+    permissions:
+      contents: read
+      actions: read
       id-token: write
     env:
       AZURE_ENV_NAME: test
       APP_SHORT_NAME: niobiuminvoicing
-      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_RESOURCE_GROUP: ${{ needs.prepare.outputs.resource-group }}
       SERVICE_BUS_QUEUE_NAMES: 'issueinvoicecommand'
     steps:
       - &check_test_settings
         name: Validate required TEST settings
         env:
-          REQUIRED_IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
-          REQUIRED_IDENTITY_ASSERTION_ISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
-          REQUIRED_IDENTITY_ASSERTION_PUBLIC_KEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
-          REQUIRED_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
-          REQUIRED_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
-          REQUIRED_IDENTITY_MAPPED_SUBJECT_ID: ${{ vars.IDENTITY_MAPPED_SUBJECT_ID }}
-          REQUIRED_REFERENCE_MANAGEMENT_GROUP_ID: ${{ vars.REFERENCE_MANAGEMENT_GROUP_ID }}
-          REQUIRED_REFERENCE_INVOICE_BILLER: ${{ vars.REFERENCE_INVOICE_BILLER }}
-          REQUIRED_REFERENCE_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID }}
+          REQUIRED_IDENTITY_APPLICATION_ID: ${{ needs.prepare.outputs.application }}
+          REQUIRED_IDENTITY_ASSERTION_ISSUER: ${{ needs.prepare.outputs.issuer }}
+          REQUIRED_IDENTITY_ASSERTION_PUBLIC_KEY: ${{ needs.prepare.outputs.public-key }}
+          REQUIRED_IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
+          REQUIRED_IDENTITY_EXCHANGE_RESOURCE: ${{ needs.prepare.outputs.exchange-resource }}
+          REQUIRED_TEST_INVOICE_BILLER: ${{ needs.prepare.outputs.biller }}
+          REQUIRED_TEST_INVOICE_ID: ${{ needs.prepare.outputs.invoice }}
         run: &check_settings |
           python3 - <<'PY'
           import os
@@ -106,6 +217,39 @@ jobs:
           print("Validated required environment settings.")
           PY
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.publisher.outputs.main }}
+          persist-credentials: false
+      - name: Recheck the TEST run and publisher before loading candidate code or signing in to Azure
+        uses: actions/github-script@v8
+        env:
+          ACCESS_POLICY: ${{ needs.prepare.outputs.access }}
+        with:
+          script: |
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
+              github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
+              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
+            });
+      - &check_test_publisher
+        name: Check the protected TEST publisher before Azure login
+        env:
+          PUBLISHER_CLIENT: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          PUBLISHER_TENANT: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          PUBLISHER_SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+          PREPARED_PUBLISHER: ${{ needs.prepare.outputs.publisher-fingerprint }}
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          from uuid import UUID
+          import os
+          scope = b''.join(UUID(os.environ[key]).bytes for key in ('PUBLISHER_CLIENT', 'PUBLISHER_TENANT', 'PUBLISHER_SUBSCRIPTION'))
+          if sha256(scope).hexdigest() != os.environ['PREPARED_PUBLISHER']:
+              raise SystemExit("TEST publisher changed during deployment.")
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.x.x'
@@ -113,191 +257,108 @@ jobs:
       - name: Azure login
         uses: azure/login@v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
       - name: azd login
-        run: azd auth login --federated-credential-provider github --client-id ${{ secrets.AZURE_CLIENT_ID }} --tenant-id ${{ secrets.AZURE_TENANT_ID }}
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+        run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
       - name: Load existing test signing configuration
         run: python scripts/test-resources.py configure
-      # During migration, accept the previous names for existing settings in this environment.
-      # TEST_* runner inputs below are private to the test harness.
       - name: Publish
         env:
-          AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+          AZURE_LOCATION: ${{ needs.prepare.outputs.location }}
           AZURE_ENV_NAME: 'test'
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-          AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_RESOURCE_GROUP: ${{ needs.prepare.outputs.resource-group }}
           IS_INTERACTIVE_DEPLOYER: false
           CUSTOM_DOMAIN_NAME: ${{ secrets.CUSTOM_DOMAIN_NAME }}
           APPSETTING_SERVICE_NAME: 'Niobium.Invoicing.Server.Test'
           APPSETTING_SERVICE_VERSION: '${{ env.buildVersion }}-prerelease'
           APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENAUDIENCE: 'Niobium.Invoicing.Client.Test'
           APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENISSUER: 'Niobium.Invoicing.Server.Test'
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.IDENTITY_APPLICATION_ID }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
           APPSETTING_PROFILEOPTIONS__PROFILEAPPID: 'e514f381-77cd-4ce9-ab6c-1a960fc7d9ed'
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENENDPOINT: 'token'
-          APPSETTING_IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__0: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
-          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__EXCHANGERESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
-          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYAPPLICATIONID: ${{ vars.IDENTITY_APPLICATION_ID }}
-          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYSUBJECTID: ${{ vars.IDENTITY_MAPPED_SUBJECT_ID }}
-          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__BILLERID: ${{ vars.REFERENCE_INVOICE_BILLER }}
-          APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MANAGEMENTGROUPID: ${{ vars.REFERENCE_MANAGEMENT_GROUP_ID }}
           APPSETTING_NOTIFICATIONQUEUEOPTIONS__FULLYQUALIFIEDNAMESPACE: 'niobiumnotify-sb-test.servicebus.windows.net'
           APPSETTING_BILLINGOPTIONS__INVOICETOKENSECRETSALT: '1234567890'
-          TEST_MCP_OAUTH_PILOT_COMMIT: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT }}
-          TEST_MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
-          TEST_MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
-          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
-          TEST_MCP_OAUTH_SIGNING_KEY: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.MCP_OAUTH_SIGNING_KEY || '' }}
-        run: |
-          # Reject cross-environment routes before deploying or projecting OAuth settings.
-          if [[ "$CUSTOM_DOMAIN_NAME" != "test.api.invoicing.niobium.co.nz" ]]; then
-            echo 'CUSTOM_DOMAIN_NAME must match the approved Invoicing TEST hostname.' >&2
-            exit 1
-          fi
-          export APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT="https://$CUSTOM_DOMAIN_NAME"
-          for setting in APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER \
-            APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY \
-            APPSETTING_IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__0 APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__EXCHANGERESOURCE \
-            APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYSUBJECTID \
-            APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__BILLERID \
-            APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MANAGEMENTGROUPID; do
-            if [[ -z "${!setting}" ]]; then
-              echo "Missing approved TEST exchange configuration: $setting" >&2
-              exit 1
-            fi
-          done
-          if [[ -n "$TEST_MCP_OAUTH_PILOT_COMMIT" && "$TEST_MCP_OAUTH_PILOT_COMMIT" == "$GITHUB_SHA" ]]; then
-            for setting in TEST_MCP_OAUTH_CLIENT_ID TEST_MCP_OAUTH_CALLBACK TEST_MCP_OAUTH_CLIENT_SECRET TEST_MCP_OAUTH_SIGNING_KEY; do
-              if [[ -z "${!setting}" ]]; then
-                echo "Missing approved TEST MCP OAuth configuration: $setting" >&2
-                exit 1
-              fi
-            done
-            client_secret_digest="$(python3 - <<'PYOAUTH'
-          import base64
-          import hashlib
-          import os
+          IDENTITY_APPLICATION_ID: ${{ needs.prepare.outputs.application }}
+          IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
+          IDENTITY_ASSERTION_ISSUER: ${{ needs.prepare.outputs.issuer }}
+          IDENTITY_ASSERTION_PUBLIC_KEY: ${{ needs.prepare.outputs.public-key }}
+          IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
+          IDENTITY_EXCHANGE_RESOURCE: ${{ needs.prepare.outputs.exchange-resource }}
+          MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
+          MCP_OAUTH_CLIENT_ID: ${{ needs.prepare.outputs.client }}
+          MCP_OAUTH_CALLBACK: ${{ needs.prepare.outputs.callback }}
+          REVIEWED_CLIENT_DIGEST: ${{ needs.prepare.outputs.digest }}
+          REVIEWED_KEY_REFERENCE: ${{ needs.prepare.outputs.reference }}
+          REVIEWED_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
+        run: python3 scripts/deployment_identity.py publish
 
-          try:
-              key = base64.b64decode(os.environ['TEST_MCP_OAUTH_SIGNING_KEY'], validate=True)
-          except ValueError:
-              raise SystemExit('TEST MCP OAuth signing key must be Base64.') from None
-          if len(key) < 32:
-              raise SystemExit('TEST MCP OAuth signing key must contain at least 32 bytes.')
-          print(hashlib.sha256(os.environ['TEST_MCP_OAUTH_CLIENT_SECRET'].encode('utf-8')).hexdigest())
-          PYOAUTH
-            )"
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__ENABLED=true
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__ISSUER="$APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT"
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__RESOURCE="$APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT/mcp"
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__MAXIMUMSTARTSPERMINUTE=16
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__CLIENTID="$TEST_MCP_OAUTH_CLIENT_ID"
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__TYPE=Confidential
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__REDIRECTURIS__0="$TEST_MCP_OAUTH_CALLBACK"
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__ALLOWEDSCOPES='invoicing.mcp.read invoicing.mcp.draft'
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__CLIENTSECRETSHA256="$client_secret_digest"
-            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MAYREADMCP=true
-            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MAYCREATEMCPDRAFTS=true
-            export APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY="$TEST_MCP_OAUTH_SIGNING_KEY"
-          fi
-          unset TEST_MCP_OAUTH_CLIENT_SECRET TEST_MCP_OAUTH_SIGNING_KEY
-          azd package --no-prompt
-          azd provision --no-state --no-prompt
-          azd deploy --no-prompt
-      - name: Refresh Azure login for deployed verification
+  test:
+    name: Deploy test and run integration
+    if: github.event_name == 'push'
+    needs: [publisher, prepare, deploy-test]
+    runs-on: ubuntu-latest
+    environment: test
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AZURE_ENV_NAME: test
+      APP_SHORT_NAME: niobiuminvoicing
+      AZURE_RESOURCE_GROUP: ${{ needs.prepare.outputs.resource-group }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.publisher.outputs.main }}
+          persist-credentials: false
+      - name: Recheck the TEST run and publisher before loading candidate code or signing in to Azure
+        uses: actions/github-script@v8
+        env:
+          ACCESS_POLICY: ${{ needs.prepare.outputs.access }}
+        with:
+          script: |
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
+              github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
+              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
+            });
+      - *check_test_publisher
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - name: Azure login for candidate verification
         uses: azure/login@v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Prepare deployed integration credentials
         run: python scripts/test-resources.py credentials
       - name: Run deployed integration tests
         # The asynchronous/read-only waits alone can consume 15 minutes; leave time for cleanup.
         timeout-minutes: 30
         env:
-          TEST_INVOICE_BILLER: ${{ vars.REFERENCE_INVOICE_BILLER }}
-          TEST_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID }}
+          TEST_INVOICE_BILLER: ${{ needs.prepare.outputs.biller }}
+          TEST_INVOICE_ID: ${{ needs.prepare.outputs.invoice }}
           TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}
           TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
           TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
-          TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
-          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
-          TEST_MCP_OAUTH_PILOT_COMMIT: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT }}
-          TEST_MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
-          TEST_MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
-          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.IDENTITY_APPLICATION_ID }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
+          TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
+          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ needs.prepare.outputs.exchange-resource }}
+          TEST_IDENTITY_APPLICATION_ID: ${{ needs.prepare.outputs.application }}
+          TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
+          TEST_MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
+          TEST_OAUTH_VERIFICATION: discovery
         run: &run_deployed_tests |
-          python3 - <<'PYTEST'
-          import base64
-          import json
-          import os
-          import re
-          import subprocess
-          from urllib.error import URLError
-          from urllib.request import HTTPRedirectHandler, Request, build_opener
-
-          class NoRedirect(HTTPRedirectHandler):
-              def redirect_request(self, request, response, code, message, headers, location):
-                  return None
-
-          def issue(opener, application, fixture):
-              login = f"{application}|{fixture['username']}:PIN:{fixture['password']}".encode('utf-8')
-              header = 'Basic ' + base64.b64encode(login).decode('ascii')
-              request = Request('https://test.api.identity.niobium.co.nz/auth',
-                                headers={'Authorization': header})
-              try:
-                  with opener.open(request, timeout=25) as response:
-                      scheme, _, token = response.headers.get('Authorization', '').partition(' ')
-              except URLError as error:
-                  raise SystemExit(f'Identity TEST login failed (HTTP {getattr(error, "code", "unavailable")}).') from None
-              if scheme.lower() != 'bearer' or not re.fullmatch(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2}', token):
-                  raise SystemExit('Identity TEST login did not return a bearer assertion.')
-              print(f'::add-mask::{token}', flush=True)
-              return token
-
-          source = subprocess.run(['az', 'keyvault', 'secret', 'show',
-                                   '--vault-name', 'niobiuminvoicing-kv-test',
-                                   '--name', 'INVOICING-EXCHANGE-TEST-SIGN-INS',
-                                   '--query', 'value', '--output', 'tsv', '--only-show-errors'],
-                                  capture_output=True, text=True, timeout=45)
-          if source.returncode:
-              raise SystemExit('The TEST runner could not read the approved fixture credentials.')
-          try:
-              fixtures = json.loads(source.stdout)
-              application = os.environ['APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE']
-              if fixtures['applicationId'] != application:
-                  raise SystemExit('The TEST sign-ins are registered to a different application.')
-              opener = build_opener(NoRedirect())
-              environment = os.environ.copy()
-              for kind in ('mapped', 'unmapped'):
-                  environment[f'TEST_IDENTITY_{kind.upper()}_ASSERTION'] = issue(opener, application, fixtures[kind])
-              pilot_commit = environment.pop('TEST_MCP_OAUTH_PILOT_COMMIT', '')
-              if pilot_commit and pilot_commit == environment['GITHUB_SHA']:
-                  mapped = fixtures['mapped']
-                  for name, field in (('ACCOUNT', 'username'), ('PASSWORD', 'password')):
-                      value = mapped[field]
-                      if not isinstance(value, str) or not value or '\r' in value or '\n' in value:
-                          raise ValueError('Invalid approved TEST OAuth sign-in.')
-                      print('::add-mask::' + value.replace('%', '%25'), flush=True)
-                      environment[f'TEST_MCP_OAUTH_LOGIN_{name}'] = value
-              else:
-                  for name in ('CLIENT_ID', 'CALLBACK', 'CLIENT_SECRET'):
-                      environment.pop(f'TEST_MCP_OAUTH_{name}', None)
-          except (KeyError, TypeError, ValueError):
-              raise SystemExit('The approved TEST sign-in configuration has an invalid format.') from None
-          raise SystemExit(subprocess.call(['dotnet', 'test', '--project',
-              'src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj',
-              '--configuration', 'Release', '--report-trx', '--results-directory', 'artifacts/deployed'], env=environment))
-          PYTEST
+          dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --report-trx --results-directory artifacts/deployed
       - name: Report generated test fixture identifiers
         if: always()
         run: |
@@ -307,8 +368,8 @@ jobs:
           path = Path('artifacts/deployed/test-invoice-fixture.json')
           if path.exists():
               fixture = json.loads(path.read_text())
-              print('REFERENCE_INVOICE_BILLER=' + fixture['biller'])
-              print('REFERENCE_INVOICE_ID=' + str(fixture['invoice']))
+              print('TEST_INVOICE_BILLER=' + fixture['biller'])
+              print('TEST_INVOICE_ID=' + str(fixture['invoice']))
           PYREPORT
       - name: Report test storage recovery evidence
         if: always()
@@ -325,16 +386,17 @@ jobs:
   trusted-test:
     name: Verify trusted deployed integration
     if: github.event_name == 'push'
-    needs: test
+    needs: [publisher, prepare, test, deploy-test]
     runs-on: ubuntu-latest
     environment: test
     permissions:
       contents: read
+      actions: read
       id-token: write
     env:
       AZURE_ENV_NAME: test
       APP_SHORT_NAME: niobiuminvoicing
-      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_RESOURCE_GROUP: ${{ needs.prepare.outputs.resource-group }}
     steps:
       - *check_test_settings
       - name: Resolve reviewed test harness
@@ -344,54 +406,66 @@ jobs:
           script: |
             const { data: main } = await github.rest.repos.getBranch({ ...context.repo, branch: 'main' });
             const sha = main.commit.sha;
+            if (sha !== '${{ needs.publisher.outputs.main }}') throw new Error('Main changed during TEST verification.');
             core.setOutput('sha', sha);
-            try {
-              await github.rest.repos.getContent({ ...context.repo, ref: sha,
-                path: 'src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj' });
-              core.setOutput('available', 'true');
-            } catch (error) {
-              if (error.status !== 404) throw error;
-              // First installation cannot certify itself. Readiness rejects the missing trusted step.
-              core.warning('Main has no reviewed harness yet. Candidate tests are evidence only; administrative activation is still required.');
-              core.setOutput('available', 'false');
-            }
       - uses: actions/checkout@v4
-        if: steps.source.outputs.available == 'true'
         with:
           ref: ${{ steps.source.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-dotnet@v6
-        if: steps.source.outputs.available == 'true'
         with:
           dotnet-version: '10.x.x'
+      - name: Recheck the TEST run and publisher before trusted verification
+        uses: actions/github-script@v8
+        env:
+          ACCESS_POLICY: ${{ needs.prepare.outputs.access }}
+        with:
+          script: |
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
+              github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
+              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
+            });
+      - *check_test_publisher
+      - name: Confirm the interactive client secret still matches the prepared registration
+        if: needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft'
+        env:
+          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ secrets.MCP_OAUTH_CLIENT_SECRET }}
+          PREPARED_DIGEST: ${{ needs.prepare.outputs.digest }}
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          import os
+          if sha256(os.environ['TEST_MCP_OAUTH_CLIENT_SECRET'].encode()).hexdigest() != os.environ['PREPARED_DIGEST']:
+              raise SystemExit("TEST OAuth client changed during deployment.")
+          PY
       - name: Azure login
-        if: steps.source.outputs.available == 'true'
         uses: azure/login@v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Prepare trusted integration credentials
-        if: steps.source.outputs.available == 'true'
         run: python scripts/test-resources.py credentials
       - name: Run trusted deployed integration tests at ${{ steps.source.outputs.sha }}
-        if: steps.source.outputs.available == 'true'
         timeout-minutes: 30
         env:
-          TEST_INVOICE_BILLER: ${{ vars.REFERENCE_INVOICE_BILLER }}
-          TEST_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID }}
+          TEST_INVOICE_BILLER: ${{ needs.prepare.outputs.biller }}
+          TEST_INVOICE_ID: ${{ needs.prepare.outputs.invoice }}
           TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}
           TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
           TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
-          TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
-          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: ${{ vars.IDENTITY_APPLICATION_ID }}
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
-          TEST_MCP_OAUTH_PUBLIC_PILOT_COMMIT: ${{ vars.TEST_MCP_OAUTH_PILOT_COMMIT == github.sha && github.sha || '' }}
+          TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
+          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ needs.prepare.outputs.exchange-resource }}
+          TEST_IDENTITY_APPLICATION_ID: ${{ needs.prepare.outputs.application }}
+          TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
+          TEST_MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
+          TEST_OAUTH_VERIFICATION: interactive
+          TEST_MCP_OAUTH_CLIENT_ID: ${{ needs.prepare.outputs.client }}
+          TEST_MCP_OAUTH_CALLBACK: ${{ needs.prepare.outputs.callback }}
+          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
         run: *run_deployed_tests
       - name: Upload trusted deployed test results
-        if: always() && steps.source.outputs.available == 'true'
+        if: always() && steps.source.outputs.sha != ''
         uses: actions/upload-artifact@v4
         with:
           name: trusted-deployed-test-evidence-${{ github.sha }}-${{ steps.source.outputs.sha }}
@@ -409,9 +483,9 @@ jobs:
     steps:
       - name: Validate the read-only reference invoice settings
         env:
-          REQUIRED_REFERENCE_INVOICE_BILLER: ${{ vars.REFERENCE_INVOICE_BILLER }}
-          REQUIRED_REFERENCE_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID }}
-          REQUIRED_REFERENCE_INVOICE_TOKEN: ${{ secrets.REFERENCE_INVOICE_TOKEN }}
+          REQUIRED_TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
+          REQUIRED_TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          REQUIRED_TEST_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
         run: *check_settings
       - name: Checkout
         uses: actions/checkout@v4
@@ -428,19 +502,22 @@ jobs:
       - name: Azure login
         uses: azure/login@v3
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: azd login
-        run: azd auth login --federated-credential-provider github --client-id ${{ secrets.AZURE_CLIENT_ID }} --tenant-id ${{ secrets.AZURE_TENANT_ID }}
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+        run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
 
       - name: Publish
         env:
           AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
           AZURE_ENV_NAME: 'prod'
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           CUSTOM_DOMAIN_NAME: ${{ secrets.CUSTOM_DOMAIN_NAME }}
           IS_INTERACTIVE_DEPLOYER: false
@@ -449,7 +526,8 @@ jobs:
           APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT: 'https://api.invoicing.niobium.co.nz'
           APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENAUDIENCE: 'Niobium.Invoicing.Client.Prod'
           APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENISSUER: 'Niobium.Invoicing.Server.Prod'
-          APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE: '95b52e52-dc79-4ac0-a53f-1acb10238888'
+          # Niobium 5 requires a verifier key even with enrollment, exchange and OAuth disabled.
+          # The validated environment key replaces this baseline whenever an app is configured.
           APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY: '-----BEGIN PUBLIC KEY-----MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlmuIHhRUT+IvTdTajuOEdPZ75pqJrajOyDdJqf42siofTKHCPCZqtWaftL8Jae5VMHUNCflXzm9aKTLgerAxrGyCL3BkZj/dj4KjbeFoY1Akz5EJd5qjRNtzdoqUkDsuaigJTDDhyHvdVKRHzYAJSKgiw9CLRkzyKDZAp1Fxm2xICzRoF9OfH0jv5Qn11gkMHrkVkB6nv7QD3EGS2rnDwKudjnlsvgjpoNMMNvY7EHqkuxjHdGh4Hy7M3UXl50Bft9ky3gKeCgpvVYRPXHdT6k3e+81J7liEJYdVb5taPeNf3wB8WCP8Xc7FO6vod9ziDIkJv+xqUWYtlyGZBGTBrQIDAQAB-----END PUBLIC KEY-----'
           APPSETTING_PROFILEOPTIONS__PROFILEAPPID: 'e514f381-77cd-4ce9-ab6c-1a960fc7d9ed'
           APPSETTING_PROFILEOPTIONS__PROFILESERVICEHOST: 'https://api.identity.niobium.co.nz'
@@ -458,151 +536,26 @@ jobs:
           APPSETTING_KV_IDENTITYSERVICEOPTIONS__ACCESSTOKENSECRET: ${{ secrets.APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENSECRET }}
           APPSETTING_KV_RESENDSERVICEOPTIONS__GLOBALAPIKEY: ${{ secrets.APPSETTING_RESENDSERVICEOPTIONS__GLOBALAPIKEY }}
           APPSETTING_KV_STORAGETABLEOPTIONS__KEY: ${{ secrets.APPSETTING_STORAGETABLEOPTIONS__KEY }}
+          IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
+          IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS }}
+          IDENTITY_ASSERTION_ISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
+          IDENTITY_ASSERTION_PUBLIC_KEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
+          IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
+          IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
           MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
           MCP_OAUTH_SIGNING_KEY: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_SIGNING_KEY || '' }}
-          IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
-          IDENTITY_ASSERTION_ISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
-          IDENTITY_ASSERTION_PUBLIC_KEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
-          IDENTITY_MAPPED_SUBJECT_ID: ${{ vars.IDENTITY_MAPPED_SUBJECT_ID }}
-          MCP_BILLER_ID: ${{ vars.MCP_BILLER_ID }}
-          MCP_MANAGEMENT_GROUP_ID: ${{ vars.MCP_MANAGEMENT_GROUP_ID }}
-        run: |
-          # Existing production settings stay in effect until the owner selects a grant.
-          set -eo pipefail
-          signing_key=''
-          case "$MCP_OAUTH_ACCESS" in
-            ''|disabled) ;;
-            read|read-draft) ;;
-            *) echo "Invalid MCP_OAUTH_ACCESS" >&2; exit 1 ;;
-          esac
-          if [[ "$MCP_OAUTH_ACCESS" == read || "$MCP_OAUTH_ACCESS" == read-draft ]]; then
-            client_secret_digest="$(python3 - <<'PYOAUTH'
-          import base64
-          import hashlib
-          import os
-          import re
-          import subprocess
-          import uuid
-
-          def require(name, valid):
-              if not valid:
-                  raise SystemExit("Invalid or missing production setting: " + name)
-
-          env = os.environ
-          require("CUSTOM_DOMAIN_NAME", env["CUSTOM_DOMAIN_NAME"] == "api.invoicing.niobium.co.nz")
-          for name in ("IDENTITY_APPLICATION_ID", "IDENTITY_MAPPED_SUBJECT_ID", "MCP_BILLER_ID", "MCP_MANAGEMENT_GROUP_ID"):
-              try:
-                  value = uuid.UUID(env[name])
-              except ValueError:
-                  raise SystemExit("Invalid production GUID: " + name) from None
-              require(name, value.int and str(value) == env[name].lower())
-          issuer = env["IDENTITY_ASSERTION_ISSUER"]
-          require("IDENTITY_ASSERTION_ISSUER", issuer and issuer.isprintable() and issuer == issuer.strip())
-          pem = env["IDENTITY_ASSERTION_PUBLIC_KEY"].strip()
-          require("IDENTITY_ASSERTION_PUBLIC_KEY", re.fullmatch(
-              r"-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+\r?\n-----END PUBLIC KEY-----", pem))
-          check = subprocess.run(["openssl", "rsa", "-pubin", "-noout"], input=pem.encode(),
-                                 capture_output=True, env={"PATH": env["PATH"]})
-          require("IDENTITY_ASSERTION_PUBLIC_KEY", check.returncode == 0)
-          require("MCP_OAUTH_CLIENT_ID", re.fullmatch(r"[A-Za-z0-9._~-]{1,128}", env["MCP_OAUTH_CLIENT_ID"]))
-          callback = env["MCP_OAUTH_CALLBACK"]
-          require("MCP_OAUTH_CALLBACK", len(callback) <= 2048 and re.fullmatch(r"https://chatgpt\.com/[^\s#*\\]+", callback))
-          secret = env["MCP_OAUTH_CLIENT_SECRET"]
-          require("MCP_OAUTH_CLIENT_SECRET", re.fullmatch(r"[!-~]{32,512}", secret))
-          try:
-              key = base64.b64decode(env["MCP_OAUTH_SIGNING_KEY"], validate=True)
-          except ValueError:
-              raise SystemExit("Invalid production setting: MCP_OAUTH_SIGNING_KEY") from None
-          require("MCP_OAUTH_SIGNING_KEY", len(key) >= 32 and secret != env["MCP_OAUTH_SIGNING_KEY"]
-                  and key != secret.encode() and key.hex() != secret.lower())
-          print(hashlib.sha256(secret.encode("utf-8")).hexdigest())
-          PYOAUTH
-            )"
-            export APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENAUDIENCE="$IDENTITY_APPLICATION_ID"
-            export APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENISSUER="$IDENTITY_ASSERTION_ISSUER"
-            export APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY="$IDENTITY_ASSERTION_PUBLIC_KEY"
-            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYAPPLICATIONID="$IDENTITY_APPLICATION_ID"
-            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__IDENTITYSUBJECTID="$IDENTITY_MAPPED_SUBJECT_ID"
-            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__BILLERID="$MCP_BILLER_ID"
-            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MANAGEMENTGROUPID="$MCP_MANAGEMENT_GROUP_ID"
-            export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MAYREADMCP=true
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__ENABLED=true
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__ISSUER="https://$CUSTOM_DOMAIN_NAME"
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__RESOURCE="https://$CUSTOM_DOMAIN_NAME/mcp"
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__MAXIMUMSTARTSPERMINUTE=16
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__TYPE=Confidential
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__CLIENTID="$MCP_OAUTH_CLIENT_ID"
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__REDIRECTURIS__0="$MCP_OAUTH_CALLBACK"
-            export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__CLIENTSECRETSHA256="$client_secret_digest"
-            if [[ "$MCP_OAUTH_ACCESS" == read-draft ]]; then
-              export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__ALLOWEDSCOPES='invoicing.mcp.read invoicing.mcp.draft'
-              export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MAYCREATEMCPDRAFTS=true
-            else
-              export APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__0__ALLOWEDSCOPES='invoicing.mcp.read'
-              export APPSETTING_INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__MAYCREATEMCPDRAFTS=false
-            fi
-            signing_key="$MCP_OAUTH_SIGNING_KEY"
-          fi
-          unset MCP_OAUTH_CLIENT_SECRET MCP_OAUTH_SIGNING_KEY
-          azd package --no-prompt
-          if [[ -n "${signing_key:-}" ]]; then
-            # ARM can restart the worker before the postprovision hook. Seed a missing
-            # key first, then require a readable key before publishing enabled settings.
-            vault=niobiuminvoicing-kv-prod
-            key_name=INVOICEMCPOAUTHOPTIONS--SIGNINGKEY
-            az keyvault show --resource-group "$AZURE_RESOURCE_GROUP" --name "$vault" --only-show-errors --output none
-            # Key Vault names are case-insensitive. Never treat a failed listing as an empty vault.
-            count="$(az keyvault secret list --vault-name "$vault" --only-show-errors --output json | python3 -c '
-          import json, sys
-          try:
-              records = json.load(sys.stdin)
-              if not isinstance(records, list):
-                  raise ValueError()
-              names = [record["name"].lower() for record in records]
-          except (ValueError, TypeError, KeyError, AttributeError):
-              raise SystemExit("Invalid production vault metadata") from None
-          print(names.count(sys.argv[1].lower()))
-          ' "$key_name")"
-            if [[ "$count" == 0 ]]; then
-              (
-                key_file="$(mktemp)"
-                trap 'rm -f "$key_file"' EXIT
-                printf '%s' "$signing_key" > "$key_file"
-                az keyvault secret set --vault-name "$vault" --name "$key_name" --file "$key_file" \
-                  --only-show-errors --output none
-              )
-            elif [[ "$count" != 1 ]]; then
-              echo "Unexpected production OAuth signing key metadata" >&2
-              exit 1
-            fi
-            az keyvault secret show --vault-name "$vault" --name "$key_name" --only-show-errors \
-              --query value --output tsv | python3 -c '
-          import base64, sys
-          try:
-              key = base64.b64decode(sys.stdin.buffer.read().strip(), validate=True)
-          except ValueError:
-              raise SystemExit("Invalid production OAuth vault key") from None
-          if len(key) < 32:
-              raise SystemExit("Missing or short production OAuth vault key")
-          '
-            # Keep rotation and reference refresh in the generic postprovision hook.
-            export APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY="$signing_key"
-          fi
-          azd provision --no-state --no-prompt
-          unset APPSETTING_KV_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY signing_key
-          azd deploy --no-prompt
-      # Use this environment’s existing invoice during the reference setting rename.
+        run: python3 scripts/deployment_identity.py publish
       - name: Run production read-only integration tests
         timeout-minutes: 5
         env:
           READONLY_API_URL: https://api.invoicing.niobium.co.nz
           READONLY_EXPECTED_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
-          READONLY_INVOICE_BILLER_ID: ${{ vars.REFERENCE_INVOICE_BILLER }}
-          READONLY_INVOICE_ID: ${{ vars.REFERENCE_INVOICE_ID }}
-          READONLY_INVOICE_TOKEN: ${{ secrets.REFERENCE_INVOICE_TOKEN }}
+          READONLY_INVOICE_BILLER_ID: ${{ vars.TEST_INVOICE_BILLER }}
+          READONLY_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          READONLY_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
         run: python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json
       - name: Upload production read-only results
         if: always()

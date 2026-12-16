@@ -25,6 +25,16 @@ class ProfileEnvironmentTests(unittest.TestCase):
         self.assertIn("profileServiceHost == requiredProfileOrigin", template)
         self.assertIn(": fail('Identity Profile origin must match the target environment.')", template)
 
+    def test_registration_table_is_provisioned_once_even_with_an_operator_override(self):
+        template = (ROOT / "infra/main.bicep").read_text()
+        reserved = re.search(r"!contains\((\[.*?\]), toLower\(tableName\)\)", template)
+        self.assertIsNotNone(reserved)
+        tables = re.search(r"concat\(configuredStorageTables, (\[.*?\]), invoiceMcpOAuthTables\)", template)
+        self.assertIsNotNone(tables)
+        names = re.findall(r"'([a-zA-Z]+)'", tables[1])
+        self.assertEqual(1, names.count("BillerHome"))
+        self.assertCountEqual([name.lower() for name in names], re.findall(r"'([a-z]+)'", reserved[1]))
+
     def test_deployment_inputs_and_authoritative_precedence(self):
         # A raw host is unnecessary; if the current workflow supplies one, it must agree.
         # Independent Bicep filtering below also protects against historical/raw overrides.
@@ -35,7 +45,7 @@ class ProfileEnvironmentTests(unittest.TestCase):
             supplied = re.findall(r"^          APPSETTING_PROFILEOPTIONS__PROFILESERVICEHOST: '([^']+)'$", raw, re.MULTILINE)
             if supplied:
                 self.assertEqual([EXPECTED[stage]], supplied)
-        self.assertEqual(2, text.count("azd provision --no-state --no-prompt"))
+        self.assertEqual(2, text.count("run: python3 scripts/deployment_identity.py publish"))
         source = (ROOT / "infra/main.bicep").read_text()
         self.assertRegex(source, r"name: 'ProfileOptions__ProfileServiceHost'\s+value: effectiveProfileOrigin")
         self.assertRegex(source, r"name: 'INVOICING_DEPLOYMENT_ENVIRONMENT'\s+value: environmentName")

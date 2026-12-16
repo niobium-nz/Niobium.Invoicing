@@ -44,8 +44,6 @@ that exact audience. Reject a missing or ambiguous selection.
 Require the signed application claim to match it and derive the biller
 from the authenticated user. Reject an unknown or conflicting selector.
 Never accept a request's biller or tenant as a substitute for these checks.
-This is the required behavior for [#95](https://github.com/niobium-nz/Niobium.Invoicing/issues/95).
-The current single-account deployment cannot exercise this sequence.
 
 ### What registration stores
 
@@ -75,7 +73,7 @@ unchanged. See [the Identity model contract](https://github.com/niobium-nz/Niobi
    Only a confirmed, authorized missing row opens registration. Stop on
    denial, timeout, a routing error or an incompatible existing row.
 3. After MCP sign-in, show **Register as a biller** to a first-time user.
-   The [registration API](https://github.com/niobium-nz/Niobium.Invoicing/issues/98)
+   The [registration API](#register-a-biller)
    accepts verified Identity users before they have a biller token.
    Collect business name, currency, culture and time zone plus applicable
    contact, address, tax and payment details. Derive both IDs on the server.
@@ -119,22 +117,115 @@ Use each environment's own origins, keys, data and test fixtures.
 
 ## Implementation boundary
 
-At `5c51c47` the group/biller Profile keys above already work for issuance
-and draft preview. The pilot validates a single configured Identity audience
-and uses a fixed subject-to-biller mapping. Its TEST job also reuses the
-reference biller and group. This prevents public onboarding. Production
-OAuth is opt-in and the separate production application exchange lacks
-its deployment inputs. Do not onboard customers by adding more bindings.
+The [application resolver](../src/Niobium.Invoicing.Server/InvoiceIdentityOptions.cs)
+selects an entry from `InvoiceIdentityOptions:Applications`. With multiple
+apps the browser asks for the group at sign-in. The first attempt binds the
+transaction to that app. API clients must select one using
+`X-Invoicing-Application` on both registration and exchange. Only a
+single-app deployment can infer a missing selection. A selector is a routing
+hint. The issuer, signature, time bounds, exact audience, matching GroupSid
+and one nonempty Sid determine whether the request belongs there.
 
-Track [removal in both environments](https://github.com/niobium-nz/Niobium.Invoicing/issues/94),
-[registered group validation](https://github.com/niobium-nz/Niobium.Invoicing/issues/95),
-[stable TEST activation](https://github.com/niobium-nz/Niobium.Invoicing/issues/96)
-and [the registration flow](https://github.com/niobium-nz/Niobium.Invoicing/issues/98).
-Preserve the [existing deployment inputs](environment-configuration.md)
-until the corresponding workflow switches. Test fixtures never define
-the public authorization policy.
+Identity account creation and billing registration are independent. A
+password sign-in requires an existing Identity username under that app.
+
+### Sign up or return with a verified email
+
+Every registered management group supports free email sign-up. For a single
+group the form selects `IDENTITY_APPLICATION_ID` automatically. A new user
+can sign in before creating their billing profile. Preloading a website
+biller's Profile has no effect on sign-up for other users.
+
+Under **Sign in or create a free account with email**, choose a group and
+enter the address. Use the same form for a new or returning email account.
+The server checks the cookie, request proof and registered application
+before sending `POST /applications/{app}/email-challenges` to the matching
+Identity host. It stores only a challenge ID and an address digest bound to
+this browser and application. Identity sends the eight-digit code through
+Notification in production. In TEST use the [synthetic Login
+procedure](environment-configuration.md#synthetic-login-reader). No code is
+sent by email in TEST.
+
+Enter the code in the same browser within ten minutes. The original OAuth
+transaction can expire sooner. The adapter submits the code and stored
+challenge ID to `/auth`. The same issuer, user and application checks apply
+to the signed assertion from either sign-in method. The code is single use.
+A change of email address, management group, cookie or transaction cannot
+complete the original request. Restart sign-in if the form expires. Wait
+before retrying a rate-limited request. Never put an assertion or code
+in a URL, log, attachment or support message.
+
+A verified Identity user can still lack a billing profile. Only a successful
+registration or an existing valid billing profile can complete the OAuth
+flow. An email address matching a username never establishes a link between
+two accounts. Login methods already linked by Identity to the same user
+resolve to the same biller.
+
+## Register a biller
+
+Send `POST /biller/registration` with Content-Type `application/json` and
+`Authorization: Bearer <Identity assertion>`. Select the registered group using
+`X-Invoicing-Application: <app GUID>`. Send no query parameters. The
+[registration endpoint](../src/Niobium.Invoicing.Server/BillerRegistrationApi.cs)
+accepts the signed Identity assertion before the user has an Invoicing
+access token. Keep credentials, profile fields and callback queries out of
+logs. The maximum body is 16 KiB. A minimal synthetic request follows.
+
+```json
+{
+  "businessName": "Example Studio",
+  "currency": "NZD",
+  "culture": "en-NZ",
+  "timeZone": "Pacific/Auckland"
+}
+```
+
+All four fields are required. Currency is `NZD` or `AUD`. Use a regional
+culture and a recognized time zone. Optional fields are `contactName`,
+`phone`, `email`, `addressLine1`, `addressLine2`, `city`, `suburb`, `state`,
+`zipcode`, `country` (`NZ` or `AU`), `businessID`, `taxID`, `taxKind`,
+`taxRatePercentile` (0–10000, with 1500 meaning 15%) and
+`paymentInstructions`. The browser accepts a normal tax percentage, so
+enter `15` on the form for the same 15% tax rate. See [validation](../src/Niobium.Invoicing.Core/Authentication/BillerRegistration.cs).
+Business and contact fields allow up to 256 characters. Payment instructions
+allow 2000. Omit unused fields. Unknown or duplicate properties, including
+caller-selected ownership fields, fail validation.
+
+| HTTP response | Client action |
+| --- | --- |
+| 201 | A create-only write succeeded and Identity returned the saved details. Continue to exchange. |
+| 200 | Identical profile already exists. Continue to exchange. |
+| 400 | Correct the request or the reported fields. |
+| 401 | Check the selected app and obtain a valid Identity assertion for it. |
+| 404 | Check that this host has registered applications. |
+| 409 | The existing profile or group conflicts. Registration never overwrites a profile. |
+| 503 | The service could not confirm the billing profile or management group. Retry the same details in the same group. |
+
+The [domain](../src/Niobium.Invoicing.Core/Authentication/BillerRegistrationDomain.cs)
+uses a conditional create in the Invoicing `BillerHome` table. Its partition is
+the first eight characters of the user GUID and the row key is the full user
+GUID. It records the management group for that user. The reservation prevents
+two simultaneous registrations under different groups. It carries no billing
+details and cannot establish access by itself. After an uncertain Profile
+write it remains bound to the original group, where an identical retry can
+safely complete. Returning billers with a valid existing profile can establish
+the same reservation. Website billers do not require one.
+
+The browser submits `POST /oauth/register` with the original transaction,
+cookie and CSRF value. It shares this domain with the JSON API. Validation
+errors keep the form open. Cancel returns `access_denied` to the verified
+callback. Restart authorization after an expired, interrupted or failed
+transaction. A successful write survives a lost callback. The next sign-in
+reads the saved profile and resumes without creating another.
 
 ## Application exchange
+
+Send the standard token-exchange grant with the registered `client_id`,
+`subject_token`, `subject_token_type` and configured `resource`. Omit scopes.
+Select the app exactly as for enrollment. A `registration_required` error
+directs the user to [register](#register-a-biller) and retry. If the
+provider is unavailable, `temporarily_unavailable` does not mean the row
+is missing. See [environment settings](environment-configuration.md).
 
 The supplied Functions binding is `/token`. Keep `AccessTokenEndpoint` equal to
 `token` or `/token`; a different path also needs a corresponding Functions route.

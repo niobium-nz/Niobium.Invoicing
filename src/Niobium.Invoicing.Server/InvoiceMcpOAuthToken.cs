@@ -64,7 +64,9 @@ public sealed class InvoiceMcpOAuthToken(OAuthAuthorizationCodeFlow? codes = nul
         }, cancellationToken);
         if (headerCredentials && result.Error == "invalid_client")
             return AuthenticationError(response);
-        return result.Code is { } redeemed ? new JsonResult(tokens.Issue(redeemed)) : Error(result.Error ?? "invalid_grant");
+        if (result.Code is not { } redeemed || !tokens.Accepts(redeemed.Grant))
+            return Error(result.Error ?? "invalid_grant");
+        return new JsonResult(tokens.Issue(redeemed));
     }
 
     private static bool TryReadBasic(HttpRequest request, out string client, out string secret)
