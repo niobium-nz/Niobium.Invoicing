@@ -208,7 +208,8 @@ checks against the Release build of `66bf5a0`. The checks cover the build
 commit, public link privacy headers, Functions key enforcement, biller and
 group authorization, and MCP tool visibility by role. Azure TEST remains
 the proof for live service integrations.
-[Run the local smoke test](integration-tests.md#local-functions-http-smoke-test)
+[Run the local smoke test](integration-tests.md#local-functions-http-smoke-test) ·
+[PR #56](https://github.com/niobium-nz/Niobium.Invoicing/pull/56)
 
 ## B07 clean-cache verification
 
@@ -216,7 +217,8 @@ The solution and deployed-test project restored from NuGet.org in a fresh
 checkout at `fe14b58`. Both Release builds passed, and all seven package
 graphs matched the previous cached build. Local tests passed 316 Core,
 215 component and loopback Table, and four recovery-handoff cases with
-zero skips. [Clean-cache verification](configuration-and-development.md#clean-cache-verification)
+zero skips. [Clean-cache verification](configuration-and-development.md#clean-cache-verification) ·
+[PR #55](https://github.com/niobium-nz/Niobium.Invoicing/pull/55)
 
 ## U01 AU and NZ calculation review
 
@@ -267,6 +269,15 @@ operations in 32.6 seconds. The workflow published the report and then
 removed the rehearsal fixture and its private copies.
 [Azure TEST rehearsal](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46674848873) ·
 [Verified report](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46674848873/artifacts/15507971727)
+
+A [second rehearsal](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46753298830)
+on 2 December 2026 NZDT used deployed TEST build `5ddac5e`. Its
+[report](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/46753298830/artifacts/15547428392)
+records a 224,265-byte copy aged 45 minutes and 48.6 seconds at simulated
+loss. The restore verified 31 rows, seven revisions and two payment operations
+in 39.6 seconds from the simulated outage. Cleanup succeeded. Both rehearsals
+cover a single synthetic invoice. The [account recovery proposal](delivery-and-operations.md#proposed-test-backup-schedule)
+still needs an independent destination and a recovery operator.
 
 PR #48 passed 68 candidate and 64 trusted Azure TEST checks with zero skips.
 The squash merge `c5bce30dce27492c5f842ce9f62b5c757aa04d3a` passed all five

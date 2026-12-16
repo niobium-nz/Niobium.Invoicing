@@ -427,3 +427,25 @@ Q28 requires inventorying actual backup settings and proving restores in the exi
 The accepted downstream B02 policy retries uncertain provider submissions multiple times with exponential backoff and jitter within the 24-hour window using the same key and frozen payload. Hold unresolved outcomes afterward for investigation and an explicit resend decision when evidence is inconclusive. Retain confirmed-send suppression beyond the provider window; queue SDK retries do not implement this business recovery. Keep Q21's abandoned-writer safety rule. Before these changes in Niobium.Notification, establish equivalent feature/test/review/merge/production safeguards and appropriate reviewer permissions there (Q28 #5). Source approval does not configure external rules or authorize unsafe PR-triggered production jobs.
 
 Rollback and environment promotion are not implemented as dedicated runbooks. A proposed redeploy of a prior artifact still needs known artifact/version, compatibility review and authorization; package publication and storage schema changes cannot be treated as automatically reversible. Feature changes invoke the test workflow; reviewed PR merges trigger production deployment and read-only verification.
+
+### Proposed TEST backup schedule
+
+The [two recovery rehearsals](implementation-progress.md#b08-retained-copy-recovery-drill)
+measured recovery of one owned invoice. They leave account loss and
+sustained capture frequency untested.
+
+A proposal from the recovery review is to start a TEST capture every
+20 minutes and allow 15 minutes to complete and verify it. With one
+missed start, the previous verified copy would be up to **55 minutes old**
+just before the next one becomes usable. That estimate assumes a cutoff
+at capture start, two 20-minute intervals, no extra scheduling delay
+and completion within budget. It leaves five minutes against the one-hour
+recovery point target. Measure the age of the latest verified cutoff
+directly. A delayed or failed capture can exceed the target.
+
+This schedule is a proposal. Before a wider rehearsal, identify an
+approved TEST backup destination with independent access control and
+a recovery operator. Rehearse loss of access to the original account,
+verify restored data and measure elapsed time against the four-hour
+recovery target. The proposal establishes no production schedule,
+retention guarantee or SLA.

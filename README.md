@@ -30,7 +30,7 @@ dotnet build Niobium.Invoicing.slnx --configuration Release --no-restore --nolog
 dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore
 ```
 
-These commands require restored packages. A clean-cache restore and a complete isolated application setup have not been demonstrated. Running the Functions host needs identity, profile, storage and messaging configuration; a development environment name alone does not isolate those dependencies. Do not start against existing resources or use credentials copied from tracked examples.
+These commands require restored packages. The [clean-cache build](docs/configuration-and-development.md#clean-cache-verification) and [local Functions HTTP smoke test](docs/integration-tests.md#local-functions-http-smoke-test) document their tested revisions. A full isolated environment also needs Identity, Profile, storage and messaging configuration. A development environment name alone cannot isolate these dependencies. Do not start against existing resources or use credentials copied from tracked examples.
 
 **Review [delivery behavior](docs/delivery-and-operations.md) before submitting changes.** The deployment workflow has no documentation path exclusion. Changes under Contracts, including comments or its README, can also qualify for package publication. The [standing delivery process](docs/pr-approval-handoff.md) covers reviewed changes and the resulting deployment. Keep production checks read-only.
 
