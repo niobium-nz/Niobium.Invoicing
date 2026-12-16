@@ -11,7 +11,7 @@
 | B06 | Verified mail-server acceptance, definitive submission failure and cancellation when evidence confirms no payment ever occurred. [Lifecycle](invoice-lifecycle.md) | Legacy cancellation cases with uncertain payment evidence require reconciliation. |
 | B08 | Committed history, audited soft deletion and a scoped TEST restore from a retained copy. [Recovery drill](#b08-retained-copy-recovery-drill) | Confirm the ten-year retention clock, holds, backup destination and recovery ownership. |
 | B09 | Request and display precedence follows Q20. [Original implementation](#b03-and-b09-changes) | Versioned templates remain deferred. |
-| B10 | The [Invoicing OAuth TEST pilot](#b10-invoicing-owned-mcp-oauth) verified all four ChatGPT tools. Manual payment records, reversals and balances shipped. [Earlier Entra check](#b10-live-chatgpt-test-access) · [Manual payment release](https://github.com/niobium-nz/Niobium.Invoicing/pull/28) | Payment processor integration is deferred for this stage by owner decision. Privileged MCP scopes require a separate decision. [Decision record](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations) |
+| B10 | The earlier pilot verified four ChatGPT tools. [Public registration](#public-registration-verification) passed deployed API tests with OAuth disabled. Manual payment records, reversals and balances shipped. [Earlier Entra check](#b10-live-chatgpt-test-access) · [Manual payment release](https://github.com/niobium-nz/Niobium.Invoicing/pull/28) | Verify ChatGPT with the registration release. Payment processor integration is deferred by owner decision. Privileged MCP scopes require a separate decision. [Decision record](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations) |
 | U01 | AU and NZ rounding, fractional quantity and credit examples were reviewed. [Calculation review](invoice-calculation-policy.md) | Select a versioned calculation policy before changing totals. |
 | U02 | The managed-link reader enforces expiry and revocation. Azure TEST exercises 90-day issuance, audited replacement and revocation using the dedicated signing reference. [Recipient links](invoice-recipient-links.md) | Production activation requires independent signing configuration. |
 
@@ -23,7 +23,31 @@ earlier pilot. Reverify enrollment, ownership across users, shared-host
 group selection and consecutive TEST deployments under the [current
 procedure](authentication-rollout.md) before claiming public readiness.
 
+### Public registration verification
+
+Evidence as of **17 December 2026 NZDT** for [PR #104](https://github.com/niobium-nz/Niobium.Invoicing/pull/104).
+The [registration design](identity-business-binding.md) replaces the earlier
+fixed account in TEST and PROD. Deployment and client activation are separate.
+
+| Check | What the run established |
+| --- | --- |
+| [Identity #22](https://github.com/niobium-nz/Niobium.Identity/pull/22) | [Both deployments](https://github.com/niobium-nz/Niobium.Identity/actions/runs/49803230580) succeeded on `917794a`. The provider accepts a list of trusted workload clients. Production email delivery still needs separate evidence. |
+| [Build and tests](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49857851480/job/153634298116) | Feature `73106a6` passed 340 Core and 326 local integration tests with 92.73% combined coverage. [Local group tests](integration-tests.md) cover multiple applications on one host. |
+| [Candidate](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49857851480/job/153640118446) and [trusted suite](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49857851480/job/153653915987) | Both passed 86 tests with zero skips against `73106a6`. The trusted suite used main `8dfc0ad`. Two unrelated users in one group verified email using TEST Login, created billing profiles, retried registration, rejected conflicting details, signed in again and exercised invoice ownership checks. |
+| [ChatGPT](authentication-rollout.md#chatgpt-verification-before-cutover) | OAuth was disabled. These checks do not establish live browser sign-in or a second deployed group. Verify an enabled connection across consecutive eligible deployments for [#96](https://github.com/niobium-nz/Niobium.Invoicing/issues/96). |
+| [Initial production attempt](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49867618078/job/153668949931) | Merge `0af5db7` stopped before checkout on missing `TEST_INVOICE_TOKEN`. No production change occurred in that attempt. |
+
+For a retry, [restore the existing production fixture secret](environment-configuration.md#recovering-a-deleted-production-token)
+and [verify the assertion issuer and public key](environment-configuration.md#choosing-the-assertion-settings)
+whenever an application is configured. The token check runs first. Its failure
+says nothing about later settings. Use the deployment for the **current** merge,
+then check the running version and read-only results. Recheck live access
+separately. See [public access](https://github.com/niobium-nz/Niobium.Invoicing/issues/94)
+and [biller registration](https://github.com/niobium-nz/Niobium.Invoicing/issues/98).
+
 ### Earlier single-account verification
+
+[PR #38](https://github.com/niobium-nz/Niobium.Invoicing/pull/38) introduced role-scoped status and preview. [The customer Entra trial](#b10-live-chatgpt-test-access) preceded Invoicing-hosted OAuth. Neither trial supplies the current account policy.
 
 The application exchange and the interactive MCP login are separate flows.
 PR #73 shipped the application exchange and explicit business bindings.
@@ -61,7 +85,7 @@ modify the underlying rate. Confirm the expected TEST profile before using
 this fixture to validate a specific tax rate.
 
 [Disabled run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/48921775345) ·
-[Pilot steps](authentication-rollout.md#chatgpt-verification-before-cutover) ·
+[Current setup](authentication-rollout.md#chatgpt-verification-before-cutover) ·
 [Issue #74](https://github.com/niobium-nz/Niobium.Invoicing/issues/74)
 
 ## U02 owning-biller link operations
@@ -76,6 +100,16 @@ when enabled. The TEST notification checks require that initial generation,
 and the manual-email case replaces it and opens the returned public link.
 The invoice retains the first generation after replacement.
 [Recipient-link policy](invoice-recipient-links.md#policy-for-new-links)
+
+[PR #31](https://github.com/niobium-nz/Niobium.Invoicing/pull/31) activated
+the Azure login refresh and sanitized receipt reporting from [#68](https://github.com/niobium-nz/Niobium.Invoicing/pull/68)
+before the link releases. [TEST](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47342597123)
+and [production](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47349425377)
+passed. [PR #69](https://github.com/niobium-nz/Niobium.Invoicing/pull/69) delivered the controls.
+[PR #70](https://github.com/niobium-nz/Niobium.Invoicing/pull/70) enabled TEST
+issuance with the [dedicated signing key](delivery-and-operations.md#managed-recipient-link-signing-in-test).
+[Both deployed suites](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/47609496208)
+passed 79 cases each. Production checks for those releases were read-only.
 
 ## U02 managed recipient-link reader
 
@@ -121,6 +155,9 @@ skipped publication because Contracts had no changes.
 [Notification package run](https://github.com/niobium-nz/Niobium.Notification/actions/runs/47211151453)
 
 ## B10 live ChatGPT TEST access
+
+**Historical Entra pilot.** See [today's ChatGPT setup](authentication-rollout.md#chatgpt-verification-before-cutover)
+for Invoicing OAuth and per-user enrollment.
 
 The approved TEST account completed Entra consent and exercised all four
 ChatGPT tools on 3 December 2026 (Pacific/Auckland) against deployed build
@@ -394,6 +431,9 @@ specific verification followed in Invoicing PR #57.
 [Notification package run](https://github.com/niobium-nz/Niobium.Notification/actions/runs/46533394744)
 
 ## B10 ChatGPT OAuth and saved drafts (1 December 2026, Pacific/Auckland)
+
+**Superseded authorization model.** These are the original design and test
+results. Do not create customer Entra mappings for the [registration release](#public-registration-verification).
 
 The first delegated client is ChatGPT with Microsoft Entra OAuth. The
 configuration maps each approved Entra account to an Invoicing biller and

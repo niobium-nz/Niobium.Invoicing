@@ -1,6 +1,6 @@
 # Testing, conventions and change recipes
 
-Current cancellation/payment-history behavior and the versioned checkpoint fence are documented in [invoice lifecycle](invoice-lifecycle.md). Historical evidence below retains its original scope.
+Current cancellation/payment-history behavior and the versioned checkpoint fence are documented in [invoice lifecycle](invoice-lifecycle.md). Use the [public registration evidence](implementation-progress.md#public-registration-verification) for the two-user API checks and the [ChatGPT checklist](authentication-rollout.md#chatgpt-verification-before-cutover) for interactive verification. Historical counts below describe their named revisions.
 
 ## Executable evidence
 

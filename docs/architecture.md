@@ -11,14 +11,15 @@ flowchart LR
     Incoming --> Server
     Billee["Billee without an account"] -->|Invoice link| Server
     Server --> Core["Issue / Upsert / Email / HTML flows"]
-    Core --> Profile["External profile service: Biller"]
+    Server -->|Authenticate selected app| Identity["Niobium.Identity"]
+    Core -->|Workload token and approved keys| Profile["Identity Profile GET and PUT"]
     Core --> Tables["Azure Table Storage"]
     Core --> Outgoing["Notification queue"]
     Outgoing --> Notify["Separate Notification service"]
     Notify --> Email["Email provider / recipient"]
     Server -->|Resource SAS| Client
     Client -->|Scoped direct access| Tables
-    MCP["Planned MCP layer"] -.-> Server
+    MCP["ChatGPT"] -->|OAuth and scoped MCP tools| Server
 ```
 
 API and table SAS are separate access paths. Queue access is an infrastructure trust boundary; it does not repeat HTTP user checks. Profile authorization, Notification templates/provider acceptance and actual Azure deployment state are external responsibilities. A management group is not a Notification sender tenant: the sender is the biller (Q02).
@@ -27,11 +28,11 @@ API and table SAS are separate access paths. Queue access is an infrastructure t
 
 Evidence: [Program.cs](../src/Niobium.Invoicing.Server/Program.cs), Server [DependencyModule](../src/Niobium.Invoicing.Server/DependencyModule.cs), Core [DependencyModule](../src/Niobium.Invoicing.Core/DependencyModule.cs), and pinned framework sources in [integration](niobium-integration.md).
 
-1. `FunctionsApplication.CreateBuilder` and `ConfigureFunctionsWebApplication` establish Functions/ASP.NET integration.
+1. The worker checks [Profile routing](identity-profile-environments.md) before and after creating the builder. `ConfigureFunctionsWebApplication` enables ASP.NET integration.
 2. `AddInvoicing` adds platform, identity, service-principal profile access, messaging, tables, resource-token support and Core.
 3. Core binds `BillingOptions`, selects development messaging, sets IdentityModel PII logging according to the framework development check, and scans its assembly for domain components/flows.
 4. Server registers invoice-item ownership control/default table entitlements and a `NotifyCommand` broker using `NotificationQueueOptions`.
-5. `UsePlatformIdentity` composes HTTP context access, error handling, bearer parsing, access-token issuance and resource-token middleware, in that order.
+5. The worker adds [biller registration](identity-business-binding.md), application roles and [MCP OAuth](authentication-and-mcp-oauth.md). `UsePlatform` runs before `InvoiceAccessTokenMiddleware`. The Invoicing handler owns `POST /token` ahead of `UsePlatformIdentity`.
 6. `Build().Run()` starts the host. It was not run during discovery/validation.
 
 Flows, domains, repositories and relevant profile/broker registrations are transient; the HTTP context accessor is singleton. `Lazy<T>` supports deferred resolution. Static `loaded` flags guard registration process-wide, so separate builders in one process cannot be assumed independent. Templates also use static caches. No application-specific domain-event handlers are registered here; generic support does not prove an application event publication workflow.
@@ -44,7 +45,7 @@ preserves nonblank `SERVICE_NAME` and `SERVICE_VERSION` in the shared telemetry
 resource; absent values retain detection. See [queue measurements](queue-observability.md) for units,
 cardinality, cancellation semantics and verification limits.
 
-Health services are registered by the platform, but startup does not call the route-mapping extension for `/health` or `/alive`. No corresponding Functions exist here.
+[DeploymentInfo](../src/Niobium.Invoicing.Server/DeploymentInfo.cs) exposes `GET /health` with the running commit. It does not probe dependencies. There is no `/alive` route.
 
 ## Issuance and partial failures
 
@@ -85,13 +86,13 @@ Failure boundaries matter: profile lookup may fail before writes; invoice save c
 
 ## Viewing and sending
 
-`HTMLFlow.RunAsync` retrieves an invoice domain, requires a matching saved link token, renders encoded invoice parameters, enumerates item domains, renders each encoded line and replaces the marked line block in the embedded template. `HtmlTemplate` performs single-pass substitution; URL attributes are prepared separately. Formatting uses stored invoice culture/timezone and selected currency formatters. Rendering has no storage write. Saved `Template` does not select the HTML resource.
+`HTMLFlow.RunAsync` retrieves an invoice domain, checks the saved legacy token or current managed link, renders encoded invoice parameters, enumerates item domains, renders each encoded line and replaces the marked line block in the embedded template. `HtmlTemplate` performs single-pass substitution; URL attributes are prepared separately. Formatting uses stored invoice culture/timezone and selected currency formatters. Rendering has no storage write. Saved `Template` does not select the HTML resource.
 
-`DebugInvoice` (Q27) calls the explicit `HTMLFlow.RunForDebugAsync` entry point behind host Functions-key authorization. It shares the public renderer and line assembly but does not run public link-token authorization. This read-only diagnostic path never creates a token, freezes or sends; the public flow keeps saved-token validation. Invoice/items remain separate reads, so this is not a transactional snapshot.
+`DebugInvoice` (Q27) calls the explicit `HTMLFlow.RunForDebugAsync` entry point behind host Functions-key authorization. It shares the public renderer and line assembly but does not run public link-token authorization. This read-only diagnostic path never creates a token, freezes or sends; the public flow keeps [link validation](invoice-recipient-links.md). Invoice/items remain separate reads, so this is not a transactional snapshot.
 
-`EmailFlow.RunAsync` reads persisted data and returns early for a blank recipient email. `InvoiceDomain.FreezeAsync` verifies items and persists content freeze, token and endpoint before enqueue. The flow builds unencoded invoice/line parameters and `NotifyCommand`, enqueues, then calls `OnDeliveredAsync`. Existing emailed links retain their token on resend (Q17). Provider delivery is outside this application. `Delivered` is an observed enqueue-related timestamp, despite its name.
+`EmailFlow.RunAsync` reads persisted data and returns early for a blank recipient email. `InvoiceDomain.FreezeAsync` verifies items and persists the content freeze, link state and endpoint before enqueue. The flow builds unencoded invoice/line parameters and `NotifyCommand`, enqueues, then calls `OnDeliveredAsync`. Existing emailed links retain their token on resend (Q17). Provider delivery is outside this application. `Delivered` is an observed enqueue-related timestamp, despite its name.
 
-There is no lifecycle enum or persistent Delivering/Cancelled state. Intended transitions (Q04/Q10) are editable invoice -> queued/Delivering with content frozen -> confirmed Delivered. Cancellation before any payment is planned. These transitions depend on downstream changes and are deferred.
+The [lifecycle](invoice-lifecycle.md) tracks delivery separately from cancellation and preserves payment history. Confirmed recipient mail-server acceptance can mark delivery. A cancellation requires evidence that no payment has ever occurred. A late receipt cannot undo cancellation.
 
 ## Decisions and limits
 

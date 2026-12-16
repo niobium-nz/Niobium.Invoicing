@@ -29,7 +29,7 @@ draft preview and issuance. Check stored ownership on every protected access.
 
 ### Selecting the group on a shared host
 
-The registration design uses a server-configured list of registered
+Invoicing uses a server-configured list of registered
 applications in the current environment. The browser offers only these
 groups. A sole entry can be selected automatically. With several groups,
 require an explicit selection before calling Identity. Store the selection
@@ -47,20 +47,20 @@ Never accept a request's biller or tenant as a substitute for these checks.
 
 ### What registration stores
 
-An example email login uses `60\|A1` and the trimmed row key
+An example email login uses `60|A1` and the trimmed row key
 `person@example.invalid`. Its `User` column references U1. For U1 equal to
 `1a2b3c4d-1111-4000-8000-000000000001`, the User partition is `1a2b3c4d`
 and the row key is the full GUID. Authentication kind determines the first
 Login segment. This example describes storage independently of enabled login
 methods. An account can exist without any Profile.
 
-The central [Profile service](https://github.com/niobium-nz/Niobium.Identity/issues/12)
+The central [Profile service](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/profile-applications.md)
 stores an application-defined GUID per profile in the application's partition.
 For example, customer C1 can have `(A1, C1)` without Login or User.
 `(A2, C1)` is independent. Apps can store tenant or business profiles too.
 Keep IDs unique across profile kinds in a partition. These examples leave
 the local [Billee and invoice keys](domain-and-data.md#identifiers-tables-and-mapping)
-unchanged. See [the Identity model contract](https://github.com/niobium-nz/Niobium.Identity/issues/13).
+unchanged. See [the Identity model contract](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/model-contracts.md#registration-and-profile-keys).
 
 ## Interactive biller
 
@@ -70,7 +70,7 @@ unchanged. See [the Identity model contract](https://github.com/niobium-nz/Niobi
    one biller, one billing profile and one management group.
 2. Invoicing's backend calls GetProfile for `(A1, U1)` with its own workload.
    A valid existing billing profile lets a returning biller continue.
-   Only a confirmed, authorized missing row opens registration. Stop on
+   Only an authorized 404 with `Niobium-Profile: missing` opens registration. Stop on
    denial, timeout, a routing error or an incompatible existing row.
 3. After MCP sign-in, show **Register as a biller** to a first-time user.
    The [registration API](#register-a-biller)

@@ -19,12 +19,20 @@ Entra authenticates the caller. Identity checks the signed caller ID,
 operation and any required role before looking up the supplied keys.
 
 Invoicing selects the allowed groups. For example, adding A2 beside A1
-requires only the Invoicing group setting for that host. A user presenting
+uses the same Invoicing managed identity and requires no new Profile grant. Add A2 to the Invoicing application list and prepare its production verification email template. A user presenting
 an A1 assertion cannot act in A2, and Invoicing rejects an unconfigured A3
 even though the trusted backend can address its partition. A direct Identity
 user assertion remains limited to the user's own app and row. See
 [the provider contract](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/profile-applications.md)
 and [the two biller paths](identity-business-binding.md).
+
+In Azure inspect the **Client ID** on the user-assigned identity attached to
+the Function App. The [provider guide](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/profile-applications.md#matching-invoicing-to-identity)
+includes read-only commands for each tier. Azure RBAC uses a separate
+principal/object ID. The SDK's `ProfileAppID` selects the API resource for
+`api://<resource-guid>/.default`. Keep that SDK setting. Identity needs no
+variable naming the consumer's group. The same workload calls GetProfile
+and SetProfile for all groups in the tier.
 
 ## Environment boundaries
 

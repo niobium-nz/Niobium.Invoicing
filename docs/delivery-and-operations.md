@@ -27,6 +27,14 @@ pipeline. Production data mutations and migrations remain outside this authority
 | PR closed without merging | No production deployment or package publication |
 | Direct push to main | Prohibited. It is not a deployment trigger; branch protection must prevent it. |
 
+The owner authorized normal production deployment after reviewed merges
+while the service has no live customers. **Revisit the production approval
+policy before the first customer launch.** This decision covers deployment
+and read-only verification. It does not authorize changing customer data,
+turning on public OAuth or bypassing repository protections. An external
+tool may still require explicit authorization for a specific action. A tool
+permission check is separate from GitHub's formal PR review.
+
 The production job has no dependency on a second review/verification gate. Its trigger is the merged-PR event and it checks out that event's merge SHA. Production deployment and its tests share the production concurrency lock. Feature pushes never select production. Manual dispatch is not configured. Test, production and package-release concurrency groups all use `cancel-in-progress: false` and `queue: max`, preserving running and pending work instead of replacing an earlier pending run. GitHub supports up to 100 pending entries per group; overflow is a platform cancellation that must be reported, not treated as success. Queue order is entry order, not a guarantee about dispatch timing.
 
 The package workflow fetches the merge commit and its first parent, then compares their Contracts trees with `git diff`. Additions, deletions and renames into or out of Contracts are detected without the PR-files API's 3,000-file response cap. Missing history fails instead of silently skipping publication. Feature prerelease publication remains removed.
@@ -67,6 +75,25 @@ tokens. Preserve the separate Profile workload grant, Function App managed
 identity and Azure deployment credentials. Removing a workflow reference
 does not delete stored secrets or app registrations.
 
+The original ChatGPT trial used two Entra registrations. Use purpose and
+actual client configuration to identify them, since display names can change.
+
+| Historical item | Role and disposition |
+| --- | --- |
+| **Niobium Invoicing TEST ChatGPT** | Entra OAuth client with the pilot callback and credentials. The current confidential client is configured in Invoicing and ChatGPT. |
+| **Niobium Invoicing TEST MCP API** | Entra resource exposing the pilot delegated read and draft scopes. Invoicing now issues access tokens for the exact `/mcp` resource. |
+| **Niobium Invoicing TEST** | Earlier plugin configured for Entra. Disconnect or replace a connection still configured with that issuer. |
+| **Niobium Invoicing - TEST** | Name used for the later Invoicing OAuth check. Reuse it if the [current settings](authentication-rollout.md#chatgpt-verification-before-cutover) match, then reconnect. |
+
+The owner required no period of parallel customer access for this pre-launch
+change. Neither customer Entra registration is required for the new flow.
+Before deleting any Azure registration, check for unrelated dependencies.
+Keep the Profile API resource, managed identities and Actions OIDC setup.
+The historical `INVOICING-EXCHANGE-TEST-SIGN-INS` vault entry no longer
+selects the application or provides a shared test password. The current
+[TEST flow](environment-configuration.md#synthetic-login-reader) uses fresh
+synthetic accounts. No deletion of external resources is implied here.
+
 ### Public registration workflow
 
 The [Azure deployment](../.github/workflows/azure-deploy.yml) uses
@@ -96,6 +123,8 @@ reviewer or **Prevent self-review** setting is needed. GitHub still honors any
 rules an administrator chooses to enable. Request `5he11` for PRs authored by
 `niobium-nz`. Any permitted reviewer can provide the one current-head PR
 approval. A PR review and a deployment decision are separate events.
+This supersedes the proposed mandatory TEST deployment review. Check
+the publication restrictions below before enabling shared TEST sign-in.
 
 1. The workflow checks the exact run, feature commit, repository, branch,
    main revision, pipeline files, original publisher and rerun actor. Only
@@ -324,7 +353,12 @@ hostname when it is bound, so the replacement URL addresses the public host
 directly.
 The TEST application composition enables managed issuance with the
 compatible deployed harness.
-Production activation uses an independently provisioned key after the TEST pilot.
+For the [TEST activation](https://github.com/niobium-nz/Niobium.Invoicing/pull/70),
+the operator verified that the secret was enabled in `niobiuminvoicing-kv-test`
+and decoded to 32 bytes. The Function identity `niobiuminvoicing-id-test` had
+the vault-scoped **Key Vault Secrets User** role. Recheck the current grant
+and reference resolution if signing fails. Keep the value private.
+Production activation uses an independently provisioned key.
 
 ### Table SAS configuration
 

@@ -15,12 +15,18 @@ results cannot establish readiness for public registration.
 ## Baseline and remaining work
 
 The [registration API](identity-business-binding.md#register-a-biller)
-and MCP login use the same domain. Both derive the biller ID from the
-verified user, preserve the management group as the logical application
-and authorize no other user's invoices. Establish the separate free Identity
-account signup method before advertising access to users without an account.
-Live evidence should cover both unrelated users in one group and two
-different groups sharing a deployment. Verify Profile permissions separately.
+and browser form share one domain. Identity offers free verified email
+sign-up before biller registration. The [registration release](implementation-progress.md#public-registration-verification)
+exercised the API and returning sign-in in TEST. Record enabled browser
+OAuth, actual ChatGPT use, each additional deployed group and production
+readiness separately. No second group is required for a one-group launch.
+
+Before production onboarding, confirm the [Identity verification sender
+and template](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/email-registration.md#production-delivery)
+for each group, as well as Profile read and write access. For verification
+email the Notification tenant is the logical app. For an invoice email it
+is the biller. Production verification must never create a test account
+or send a test code.
 
 ## Work packages
 
@@ -85,7 +91,7 @@ mailbox, invoice fixtures and synthetic Login reader out of runtime settings.
 
 ### ChatGPT verification before cutover
 
-Use a private TEST plugin for this check. Confirm the [public health endpoint](https://test.api.invoicing.niobium.co.nz/health)
+Use a private TEST plugin for this check. Identify an existing connection by its issuer and resource using the [historical client guide](delivery-and-operations.md#retiring-customer-entra-access). Confirm the [public health endpoint](https://test.api.invoicing.niobium.co.nz/health)
 reports the selected feature commit before signing in. Each deployed suite
 checks this public origin even with the authority disabled. A DNS error
 means the hostname could not be resolved. Only a verified host returning
@@ -128,7 +134,8 @@ workload grant is independent of the ChatGPT client.
    role and ownership checks. HTTP 404 on the verified
    [metadata URL](https://test.api.invoicing.niobium.co.nz/.well-known/oauth-authorization-server)
    indicates disabled discovery. A green disabled test cannot demonstrate
-   a working connection.
+   a working connection. If the form cannot discover tools while disabled,
+   finish the manual fields, enable the reviewed deployment and retry.
 5. Install the plugin, select it with `@` and connect. Record the commit,
    tool names and results only. Exclude credentials, callback queries,
    bearer tokens and customer data. Keep a second eligible deployment
@@ -142,8 +149,9 @@ workload grant is independent of the ChatGPT client.
    management group. Request a code for a fresh synthetic address. In TEST
    [read the code from the exact Login record](environment-configuration.md#synthetic-login-reader)
    and enter it in the same form. There is no TEST sign-up email. Returning
-   password users can still use the original sign-in. Keep the OAuth client
-   secret in the plugin configuration.
+   password users can still use the original sign-in. A new user needs no
+   shared username or password. Never enter the OAuth client secret into
+   the sign-in form or use the notification mailbox for sign-up.
 2. A valid first-time user sees **Register as a biller**. Enter synthetic
    business details. Confirm the business name, currency, culture and time
    zone, then submit. Correct any reported errors. Cancel returns to the
@@ -152,6 +160,9 @@ workload grant is independent of the ChatGPT client.
 3. Verify the callback completes and the next sign-in proceeds directly.
    Use the user's own invoice, draft and customer for follow-up checks.
    A fixture belonging to a different biller should be inaccessible.
+   A new billing profile alone supplies no existing customer, invoice or
+   draft. Arrange authorized synthetic data for that biller before the
+   [four-tool check](#check-the-four-tools-in-chatgpt).
 
 #### Check the four tools in ChatGPT
 
@@ -210,8 +221,9 @@ independently before treating the preview as a tax calculation test.
 4. Select **Connect**. Check that discovery identifies the server and
    resource above. On the Invoicing sign-in page, verify the origin
    `https://api.invoicing.niobium.co.nz`. Use your production
-   Niobium.Identity username and password for the selected group. First-time
-   registration saves a profile. Reserve that action for intentional customer
+   Niobium.Identity account for the selected group. A returning password
+   user can use their existing credentials. Verified email uses a one-time
+   code sent through Notification. First-time registration saves a profile. Reserve that action for intentional customer
    onboarding, outside the production smoke check. Keep the client secret in the
    connection settings. Confirm ChatGPT reports a successful connection.
 5. Use `get_invoice_status` with an approved existing invoice owned by this
@@ -225,6 +237,15 @@ independently before treating the preview as a tax calculation test.
    Reserve synthetic draft writes and retry checks for TEST.
 
 ### OAuth maintenance
+
+If the confidential client secret is lost, generate a replacement and save
+the same new value privately in ChatGPT and `MCP_OAUTH_CLIENT_SECRET` in
+the matching GitHub environment. GitHub cannot display a saved secret.
+Redeploy the current eligible revision with **Re-run all jobs**, verify the
+running commit and discovery, then disconnect the stale session and reconnect.
+A GitHub edit alone leaves the deployed digest unchanged. Keep the callback
+exactly aligned if the plugin was recreated. No signing-key change is needed
+for a client-secret rotation.
 
 ChatGPT can discover authorization endpoints through the existing OAuth
 metadata. The current server issues access tokens with a five-minute default
@@ -265,7 +286,7 @@ authorization-code flow until replacements pass a live ChatGPT check.
 | Registration | Require an authorized missing Profile. Test errors, cancellation, concurrent submission, replay, uncertain writes and incompatible existing rows. |
 | OAuth | Reject unknown clients, redirect changes, absent S256, bad verifiers, tampering, cross-browser completion and expired or reused codes. |
 | Access | Enforce exact resource and scope. Registered users can operate only on their own group's data. An old mapped grant cannot represent another user. |
-| Workloads | Check the exact managed identity and application pair for each Profile operation. Exercise a trusted queue biller without a login. |
+| Workloads | Verify that Identity checks the workload client, operation and optional role across apps. Check that Invoicing restricts the app and row for each user. Exercise a trusted queue biller without a login. |
 | Discovery | Check the public issuer, protected resource, actual deployment SHA and expected mode. Keep Origin and HTTP method checks in place. |
 
 ## Configuration and operational evidence

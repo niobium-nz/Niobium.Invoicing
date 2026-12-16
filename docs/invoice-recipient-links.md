@@ -1,7 +1,7 @@
 # Invoice recipient links
 
-Q13 and Q28 #11 schedule versioned expiry and revocation for new links after
-MCP. Q17 preserves emailed links that match their saved token, including
+The [90-day policy](#policy-for-new-links) implements Q13 and Q28 #11 for new
+managed links. Q17 preserves emailed links that match their saved token, including
 case-insensitive matching. An invoice cancelled with a usable link renders
 the Cancelled view.
 [Owner decisions](decisions-and-risks.md)
@@ -81,8 +81,10 @@ recovery needs a host that supports schema 7.
 
 ## Replacement, revocation and notification replay
 
-The owner-only recipient-link routes verify the biller and management group
-against the invoice. Use the current generation, a stable operation UUID
+The [owner-only routes](api-and-messaging.md#effective-http-surface) verify the biller and management group
+against the invoice. An owner may revoke a link after archiving the invoice.
+[Replacement requires an unarchived invoice](../src/Niobium.Invoicing.Core/Domains/InvoiceRecipientLinks.cs).
+The replacement operation returns a URL for the biller to share. It sends no email. Use the current generation, a stable operation UUID
 and a reason to revoke or replace it. The latest operation and generation
 commit in the same conditional invoice write as the immutable history
 reference. Schema 7 also retains the original notification generation.
@@ -122,5 +124,5 @@ Cancelled rendering. Exercise tenant and biller ownership, concurrent
 replacement/revocation, exact and conflicting retries, key rotation, and a
 queue acknowledgement racing a committed revocation. Verify the history
 and replay paths contain only their intended credential information.
-Verify the TEST signing configuration and the biller replacement flow
-before enabling managed issuance in the pilot.
+[Azure TEST](implementation-progress.md#u02-owning-biller-link-operations) exercises these operations with its own signing key.
+Production issuance requires separate key provisioning and activation.

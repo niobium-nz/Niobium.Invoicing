@@ -7,6 +7,24 @@ also cover trusted, manually provisioned website profiles. Apply the same rules
 in TEST and PROD. Test accounts, invoice references and recipients are runner
 inputs only. This supersedes earlier single-subject pilot assumptions.
 
+## Registration and client decisions
+
+| Decision | Practical consequence |
+| --- | --- |
+| ChatGPT is the first delegated client. The original Entra pilot tested read and draft access with a single account. | Invoicing now issues MCP tokens after Niobium.Identity sign-in. Keep the [four tools](invoice-mcp.md) scoped to the signed-in biller. Issuing, sending, collecting payment and cancelling require separate product decisions. |
+| One host can serve multiple groups. Each group's GUID is its Identity App ID. | Invoicing selects a supported group before sign-in. It checks that exact signed audience and application claim, then uses the group as the Profile partition. No separate reference-group setting is needed. |
+| Identity handles the account. Invoicing handles free biller registration. | A verified account can exist without a billing Profile. The [registration form and API](identity-business-binding.md#register-a-biller) create one using the user's GUID. An existing biller continues directly. No operator assigns a user to the reference biller. |
+| The same backend represents every group in a deployment. | Trust the runtime managed identity in the [Identity client list](identity-profile-environments.md). That grant spans every Profile partition in the environment. Invoicing enforces group and row ownership. A trusted website can use its preloaded Profile through the private queue without a login. |
+| Both tiers admit users on the same terms. TEST obtains sign-up codes privately from Login. | Keep the [test inputs](environment-configuration.md#required-environment-settings) out of authorization. Production uses Notification for verification email. The invoice-test mailbox is unrelated to account creation. |
+| Keep the plugin configured across eligible pushes. | The [access mode](environment-configuration.md#invoicing-owned-mcp-oauth-in-test) persists. Source and build checks still pin each deployment to its reviewed pipeline and expected SHA. No operator maintains a commit variable. |
+
+See [public onboarding](https://github.com/niobium-nz/Niobium.Invoicing/issues/94),
+[application isolation](https://github.com/niobium-nz/Niobium.Invoicing/issues/95),
+[repeatable TEST login](https://github.com/niobium-nz/Niobium.Invoicing/issues/96)
+and [biller registration](https://github.com/niobium-nz/Niobium.Invoicing/issues/98).
+The dated discovery answers below explain the original sequencing.
+The [implementation ledger](implementation-progress.md) tracks later delivery.
+
 ## Owner decisions
 
 These entries preserve owner answers during discovery and approval. They are retrospective where they explain existing choices; no original decision dates are asserted. Approval on 2026-10-29 (Pacific/Auckland) authorized documentation and XML comments. Later implementation and delivery instructions superseded the original deployment prohibition; Q22-Q25 below and the [delivery guide](delivery-and-operations.md) define current authority. Production test-data mutations and production migrations remain prohibited.
@@ -25,8 +43,8 @@ These entries preserve owner answers during discovery and approval. They are ret
 | Q10 | Freeze content when notification is queued; Delivering covers queued/submitted notifications, then Delivered requires verified recipient mail-server acceptance (Q28). | Content freeze is implemented under Q21; confirmation still needs the Notification contract and implementation. |
 | Q11 | Invoicing retries preserve the existing invoice but publish the same exact downstream message again. Conditional persistence is the planned way to retain the invoice for reconstruction. Transport/Notification prevents another email. | Do not suppress repeat publishing in the proposed Invoicing requirement. Stable ID/content and conditional persistence are implemented. Downstream protection remains planned. |
 | Q12 | Each biller belongs to exactly one management group. | Required ownership invariant; not proof of enforcement in upstream profile storage. |
-| Q13 | Preserve saved matching-token links; implement versioned expiry/revocation for new links and a controlled replacement process after MCP (Q28). | No expiry or revocation is introduced now; existing emailed links remain compatible under Q17. |
-| Q14 | Current checks are unit tests only. Integration tests must run in the test environment before future promotion. | No present integration gate claimed; external protections remain Unknown. |
+| Q13 | Preserve saved matching-token links; implement versioned expiry/revocation for new links and a controlled replacement process after MCP (Q28). | Q17 preserves saved tokens. The later [90-day policy](invoice-recipient-links.md#policy-for-new-links) covers new managed links and replacements. |
+| Q14 | Current checks are unit tests only. Integration tests must run in the test environment before future promotion. | The [current gate](delivery-and-operations.md) checks both deployed TEST suites. |
 | Q15 | Security follow-up: remove the InvoiceItem general entitlement and retain OwnershipControl; no personalized replacement. | Application registration uses the invoice ownership grant for item access. Existing credentials and externally managed grants require separate operational review. |
 | Q16 | Defer invoice-item key isolation until after MCP, then revisit biller-plus-invoice keys and migration compatibility (Q28). | Storage keys are unchanged. Collision risk remains accepted; review it before wider multi-biller rollout. No production migration is authorized. |
 | Q17 | Existing emailed links must remain usable where the invoice has a token saved in Table Storage. Assume no legacy emailed-link recovery is needed for tokenless records. | Reuse saved tokens, preserve case-insensitive comparison and add no expiry to old links. New tokens are saved before enqueueing; tokenless public viewing is rejected. |
@@ -95,11 +113,7 @@ integration for this delivery stage. The delivered payment scope covers manual
 records, reversals and reconciliation. Provider, merchant-account and automated
 collection decisions apply when integration resumes.
 
-The goal is implementation and verified delivery of the approved roadmap, including
-the work explicitly scheduled after MCP. Documents or a completed individual PR
-do not complete that goal. Finish live Notification recovery verification, then
-delivery confirmation/cancellation, and continue the remaining milestones under
-the standing [delivery and approval process](pr-approval-handoff.md).
+The [implementation ledger](implementation-progress.md) records verified Notification recovery, delivery confirmation and cancellation. Use it to distinguish the original backlog below from remaining work. Continue under the [delivery and approval process](pr-approval-handoff.md).
 
 Do not ask again about these four recommendations, mandatory durable submission
 for every Notification tenant, the delivery definition, or the approved review/

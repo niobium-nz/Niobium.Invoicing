@@ -2,7 +2,11 @@
 
 Niobium.Invoicing calculates and issues invoices, renders them as HTML, and queues email notifications through the separate Niobium.Notification service. It is a .NET 10 Azure Functions application with shared C# contracts.
 
-The product direction is invoicing for small businesses using AI agents as first-class consumers. An MCP server layer and retirement of the historical UI are planned; this repository currently exposes HTTP and Service Bus entry points. Payment collection, direct debit, reconciliation, and delivery confirmation are planned. Accounting is outside the service boundary. See the [product and capability map](docs/product.md).
+Small businesses can issue invoices over HTTP or through a trusted Service Bus producer. [Four MCP tools](docs/invoice-mcp.md) support status, previews and saved drafts. Invoicing records delivery receipts and manual payments. The owner deferred payment processor integration. Accounting is outside the service boundary. See the [product and capability map](docs/product.md).
+
+[Register a biller](docs/identity-business-binding.md) · [Configure a deployment](docs/environment-configuration.md) · [Connect ChatGPT](docs/authentication-rollout.md) · [Check what actually ran](docs/implementation-progress.md#public-registration-verification)
+
+Each management group uses one logical Niobium.Identity application. Anyone authenticated for that application can register their own biller for free. The same rule applies in TEST and PROD. A deployment can have registration available with ChatGPT sign-in disabled.
 
 An invoicing **tenant** is a management group containing biller businesses. Each biller belongs to exactly one group and invoices its own customers, called **billees**. In Notification, the sender tenant corresponds to the invoicing biller, not the management group.
 
@@ -19,7 +23,7 @@ An invoicing **tenant** is a management group containing biller businesses. Each
 
 ## Start safely
 
-Read [AGENTS.md](AGENTS.md) for working rules and [configuration and development](docs/configuration-and-development.md) for prerequisites and command status. `global.json` requests .NET SDK 10.0.100 with `latestFeature` roll-forward and Microsoft.Testing.Platform. Validation used SDK 10.0.403 on Linux and existing restored dependencies. The security follow-up passes a Release build and 60 unit-test cases; the original discovery baseline had 26:
+Read [AGENTS.md](AGENTS.md) for working rules and [configuration and development](docs/configuration-and-development.md) for prerequisites and command status. `global.json` requests .NET SDK 10.0.100 with `latestFeature` roll-forward and Microsoft.Testing.Platform. Validation used SDK 10.0.403 on Linux and existing restored dependencies. The original discovery baseline had 26 unit tests and the security follow-up had 60. See the [verification record](docs/implementation-progress.md#public-registration-verification) for the registration release.
 
 ```sh
 dotnet build Niobium.Invoicing.slnx --configuration Release --no-restore --nologo
@@ -28,7 +32,7 @@ dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Te
 
 These commands require restored packages. A clean-cache restore and a complete isolated application setup have not been demonstrated. Running the Functions host needs identity, profile, storage and messaging configuration; a development environment name alone does not isolate those dependencies. Do not start against existing resources or use credentials copied from tracked examples.
 
-**Review [delivery behavior](docs/delivery-and-operations.md) before submitting changes.** The deployment workflow has no documentation path exclusion. Changes under Contracts, including comments or its README, can also qualify for package publication. Deployment and publication are separate actions requiring authorization.
+**Review [delivery behavior](docs/delivery-and-operations.md) before submitting changes.** The deployment workflow has no documentation path exclusion. Changes under Contracts, including comments or its README, can also qualify for package publication. The [standing delivery process](docs/pr-approval-handoff.md) covers reviewed changes and the resulting deployment. Keep production checks read-only.
 
 ## Read next
 

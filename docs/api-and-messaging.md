@@ -13,15 +13,15 @@ exclusive to the private queue.
 
 Use [`POST /biller/registration`](identity-business-binding.md#register-a-biller)
 with a signed Niobium.Identity assertion for the selected registered app.
-The server derives the biller, group and billing Profile keys. Multiple
-application deployments require `X-Invoicing-Application` on registration and
+The server derives the biller, group and billing Profile keys. Hosts serving several
+logical applications require `X-Invoicing-Application` on registration and
 exchange. A missing Profile at `POST /token` returns `registration_required`.
 The [MCP sign-in](authentication-and-mcp-oauth.md) handles this through
 `POST /oauth/register` and resumes the original authorization request.
 
 ## Effective HTTP surface
 
-The test-deployment suite now verifies invoice issuance, saved-token HTML, health identity and the manual email/debug-view key boundaries through the real Functions host. Token/resource-grant endpoints remain outside that deployed suite; see [integration evidence](integration-tests.md). [host.json](../src/Niobium.Invoicing.Server/host.json) sets `routePrefix` to empty, so there is no `/api` prefix. [Program.cs](../src/Niobium.Invoicing.Server/Program.cs) installs Niobium identity middleware. Anonymous Functions triggers can still have application checks.
+The [deployed suites](integration-tests.md#deployed-test-environment-suite) exercise registration and application exchange in TEST, together with issuance, public links, health and the key-protected debug routes. Interactive OAuth checks depend on access mode. [host.json](../src/Niobium.Invoicing.Server/host.json) sets an empty route prefix. [Program.cs](../src/Niobium.Invoicing.Server/Program.cs) installs the application exchange ahead of generic Identity middleware. Anonymous Functions triggers still have application checks.
 
 | Method / path | Handler and input | Controls | Success / side effects |
 | --- | --- | --- | --- |
@@ -37,9 +37,13 @@ The test-deployment suite now verifies invoice issuance, saved-token HTML, healt
 | `POST /{issuer}/invoices/{invoice}/soft-delete` | `SoftDeleteInvoiceRequest` | Same owning-biller/group checks, stable operation and reason | Conditional archive with committed audit evidence. Exact replay returns the original result. |
 | `POST /{issuer}/invoices/{invoice}/cancel` | `CancelInvoiceRequest` | Same owning-biller/group boundary; stable operation/reason and known no-payment history | Conditional cancellation plus atomic audit; exact replay returns status |
 | `POST /{issuer}/invoices/{invoice}/payment-history/reconcile` | `ReconcileInvoicePaymentHistoryRequest` | Same boundary; stable operation, historical finding, reason and evidence reference | Records immutable eligibility evidence; known payments cannot be erased |
-| `POST /mcp` | [Invoice MCP](invoice-mcp.md) using stateless Streamable HTTP | Signed biller/group claims and `invoicing.mcp.read` | Authenticated invoice status and draft calculation with `Cache-Control: no-store` |
+| `POST /mcp` | [Invoice MCP](invoice-mcp.md) over Streamable HTTP | Check biller, group and `invoicing.mcp.read`. Saving also requires `invoicing.mcp.draft`. | Status, preview, draft retrieval and draft creation. No issuance or notification. |
+| `GET /oauth/authorize` and `POST /oauth/login` | [Browser sign-in](authentication-and-mcp-oauth.md#browser-authorization-sequence) | Registered client, exact callback, resource, scopes and S256, followed by a browser-bound login for the chosen app | Continue to registration or return a single-use authorization code after authentication and authorization. |
+| `POST /oauth/register` | [Biller form](identity-business-binding.md#register-a-biller) | Bound user, transaction, cookie and CSRF proof | Register and resume authorization, or cancel without issuing a code. |
+| `POST /oauth/token` | [MCP code redemption](authentication-and-mcp-oauth.md#endpoint-and-discovery-contract) | Client authentication as registered, callback, resource and PKCE verifier | Scoped MCP access token in a JSON response. |
+| `POST /biller/registration` | [Registration API](identity-business-binding.md#register-a-biller) | Identity assertion for the selected app | 201 on creation, 200 on identical retry. Does not issue a token. |
 | `GET /health` | [DeploymentInfo.Run](../src/Niobium.Invoicing.Server/DeploymentInfo.cs) | Anonymous, no credentials or runtime settings returned | 200 JSON `status` and build `commit`; deployed tests require the exact pushed SHA. Not a dependency health probe. |
-| `GET /token` | [Placeholder.Auth](../src/Niobium.Invoicing.Server/Placeholder.cs), intercepted by AccessTokenMiddleware | ID-token verification and Sid/GroupSid; roles/entitlements lookup | 200 with access token in Authorization response header; fallback placeholder returns empty 200. |
+| `POST /token` | [InvoiceAccessTokenMiddleware](../src/Niobium.Invoicing.Server/InvoiceAccessTokenMiddleware.cs) handles [RFC 8693 form exchange](identity-business-binding.md#application-exchange) | Registered client and resource, valid Identity assertion, active billing profile | Application access token in JSON. GET returns 405. The [fallback binding](../src/Niobium.Invoicing.Server/Placeholder.cs) fails with 503 if reached. |
 | `GET /rsas` | [Placeholder.RSAS](../src/Niobium.Invoicing.Server/Placeholder.cs), intercepted by ResourceTokenMiddleware | Access principal, requested resource entitlement/control | 200 JSON StorageSignature; fallback placeholder returns empty 200. |
 
 Middleware endpoint names are configurable, but placeholder trigger routes are compiled from default constants. Invoice listing historically used direct table access. The [history guide](invoice-history.md#authenticated-history-reading) describes bounded revision pagination and cursor compatibility. The [manual payments guide](invoice-payments.md) describes receipt, reversal and balance routes.

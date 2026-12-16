@@ -32,11 +32,19 @@ sequenceDiagram
     AS->>AS: Validate static client, callback, resource and PKCE
     AS-->>Browser: Show Invoicing form with transaction-bound cookie
     Browser->>UI: Submit form to /oauth/login
-    UI->>ID: Authenticate for the Invoicing integration
+    UI->>ID: Authenticate for the selected management group
     ID-->>UI: Integration-bound Identity assertion
     UI->>AS: Transaction-bound authentication result
     AS->>AS: Validate assertion and browser transaction
-    AS->>Policy: Resolve authorized biller, group and allowed scopes
+    AS->>Policy: Check the signed user and selected group
+    Policy->>ID: GetProfile for group and user with workload token
+    opt Authorized lookup confirms a missing billing profile
+        AS-->>Browser: Register as a biller
+        Browser->>UI: POST /oauth/register with billing details
+        UI->>Policy: Validate and reserve this user's group
+        Policy->>ID: Create-only SetProfile for group and user
+        ID-->>Policy: Confirm saved profile
+    end
     Policy-->>AS: Authorized service identity and bounded grant
     AS-->>Browser: Redirect to exact callback with code, state and iss
     Browser-->>Client: Authorization response
@@ -159,7 +167,11 @@ stateDiagram-v2
     [*] --> RequestValidated
     RequestValidated --> AwaitingLogin
     AwaitingLogin --> IdentityValidated
-    IdentityValidated --> ServiceAuthorized
+    IdentityValidated --> ServiceAuthorized: Active biller
+    IdentityValidated --> RegistrationRequired: Confirmed missing profile
+    RegistrationRequired --> ServiceAuthorized: Registration verified
+    RegistrationRequired --> Rejected: Cancelled or conflicting registration
+    RegistrationRequired --> Expired: Lifetime reached
     ServiceAuthorized --> CodeIssued
     CodeIssued --> Redeemed: Atomic valid redemption
     CodeIssued --> Expired: Lifetime reached

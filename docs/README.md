@@ -2,6 +2,9 @@
 
 Start with [Identity applications and biller registration](identity-business-binding.md)
 for the interactive user and trusted website paths, Profile keys and current rollout limits.
+The [registration decisions](decisions-and-risks.md#registration-and-client-decisions)
+explain why the original pilot changed. Check [registration verification](implementation-progress.md#public-registration-verification)
+before using any earlier setup report.
 
 [Rich domains and repository usage](domain-data-access.md) explains the domain/data-access boundary and current framework limitations.
 
@@ -47,14 +50,14 @@ The later [Q28 business-decision follow-up](decisions-and-risks.md#q28-business-
 | [Invoice history](invoice-history.md) | Committed snapshots, attribution, representation and remaining B08 work | History writes, schema, read APIs or retention controls change |
 | [Invoice lifecycle](invoice-lifecycle.md) | Cancellation, historical-payment evidence, audit and compatible rollout | Lifecycle transitions, metadata or ownership boundaries change |
 | [Manual payments](invoice-payments.md) | Payment schema readiness, immutable records/index and owned cleanup boundaries | Payment contracts, verification or rollout state changes |
-| [Invoice MCP](invoice-mcp.md) | Biller access, invoice status and draft preview | MCP access, tools or transport change |
+| [Invoice MCP](invoice-mcp.md) | Biller access, status, draft preview, retrieval and creation | MCP access, tools or transport change |
 | [Authentication and MCP OAuth](authentication-and-mcp-oauth.md) | Approved service OAuth design, static clients, scopes, identity mapping and diagrams | OAuth implementation, business mapping or metadata changes |
-| [Authentication rollout](authentication-rollout.md) | Coordinated package adoption, security tests and customer Entra cutover | Implementation and verified deployment evidence changes |
+| [Authentication rollout](authentication-rollout.md) | ChatGPT setup, credential rotation, historical clients and verification | Implementation and verified deployment evidence changes |
 | [API and messaging](api-and-messaging.md) | Routes, authorization, wire contracts, retries | Triggers, middleware, DTOs or messages change |
 | [Identity Profile environments](identity-profile-environments.md) | Same-environment routing, controls, fixture and deployment checks | Identity dependency or environment wiring changes |
 | [Security](security.md) | Controls, assumptions, data handling | Identity, permissions or rendering changes |
 | [Configuration and development](configuration-and-development.md) | Settings and safe commands | SDK, options, setup or tooling changes |
-| [GitHub environment configuration](environment-configuration.md) | Existing fixture settings, repository scope, biller mapping and production token use | Fixture consumers, environment bindings or onboarding requirements change |
+| [GitHub environment configuration](environment-configuration.md) | Deployment settings, issuer and public key, fixtures and production token recovery | Fixture consumers, environment bindings or onboarding requirements change |
 | [Testing and conventions](testing-and-conventions.md) | Evidence and change recipes | Tests, warnings or compatibility policy change |
 | [Invoice queue measurements](queue-observability.md) | Queue age, processing duration and bounded attempt outcomes | Instruments, telemetry composition or evidence change |
 | [Delivery and operations](delivery-and-operations.md) | Workflows, Azure declarations, operations | Hooks/resources/operating practices change |

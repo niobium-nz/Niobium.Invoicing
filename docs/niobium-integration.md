@@ -1,5 +1,17 @@
 # Niobium integration
 
+## Registration release
+
+The [Contracts](../src/Niobium.Invoicing.Contracts/Niobium.Invoicing.Contracts.csproj),
+[Core](../src/Niobium.Invoicing.Core/Niobium.Invoicing.Core.csproj) and
+[Server](../src/Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj)
+projects reference [Niobium 5.0.0](https://github.com/niobium-nz/Niobium/tree/15f1f77b19f4880993d32459e706adbaa0ca22cc).
+Core also references Notification.Contracts 2.0.26. Server uses
+ModelContextProtocol.AspNetCore 2.4.0. Use the [current exchange](identity-business-binding.md#application-exchange)
+and [Profile contract](identity-profile-environments.md) for authentication.
+The versions and inherited middleware descriptions below document earlier releases.
+In particular, the old access-token response header is obsolete for Invoicing exchange.
+
 ## Dependency baseline for provider delivery receipts
 
 Invoicing consumes `NotificationDeliveryEvent` and
@@ -8,7 +20,7 @@ Its package metadata identifies source commit
 `f7376907c25a614e05fddcb8f79beccb58af964a` and references `Niobium.Abstractions`
 and `Niobium.Messaging` at `4.2.66`. [Published package](https://www.nuget.org/packages/Niobium.Notification.Contracts/2.0.26) · [Pinned Contracts source](https://github.com/niobium-nz/Niobium.Notification/tree/f7376907c25a614e05fddcb8f79beccb58af964a/src/Niobium.Notification.Contracts)
 
-| Existing direct references | Published version | Source baseline |
+| References at the receipt release | Published version | Source baseline |
 | --- | --- | --- |
 | Abstractions, Helper, Profile, Finance, Identity, Database.StorageTable and Messaging | 4.2.66 | [Framework release source](https://github.com/niobium-nz/Niobium/tree/5c527723a607c1d03c002d4aa70531c9a55a767e) |
 | Platform.Functions and Platform.Profile | 4.2.70 | [Framework release source](https://github.com/niobium-nz/Niobium/tree/f5b1b46a4a8c83e8771d7a3e9ae9dcc7044b62f0) |
