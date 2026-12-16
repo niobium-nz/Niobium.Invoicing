@@ -145,7 +145,17 @@ def signing_reference(env):
     return identifier
 
 
+def deployment_target(env):
+    """A shared deployment principal can access both tiers. Pin the target before any side effects."""
+    stage = env.get("AZURE_ENV_NAME")
+    group = f"rg-niobium-invoicing-{stage}"
+    require("Invoicing deployment target", stage in HOSTS and env.get("AZURE_RESOURCE_GROUP") == group
+            and env.get("CUSTOM_DOMAIN_NAME") == HOSTS[stage])
+    return stage, group
+
+
 def prepare(env):
+    deployment_target(env)
     user_settings(env)
     if access(env) == "disabled":
         return "", ""
@@ -157,10 +167,7 @@ def prepare(env):
 
 def reconcile_authorization(env, settings):
     """The AVM site merges settings. Remove only obsolete authorization entries after provisioning."""
-    stage = env["AZURE_ENV_NAME"]
-    group = f"rg-niobium-invoicing-{stage}"
-    require("Invoicing deployment target", stage in HOSTS and env.get("AZURE_RESOURCE_GROUP") == group
-            and env.get("CUSTOM_DOMAIN_NAME") == HOSTS[stage])
+    stage, group = deployment_target(env)
     target = ["--resource-group", group, "--name", f"niobiuminvoicing-func-{stage}", "--only-show-errors"]
     command = ["az", "functionapp", "config", "appsettings"]
     scopes = ("INVOICEIDENTITYOPTIONS__", "INVOICEIDENTITYBINDINGOPTIONS__",
@@ -213,6 +220,7 @@ def reconcile_authorization(env, settings):
 
 
 def publish(env):
+    deployment_target(env)
     settings = user_settings(env)
     if env["AZURE_ENV_NAME"] == "prod":
         hashed, reference = prepare(env)

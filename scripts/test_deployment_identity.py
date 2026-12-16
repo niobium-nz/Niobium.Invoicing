@@ -39,7 +39,7 @@ class ApplicationSettingsTests(unittest.TestCase):
 
     def env(self, stage):
         return dict(self.inputs, AZURE_ENV_NAME=stage, CUSTOM_DOMAIN_NAME=policy.HOSTS[stage],
-                    AZURE_RESOURCE_GROUP="synthetic")
+                    AZURE_RESOURCE_GROUP="rg-niobium-invoicing-" + stage)
 
     def reference(self, stage):
         return f"https://niobiuminvoicing-kv-{stage}.vault.azure.net/secrets/{policy.KEY_NAME}/" + "a" * 32
@@ -125,9 +125,23 @@ class ApplicationSettingsTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             policy.user_settings(minimal | {"MCP_OAUTH_ACCESS": "read"})
 
+    def test_wrong_target_stops_preparation_and_publication_before_any_command(self):
+        for stage, other in (("test", "prod"), ("prod", "test")):
+            for mode in ("disabled", "read-draft"):
+                env = self.env(stage) | self.credentials | {"MCP_OAUTH_ACCESS": mode}
+                for mismatch in ({"AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-" + other},
+                                 {"AZURE_RESOURCE_GROUP": ""}, {"CUSTOM_DOMAIN_NAME": policy.HOSTS[other]},
+                                 {"AZURE_ENV_NAME": "dev"}):
+                    for action in (policy.prepare, policy.publish):
+                        with self.subTest(stage=stage, mode=mode, mismatch=mismatch, action=action.__name__):
+                            with patch.object(subprocess, "run") as run:
+                                with self.assertRaisesRegex(SystemExit, "deployment target"):
+                                    action(env | mismatch)
+                                run.assert_not_called()
+
     def test_provisioning_reconciles_only_owned_authorization_settings(self):
         for stage in ("test", "prod"):
-            env = self.env(stage) | {"AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-" + stage}
+            env = self.env(stage)
             credentials = policy.oauth_settings(env, policy.digest(self.credentials), self.reference(stage))
             before = policy.user_settings(env) | credentials
             env.pop("IDENTITY_ADDITIONAL_APPLICATION_IDS")
@@ -233,7 +247,8 @@ class ApplicationSettingsTests(unittest.TestCase):
         key = "APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY"
         match = re.search(r"^          " + key + r": '([^']+)'$", production, re.MULTILINE)
         self.assertIsNotNone(match)
-        minimal = {"AZURE_ENV_NAME": "prod", "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1]}
+        minimal = {"AZURE_ENV_NAME": "prod", "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-prod",
+                   "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1]}
         with patch.object(subprocess, "run") as run, patch.object(policy, "reconcile_authorization"):
             policy.publish(minimal)
             for call in run.call_args_list:

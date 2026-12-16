@@ -111,6 +111,9 @@ still controls deployment. Keep its current variables until activation succeeds.
 
 #### Removing obsolete authorization settings
 
+Preparation and publication check the environment, resource group and
+public hostname together before any vault access or Azure deployment
+command, including when OAuth is disabled. Cleanup repeats the check.
 The Azure site module retains omitted settings. The registration workflow
 checks the deployed group list, exchange settings, OAuth enablement and
 client configuration after provisioning. It removes only known stale
