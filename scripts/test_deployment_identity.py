@@ -214,19 +214,17 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertIn("needs: publisher", prepare)
         for job in (prepare, deploy, candidate, trusted):
             self.assertIn("actions: read", job)
-            self.assertIn("deployments: read", job)
-            step = job.split("requireDeploymentReview", 1)[0].rsplit("\n      - ", 1)[-1]
+            self.assertNotIn("deployments:", job)
+            self.assertIn("environment: test\n", job)
+            step = job.split("verifyTestRun", 1)[0].rsplit("\n      - ", 1)[-1]
             self.assertIn("uses: actions/github-script@", step)
             self.assertNotIn("if:", step)
-            self.assertLess(job.index("requireDeploymentReview"), job.index("azure/login@"))
-        self.assertLess(deploy.index("ref: ${{ needs.publisher.outputs.main }}"), deploy.index("requireDeploymentReview"))
-        self.assertLess(deploy.index("requireDeploymentReview"), deploy.index("ref: ${{ github.sha }}"))
+            self.assertLess(job.index("verifyTestRun"), job.index("azure/login@"))
+        self.assertLess(deploy.index("ref: ${{ needs.publisher.outputs.main }}"), deploy.index("verifyTestRun"))
+        self.assertLess(deploy.index("verifyTestRun"), deploy.index("ref: ${{ github.sha }}"))
         self.assertLess(deploy.index("ref: ${{ github.sha }}"), deploy.index("azure/login@"))
-        self.assertIn("environment: test\n", candidate)
-        self.assertIn("environment: test\n", deploy)
-        self.assertIn("environment: test\n", trusted)
         self.assertIn("*check_test_publisher", candidate)
-        self.assertLess(candidate.index("requireDeploymentReview"), candidate.index("ref: ${{ github.sha }}"))
+        self.assertLess(candidate.index("verifyTestRun"), candidate.index("ref: ${{ github.sha }}"))
         self.assertIn("Record the shared TEST Azure identity", prepare)
         self.assertNotIn("INVOICING-EXCHANGE-TEST-SIGN-INS", workflow)
         self.assertNotIn("keyvault", candidate)
@@ -242,7 +240,7 @@ class ApplicationSettingsTests(unittest.TestCase):
             self.assertIn("TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}", runner)
         self.assertEqual(1, workflow.count("infra/test-login-reader.bicep"))
         self.assertIn("az deployment group create --resource-group rg-niobium-identity-test", prepare)
-        self.assertLess(prepare.index("requireDeploymentReview"), prepare.index("infra/test-login-reader.bicep"))
+        self.assertLess(prepare.index("verifyTestRun"), prepare.index("infra/test-login-reader.bicep"))
         reader = (ROOT / "infra/test-login-reader.bicep").read_text()
         for expected in ("deployer().objectId", "76199698-9eea-4c19-bc75-cec21354c6b6",
                          "scope: login", "name: 'Login'", "name: 'niobiumidentitystdtest'",
@@ -281,7 +279,7 @@ class ApplicationSettingsTests(unittest.TestCase):
             else:
                 self.assertEqual(set(self.inputs), set(re.findall(r"^          ((?:IDENTITY_|MCP_|EMAIL_)\w+):", publish, re.M)))
 
-    def test_jobs_share_one_public_configuration_after_approval(self):
+    def test_jobs_share_one_public_configuration_after_preparation(self):
         before, body = WORKFLOW.read_text().split("\n  deploy-test:")
         deploy, rest = body.split("\n  test:")
         candidate, trusted = rest.split("\n  trusted-test:")

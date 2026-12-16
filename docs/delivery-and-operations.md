@@ -110,36 +110,28 @@ still controls deployment. Keep its current variables until activation succeeds.
 
 #### Deployment authority
 
-GitHub environment review is the approved control for changes to the
-shared TEST login host. Configure these protections before activation.
-An administrator enables GitHub review. The reviewed TEST preparation job
-provisions the Login table reader using the deployment principal.
+The `test` environment supplies deployment settings. No required deployment
+reviewer or **Prevent self-review** setting is needed. GitHub still honors any
+rules an administrator chooses to enable. Request `5he11` for PRs authored by
+`niobium-nz`. Any permitted reviewer can provide the one current-head PR
+approval. A PR review and a deployment decision are separate events.
 
-1. Protect the `test` GitHub environment. Restrict deployment sources and
-   workflow changes at the repository level. Require independent deployment
-   review with self-review prevented for every deployment, including when
-   OAuth is blank or disabled. The workflow checks the exact run, feature
-   commit, repository, branch, current main revision, pipeline files and
-   the identities of the original publisher and rerun actor. Only repository
+1. The workflow checks the exact run, feature commit, repository, branch,
+   main revision, pipeline files, original publisher and rerun actor. Only
    maintainers and administrators publishing `feature/` branches qualify.
-   A rejected, absent or self-approved deployment cannot prepare or
-   publish a release. The publish job repeats this check
-   using code from the same reviewed main revision before checking out the
-   candidate or signing in to Azure. Trusted verification checks it again.
-   Preparation captures one set of public app, issuer, verification key,
-   exchange, OAuth client, callback, Azure location and fixture settings.
-   Publication and both suites use those outputs throughout any approval
-   waits. The publisher identity and interactive client secret are checked
-   against the prepared fingerprints before use. After changing settings,
-   start a new run from preparation.
-   Environment protection must also apply if a branch attempts to replace
-   the workflow.
-2. The publisher and both suites use the same Actions Azure client,
-   tenant and subscription. Each job checks the prepared identity before
-   using Azure. This choice gives the verification jobs the publisher's
-   effective Azure privileges. Review any candidate code and build scripts
-   before granting deployment approval. Keep production data out of TEST.
-   OIDC federation must still allow the appropriate GitHub subjects.
+   Each runner repeats these checks from reviewed main before any candidate
+   checkout or Azure login. Preparation captures one set of application,
+   exchange, OAuth, Azure and fixture settings. Publication and both suites
+   check the publisher identity and, where used, the interactive client
+   secret against the prepared fingerprints. Start a new run from preparation
+   after changing settings.
+2. The publisher and both suites use the same Actions Azure client, tenant
+   and subscription. A qualifying push can run code with those privileges
+   and replace the TEST sign-in host before PR review. Limit repository
+   write access, review changes before pushing and keep production data and
+   credentials out of TEST. Checks in this workflow cannot constrain an
+   altered workflow before it runs. Limit Azure federation to the intended
+   repository and environment subjects.
 3. The main checkout resolves a versioned Key Vault reference and client
    digest. It deploys the [Login reader role](../infra/test-login-reader.bicep)
    only in the Identity TEST resource group. The candidate receives no

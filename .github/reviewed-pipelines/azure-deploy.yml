@@ -97,7 +97,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      deployments: read
       id-token: write
     outputs:
       publisher-fingerprint: ${{ steps.principals.outputs.fingerprint }}
@@ -121,13 +120,13 @@ jobs:
         with:
           ref: ${{ needs.publisher.outputs.main }}
           persist-credentials: false
-      - name: Verify independent TEST deployment review
+      - name: Verify the TEST deployment run and publisher
         uses: actions/github-script@v8
         env:
           ACCESS_POLICY: ${{ vars.MCP_OAUTH_ACCESS }}
         with:
           script: |
-            await require('./scripts/test-publisher.cjs').requireDeploymentReview({
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
               triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
             });
@@ -188,7 +187,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      deployments: read
       id-token: write
     env:
       AZURE_ENV_NAME: test
@@ -222,13 +220,13 @@ jobs:
         with:
           ref: ${{ needs.publisher.outputs.main }}
           persist-credentials: false
-      - name: Recheck TEST deployment review before loading candidate code or signing in to Azure
+      - name: Recheck the TEST run and publisher before loading candidate code or signing in to Azure
         uses: actions/github-script@v8
         env:
           ACCESS_POLICY: ${{ needs.prepare.outputs.access }}
         with:
           script: |
-            await require('./scripts/test-publisher.cjs').requireDeploymentReview({
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
               triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
             });
@@ -308,7 +306,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      deployments: read
       id-token: write
     env:
       AZURE_ENV_NAME: test
@@ -319,13 +316,13 @@ jobs:
         with:
           ref: ${{ needs.publisher.outputs.main }}
           persist-credentials: false
-      - name: Recheck TEST deployment review before loading candidate code or signing in to Azure
+      - name: Recheck the TEST run and publisher before loading candidate code or signing in to Azure
         uses: actions/github-script@v8
         env:
           ACCESS_POLICY: ${{ needs.prepare.outputs.access }}
         with:
           script: |
-            await require('./scripts/test-publisher.cjs').requireDeploymentReview({
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
               triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
             });
@@ -395,7 +392,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      deployments: read
       id-token: write
     env:
       AZURE_ENV_NAME: test
@@ -419,13 +415,13 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.x.x'
-      - name: Recheck TEST deployment review before trusted verification
+      - name: Recheck the TEST run and publisher before trusted verification
         uses: actions/github-script@v8
         env:
           ACCESS_POLICY: ${{ needs.prepare.outputs.access }}
         with:
           script: |
-            await require('./scripts/test-publisher.cjs').requireDeploymentReview({
+            await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
               triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
             });

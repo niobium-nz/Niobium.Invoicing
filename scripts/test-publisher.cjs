@@ -33,33 +33,18 @@ async function authorizePublisher({ github, context, trustedSha, triggeringActor
     throw new Error('Identity deployment settings must match reviewed main.');
 }
 
-// GitHub protects the TEST environment, including the Azure OIDC trust. A push
-// permission check cannot stand in for independent review of the deployed code.
-async function requireDeploymentReview({ github, context, triggeringActor, mode, trustedSha }) {
+// GitHub applies any environment rules before starting the job. Verify the
+// actual run and publisher on every runner, including reruns without a review.
+async function verifyTestRun({ github, context, triggeringActor, mode, trustedSha }) {
   await authorizePublisher({ github, context, trustedSha, triggeringActor });
-  // The host and its Azure publisher are shared even when the OAuth endpoints are off.
   if (!['', 'disabled', 'read', 'read-draft'].includes(mode)) throw new Error('Invalid TEST OAuth access policy.');
-  const target = { ...context.repo, run_id: context.runId };
-  const [environment, run, reviews] = await Promise.all([
-    github.rest.repos.getEnvironment({ ...context.repo, environment_name: 'test' }),
-    github.rest.actions.getWorkflowRun(target),
-    github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals', target),
-  ]);
-  const rules = environment.data.protection_rules;
-  const locked = rules?.some(rule => rule.type === 'required_reviewers' && rule.prevent_self_review === true);
-  if (!locked || !Number.isSafeInteger(environment.data.id) || environment.data.name !== 'test' ||
-      run.data.id !== context.runId || run.data.head_sha !== context.sha || run.data.event !== 'push' ||
-      run.data.path !== '.github/workflows/azure-deploy.yml' || run.data.head_repository?.full_name !== context.payload.repository.full_name ||
-      run.data.head_branch !== context.ref.slice('refs/heads/'.length) || !Array.isArray(reviews.data)) {
-    throw new Error('Publishing to TEST requires an independently protected deployment for this exact revision.');
-  }
-  const actors = new Set([context.actor.toLowerCase(), triggeringActor.toLowerCase()]);
-  const decisions = reviews.data.filter(review => review.environments?.some(
-    env => env.id === environment.data.id && env.name === 'test'));
-  if (decisions.length === 0 || decisions.some(review =>
-    review.state !== 'approved' || !review.user?.login || actors.has(review.user.login.toLowerCase()))) {
-    throw new Error('No independent approval for this TEST deployment.');
+  const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId });
+  if (!Number.isSafeInteger(context.runId) || run.id !== context.runId || run.head_sha !== context.sha ||
+      run.event !== 'push' || run.path !== '.github/workflows/azure-deploy.yml' ||
+      run.head_repository?.full_name !== context.payload.repository.full_name ||
+      run.head_branch !== context.ref.slice('refs/heads/'.length)) {
+    throw new Error('The TEST run must match the current feature push and deployment workflow.');
   }
 }
 
-module.exports = { authorizePublisher, requireDeploymentReview };
+module.exports = { authorizePublisher, verifyTestRun };

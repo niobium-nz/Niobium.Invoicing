@@ -480,72 +480,47 @@ test('read both branch revisions before rejecting a superseded main commit', asy
   assert.deepEqual(lookups, ['main', 'feature/test']);
 });
 
-const { requireDeploymentReview } = require('./test-publisher.cjs');
+const { verifyTestRun } = require('./test-publisher.cjs');
 
-function reviewedDeployment() {
+function deployment() {
   const input = publisher();
   input.mode = 'read';
   input.context.runId = 101;
-  input.env = { name: 'test', id: 71, protection_rules: [{ type: 'required_reviewers', prevent_self_review: true }] };
   input.run = { id: 101, head_sha: 'head', event: 'push', head_branch: 'feature/test',
     head_repository: { full_name: 'owner/repo' }, path: '.github/workflows/azure-deploy.yml' };
-  input.decisions = [{ user: { login: 'reviewer' }, state: 'approved', environments: [{ name: 'test', id: 71 }] }];
-  input.github.rest.repos.getEnvironment = async args => {
-    assert.equal(args.environment_name, 'test');
-    return { data: input.env };
-  };
   input.github.rest.actions.getWorkflowRun = async args => {
-    assert.equal(args.run_id, input.context.runId);
+    assert.deepEqual(args, { owner: 'owner', repo: 'repo', run_id: input.context.runId });
     return { data: input.run };
-  };
-  input.github.request = async (route, args) => {
-    assert.equal(route, 'GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals');
-    assert.equal(args.run_id, input.context.runId);
-    return { data: input.decisions };
   };
   return input;
 }
 
-test('TEST deployment requires GitHub review regardless of the selected OAuth policy', async () => {
+test('TEST runs without deployment reviewer configuration, including maintainer reruns', async () => {
   for (const mode of ['', 'disabled', 'read', 'read-draft']) {
-    await requireDeploymentReview({ ...reviewedDeployment(), mode });
-    for (const change of [
-      i => i.env.protection_rules = [],
-      i => i.env.protection_rules[0].prevent_self_review = false,
-      i => i.decisions = [],
-      i => i.decisions[0].state = 'rejected',
-      i => i.decisions[0].user.login = 'OWNER',
-      i => i.decisions[0].user.login = 'maintainer',
-    ]) {
-      const input = reviewedDeployment();
-      input.mode = mode;
-      change(input);
-      await assert.rejects(requireDeploymentReview(input));
-    }
+    const input = deployment();
+    input.mode = mode;
+    input.triggeringActor = input.context.actor;
+    input.github.rest.repos.getEnvironment = async () => assert.fail('Environment rules belong to GitHub');
+    input.github.request = async () => assert.fail('No deployment approval lookup');
+    await verifyTestRun(input);
   }
 });
 
-test('publishing rechecks the exact run and environment even after preparation succeeded', async () => {
+test('publishing rechecks the exact run and publisher even after preparation succeeded', async () => {
   for (const change of [
     i => i.mode = 'yes',
-    i => i.env.protection_rules = [],
-    i => i.env.name = 'prod',
     i => i.run.id = 77,
     i => i.run.head_sha = 'prior',
     i => i.run.head_branch = 'feature/other',
     i => i.run.event = 'pull_request',
     i => i.run.head_repository.full_name = 'copy/repo',
     i => i.run.path = '.github/workflows/other.yml',
-    i => i.decisions = [],
-    i => i.decisions[0].state = 'rejected',
-    i => i.decisions[0].environments[0].id = 9,
-    i => i.decisions[0].user.login = 'OWNER',
-    i => i.decisions[0].user.login = 'maintainer',
     i => i.state.branches.main = 'changed',
+    i => i.triggeringActor = 'other',
   ]) {
-    const input = reviewedDeployment();
-    await requireDeploymentReview(input);
+    const input = deployment();
+    await verifyTestRun(input);
     change(input);
-    await assert.rejects(requireDeploymentReview(input));
+    await assert.rejects(verifyTestRun(input));
   }
 });
