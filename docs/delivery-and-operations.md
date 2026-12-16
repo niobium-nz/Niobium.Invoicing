@@ -128,6 +128,10 @@ approval. A PR review and a deployment decision are separate events.
    raw OAuth key or OAuth client secret from workflow inputs. This input
    separation cannot isolate permissions held by a shared Azure identity.
    Both suites use the same `TEST_NOTIFICATION_RECIPIENT` secret in `test`.
+   Leave the saved ChatGPT settings in place when disabling OAuth. Only
+   `read` and `read-draft` supply an interactive client ID, callback and
+   secret to the trusted tests. A disabled deployment verifies that public
+   discovery is absent and still exercises registration and exchange.
 4. Both runners use the same registered TEST app IDs, exchange settings and
    designated invoice supplied by the TEST environment. The candidate
    exercises public discovery. Only the fresh checkout of immutable main
