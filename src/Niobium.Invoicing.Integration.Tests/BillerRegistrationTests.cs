@@ -31,6 +31,7 @@ public sealed partial class OAuthTransactionStorageTests
         try
         {
             BillerAccount owner = new(Guid.NewGuid(), Guid.NewGuid());
+            Guid otherApplication = Guid.NewGuid();
             Mock<IBillingProfiles> profiles = new(MockBehavior.Strict);
             BillerRegistration? winner = null;
             profiles.Setup(p => p.GetAsync(It.IsAny<BillerAccount>(), It.IsAny<CancellationToken>()))
@@ -41,7 +42,7 @@ public sealed partial class OAuthTransactionStorageTests
                 .ReturnsAsync((BillerAccount _, BillerRegistration value, CancellationToken _) =>
                     Interlocked.CompareExchange(ref winner, value, null) == null ? RegistrationStatus.Created : RegistrationStatus.Conflict);
             BillerRegistrationDomain Domain() => new(profiles.Object, new CloudTableRepository<BillerHome>(new Factory(service),
-                NullLogger<CloudTableRepository<BillerHome>>.Instance) { TableName = table });
+                NullLogger<CloudTableRepository<BillerHome>>.Instance) { TableName = table }, [owner.ApplicationId, otherApplication]);
 
             Assert.AreEqual(RegistrationStatus.Missing, await Domain().CheckAsync(owner, default));
             var invalid = Example with { BusinessName = " ", TaxRatePercentile = -1, TaxKind = 999, Country = "US",
@@ -54,8 +55,54 @@ public sealed partial class OAuthTransactionStorageTests
             Assert.IsNotNull(winner);
             Assert.AreEqual(RegistrationStatus.Active, await Domain().RegisterAsync(owner, winner, default));
             Assert.AreEqual(RegistrationStatus.Active, await Domain().CheckAsync(owner, default));
-            Assert.AreEqual(RegistrationStatus.Conflict, await Domain().RegisterAsync(owner with { ApplicationId = Guid.NewGuid() }, winner, default));
+            Assert.AreEqual(RegistrationStatus.Conflict, await Domain().RegisterAsync(owner with { ApplicationId = otherApplication }, winner, default));
             Assert.AreEqual(RegistrationStatus.Conflict, await Domain().RegisterAsync(owner, winner with { Phone = "1234" }, default));
+        }
+        finally
+        {
+            await service.DeleteTableAsync(table);
+        }
+    }
+
+    [TestMethod]
+    public async Task First_use_in_another_group_cannot_claim_a_preexisting_billing_profile()
+    {
+        var service = LocalStore();
+        string table = "BillerHome" + Guid.NewGuid().ToString("N");
+        await service.CreateTableAsync(table);
+        try
+        {
+            BillerAccount original = new(Guid.NewGuid(), Guid.NewGuid());
+            BillerAccount other = original with { ApplicationId = Guid.NewGuid() };
+            var homes = new CloudTableRepository<BillerHome>(new Factory(service),
+                NullLogger<CloudTableRepository<BillerHome>>.Instance) { TableName = table };
+            Mock<IBillingProfiles> profiles = new(MockBehavior.Strict);
+            BillerRegistrationDomain domain = new(profiles.Object, homes, [other.ApplicationId, original.ApplicationId]);
+            var originalRead = profiles.Setup(p => p.GetAsync(original, It.IsAny<CancellationToken>()));
+            var otherRead = profiles.Setup(p => p.GetAsync(other, It.IsAny<CancellationToken>()));
+            originalRead.ReturnsAsync(new BillingProfileResult(RegistrationStatus.Active, Example));
+            otherRead.ReturnsAsync(new BillingProfileResult(RegistrationStatus.Missing));
+            string id = original.UserId.ToString("D");
+            Assert.AreEqual(RegistrationStatus.Conflict, await domain.CheckAsync(other, default));
+            Assert.AreEqual(RegistrationStatus.Conflict, await domain.RegisterAsync(other, Example, default));
+            Assert.IsNull(await homes.RetrieveAsync(id[..8], id));
+
+            // A service failure, or two existing rows, must not select a winner either.
+            originalRead.ReturnsAsync(new BillingProfileResult(RegistrationStatus.Unavailable));
+            Assert.AreEqual(RegistrationStatus.Unavailable, await domain.RegisterAsync(other, Example, default));
+            originalRead.ReturnsAsync(new BillingProfileResult(RegistrationStatus.Active, Example));
+            otherRead.ReturnsAsync(new BillingProfileResult(RegistrationStatus.Active, Example));
+            Assert.AreEqual(RegistrationStatus.Conflict, await domain.CheckAsync(original, default));
+            Assert.AreEqual(RegistrationStatus.Conflict, await domain.RegisterAsync(other, Example, default));
+            Assert.IsNull(await homes.RetrieveAsync(id[..8], id));
+
+            otherRead.ReturnsAsync(new BillingProfileResult(RegistrationStatus.Missing));
+            Assert.AreEqual(RegistrationStatus.Active, await domain.CheckAsync(original, default));
+            var home = await homes.RetrieveAsync(id[..8], id);
+            Assert.AreEqual(original.ApplicationId, home?.ManagementGroupId);
+            Assert.AreEqual(RegistrationStatus.Conflict, await domain.RegisterAsync(other, Example, default));
+            profiles.Verify(p => p.CreateAsync(It.IsAny<BillerAccount>(), It.IsAny<BillerRegistration>(),
+                It.IsAny<CancellationToken>()), Times.Never);
         }
         finally
         {
@@ -69,7 +116,7 @@ public sealed partial class OAuthTransactionStorageTests
         BillerAccount account = new(Guid.NewGuid(), Guid.NewGuid());
         Mock<IBillingProfiles> profiles = new(MockBehavior.Strict);
         Mock<IRepository<BillerHome>> homes = new(MockBehavior.Strict);
-        BillerRegistrationDomain domain = new(profiles.Object, homes.Object);
+        BillerRegistrationDomain domain = new(profiles.Object, homes.Object, [account.ApplicationId]);
         string userId = account.UserId.ToString("D");
         string prefix = userId[..8];
         var lookup = homes.Setup(r => r.RetrieveAsync(prefix, userId,

@@ -147,7 +147,11 @@ procedure](environment-configuration.md#synthetic-login-reader). No code is
 sent by email in TEST.
 
 Enter the code in the same browser within ten minutes. The original OAuth
-transaction can expire sooner. The adapter submits the code and stored
+transaction can expire sooner. Each transaction allows five login attempts.
+A request for a code needs one attempt for the request and one remaining
+attempt for verification. A newer attempt supersedes pending responses.
+A delayed response cannot replace a newer challenge or complete sign-in.
+The adapter submits the code and stored
 challenge ID to `/auth`. The same issuer, user and application checks apply
 to the signed assertion from either sign-in method. The code is single use.
 A change of email address, management group, cookie or transaction cannot
@@ -208,8 +212,13 @@ GUID. It records the management group for that user. The reservation prevents
 two simultaneous registrations under different groups. It carries no billing
 details and cannot establish access by itself. After an uncertain Profile
 write it remains bound to the original group, where an identical retry can
-safely complete. Returning billers with a valid existing profile can establish
-the same reservation. Website billers do not require one.
+safely complete. When no reservation exists, Invoicing first checks that
+same verified user ID in each other configured group. A pre-existing Profile
+in another group blocks a second registration. A failed lookup returns 503.
+Multiple existing Profiles require operator review. Login order cannot select
+the owner. A returning biller with one valid Profile can establish the
+reservation in its original group. No account is reserved just for viewing
+a registration form. Website billers do not require a reservation.
 
 The browser submits `POST /oauth/register` with the original transaction,
 cookie and CSRF value. It shares this domain with the JSON API. Validation

@@ -6,6 +6,7 @@ using Azure.Core;
 using Azure.Identity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Niobium.Invoicing.Authentication;
 
 namespace Niobium.Invoicing.Server;
@@ -92,7 +93,9 @@ public static class BillerRegistrationComposition
         services.AddOptions<InvoiceIdentityOptions>().Bind(section)
             .Validate(options => options.IsValid(), "Invalid Identity application registrations.").ValidateOnStart();
         services.AddSingleton<InvoiceIdentityResolver>();
-        services.AddTransient<IBillerRegistration, BillerRegistrationDomain>();
+        services.AddTransient<IBillerRegistration>(provider => new BillerRegistrationDomain(
+            provider.GetRequiredService<IBillingProfiles>(), provider.GetRequiredService<IRepository<BillerHome>>(),
+            provider.GetRequiredService<IOptions<InvoiceIdentityOptions>>().Value.Applications));
         services.AddHttpClient("BillingProfiles", client =>
         {
             client.BaseAddress = new Uri(configuration["ProfileOptions:ProfileServiceHost"]!);

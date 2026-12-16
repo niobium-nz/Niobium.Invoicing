@@ -36,9 +36,11 @@ public sealed class BillerHome
         get; private init;
     }
 
+    internal static string BuildRowKey(Guid billerId) => billerId.ToString("D");
+
     internal static BillerHome For(BillerAccount account) => new()
     {
-        UserPrefix = account.UserId.ToString("D")[..8],
+        UserPrefix = BuildRowKey(account.UserId)[..8],
         BillerId = account.UserId,
         ManagementGroupId = account.ApplicationId,
     };
@@ -50,21 +52,27 @@ public interface IBillerRegistration
     Task<RegistrationStatus> RegisterAsync(BillerAccount account, BillerRegistration details, CancellationToken cancellationToken);
 }
 
-public sealed class BillerRegistrationDomain(IBillingProfiles profiles, IRepository<BillerHome> homes) : IBillerRegistration
+public sealed class BillerRegistrationDomain(IBillingProfiles profiles, IRepository<BillerHome> homes,
+    IReadOnlyList<Guid> applications) : IBillerRegistration
 {
     public async Task<RegistrationStatus> CheckAsync(BillerAccount account, CancellationToken cancellationToken)
     {
         ValidateAccount(account);
+        if (!applications.Contains(account.ApplicationId))
+            return RegistrationStatus.Unavailable;
         BillingProfileResult result = await profiles.GetAsync(account, cancellationToken);
-        if (result.Status != RegistrationStatus.Active)
+        if (result.Status is not (RegistrationStatus.Active or RegistrationStatus.Missing))
             return result.Status;
 
-        return await ConfirmGroupAsync(account, cancellationToken);
+        RegistrationStatus group = await ConfirmGroupAsync(account, reserve: result.Status == RegistrationStatus.Active, cancellationToken);
+        return group == RegistrationStatus.Active ? result.Status : group;
     }
 
     public async Task<RegistrationStatus> RegisterAsync(BillerAccount account, BillerRegistration details, CancellationToken cancellationToken)
     {
         ValidateAccount(account);
+        if (!applications.Contains(account.ApplicationId))
+            return RegistrationStatus.Unavailable;
         ArgumentNullException.ThrowIfNull(details);
         if (details.Validate().Count != 0)
             return RegistrationStatus.Invalid;
@@ -76,7 +84,7 @@ public sealed class BillerRegistrationDomain(IBillingProfiles profiles, IReposit
 
         // Reserve only on explicit registration or a verified pre-existing profile. If the
         // provider times out the same group can retry, but another group cannot take over.
-        RegistrationStatus group = await ConfirmGroupAsync(account, cancellationToken);
+        RegistrationStatus group = await ConfirmGroupAsync(account, reserve: true, cancellationToken);
         if (group != RegistrationStatus.Active || existing.Status == RegistrationStatus.Active)
             return group;
 
@@ -98,7 +106,7 @@ public sealed class BillerRegistrationDomain(IBillingProfiles profiles, IReposit
             throw new ArgumentException("A verified application and subject are required.", nameof(account));
     }
 
-    private async Task<RegistrationStatus> ConfirmGroupAsync(BillerAccount account, CancellationToken cancellationToken)
+    private async Task<RegistrationStatus> ConfirmGroupAsync(BillerAccount account, bool reserve, CancellationToken cancellationToken)
     {
         BillerHome desired = BillerHome.For(account);
         try
@@ -106,6 +114,22 @@ public sealed class BillerRegistrationDomain(IBillingProfiles profiles, IReposit
             BillerHome? current = await ReadAsync();
             if (current == null)
             {
+                // Billing Profiles can predate BillerHome. A first request in another
+                // app must never let login order decide which group owns this biller.
+                foreach (Guid application in applications)
+                {
+                    if (application == account.ApplicationId)
+                        continue;
+                    BillerAccount other = new(application, account.UserId);
+                    BillingProfileResult existing = await profiles.GetAsync(other, cancellationToken);
+                    if (existing.Status is RegistrationStatus.Active or RegistrationStatus.Conflict)
+                        return RegistrationStatus.Conflict;
+                    if (existing.Status != RegistrationStatus.Missing)
+                        return RegistrationStatus.Unavailable;
+                }
+                if (!reserve)
+                    return RegistrationStatus.Missing;
+
                 try
                 {
                     await homes.CreateAsync(desired, replaceIfExist: false, cancellationToken: cancellationToken);
@@ -128,6 +152,7 @@ public sealed class BillerRegistrationDomain(IBillingProfiles profiles, IReposit
             return RegistrationStatus.Unavailable;
         }
 
-        Task<BillerHome?> ReadAsync() => homes.RetrieveAsync(desired.UserPrefix, account.UserId.ToString("D"), cancellationToken: cancellationToken);
+        Task<BillerHome?> ReadAsync() => homes.RetrieveAsync(desired.UserPrefix, BillerHome.BuildRowKey(desired.BillerId),
+            cancellationToken: cancellationToken);
     }
 }

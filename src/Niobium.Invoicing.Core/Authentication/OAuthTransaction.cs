@@ -36,6 +36,15 @@ public sealed class OAuthRedeemedCode
 
 public sealed record OAuthLoginTicket(string Transaction, string BrowserSecret, string Csrf, DateTimeOffset ExpiresAt);
 
+public enum OAuthLoginAction
+{
+    Password,
+    RequestEmail,
+    VerifyEmail,
+}
+
+public sealed record OAuthLoginAttempt(OAuthAuthorizationRequest Request, int Number);
+
 public enum OAuthTransactionState
 {
     Pending,
@@ -53,7 +62,7 @@ public enum RegistrationAction
     Cancel,
 }
 
-public sealed record OAuthRegistration(OAuthAuthorizationRequest Request, OAuthBusinessGrant Grant);
+public sealed record OAuthRegistration(OAuthAuthorizationRequest Request, OAuthBusinessGrant Grant, int Attempt);
 
 /// <summary>Owns the stored representation of a short-lived, browser-bound authorization transaction.</summary>
 public sealed class OAuthTransaction

@@ -27,7 +27,8 @@ public sealed partial class StorageFlowTests
             BaseAddress = new Uri("https://identity.example.invalid/"),
         };
         BillingProfiles client = new(http, new OAuthTransactionStorageTests.Workload(resource), resource);
-        BillerRegistrationDomain registrations = new(client, host!.Services.GetRequiredService<IRepository<BillerHome>>());
+        BillerRegistrationDomain registrations = new(client, host!.Services.GetRequiredService<IRepository<BillerHome>>(),
+            fixture.Bindings.Applications);
         fixture.Registration.Setup(r => r.CheckAsync(It.IsAny<BillerAccount>(), It.IsAny<CancellationToken>()))
             .Returns((BillerAccount account, CancellationToken ct) => registrations.CheckAsync(account, ct));
         BillerAccount first = new(fixture.App, fixture.Subject);

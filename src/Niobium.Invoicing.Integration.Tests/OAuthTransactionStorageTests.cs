@@ -37,9 +37,10 @@ public sealed partial class OAuthTransactionStorageTests
             OAuthAuthorizationRequest request = new("synthetic-client", "https://client.example.invalid/callback",
                 "https://invoicing.example.invalid/mcp", "invoicing.mcp.read", "synthetic-state", ComputeS256Challenge(verifier));
             OAuthLoginTicket ticket = await domain.CreateAsync(request, default);
-            Assert.IsNotNull(await domain.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default));
+            var attempt = await domain.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default);
+            Assert.IsNotNull(attempt);
             OAuthBusinessGrant expected = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), request.Scope);
-            string? code = await domain.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, expected, default);
+            string? code = await domain.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, expected, attempt.Number, default);
             Assert.IsNotNull(code);
             OAuthRedeemedCode?[] results = await Task.WhenAll(Enumerable.Range(0, 16).Select(_ =>
                 NewWorker().RedeemAsync(code, request.ClientId, request.RedirectUri, request.Resource, verifier, default)));
@@ -60,6 +61,69 @@ public sealed partial class OAuthTransactionStorageTests
         finally
         {
             await service.DeleteTableAsync(tableName);
+        }
+    }
+
+    [TestMethod]
+    public async Task Superseded_email_attempts_cannot_bind_a_challenge_register_or_complete_login()
+    {
+        TableServiceClient service = LocalStore();
+        string table = "OAuth" + Guid.NewGuid().ToString("N");
+        await service.CreateTableAsync(table);
+        try
+        {
+            var clock = new TestClock();
+            OAuthTransactionDomain Worker() => new(new CloudTableRepository<OAuthTransaction>(
+                new Factory(service), NullLogger<CloudTableRepository<OAuthTransaction>>.Instance)
+            {
+                TableName = table
+            }, clock);
+            var first = Worker();
+            var second = Worker();
+            OAuthAuthorizationRequest request = new("synthetic-client", "https://client.example.invalid/callback",
+                "https://invoicing.example.invalid/mcp", "invoicing.mcp.read", "state", ComputeS256Challenge(new string('z', 43)));
+            OAuthLoginTicket ticket = await first.CreateAsync(request, default);
+            string transaction = ticket.Transaction, secret = ticket.BrowserSecret;
+            Guid app = Guid.NewGuid(), user = Guid.NewGuid();
+            const string email = "owner@example.invalid";
+            OAuthBusinessGrant grant = new(user, user, app, request.Scope);
+            Task<OAuthLoginAttempt?> Begin(OAuthTransactionDomain worker, OAuthLoginAction action) =>
+                worker.BeginLoginAttemptAsync(transaction, secret, ticket.Csrf, default, app, action);
+
+            var slow = await Begin(first, OAuthLoginAction.RequestEmail);
+            var fast = await Begin(second, OAuthLoginAction.RequestEmail);
+            Assert.IsNotNull(slow);
+            Assert.IsNotNull(fast);
+            Guid firstCode = Guid.NewGuid();
+            bool staleBind = await first.BindEmailAsync(transaction, secret, app, email, Guid.NewGuid(), slow.Number, default);
+            Assert.IsFalse(staleBind);
+            bool bound = await second.BindEmailAsync(transaction, secret, app, email, firstCode, fast.Number, default);
+            Assert.IsTrue(bound);
+
+            var verification = await Begin(first, OAuthLoginAction.VerifyEmail);
+            Assert.IsNotNull(verification);
+            Assert.AreEqual(firstCode, await first.EmailChallengeAsync(transaction, secret, app, email, verification.Number, default));
+            var newer = await Begin(second, OAuthLoginAction.RequestEmail);
+            Assert.IsNotNull(newer);
+            Guid replacement = Guid.NewGuid();
+            bound = await second.BindEmailAsync(transaction, secret, app, email, replacement, newer.Number, default);
+            Assert.IsTrue(bound);
+            Assert.IsNull(await first.EmailChallengeAsync(transaction, secret, app, email, verification.Number, default));
+            bool staleRegistration = await first.RequireRegistrationAsync(transaction, secret, grant, verification.Number, default);
+            Assert.IsFalse(staleRegistration);
+            Assert.IsNull(await first.AuthorizeAsync(transaction, secret, grant, verification.Number, default));
+
+            // A rejected send cannot consume the last verification slot.
+            Assert.IsNull(await Begin(first, OAuthLoginAction.RequestEmail));
+            var last = await Begin(second, OAuthLoginAction.VerifyEmail);
+            Assert.IsNotNull(last);
+            Assert.AreEqual(5, last.Number);
+            Assert.AreEqual(replacement, await second.EmailChallengeAsync(transaction, secret, app, email, last.Number, default));
+            Assert.IsNotNull(await second.AuthorizeAsync(transaction, secret, grant, last.Number, default));
+        }
+        finally
+        {
+            await service.DeleteTableAsync(table);
         }
     }
 
@@ -85,14 +149,15 @@ public sealed partial class OAuthTransactionStorageTests
             OAuthLoginTicket ticket = await first.CreateAsync(request, default);
             Assert.AreEqual(request, await second.ReadPendingAsync(ticket.Transaction, ticket.BrowserSecret, default));
             Assert.IsNull(await second.BeginLoginAttemptAsync(ticket.Transaction, new string('r', 43), ticket.Csrf, default));
-            Assert.IsNull(await second.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, grant, default));
+            Assert.IsNull(await second.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, grant, 1, default));
             clock.Advance(TimeSpan.FromMinutes(10));
             Assert.IsNull(await second.ReadPendingAsync(ticket.Transaction, ticket.BrowserSecret, default));
             Assert.IsNull(await second.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default));
 
             ticket = await first.CreateAsync(request, default);
-            Assert.IsNotNull(await second.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default));
-            string? code = await first.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, grant, default);
+            var attempt = await second.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default);
+            Assert.IsNotNull(attempt);
+            string? code = await first.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, grant, attempt.Number, default);
             Assert.IsNotNull(code);
             Assert.IsTrue(code.Length == 87 && code.StartsWith(ticket.Transaction + ".", StringComparison.Ordinal),
                 "The issued code must use the original authorization-code representation.");
@@ -229,15 +294,17 @@ public sealed partial class OAuthTransactionStorageTests
 
             OAuthLoginTicket? ticket = (await flow.BeginAsync(request, "code", "S256", default)).Ticket;
             Assert.IsNotNull(ticket);
-            Assert.AreEqual(request, await domain.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default));
+            var attempt = await domain.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default);
+            Assert.IsNotNull(attempt);
+            Assert.AreEqual(request, attempt.Request);
             Guid user = Guid.NewGuid();
             OAuthBusinessGrant expected = new(user, user, Guid.NewGuid(), read);
             OAuthBusinessGrant excessive = expected with
             {
                 Scope = read + " invoicing.mcp.draft",
             };
-            Assert.IsNull(await domain.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, excessive, default));
-            string? code = await domain.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, expected, default);
+            Assert.IsNull(await domain.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, excessive, attempt.Number, default));
+            string? code = await domain.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, expected, attempt.Number, default);
             Assert.IsNotNull(code);
             Dictionary<string, string> form = new(StringComparer.Ordinal)
             {
@@ -346,6 +413,7 @@ public sealed partial class OAuthTransactionStorageTests
     [DataRow("returning")]
     [DataRow("signup")]
     [DataRow("throttled")]
+    [DataRow("last-attempt")]
     [DataRow("wrong-code")]
     [DataRow("email-returning")]
     [DataRow("mismatch")]
@@ -396,7 +464,7 @@ public sealed partial class OAuthTransactionStorageTests
             });
             registration.Setup(service => service.RegisterAsync(account, It.Is<BillerRegistration>(d => d.BusinessName == "Example" && d.TaxRatePercentile == 1500),
                 It.IsAny<CancellationToken>())).ReturnsAsync(scenario == "save-failed" ? RegistrationStatus.Unavailable : RegistrationStatus.Created);
-            bool signup = scenario is "signup" or "throttled" or "mismatch" or "wrong-code" or "email-returning";
+            bool signup = scenario is "signup" or "last-attempt" or "throttled" or "mismatch" or "wrong-code" or "email-returning";
             InvoiceIdentityResolver identities = new(Microsoft.Extensions.Options.Options.Create(
                 new InvoiceIdentityOptions { Applications = [grant.ManagementGroup] }),
                 new Niobium.Platform.Identity.PrincipalParser(Microsoft.Extensions.Options.Options.Create(new Niobium.Platform.Identity.IdentityServiceOptions())));
@@ -452,6 +520,21 @@ public sealed partial class OAuthTransactionStorageTests
             var badProof = await SignInAsync(cookie, new string('x', 43));
             Assert.AreEqual(403, ((StatusCodeResult)badProof.Result).StatusCode);
             login.VerifyNoOtherCalls();
+
+            if (scenario == "last-attempt")
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    var sent = await SignInAsync(cookie, csrf);
+                    Assert.AreEqual(200, ((ContentResult)sent.Result).StatusCode);
+                }
+                var lastRequest = await SignInAsync(cookie, csrf);
+                Assert.AreEqual(403, ((StatusCodeResult)lastRequest.Result).StatusCode);
+                login.Verify(i => i.RequestEmailAsync(grant.ManagementGroup, address, It.IsAny<CancellationToken>()),
+                    Times.Exactly(4));
+                registration.VerifyNoOtherCalls();
+                return;
+            }
 
             var completed = await SignInAsync(cookie, csrf);
             if (signup)

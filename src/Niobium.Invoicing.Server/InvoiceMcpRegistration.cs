@@ -65,7 +65,8 @@ public sealed partial class InvoiceMcpOAuthBrowser
 
         BillerRegistration details = ReadDetails(form);
         Dictionary<string, string> errors = details.Validate();
-        if (errors.Remove(nameof(BillerRegistration.TaxRatePercentile)))
+        bool invalidTaxRate = errors.Remove(nameof(BillerRegistration.TaxRatePercentile));
+        if (invalidTaxRate)
             errors["TaxRate"] = "Enter a percentage from 0 to 100 with up to two decimal places.";
         if (errors.Count > 0)
             return RegistrationForm(response, pending.Request, transaction, csrf, form, errors);
@@ -79,7 +80,7 @@ public sealed partial class InvoiceMcpOAuthBrowser
         RegistrationStatus result = await registration.RegisterAsync(account, details, cancellationToken);
         if (result is not (RegistrationStatus.Created or RegistrationStatus.Active))
             return ProfileFailure(result);
-        return await FinishAsync(request, transaction, browserSecret, pending.Request, pending.Grant, cancellationToken);
+        return await FinishAsync(request, transaction, browserSecret, pending.Request, pending.Grant, pending.Attempt, cancellationToken);
     }
 
     private static BillerRegistration ReadDetails(IFormCollection form)

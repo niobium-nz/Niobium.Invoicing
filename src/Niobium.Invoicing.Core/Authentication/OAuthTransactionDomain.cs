@@ -71,8 +71,8 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
             ? stored.Request : null;
     }
 
-    public async Task<OAuthAuthorizationRequest?> BeginLoginAttemptAsync(string transaction, string browserSecret,
-        string csrf, CancellationToken cancellationToken, Guid? application = null)
+    public async Task<OAuthLoginAttempt?> BeginLoginAttemptAsync(string transaction, string browserSecret,
+        string csrf, CancellationToken cancellationToken, Guid? application = null, OAuthLoginAction action = OAuthLoginAction.Password)
     {
         if (!OAuthTransaction.MatchesLoginProof(transaction, browserSecret, csrf))
             return null;
@@ -80,53 +80,61 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
         if (entity == null)
             return null;
         OAuthTransaction.StoredTransaction stored = entity.Read();
+        // A code request also needs a later attempt to redeem it. Check before calling Identity.
+        bool verifying = action == OAuthLoginAction.VerifyEmail;
         if (stored.State != OAuthTransactionState.Pending || stored.Attempts >= 5 || !stored.MatchesBrowser(browserSecret)
+            || (action == OAuthLoginAction.RequestEmail && stored.Attempts >= 4)
+            || (verifying && stored.EmailChallenge == null)
             || application == Guid.Empty || (stored.Application != null && stored.Application != application))
             return null;
         OAuthTransaction updated = entity.Change(stored with
         {
             Attempts = stored.Attempts + 1,
             Application = application,
+            EmailChallenge = verifying ? stored.EmailChallenge : null,
+            EmailDigest = verifying ? stored.EmailDigest : null,
         });
         bool persisted = await this.TryUpdateAsync(updated, cancellationToken);
-        return persisted ? stored.Request : null;
+        return persisted ? new OAuthLoginAttempt(stored.Request, stored.Attempts + 1) : null;
     }
 
     /// <summary>Bind an opaque Identity challenge to the same browser and app without keeping an email or a code.</summary>
     public async Task<bool> BindEmailAsync(string transaction, string browserSecret, Guid application,
-        string email, Guid challenge, CancellationToken cancellationToken)
+        string email, Guid challenge, int attempt, CancellationToken cancellationToken)
     {
         OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
         if (entity == null || challenge == Guid.Empty || application == Guid.Empty || String.IsNullOrEmpty(email))
             return false;
         OAuthTransaction.StoredTransaction stored = entity.Read();
-        if (stored.State != OAuthTransactionState.Pending || stored.Attempts is < 1 or >= 5
+        if (stored.State != OAuthTransactionState.Pending || stored.Attempts != attempt || stored.Attempts is < 1 or >= 5
+            || stored.EmailChallenge != null
             || stored.Application != application || !stored.MatchesBrowser(browserSecret))
             return false;
         return await this.TryUpdateAsync(entity.Change(stored.WithEmail(browserSecret, email, challenge)), cancellationToken);
     }
 
     public async Task<Guid?> EmailChallengeAsync(string transaction, string browserSecret, Guid application,
-        string email, CancellationToken cancellationToken)
+        string email, int attempt, CancellationToken cancellationToken)
     {
         OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
         if (entity == null)
             return null;
         OAuthTransaction.StoredTransaction stored = entity.Read();
-        return stored.State == OAuthTransactionState.Pending && stored.Attempts is >= 2 and <= 5
+        return stored.State == OAuthTransactionState.Pending && stored.Attempts == attempt && stored.Attempts is >= 2 and <= 5
             && stored.Application == application && stored.MatchesBrowser(browserSecret)
             ? stored.EmailFor(browserSecret, email) : null;
     }
 
     public async Task<bool> RequireRegistrationAsync(string transaction, string browserSecret, OAuthBusinessGrant grant,
-        CancellationToken cancellationToken)
+        int attempt, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(grant);
         OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
         if (entity == null)
             return false;
         OAuthTransaction.StoredTransaction stored = entity.Read();
-        if (stored.State != OAuthTransactionState.Pending || stored.Attempts < 1 || !stored.MatchesBrowser(browserSecret)
+        if (stored.State != OAuthTransactionState.Pending || stored.Attempts < 1 || stored.Attempts != attempt
+            || !stored.MatchesBrowser(browserSecret)
             || stored.Application != grant.ManagementGroup || grant.Subject != grant.Biller || grant.Subject == Guid.Empty
             || stored.Request.Scope != grant.Scope)
             return false;
@@ -163,11 +171,11 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
             if (!saved)
                 return null;
         }
-        return new OAuthRegistration(stored.Request, grant);
+        return new OAuthRegistration(stored.Request, grant, stored.Attempts);
     }
 
     public async Task<string?> AuthorizeAsync(string transaction, string browserSecret, OAuthBusinessGrant grant,
-        CancellationToken cancellationToken)
+        int attempt, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(grant);
         if (grant.Subject == Guid.Empty || grant.Biller == Guid.Empty || grant.ManagementGroup == Guid.Empty
@@ -179,7 +187,7 @@ public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> reposit
         OAuthTransaction.StoredTransaction stored = entity.Read();
         if ((stored.State != OAuthTransactionState.Pending && !(stored.State == OAuthTransactionState.Registering && stored.Grant == grant))
             || (stored.Application != null && (stored.Application != grant.ManagementGroup || grant.Subject != grant.Biller))
-            || stored.Attempts is < 1 or > 5
+            || stored.Attempts != attempt || stored.Attempts is < 1 or > 5
             || !stored.MatchesBrowser(browserSecret)
             || !InvoiceMcpScopePolicy.Allows(InvoiceMcpScopePolicy.Parse(stored.Request.Scope), InvoiceMcpScopePolicy.Parse(grant.Scope)))
             return null;

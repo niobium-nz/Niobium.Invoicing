@@ -92,9 +92,13 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
         Guid? selected = identities.Select(form.TryGetValue("application", out var requested) ? requested.ToString() : null);
         if (selected is not Guid application)
             return new BadRequestResult();
-        OAuthAuthorizationRequest? authorization = await transactions.BeginLoginAttemptAsync(transaction, browserSecret, csrf, cancellationToken, application);
-        if (authorization == null)
+        OAuthLoginAction action = verify ? OAuthLoginAction.VerifyEmail
+            : email ? OAuthLoginAction.RequestEmail : OAuthLoginAction.Password;
+        OAuthLoginAttempt? attempt = await transactions.BeginLoginAttemptAsync(transaction, browserSecret, csrf,
+            cancellationToken, application, action);
+        if (attempt == null)
             return new StatusCodeResult(StatusCodes.Status403Forbidden);
+        OAuthAuthorizationRequest authorization = attempt.Request;
 
         ContentResult Failure(string reason, int status) => SignInForm(request.HttpContext.Response,
             new Uri(authorization.RedirectUri), transaction, csrf, true, application, reason, status);
@@ -111,13 +115,15 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
                         HttpStatusCode.TooManyRequests => Failure("Please wait before requesting another code.", StatusCodes.Status429TooManyRequests),
                         _ => Failure("Email sign-in is unavailable. Please try again later.", StatusCodes.Status503ServiceUnavailable),
                     };
-                bool bound = await transactions.BindEmailAsync(transaction, browserSecret, application, account, result.Challenge, cancellationToken);
+                bool bound = await transactions.BindEmailAsync(transaction, browserSecret, application, account,
+                    result.Challenge, attempt.Number, cancellationToken);
                 return bound ? VerificationForm(request.HttpContext.Response, authorization, transaction, csrf, application, account, false)
                     : new StatusCodeResult(StatusCodes.Status403Forbidden);
             }
             if (verify)
             {
-                Guid? challenge = await transactions.EmailChallengeAsync(transaction, browserSecret, application, account, cancellationToken);
+                Guid? challenge = await transactions.EmailChallengeAsync(transaction, browserSecret, application, account,
+                    attempt.Number, cancellationToken);
                 if (challenge == null)
                     return new StatusCodeResult(StatusCodes.Status403Forbidden);
                 authenticated = await login.VerifyEmailAsync(application, account, challenge.Value, credential, cancellationToken);
@@ -138,19 +144,19 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
         RegistrationStatus status = await registration.CheckAsync(authenticated, cancellationToken);
         if (status == RegistrationStatus.Missing)
         {
-            bool pending = await transactions.RequireRegistrationAsync(transaction, browserSecret, grant, cancellationToken);
+            bool pending = await transactions.RequireRegistrationAsync(transaction, browserSecret, grant, attempt.Number, cancellationToken);
             return pending ? RegistrationForm(request.HttpContext.Response, authorization, transaction, csrf)
                 : new StatusCodeResult(StatusCodes.Status403Forbidden);
         }
         if (status != RegistrationStatus.Active)
             return ProfileFailure(status);
-        return await FinishAsync(request, transaction, browserSecret, authorization, grant, cancellationToken);
+        return await FinishAsync(request, transaction, browserSecret, authorization, grant, attempt.Number, cancellationToken);
     }
 
     private async Task<IActionResult> FinishAsync(HttpRequest request, string transaction, string browserSecret,
-        OAuthAuthorizationRequest authorization, OAuthBusinessGrant grant, CancellationToken cancellationToken)
+        OAuthAuthorizationRequest authorization, OAuthBusinessGrant grant, int attempt, CancellationToken cancellationToken)
     {
-        string? code = await transactions!.AuthorizeAsync(transaction, browserSecret, grant, cancellationToken);
+        string? code = await transactions!.AuthorizeAsync(transaction, browserSecret, grant, attempt, cancellationToken);
         if (code == null)
             return new StatusCodeResult(StatusCodes.Status403Forbidden);
 

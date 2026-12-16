@@ -134,8 +134,9 @@ public sealed partial class StorageFlowTests
             OAuthAuthorizationRequest authorization = new(client, callback, resource, grant.Scope, "test-state", challenge);
             OAuthLoginTicket? ticket = (await flow.BeginAsync(authorization, "code", "S256", default)).Ticket;
             Assert.IsNotNull(ticket);
-            Assert.IsNotNull(await transactions.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default));
-            string? code = await transactions.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, grant, default);
+            var attempt = await transactions.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default);
+            Assert.IsNotNull(attempt);
+            string? code = await transactions.AuthorizeAsync(ticket.Transaction, ticket.BrowserSecret, grant, attempt.Number, default);
             Assert.IsNotNull(code);
             OAuthCodeRedemptionResult redemption = await flow.RedeemAsync(new OAuthCodeRedemption
             {
