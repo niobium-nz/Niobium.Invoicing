@@ -94,8 +94,9 @@ public sealed partial class DeployedInvoiceTests
         }
         if (PublicRegistration)
         {
-            foreach (Guid app in new[] { FirstApplication, OtherApplication })
-                await VerifyBrowserAsync(await RegistrationFixture.CreateAsync(app));
+            await VerifyBrowserAsync(await RegistrationFixture.CreateAsync(FirstApplication));
+            if (OtherApplication is Guid second)
+                await VerifyBrowserAsync(await RegistrationFixture.CreateAsync(second));
         }
         else
         {
@@ -221,7 +222,7 @@ public sealed partial class DeployedInvoiceTests
                     ["transaction"] = OAuthFormField(form, "transaction"),
                     ["csrf"] = OAuthFormField(form, "csrf"),
                 };
-                if (PublicRegistration)
+                if (PublicRegistration && OtherApplication.HasValue)
                     login["application"] = application.ToString("D");
                 if (checkMissingCookie)
                 {

@@ -87,13 +87,13 @@ still controls deployment. Keep its current variables until activation succeeds.
    the deployed tests. The readiness controller compares all five current blobs
    and accepts only this exact replacement workflow on an unchanged predecessor.
    Neither runner may skip its deployed tests. The active workflow exercises the
-   current single-account expectations. The proposed workflow requires two
-   registered logical apps and two distinct users of the first app.
+   current single-account expectations. The proposed workflow tests two distinct
+   users under the primary app. It also tests a second app when configured.
 2. Stage the [renamed integration inputs](environment-configuration.md#transition-from-the-pilot)
    and verify the Identity managed identity grants for the same tier. The
    primary `IDENTITY_APPLICATION_ID` and any comma-separated
    `IDENTITY_ADDITIONAL_APPLICATION_IDS` are registered management groups.
-   Each needs its own read grant and an explicit write grant for enrollment.
+   One managed identity reads and writes Profiles for each named app.
    Preserve separate grants needed by existing queue integrations.
 3. For shared TEST use `MCP_OAUTH_ACCESS` set to `read` or `read-draft` to
    exercise sign-in, or `disabled` to verify discovery is absent. An empty
@@ -112,7 +112,8 @@ still controls deployment. Keep its current variables until activation succeeds.
 
 GitHub environment review is the approved control for changes to the
 shared TEST login host. Configure these protections before activation.
-The workflow cannot add a reviewer or grant Azure privileges.
+An administrator enables GitHub review. The reviewed TEST preparation job
+provisions the Login table reader using the deployment principal.
 
 1. Protect the `test` GitHub environment. Restrict deployment sources and
    workflow changes at the repository level. Require independent deployment
@@ -133,23 +134,18 @@ The workflow cannot add a reviewer or grant Azure privileges.
    start a new run from preparation.
    Environment protection must also apply if a branch attempts to replace
    the workflow.
-2. Keep deployment privileges and signing-key access on the protected TEST
-   path. Its main-based preparation job supplies the digest and a versioned
-   Key Vault reference. Do not grant the candidate verifier access to the
-   OAuth signing key, client secret, stored test passwords, deployment keys,
-   changes to the Function App or rights to assign itself another role.
-   Retire the pilot sign-ins from the vault when the pilot is fully retired.
-3. The proposed `test-runner` GitHub environment is only a credential
-   boundary for tests against the same TEST host. Bind its OIDC subject
-   to a separate Azure principal. Never trust that subject as the TEST
-   publisher. Supply its `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
-   `AZURE_SUBSCRIPTION_ID` secrets, plus the existing approved
-   `TEST_NOTIFICATION_RECIPIENT` secret. The workflow refuses identical
-   publisher and verifier client IDs. This check cannot verify external RBAC.
-   Verify the runner's minimal permissions for the [existing test
-   resources](../scripts/test-resources.py), including only the designated
-   application test signing secret, test fixture storage, Service Bus
-   and diagnostics. Scope permissions separately from the OAuth material.
+2. The publisher and both suites use the same Actions Azure client,
+   tenant and subscription. Each job checks the prepared identity before
+   using Azure. This choice gives the verification jobs the publisher's
+   effective Azure privileges. Review any candidate code and build scripts
+   before granting deployment approval. Keep production data out of TEST.
+   OIDC federation must still allow the appropriate GitHub subjects.
+3. The main checkout resolves a versioned Key Vault reference and client
+   digest. It deploys the [Login reader role](../infra/test-login-reader.bicep)
+   only in the Identity TEST resource group. The candidate receives no
+   raw OAuth key or OAuth client secret from workflow inputs. This input
+   separation cannot isolate permissions held by a shared Azure identity.
+   Both suites use the same `TEST_NOTIFICATION_RECIPIENT` secret in `test`.
 4. Both runners use the same registered TEST app IDs, exchange settings and
    designated invoice supplied by the TEST environment. The candidate
    exercises public discovery. Only the fresh checkout of immutable main
@@ -158,36 +154,30 @@ The workflow cannot add a reviewer or grant Azure privileges.
 
 #### Registration evidence and retention
 
-Configure `EMAIL_REGISTRATION_APP_IDS` for both logical applications in
-Identity and Invoicing. In TEST include the primary `IDENTITY_APPLICATION_ID`
-and the first entry in `IDENTITY_ADDITIONAL_APPLICATION_IDS`. Each requires
-its own explicit Profile read and write grant. Sign-up uses a verified email
-address and a one-time code. In TEST, Identity records the code in Login
-without sending email. Production delivers it through Niobium.Notification.
+A single `IDENTITY_APPLICATION_ID` is sufficient in TEST. All registered
+apps offer verified email. The Invoicing service uses one Azure managed
+identity for Profile GET and PUT in the registered groups. In TEST the
+Identity service stores the code in Login and sends no sign-up email.
+Production uses Niobium.Notification. Production verification is read-only.
 
 The [fixture](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
-uses unique, run-owned synthetic accounts on the fixed TEST Identity host.
-Each suite requires a fresh Profile write, identical retry, refusal of a
-conflicting write and successful returning sign-in. It rejects both unknown
-and swapped registered applications. It issues a new invoice and verifies the
-saved biller and group. The interactive case checks the registration page,
-a returning login and preview under each registered application.
+creates two unrelated users of the primary app in each suite. It verifies a
+fresh Profile write, idempotent retry, conflict rejection, returning sign-in,
+denial of an unknown group and a new invoice using the saved Profile. If
+another app is registered, it also checks the first additional app and
+cross-group denial. Local integration tests always exercise two groups.
+The interactive test checks the registration page, returning sign-in and
+preview in each exercised app.
 
-Before provisioning a [TEST reader](environment-configuration.md#synthetic-login-reader),
-verify Identity isolates synthetic Login keys under `synthetic|` at both
-challenge creation and redemption. The runner credential permits only its
-own suite's synthetic range for each approved TEST app. Each fixture
-requests just its newly generated key. The
-fixture records only synthetic application and user GUIDs and the creation
-time in `synthetic-registration-ids.jsonl`. It never exports codes, SAS
-values, addresses or assertions. Existing cleanup covers the temporary invoice and customer
-records. The current service contracts do not retire synthetic Identity
-accounts or their Profiles. Agree and test retention and cleanup of these
-accounts and their Invoicing group reservations with the service owners
-before enabling recurring tests. The Invoicing application needs no Identity
-storage permissions. Never give a runner a storage account key, a table-wide
-role, write access or access to Profile or User storage. Do not reuse or reset
-any existing account.
+The [TEST reader](environment-configuration.md#synthetic-login-reader)
+requests only each fixture's newly generated key. The Azure assignment can
+read the entire TEST Login table. It grants no write access or rights to
+the User or Profile tables. The fixture records synthetic app and user
+GUIDs and the creation time in `synthetic-registration-ids.jsonl`. Keep
+addresses, verification codes and assertions out of artifacts. Cleanup
+covers temporary invoices and customers. Identity accounts, Profiles and
+their group reservations remain until the service owners retire them.
+Never reuse or reset an existing account for these tests.
 
 ### TEST Identity exchange workflow activation
 

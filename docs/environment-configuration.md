@@ -6,8 +6,8 @@ This is the fixture-setting reference for agents, DevOps and developer onboardin
 
 Use the **same runtime names** in each environment, with independent values.
 For example, configure `MCP_OAUTH_CLIENT_ID` and `MCP_OAUTH_CALLBACK` in
-each environment where the client is enabled. Never set fallback values at
-repository or organization scope. Use **`TEST_` for testing purposes**,
+each environment where the client is enabled. Keep runtime values scoped to their environment.
+The Azure deployment identity can be shared at repository level. Use **`TEST_` for testing purposes**,
 including integration and smoke tests running against production. Fixtures
 belong only in runners and must never authorize sign-in, MCP or API access.
 
@@ -43,48 +43,37 @@ that pilot to set up new customer accounts.
 
 ### Synthetic Login reader
 
-This section applies to the [replacement workflow](delivery-and-operations.md#deployment-authority).
-Use `EMAIL_REGISTRATION_APP_IDS` for the comma-separated set of registered
-App IDs that offer verified email sign-up, with the same spelling in both tiers.
-Invoicing requires a subset of its configured logical applications. Identity
-controls its own list. The TEST suite needs two registered apps in both lists.
-Keep PROD email sign-up off until its Notification route and templates are ready.
+The [reviewed workflow](delivery-and-operations.md#deployment-authority)
+uses `test` for deployment, candidate verification and trusted verification.
+Keep the existing `TEST_NOTIFICATION_RECIPIENT` secret there. It serves
+invoice notification tests. No registration email is sent from TEST.
+The same Actions OIDC identity can run both suites. No additional GitHub
+environment, federated client, mailbox or Table secret is required.
 
-In TEST a code is available only by inspecting the Login record. No sign-up
-email goes through Resend. For an interactive check, the authorized operator
-uses the exact `60|<app-guid>` partition and the email row of their own
-synthetic login. Enter `TestEmailCode` in the original form. Do not paste a
-code into chat, GitHub, a query string or a test report.
+The preparation job uses [Bicep](../infra/test-login-reader.bicep) from
+reviewed main to grant the OIDC principal Storage Table Data Reader on
+`rg-niobium-identity-test / niobiumidentitystdtest / Login`. It needs
+permission to deploy that template and create that assignment. The role
+covers all rows in that TEST table. Keep synthetic data in TEST. It does
+not grant writes, access to User or Profile, or any production access.
+Review existing privileges separately. Remove obsolete role assignments
+if replacing the principal. Neither Function App needs a runner credential.
 
-For scheduled or deployment tests use the runner-only environment secret
-`TEST_IDENTITY_LOGIN_READ_SAS`. Give each suite a separate secret with two
-entries, one for each test app. The value is a JSON object keyed by lowercase
-dashed App ID. Each value is a short-lived, percent-encoded Azure Table service
-SAS query string for `Login` at `niobiumidentitystdtest`, without the host.
-An authorized storage operator issues it. Do not use an account SAS.
+The [reader](../test-support/SyntheticLoginReader.cs) uses the active Azure
+CLI session and HTTPS. It only reads fresh generated rows in partition
+`60|<app-guid>` with row key `synthetic|<generated email>`. Candidate and
+trusted addresses begin with `ivc-` and `ivt-` respectively. The
+[fixture](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
+checks absence before creation, checks the challenge and confirms code
+consumption. Never log an address, assertion or code. For manual TEST sign-in
+inspect only your own Login row, using your exact email as the row key for an
+ordinary TEST address. Enter `TestEmailCode` in the original form.
 
-| Scope | Candidate in `test-runner` | Trusted in `test` |
-| --- | --- | --- |
-| Permissions and transport | Read only, HTTPS | Read only, HTTPS |
-| Start and end partition | Both `60\|<app-guid>` | Both `60\|<app-guid>` |
-| Start and end row | `synthetic\|ivc-` through `synthetic\|ivc-~` | `synthetic\|ivt-` through `synthetic\|ivt-~` |
-
-Before issuing a credential, deploy [Identity's TEST-only separation](https://github.com/niobium-nz/Niobium.Identity/issues/17)
-and verify that only generated emails of the exact form
-`<three lowercase letters>-<32 lowercase hex digits>@test.invalid` receive
-a `synthetic|<email>` Login key. Ordinary email keys cannot contain `|`.
-Never authorize a range of unprefixed email addresses. Before handing a
-reader to a runner, confirm the signed range against Azure TEST using
-a random unused fixture key and a point read outside the reserved range
-with only `PartitionKey` selected. The first read must be authorized and
-the second denied. Do not rely on emulator authorization. The service SAS
-permits the suite's synthetic range for one app across runs until expiry.
-The [reader](../test-support/SyntheticLoginReader.cs) rejects other ranges,
-missing expiry or another app. The [fixture](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
-only reads its own random key and first checks that the row is absent.
-Renew before expiry. No production workflow, application setting or application
-identity receives a reader. The approved invoice notification recipient
-continues to serve its separate purpose.
+Use `IDENTITY_APPLICATION_ID` for the current group. Leave
+`IDENTITY_ADDITIONAL_APPLICATION_IDS` unset until adding a group.
+Every registered application supports sign-up. Production delivery uses
+Niobium.Notification with the app's email verification template and sender.
+Check that setup before enabling production OAuth.
 
 ## Required environment settings
 
@@ -119,8 +108,10 @@ exchange at `/token` remains separate. Its TEST settings are unnecessary for
 ChatGPT.
 
 Keep the existing neutral deployment names. Variables include `AZURE_LOCATION`
-and `AZURE_RESOURCE_GROUP`. Secrets include `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
-`AZURE_SUBSCRIPTION_ID`, `CUSTOM_DOMAIN_NAME` and the existing `APPSETTING_*`
+and `AZURE_RESOURCE_GROUP`. The replacement workflow reads `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` from repository Actions
+variables. A same-named secret works if no variable is present. Use one source
+per name. Keep `CUSTOM_DOMAIN_NAME` and the existing `APPSETTING_*` secret
 inputs. See [customer Entra retirement](delivery-and-operations.md#retiring-customer-entra-access)
 for the obsolete customer setting. Release inputs `MAJOR_VERSION`, `MINOR_VERSION`
 and `NUGET_USER` retain their current scopes and names. Production uses
@@ -132,8 +123,11 @@ and `NUGET_USER` retain their current scopes and names. Production uses
 The Profile grant belongs in [Niobium.Identity](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/identity-profile-environments.md).
 Use `PROFILE_APP_CLIENT_ID` and `PROFILE_APP_ID` in Identity under the
 [generic grant rollout](https://github.com/niobium-nz/Niobium.Identity/issues/10).
-Keep the existing read grants and authorize registration writes separately
-per application. Never copy these settings into Invoicing.
+One Invoicing managed identity has read and write access for every registered
+group in that tier. Identity accepts one GUID or a comma-separated list in
+`PROFILE_APP_ID`. Its primary grant covers both operations by default.
+No additional grant is needed for the same workload and permissions.
+Never copy these settings into Invoicing.
 
 ## Existing Invoicing settings
 

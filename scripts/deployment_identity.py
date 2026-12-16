@@ -47,7 +47,7 @@ def user_settings(env):
                         APPSETTING_IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__0=client,
                         APPSETTING_INVOICEIDENTITYOPTIONS__EXCHANGERESOURCE=resource)
     if not client and mode == "disabled" and not env.get("IDENTITY_APPLICATION_ID"):
-        require("IDENTITY_APPLICATION_ID", not env.get("IDENTITY_ADDITIONAL_APPLICATION_IDS") and not env.get("EMAIL_REGISTRATION_APP_IDS"))
+        require("IDENTITY_APPLICATION_ID", not env.get("IDENTITY_ADDITIONAL_APPLICATION_IDS"))
         return settings
     apps = [env.get("IDENTITY_APPLICATION_ID", "")]
     extra = env.get("IDENTITY_ADDITIONAL_APPLICATION_IDS", "")
@@ -60,15 +60,6 @@ def user_settings(env):
                 and UUID(app).int and app.lower() not in seen)
         seen.add(app.lower())
         settings[f"APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__{index}"] = app.lower()
-    registration = env.get("EMAIL_REGISTRATION_APP_IDS", "")
-    enabled = [value.strip().lower() for value in registration.split(",")] if registration else []
-    require("EMAIL_REGISTRATION_APP_IDS", len(set(enabled)) == len(enabled) and set(enabled).issubset(seen))
-    if stage == "test":
-        # Test evidence requires fresh accounts in two separately registered applications.
-        require("IDENTITY_ADDITIONAL_APPLICATION_IDS", len(apps) >= 2)
-        require("EMAIL_REGISTRATION_APP_IDS", all(app.lower() in enabled for app in apps[:2]))
-    for index, app in enumerate(enabled):
-        settings[f"APPSETTING_INVOICEIDENTITYOPTIONS__SELFREGISTRATIONAPPS__{index}"] = app
     issuer = env.get("IDENTITY_ASSERTION_ISSUER", "")
     require("IDENTITY_ASSERTION_ISSUER", issuer and issuer.isprintable() and issuer.strip() == issuer)
     pem = env.get("IDENTITY_ASSERTION_PUBLIC_KEY", "").strip()
