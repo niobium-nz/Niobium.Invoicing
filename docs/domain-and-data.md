@@ -76,7 +76,10 @@ Q28 replaces five-year retention with ten years and requires committed material-
 
 [InvoiceTemplate.html](../src/Niobium.Invoicing.Core/InvoiceTemplate.html) is the embedded resource actually selected; saved `Template` is not used. `BuildTemplateParameters` creates upper snake-case strings, blank strings for optional text and special keys including INVOICE_ID, BILL_DATE, BILLING_PERIOD, SUBTOTAL, TAX_AMOUNT, TAX_RATE, TAX_KIND, GRAND_TOTAL, SETTLED, DUE and DUE_BY. Notification adds INVOICE_URL and INVOICE_ITEM arrays. The renderer extracts the marked invoice-item block, renders each line and replaces that block. No general-purpose localization or template-selection engine is present.
 
-`HtmlTemplate.Render` encodes values once at HTML output and does not expand placeholders contained in supplied text. The HTML path prepares logo/contact URLs separately; shared notification parameter values remain unencoded. Text fields containing stored markup are displayed as literal text. Public rendering requires a matching saved token; saved legacy tokens remain authoritative and are not regenerated from totals or line data. See [security](security.md#invoice-link-compatibility).
+`HtmlTemplate.Render` encodes values once at HTML output and does not expand placeholders contained in supplied text. The HTML path prepares logo and contact URLs separately. Shared notification parameter values remain unencoded. Text fields containing stored markup are displayed as literal text. Public rendering requires either a matching saved legacy token or the current
+[managed credential](invoice-recipient-links.md#managed-link-validation). A managed
+invoice stores the digest and lifecycle metadata. The public reader never
+regenerates a saved token from totals or line data. See [security](security.md#invoice-link-compatibility).
 
 HTML and newly frozen emails format line and invoice amounts directly from stored
 integer cents using the currency's existing display convention.

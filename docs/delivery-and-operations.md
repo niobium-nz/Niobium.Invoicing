@@ -418,7 +418,12 @@ or a general throughput guarantee.
 
 Matched Niobium service defaults configure OpenTelemetry logs (formatted messages/scopes), ASP.NET/HTTP client/runtime metrics and tracing, service name/version/environment attributes, optional OTLP and Azure Monitor exporters. App code does not establish a durable correlation ID connecting request, invoice, queue and downstream provider. Message ID/full invoice identity help investigation, but do not constitute a complete tracing policy.
 
-`GET /health` identifies the responding binary; `/alive` is not mapped. Framework health-check registration does not by itself test dependencies through this endpoint. No application alert rules, on-call procedure, queue replay tool, backup export, restore automation or disaster-recovery test is tracked. Platform capabilities and configured operations must be distinguished.
+`GET /health` identifies the responding binary. The host has no `/alive` route. Framework health-check registration does not by itself test dependencies through this endpoint. No application alert rules, on-call procedure or queue replay tool are tracked here.
+
+The [TEST recovery workflow](../.github/workflows/invoice-recovery-rehearsal.yml)
+captures and restores an owned fixture. Production backup scheduling,
+whole-account restoration and on-call ownership still require operational
+evidence. A successful health response does not establish recoverability.
 
 **Proposed investigation procedure, not a verified recovery runbook:** identify the affected stage and full invoice identity; inspect authorized sanitized telemetry; compare invoice/items and enqueue/status outcomes; establish whether Notification/provider may already have accepted a send; then agree replay or repair with the owner. Do not automatically replay a dead-letter message or mark Delivered based on queue acceptance. Each may repeat side effects. Inspect message age, attempt history and failure cause before an authorized replay.
 
@@ -449,3 +454,44 @@ a recovery operator. Rehearse loss of access to the original account,
 verify restored data and measure elapsed time against the four-hour
 recovery target. The proposal establishes no production schedule,
 retention guarantee or SLA.
+
+#### Comparing capture intervals and cost
+
+The earlier 30-minute proposal allowed 20 minutes from scheduled start
+to verification. One missed start could leave the newest verified copy
+80 minutes old. Both scenarios below assume the cutoff matches
+the scheduled start and the next successful capture finishes within budget.
+Monitor the age of the **newest verified** copy. The earlier proposal
+suggested an alert at 50 minutes. [Scheduled jobs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+can be delayed or dropped.
+
+| Start interval | Verification budget | Maximum age on schedule | Maximum age with one miss | Captures in 30 days | Azure estimate in NZD | Runner estimate in USD |
+| --- | --- | --- | --- | --- | --- | --- |
+| 30 minutes | 20 minutes | 50 minutes | 80 minutes | 1,440 | 0.03 or 0.30 | 17.28 |
+| 20 minutes | 15 minutes | 35 minutes | 55 minutes | 2,160 | 0.04 or 0.45 | 25.92 |
+
+These are historical planning estimates for **one synthetic invoice**.
+The model uses the [224,265-byte copy](implementation-progress.md#b08-retained-copy-recovery-drill),
+seven days of active copies and seven further days of
+[billed soft deletion](https://learn.microsoft.com/en-us/azure/storage/blobs/soft-delete-blob-overview#pricing-and-billing).
+Steady-state storage is about 0.151 or 0.226 decimal GB respectively.
+The 14-day cost assumption is separate from the [invoice retention
+requirement](decisions-and-risks.md#proposed-retention-review).
+
+The Australia East budget used [Azure retail prices](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices)
+recorded on 1 December 2026 NZDT. Each capture assumes 80 Table reads,
+four scans or lists, one Hot LRS Blob write and one verification read.
+The two Azure values in each row use different Table meters.
+
+| Historical meter in NZD | Per 10,000 reads | Per 10,000 scans or lists | Per 10,000 writes | Per GB-month |
+| --- | --- | --- | --- | --- |
+| Table Standard LRS | 0.0006 | 0.0006 | — | — |
+| Table Account Encrypted LRS | 0.0129 | 0.2313 | — | — |
+| Hot LRS Blob | 0.0078 | — | 0.0979 | 0.0356 |
+
+The [Linux runner](https://docs.github.com/en/billing/reference/actions-runner-pricing)
+estimate assumes two fully billed minutes per capture at US$0.006 per
+minute. Verify current rates, applicable meters, actual reads and scans,
+transfer, monitoring, export size and runner duration before budgeting
+for an account. These figures establish neither a cloud bill nor an
+approved schedule.

@@ -61,8 +61,17 @@ Core enables IdentityModel PII logging for the framework's development environme
 
 ## Retention, recovery and review
 
-Committed history records material changes. The soft-deletion candidate applies the owning-biller and management-group checks before recording its audit entry. Recipient link validation, owner-only history access and biller-scoped Table reads continue to apply. The ten-year requirement still depends on the validated AU/NZ retention clock, legal holds and privacy policy. Targeted TEST recovery exercises cover owned rows. Operational ownership and recovery measurements against the one-hour RPO and four-hour RTO targets remain open. [Invoice history](invoice-history.md) · [Remaining validation work](decisions-and-risks.md#accepted-unknowns)
+Committed history records material changes. Soft deletion checks the owning biller and management group before recording its audit entry. Recipient link validation, owner-only history access and biller-scoped Table reads continue to apply. The ten-year requirement still depends on the validated AU/NZ retention clock, legal holds and privacy policy. Targeted TEST recovery exercises cover owned rows. The [TEST rehearsals](implementation-progress.md#b08-retained-copy-recovery-drill)
+measured recovery of a single invoice. Operational ownership, sustained
+backup coverage and whole-account recovery against the one-hour RPO and
+four-hour RTO targets remain open. [Invoice history](invoice-history.md) · [Remaining validation work](decisions-and-risks.md#accepted-unknowns)
 
-The accepted B06 boundary requires Notification to authenticate provider webhooks before persisting events and publishing authenticated internal confirmations. Legacy enqueue timestamps must not be presented as verified delivery. Public-link expiry/revocation is scheduled after MCP for versioned new links with controlled replacement; existing saved-token links remain compatible, including a future Cancelled view.
+The accepted B06 boundary requires Notification to authenticate provider webhooks before persisting events and publishing authenticated internal confirmations. Legacy enqueue timestamps must not be presented as verified delivery.
+
+Cancellation preserves an otherwise valid recipient link and shows the
+Cancelled view. An owning biller can revoke a managed link, including
+after archival, or [replace it before archival](invoice-recipient-links.md#replacement-revocation-and-notification-replay).
+The 90-day limit applies to each new managed generation. Legacy saved
+tokens keep their original behavior.
 
 For a security-related change, trace both HTTP and direct-resource paths, the matched framework version and private integration assumptions. Add meaningful isolated authorization/contract/failure tests when implementation work is authorized. Report suspected exposures privately with file/symbol locations and no copied values; agree disclosure/remediation before publishing sensitive details.
