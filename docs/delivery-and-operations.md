@@ -105,7 +105,11 @@ approval. A PR review and a deployment decision are separate events.
    exchange, OAuth, Azure and fixture settings. Publication and both suites
    check the publisher identity and, where used, the interactive client
    secret against the prepared fingerprints. Start a new run from preparation
-   after changing settings.
+   after changing settings. Each TEST job reads `IDENTITY_EXCHANGE_RESOURCE`
+   from the environment. GitHub may suppress a job output that contains
+   the masked hostname. Preparation includes the exact resource URI in
+   the publisher fingerprint. A change between jobs stops the run before
+   Azure login. Keep the host masked and rerun all jobs when changing it.
 2. The publisher and both suites use the same Actions Azure client, tenant
    and subscription. The deployment also uses these repository Actions
    variables in PROD. Each variable takes precedence over a same-named

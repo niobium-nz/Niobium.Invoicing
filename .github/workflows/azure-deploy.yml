@@ -114,7 +114,6 @@ jobs:
       application: ${{ vars.IDENTITY_APPLICATION_ID }}
       additional: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS }}
       exchange-client: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
-      exchange-resource: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -136,6 +135,8 @@ jobs:
           PUBLISHER_CLIENT: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           PUBLISHER_TENANT: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           PUBLISHER_SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+          # The resource URI includes a masked host. Keep it in each TEST job and compare the fingerprint.
+          PUBLISHER_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
         run: |
           python3 - <<'PY'
           from hashlib import sha256
@@ -145,6 +146,7 @@ jobs:
           if any(not identifier.int for identifier in ids):
               raise SystemExit("Invalid TEST Azure identity.")
           scope = b''.join(identifier.bytes for identifier in ids)
+          scope += os.environ['PUBLISHER_EXCHANGE_RESOURCE'].encode('utf-8')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print('fingerprint=' + sha256(scope).hexdigest(), file=out)
           PY
@@ -201,7 +203,7 @@ jobs:
           REQUIRED_IDENTITY_ASSERTION_ISSUER: ${{ needs.prepare.outputs.issuer }}
           REQUIRED_IDENTITY_ASSERTION_PUBLIC_KEY: ${{ needs.prepare.outputs.public-key }}
           REQUIRED_IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
-          REQUIRED_IDENTITY_EXCHANGE_RESOURCE: ${{ needs.prepare.outputs.exchange-resource }}
+          REQUIRED_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           REQUIRED_TEST_INVOICE_BILLER: ${{ needs.prepare.outputs.biller }}
           REQUIRED_TEST_INVOICE_ID: ${{ needs.prepare.outputs.invoice }}
         run: &check_settings |
@@ -236,6 +238,8 @@ jobs:
           PUBLISHER_CLIENT: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           PUBLISHER_TENANT: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           PUBLISHER_SUBSCRIPTION: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+          # The resource URI includes a masked host. Keep it in each TEST job and compare the fingerprint.
+          PUBLISHER_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           PREPARED_PUBLISHER: ${{ needs.prepare.outputs.publisher-fingerprint }}
         run: |
           python3 - <<'PY'
@@ -243,8 +247,9 @@ jobs:
           from uuid import UUID
           import os
           scope = b''.join(UUID(os.environ[key]).bytes for key in ('PUBLISHER_CLIENT', 'PUBLISHER_TENANT', 'PUBLISHER_SUBSCRIPTION'))
+          scope += os.environ['PUBLISHER_EXCHANGE_RESOURCE'].encode('utf-8')
           if sha256(scope).hexdigest() != os.environ['PREPARED_PUBLISHER']:
-              raise SystemExit("TEST publisher changed during deployment.")
+              raise SystemExit("TEST publisher or exchange resource changed during deployment.")
           PY
       - uses: actions/checkout@v4
         with:
@@ -288,7 +293,7 @@ jobs:
           IDENTITY_ASSERTION_ISSUER: ${{ needs.prepare.outputs.issuer }}
           IDENTITY_ASSERTION_PUBLIC_KEY: ${{ needs.prepare.outputs.public-key }}
           IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
-          IDENTITY_EXCHANGE_RESOURCE: ${{ needs.prepare.outputs.exchange-resource }}
+          IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
           MCP_OAUTH_CLIENT_ID: ${{ needs.prepare.outputs.client }}
           MCP_OAUTH_CALLBACK: ${{ needs.prepare.outputs.callback }}
@@ -352,7 +357,7 @@ jobs:
           TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
           TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
           TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
-          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ needs.prepare.outputs.exchange-resource }}
+          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           TEST_IDENTITY_APPLICATION_ID: ${{ needs.prepare.outputs.application }}
           TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
           TEST_MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
@@ -455,7 +460,7 @@ jobs:
           TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
           TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
           TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
-          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ needs.prepare.outputs.exchange-resource }}
+          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           TEST_IDENTITY_APPLICATION_ID: ${{ needs.prepare.outputs.application }}
           TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
           TEST_MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}

@@ -374,12 +374,22 @@ class ApplicationSettingsTests(unittest.TestCase):
         candidate, trusted = rest.split("\n  trusted-test:")
         trusted = trusted.split("\n  prod:")[0]
         prepared = before.split("\n  prepare:")[1]
-        self.assertEqual({"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID"},
+        self.assertEqual({"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "IDENTITY_EXCHANGE_RESOURCE"},
                          set(re.findall(r"vars\.(\w+)", deploy + candidate + trusted)))
         sources = dict(re.findall(r"^      ([a-z-]+): \$\{\{ vars\.(\w+) \}\}", prepared, re.M))
-        self.assertEqual(set(self.inputs) - {"MCP_OAUTH_ACCESS"} |
+        self.assertEqual(set(self.inputs) - {"MCP_OAUTH_ACCESS", "IDENTITY_EXCHANGE_RESOURCE"} |
                          {"TEST_INVOICE_BILLER", "TEST_INVOICE_ID", "AZURE_LOCATION", "AZURE_RESOURCE_GROUP"},
                          set(sources.values()))
+        resource = "${{ vars.IDENTITY_EXCHANGE_RESOURCE }}"
+        self.assertNotIn("exchange-resource:", prepared)
+        self.assertNotIn("needs.prepare.outputs.exchange-resource", body)
+        for job in (prepared, deploy):
+            self.assertIn("PUBLISHER_EXCHANGE_RESOURCE: " + resource, job)
+            self.assertIn("\n          IDENTITY_EXCHANGE_RESOURCE: " + resource, job)
+        self.assertIn("REQUIRED_IDENTITY_EXCHANGE_RESOURCE: " + resource, deploy)
+        for job in (candidate, trusted):
+            self.assertIn("TEST_IDENTITY_EXCHANGE_RESOURCE: " + resource, job)
+            self.assertLess(job.index("*check_test_publisher"), job.index("azure/login@"))
         for output, field in sources.items():
             expression = "${{ needs.prepare.outputs." + output + " }}"
             self.assertIn(field + ": " + expression, deploy)
@@ -408,14 +418,17 @@ class ApplicationSettingsTests(unittest.TestCase):
 
         identity = {field: str(uuid4()) for field in
                     ("PUBLISHER_CLIENT", "PUBLISHER_TENANT", "PUBLISHER_SUBSCRIPTION")}
+        identity["PUBLISHER_EXCHANGE_RESOURCE"] = "https://masked.example.invalid/api"
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "outputs"
             execute("Record the shared TEST Azure identity",
                     identity | {"GITHUB_OUTPUT": str(output)}, True)
+            self.assertNotIn(identity["PUBLISHER_EXCHANGE_RESOURCE"], output.read_text())
             fingerprint = output.read_text().strip().split("=", 1)[1]
         protected = identity | {"PREPARED_PUBLISHER": fingerprint}
         title = "Check the protected TEST publisher before Azure login"
         execute(title, protected, True)
+        execute(title, protected | {"PUBLISHER_EXCHANGE_RESOURCE": "https://masked.example.invalid/changed"}, False)
         for field in protected:
             execute(title, protected | {field: str(uuid4())}, False)
 

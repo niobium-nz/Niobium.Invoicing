@@ -43,7 +43,7 @@ class EnvironmentSettingTests(unittest.TestCase):
             settings = {}
             for name in names:
                 key = "REQUIRED_" + name
-                if job == self.test_job:
+                if job == self.test_job and name != "IDENTITY_EXCHANGE_RESOURCE":
                     source = re.search(r"^      ([a-z-]+): \$\{\{ vars\." + name + r" \}\}$", job, re.M)
                     self.assertIsNotNone(source, name)
                     expected = "needs.prepare.outputs." + source[1]
@@ -85,10 +85,13 @@ class EnvironmentSettingTests(unittest.TestCase):
 
     def test_exchange_settings_use_the_same_names_in_both_test_suites(self):
         for suffix, output in (("APPLICATION_ID", "application"), ("ADDITIONAL_APPLICATION_IDS", "additional"),
-                               ("EXCHANGE_CLIENT_ID", "exchange-client"), ("EXCHANGE_RESOURCE", "exchange-resource")):
+                               ("EXCHANGE_CLIENT_ID", "exchange-client")):
             self.assertIn(output + ": ${{ vars.IDENTITY_" + suffix + " }}", self.test_job)
             for job in (self.test_job, self.trusted):
                 self.assertIn("TEST_IDENTITY_" + suffix + ": ${{ needs.prepare.outputs." + output + " }}", job)
+        for job in (self.test_job, self.trusted):
+            self.assertIn("TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}", job)
+            self.assertNotIn("needs.prepare.outputs.exchange-resource", job)
         for name in ("TEST_INVOICE_BILLER", "TEST_INVOICE_ID", "TEST_IDENTITY_APPLICATION_ID"):
             self.assertIn(name + ":", self.test_job)
             self.assertIn(name + ":", self.trusted)
