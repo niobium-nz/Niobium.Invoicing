@@ -220,7 +220,9 @@ is lost, the client may need to sign in again. Never log token bodies.
 
 On disconnect, a client can POST `token` and `token_type_hint=refresh_token`
 to the advertised revocation endpoint with its registered authentication.
-Unknown or already revoked tokens also return HTTP 200. Disconnecting a client
+Unknown or already revoked tokens also return HTTP 200. Presenting the
+client's valid access JWT returns HTTP 400 with `unsupported_token_type`.
+The endpoint recognizes the credential independently of the hint. Disconnecting a client
 that only discards credentials leaves the server session until expiry.
 Already issued access tokens retain their short lifetime. Rotating the signing
 key invalidates both kinds of tokens. Changing the client secret prevents

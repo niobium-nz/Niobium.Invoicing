@@ -402,8 +402,13 @@ public sealed partial class OAuthTransactionStorageTests
 
             form.Remove("grant_type");
             form.Remove("refresh_token");
-            form["token"] = renewed.RefreshToken;
             form["token_type_hint"] = "refresh_token";
+            form["token"] = renewed.AccessToken;
+            AssertError((JsonResult)await PostAsync(form, revoke: true), "unsupported_token_type");
+            form["token"] = "unknown.token.value";
+            Assert.IsInstanceOfType<OkResult>(await PostAsync(form, revoke: true));
+            form["token_type_hint"] = "access_token";
+            form["token"] = renewed.RefreshToken;
             Assert.IsInstanceOfType<OkResult>(await PostAsync(form, revoke: true));
             Assert.IsInstanceOfType<OkResult>(await PostAsync(form, revoke: true));
             form.Remove("token");

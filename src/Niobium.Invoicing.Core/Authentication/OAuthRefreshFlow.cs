@@ -38,6 +38,12 @@ public sealed partial class OAuthAuthorizationCodeFlow
     {
         if (!clients.TryGetValue(clientId, out RegisteredClient? client) || client.SecretDigest == null || !client.Authenticates(secret))
             return "invalid_client";
+        // An untrusted token_type_hint cannot establish whether this is a live access JWT (RFC 7009 section 2.2.1).
+        if (token.Count(character => character == '.') == 2)
+        {
+            var access = await tokens.AuthenticateAsync(token, clientId);
+            return access == null ? null : "unsupported_token_type";
+        }
         return await transactions.RevokeRefreshAsync(token, clientId, client.SecretDigest, tokens, cancellationToken);
     }
 }

@@ -156,7 +156,9 @@ public sealed class InvoiceMcpOAuthTokenService
         };
     }
 
-    public async Task<ClaimsPrincipal?> AuthenticateAsync(string? accessToken)
+    public Task<ClaimsPrincipal?> AuthenticateAsync(string? accessToken) => AuthenticateAsync(accessToken, null);
+
+    internal async Task<ClaimsPrincipal?> AuthenticateAsync(string? accessToken, string? expectedClientId)
     {
         if (accessToken is not { Length: > 0 and <= 8192 })
             return null;
@@ -167,6 +169,7 @@ public sealed class InvoiceMcpOAuthTokenService
             || !ReadIdentity(token, BillerClaim, out Guid biller)
             || !ReadIdentity(token, GroupClaim, out Guid group) || subject != biller || !applications.Contains(group)
             || !token.TryGetPayloadValue(ClientClaim, out string clientId) || String.IsNullOrWhiteSpace(clientId)
+            || (expectedClientId != null && clientId != expectedClientId)
             || clientId.Length > 128 || !token.TryGetPayloadValue(ScopeClaim, out string scope))
             return null;
         InvoiceMcpScopes scopes = InvoiceMcpScopePolicy.Parse(scope);
