@@ -245,8 +245,12 @@ OIDC session and `prod` inputs. No new GitHub settings are needed.
    `templates/<app GUID>/<Blob>`. Confirm the sender domain with the email
    provider separately.
 
-An unverified result can mean the runner lacks read access. Check the
-affected resource with its operator before changing any configuration.
+For a failed template check, inspect the resource named in the result.
+A **template row** failure occurs before a body is selected. A **template
+body** failure concerns the file referenced by the row. For a read denial,
+verify access with the Notification operator. Check the storage network
+rules separately if Azure reports a network restriction. A denied or
+unavailable read cannot establish that the template is missing.
 The check never grants access, reads Login or invoice data, signs up a user,
 sends a message or activates OAuth. Successful configuration checks cannot
 prove email delivery or replace the deployment's read-only invoice tests.

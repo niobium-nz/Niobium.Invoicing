@@ -1,6 +1,7 @@
 """Production readiness uses simulated Azure responses only."""
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 from pathlib import Path
 import subprocess
 import unittest
@@ -84,6 +85,31 @@ class RegistrationReadinessTests(unittest.TestCase):
         self.assertNotIn("private detail", output.getvalue())
         self.assertNotIn(APP, output.getvalue())
         self.assertEqual([APP, OTHER], [call.args[0] for call in inspect.call_args_list])
+
+    def test_template_errors_distinguish_row_from_blob_without_disclosing_azure_details(self):
+        cases = [
+            ("entity", "You do not have the required permissions needed to perform this operation.",
+             "template row, read permission denied"),
+            ("entity", "The specified resource does not exist.", "template row, resource not found"),
+            ("entity", "unrecognized arguments: --select", "template row, unsupported CLI arguments"),
+            ("blob", "The request may be blocked by network rules of storage account.",
+             "template body, access denied, check storage network rules"),
+            ("blob", "AuthorizationPermissionMismatch", "template body, read permission denied"),
+            ("blob", "BlobNotFound", "template body, resource not found"),
+            ("blob", "private Azure failure", "template body, Azure read failed"),
+        ]
+        for kind, message, expected in cases:
+            with self.subTest(message=message), redirect_stdout(StringIO()) as output:
+                failed = subprocess.CompletedProcess([], 1, b"private body", (message + " private detail").encode())
+                results = [failed]
+                if kind == "blob":
+                    results.insert(0, subprocess.CompletedProcess([], 0, json.dumps(ROW).encode()))
+                with patch.object(audit.subprocess, "run", side_effect=results):
+                    self.assertFalse(audit.check("EmailVerification", lambda: audit.template(APP)))
+                self.assertEqual(f"UNVERIFIED EmailVerification ({expected})", output.getvalue().strip())
+        with patch.object(audit, "azure", return_value=None):
+            with self.assertRaisesRegex(audit.Unverified, "template row not returned"):
+                audit.template(APP)
 
     def test_optional_exchange_is_distinct_from_customer_oauth_and_registration(self):
         settings = dict(IDENTITY_APPLICATION_ID=APP, IDENTITY_ASSERTION_ISSUER="issuer",

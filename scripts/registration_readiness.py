@@ -22,20 +22,36 @@ class Unverified(Exception):
     """Only fixed diagnostics may be reported to the workflow."""
 
 
+def read_error(stderr):
+    # Azure CLI can replace a Storage 403 service code with a user-facing
+    # explanation. Report only known classes, never the raw error or resource.
+    errors = (
+        ("read permission denied", (b"AuthorizationFailed", b"AuthorizationPermissionMismatch",
+                                    b"You do not have the required permissions needed to perform this operation")),
+        ("access denied, check storage network rules", (b"AuthorizationFailure", b"blocked by network rules")),
+        ("authentication failed", (b"AuthenticationFailed", b"Authentication failure.")),
+        ("resource not found", (b"ResourceNotFound", b"BlobNotFound", b"TableNotFound", b"ContainerNotFound",
+                                b"The specified resource does not exist", b"The specified entity does not exist")),
+        ("unsupported CLI arguments", (b"unrecognized arguments:", b"the following arguments are required:")),
+    )
+    for label, patterns in errors:
+        if any(pattern in stderr for pattern in patterns):
+            return label
+    return "Azure read failed"
+
+
 def azure(*args):
     # Never forward Azure metadata, provider errors or template content to a log.
+    target = {("storage", "entity", "show"): "template row",
+              ("storage", "blob", "download"): "template body"}.get(args[:3], "resource metadata")
     try:
         result = subprocess.run(["az", *args, "--only-show-errors", "--output", "json"],
                                 capture_output=True, timeout=60)
         if result.returncode:
-            if any(code in result.stderr for code in (b"ResourceNotFound", b"BlobNotFound", b"TableNotFound")):
-                raise Unverified("resource not found")
-            if any(code in result.stderr for code in (b"AuthorizationFailed", b"AuthorizationPermissionMismatch")):
-                raise Unverified("read permission denied")
-            raise Unverified("Azure read failed")
+            raise Unverified(f"{target}, {read_error(result.stderr)}")
         return json.loads(result.stdout) if result.stdout else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        raise Unverified("Azure read unavailable") from None
+        raise Unverified(f"{target}, Azure read unavailable") from None
 
 
 def sender_access():
@@ -75,6 +91,8 @@ def template(app):
                 "--partition-key", app, "--row-key", "EmailVerification",
                 "--select", "From", "FromName", "Subject", "Blob",
                 "--query", "{sender:From,name:FromName,subject:Subject,blob:Blob}")
+    if not row:
+        raise Unverified("template row not returned")
     for key in ("sender", "name", "subject"):
         value = row.get(key)
         if not isinstance(value, str) or not value.strip() or not value.isprintable():
