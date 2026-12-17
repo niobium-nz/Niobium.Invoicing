@@ -248,9 +248,18 @@ exactly aligned if the plugin was recreated. No signing-key change is needed
 for a client-secret rotation.
 
 ChatGPT can discover authorization endpoints through the existing OAuth
-metadata. The current server issues access tokens with a five-minute default
-lifetime and no refresh grant. Reconnect if prompted. Request only the
-Invoicing scopes. The authority rejects `openid`, `profile`, `email` and
+metadata. After deploying refresh support, reconnect a pre-existing connection
+once so ChatGPT receives its first refresh token. Keep the same client,
+callback and Invoicing scopes. Confirm discovery lists `refresh_token` and
+`/oauth/revoke`. From the same private chat, check an authorized read again
+after the five-minute access token expires, without signing in again.
+A successful initial login alone cannot verify automatic renewal.
+
+A confidential client receives a replacement refresh token on each renewal.
+An inactive session expires after 30 days and all sessions require sign-in
+after 90 days. An expired, revoked or replayed grant requires a new login.
+See [refresh and revocation](authentication-and-mcp-oauth.md#refresh-and-revocation).
+Request only the Invoicing scopes. The authority rejects `openid`, `profile`, `email` and
 `offline_access`. OIDC would require ID-token issuance, signing and validation
 in addition to MCP authorization. It would not by itself remove static client
 setup, implement refresh tokens or replace biller and management group checks.
@@ -267,11 +276,7 @@ authorization-code flow until replacements pass a live ChatGPT check.
    and authorization-server metadata to populate endpoint URLs and scopes.
    Check which fields ChatGPT still needs manually and verify the selected
    issuer, exact resource, redirect URI and S256 support.
-2. **Add rotating refresh tokens.** Evaluate client support, one-time rotation,
-   replay detection, revocation, expiry and disconnect handling. Recheck the
-   current biller and management-group grants before renewing a session.
-   Today a five-minute access token can require another sign-in.
-3. **Evaluate Client ID Metadata Documents (CIMD) and `private_key_jwt`.**
+2. **Evaluate Client ID Metadata Documents (CIMD) and `private_key_jwt`.**
    Assess whether ChatGPT can supply trusted registration metadata and
    authenticate with a signed assertion to remove shared-secret copying
    and rotation. Plan URL trust checks, redirect validation, key rollover,
@@ -285,6 +290,7 @@ authorization-code flow until replacements pass a live ChatGPT check.
 | Application selection | Reject an A1 assertion for A2, a mismatched application claim, unknown A3, duplicate registrations and group changes during login. |
 | Registration | Require an authorized missing Profile. Test errors, cancellation, concurrent submission, replay, uncertain writes and incompatible existing rows. |
 | OAuth | Reject unknown clients, redirect changes, absent S256, bad verifiers, tampering, cross-browser completion and expired or reused codes. |
+| Refresh | Check rotation across workers, old-token replay, expiry, client and callback changes, profile and grant checks, narrower access, outage recovery and explicit revocation. |
 | Access | Enforce exact resource and scope. Registered users can operate only on their own group's data. An old mapped grant cannot represent another user. |
 | Workloads | Verify that Identity checks the workload client, operation and optional role across apps. Check that Invoicing restricts the app and row for each user. Exercise a trusted queue biller without a login. |
 | Discovery | Check the public issuer, protected resource, actual deployment SHA and expected mode. Keep Origin and HTTP method checks in place. |

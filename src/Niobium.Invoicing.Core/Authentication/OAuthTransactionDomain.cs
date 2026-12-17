@@ -7,7 +7,7 @@ namespace Niobium.Invoicing.Authentication;
 /// Owns authorization transaction transitions through the framework repository.
 /// Every transition uses the previously read ETag; no upsert, local lock or read/delete pair establishes redemption.
 /// </summary>
-public sealed class OAuthTransactionDomain(IRepository<OAuthTransaction> repository, TimeProvider clock)
+public sealed partial class OAuthTransactionDomain(IRepository<OAuthTransaction> repository, TimeProvider clock)
 {
     internal async Task<OAuthLoginTicket> CreateAsync(OAuthAuthorizationRequest request, CancellationToken cancellationToken)
     {

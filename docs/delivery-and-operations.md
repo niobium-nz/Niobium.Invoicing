@@ -252,9 +252,13 @@ Check the selected environment, grant and deployed commit before rotating
 credentials.
 
 To withdraw access, select `disabled` and redeploy the current release.
-Disconnect the plugin. Changing `read-draft` to `read` affects new grants.
-With the same signing key, issued tokens retain their original scopes until
-expiry, normally five minutes. Reconnect to obtain the new grant.
+Disconnect the plugin. Disabling OAuth pauses renewal. A session can resume
+if the same configuration returns before its expiry. For permanent withdrawal
+revoke the session or rotate the signing key to invalidate all sessions.
+Changing `read-draft` to `read` blocks renewal of grants containing draft scope.
+With the same signing key, issued access tokens retain their original scopes
+until expiry, normally five minutes. Reconnect to obtain the new grant.
+See [OAuth maintenance](authentication-rollout.md#oauth-maintenance).
 The `OAuthTransaction` table and
 expiry timer stay enabled independently, including on the first deployment
 before sign-in. Cleanup visits one shard per minute. Confirm expiry before

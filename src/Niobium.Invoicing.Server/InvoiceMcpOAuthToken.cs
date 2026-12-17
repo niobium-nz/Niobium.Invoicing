@@ -9,13 +9,23 @@ using Niobium.Invoicing.Authentication;
 
 namespace Niobium.Invoicing.Server;
 
-/// <summary>Redeems an Invoicing MCP authorization code at the scoped token endpoint.</summary>
-public sealed class InvoiceMcpOAuthToken(OAuthAuthorizationCodeFlow? codes = null, InvoiceMcpOAuthTokenService? tokens = null)
+/// <summary>Exchanges MCP codes, rotates confidential-client refresh tokens and revokes sessions.</summary>
+public sealed class InvoiceMcpOAuthToken(OAuthAuthorizationCodeFlow? codes = null, InvoiceMcpOAuthTokenService? tokens = null,
+    IBillerRegistration? registration = null)
 {
     internal const string Route = "oauth/token";
+    internal const string RevokeRoute = "oauth/revoke";
+
     [Function(nameof(InvoiceMcpOAuthToken))]
-    public async Task<IActionResult> Run([HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = Route)] HttpRequest request,
-        CancellationToken cancellationToken)
+    public Task<IActionResult> Run([HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = Route)] HttpRequest request,
+        CancellationToken cancellationToken) => HandleAsync(request, revoke: false, cancellationToken);
+
+    [Function(nameof(InvoiceMcpOAuthRevoke))]
+    public Task<IActionResult> InvoiceMcpOAuthRevoke(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = RevokeRoute)] HttpRequest request,
+        CancellationToken cancellationToken) => HandleAsync(request, revoke: true, cancellationToken);
+
+    private async Task<IActionResult> HandleAsync(HttpRequest request, bool revoke, CancellationToken cancellationToken)
     {
         HttpResponse response = request.HttpContext.Response;
         response.Headers.CacheControl = "no-store";
@@ -26,15 +36,13 @@ public sealed class InvoiceMcpOAuthToken(OAuthAuthorizationCodeFlow? codes = nul
             return new StatusCodeResult(StatusCodes.Status503ServiceUnavailable);
         IFormCollection? form = await InvoiceMcpOAuthForm.ReadAsync(request, cancellationToken);
         if (form == null || form.Any(parameter => parameter.Value.Count != 1)
-            || !InvoiceMcpOAuthForm.TryField(form, "grant_type", out string grantType))
+            || form.Keys.Any(key => key.Any(Char.IsUpper) && Reserved.Contains(key)))
             return Error("invalid_request");
-        if (grantType != "authorization_code")
+        string grantType = String.Empty;
+        if (!revoke && !InvoiceMcpOAuthForm.TryField(form, "grant_type", out grantType))
+            return Error("invalid_request");
+        if (!revoke && grantType is not ("authorization_code" or "refresh_token"))
             return Error("unsupported_grant_type");
-        if (!InvoiceMcpOAuthForm.TryField(form, "code", out string code)
-            || !InvoiceMcpOAuthForm.TryField(form, "redirect_uri", out string redirectUri)
-            || !InvoiceMcpOAuthForm.TryField(form, "resource", out string resource)
-            || !InvoiceMcpOAuthForm.TryField(form, "code_verifier", out string verifier))
-            return Error("invalid_request");
 
         bool headerCredentials = request.Headers.ContainsKey("Authorization");
         string clientId;
@@ -53,21 +61,59 @@ public sealed class InvoiceMcpOAuthToken(OAuthAuthorizationCodeFlow? codes = nul
             clientSecret = InvoiceMcpOAuthForm.ContainsField(form, "client_secret") ? form["client_secret"][0] : null;
         }
 
-        OAuthCodeRedemptionResult result = await codes.RedeemAsync(new OAuthCodeRedemption
+        if (revoke)
         {
-            Code = code,
-            ClientId = clientId,
-            RedirectUri = redirectUri,
-            Resource = resource,
-            CodeVerifier = verifier,
-            ClientSecret = clientSecret,
-        }, cancellationToken);
-        if (headerCredentials && result.Error == "invalid_client")
-            return AuthenticationError(response);
-        if (result.Code is not { } redeemed || !tokens.Accepts(redeemed.Grant))
-            return Error(result.Error ?? "invalid_grant");
-        return new JsonResult(tokens.Issue(redeemed));
+            if (!InvoiceMcpOAuthForm.TryField(form, "token", out string token))
+                return Error("invalid_request");
+            string? failure = await codes.RevokeAsync(clientId, clientSecret, token, tokens, cancellationToken);
+            return failure == null ? new OkResult() : Failure(failure);
+        }
+
+        OAuthTokenResult result;
+        if (grantType == "refresh_token")
+        {
+            if (!InvoiceMcpOAuthForm.TryField(form, "refresh_token", out string refresh)
+                || form.ContainsKey("code") || form.ContainsKey("code_verifier"))
+                return Error("invalid_request");
+            if (registration == null)
+                return Failure("temporarily_unavailable");
+            result = await codes.RefreshAsync(clientId, clientSecret, refresh, form["resource"].FirstOrDefault(),
+                form["scope"].FirstOrDefault(), tokens, registration, cancellationToken);
+        }
+        else
+        {
+            if (!InvoiceMcpOAuthForm.TryField(form, "code", out string code)
+                || !InvoiceMcpOAuthForm.TryField(form, "redirect_uri", out string redirectUri)
+                || !InvoiceMcpOAuthForm.TryField(form, "resource", out string resource)
+                || !InvoiceMcpOAuthForm.TryField(form, "code_verifier", out string verifier)
+                || form.ContainsKey("refresh_token"))
+                return Error("invalid_request");
+            result = await codes.ExchangeAsync(new OAuthCodeRedemption
+            {
+                Code = code,
+                ClientId = clientId,
+                RedirectUri = redirectUri,
+                Resource = resource,
+                CodeVerifier = verifier,
+                ClientSecret = clientSecret,
+            }, tokens, cancellationToken);
+        }
+
+        return result.Token == null ? Failure(result.Error ?? "invalid_grant") : new JsonResult(result.Token);
+
+        JsonResult Failure(string error) => error switch
+        {
+            "invalid_client" when headerCredentials => AuthenticationError(response),
+            "temporarily_unavailable" => Error(error, StatusCodes.Status503ServiceUnavailable),
+            _ => Error(error),
+        };
     }
+
+    // ASP.NET form lookups ignore case. Never silently drop a mis-cased resource or scope constraint.
+    private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "grant_type", "code", "redirect_uri", "resource", "code_verifier", "client_id", "client_secret", "refresh_token", "scope", "token",
+    };
 
     private static bool TryReadBasic(HttpRequest request, out string client, out string secret)
     {

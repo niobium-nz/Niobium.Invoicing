@@ -317,7 +317,10 @@ public sealed partial class OAuthTransactionStorageTests
             };
             InvoiceMcpOAuthTokenService tokens = new("https://invoicing.example.invalid", resource,
                 RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [expected.ManagementGroup]);
-            InvoiceMcpOAuthToken endpoint = new(flow, tokens);
+            Mock<IBillerRegistration> profiles = new(MockBehavior.Strict);
+            profiles.Setup(p => p.CheckAsync(new BillerAccount(expected.ManagementGroup, user), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(RegistrationStatus.Active);
+            InvoiceMcpOAuthToken endpoint = new(flow, tokens, profiles.Object);
             string? authorization = null;
             form["client_secret"] = "wrong-synthetic-credentials";
             AssertError(await SendAsync(form), "invalid_client");
@@ -336,7 +339,7 @@ public sealed partial class OAuthTransactionStorageTests
                 AssertError(await SendAsync(form), "invalid_client", 401);
                 authorization = BasicCredentials(secret!);
             }
-            form["grant_type"] = "refresh_token";
+            form["grant_type"] = "unknown";
             AssertError(await SendAsync(form), "unsupported_grant_type");
             form["grant_type"] = "authorization_code";
             AssertError(await SendAsync([.. form, new("resource", resource)]), "invalid_request");
@@ -363,7 +366,60 @@ public sealed partial class OAuthTransactionStorageTests
             Assert.IsTrue(response.TryGetProperty("access_token", out _));
             AssertError(await SendAsync(form), "invalid_grant");
 
+            Assert.AreEqual(confidential, response.TryGetProperty("refresh_token", out _));
+            Assert.AreEqual(confidential, flow.SupportsRefresh);
+            form.Remove("code");
+            form.Remove("code_verifier");
+            form.Remove("redirect_uri");
+            form.Remove("resource");
+            form["grant_type"] = "refresh_token";
+            AssertError(await SendAsync(form), "invalid_request");
+            form["refresh_token"] = issued.RefreshToken ?? "not-a-token";
+            if (!confidential)
+            {
+                AssertError(await SendAsync(form), "invalid_client");
+                return;
+            }
+
+            AssertError(await SendAsync([.. form, new("refresh_token", "duplicate")]), "invalid_request");
+            AssertError(await SendAsync([.. form, new("Resource", resource)]), "invalid_request");
+            AssertError(await SendAsync([.. form, new("code", "mixed")]), "invalid_request");
+            AssertError(await SendAsync([.. form, new("scope", "invoicing.mcp.draft")]), "invalid_scope");
+            AssertError(await SendAsync([.. form, new("resource", resource + "/")]), "invalid_target");
+            if (authorization != null)
+            {
+                authorization = BasicCredentials("not-valid");
+                AssertError(await SendAsync(form), "invalid_client", 401);
+                authorization = BasicCredentials(secret!);
+            }
+            JsonResult refreshed = await SendAsync(form);
+            InvoiceMcpAccessToken renewed = (InvoiceMcpAccessToken)refreshed.Value!;
+            Assert.IsNotNull(renewed.RefreshToken);
+            Assert.IsTrue(renewed.RefreshToken != issued.RefreshToken && renewed.AccessToken != issued.AccessToken);
+            Assert.AreEqual(read, renewed.Scope);
+            Assert.IsNotNull(await tokens.AuthenticateAsync(renewed.AccessToken));
+            Assert.IsNull(await tokens.AuthenticateAsync(renewed.RefreshToken));
+
+            form.Remove("grant_type");
+            form.Remove("refresh_token");
+            form["token"] = renewed.RefreshToken;
+            form["token_type_hint"] = "refresh_token";
+            Assert.IsInstanceOfType<OkResult>(await PostAsync(form, revoke: true));
+            Assert.IsInstanceOfType<OkResult>(await PostAsync(form, revoke: true));
+            form.Remove("token");
+            form.Remove("token_type_hint");
+            form["grant_type"] = "refresh_token";
+            form["refresh_token"] = renewed.RefreshToken;
+            AssertError(await SendAsync(form), "invalid_grant");
+
             async Task<JsonResult> SendAsync(IEnumerable<KeyValuePair<string, string>> fields)
+            {
+                IActionResult result = await PostAsync(fields, revoke: false);
+                Assert.IsInstanceOfType<JsonResult>(result);
+                return (JsonResult)result;
+            }
+
+            async Task<IActionResult> PostAsync(IEnumerable<KeyValuePair<string, string>> fields, bool revoke)
             {
                 using FormUrlEncodedContent content = new(fields);
                 using Stream body = await content.ReadAsStreamAsync();
@@ -374,13 +430,13 @@ public sealed partial class OAuthTransactionStorageTests
                 context.Request.Body = body;
                 if (authorization != null)
                     context.Request.Headers.Authorization = authorization;
-                IActionResult result = await endpoint.Run(context.Request, default);
+                IActionResult result = revoke ? await endpoint.InvoiceMcpOAuthRevoke(context.Request, default)
+                    : await endpoint.Run(context.Request, default);
                 Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
                 Assert.AreEqual("no-cache", context.Response.Headers.Pragma.ToString());
-                Assert.IsInstanceOfType<JsonResult>(result);
-                if (((JsonResult)result).StatusCode == 401)
+                if (result is JsonResult { StatusCode: 401 })
                     Assert.AreEqual("Basic realm=\"Invoicing MCP\"", context.Response.Headers.WWWAuthenticate.ToString());
-                return (JsonResult)result;
+                return result;
             }
 
             string BasicCredentials(string credential) => "Basic " + Convert.ToBase64String(Encoding.ASCII.GetBytes(

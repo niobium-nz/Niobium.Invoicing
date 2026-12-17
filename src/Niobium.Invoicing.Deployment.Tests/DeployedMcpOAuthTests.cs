@@ -71,6 +71,9 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(advertised.RootElement.GetProperty("issuer").GetString() == approvedOrigin);
         Assert.AreEqual(approvedOrigin + "/oauth/authorize", advertised.RootElement.GetProperty("authorization_endpoint").GetString());
         Assert.IsTrue(advertised.RootElement.GetProperty("token_endpoint").GetString() == approvedOrigin + "/oauth/token");
+        Assert.AreEqual(approvedOrigin + "/oauth/revoke", advertised.RootElement.GetProperty("revocation_endpoint").GetString());
+        Assert.IsTrue(advertised.RootElement.GetProperty("grant_types_supported")
+            .EnumerateArray().Any(grant => grant.GetString() == "refresh_token"));
         Assert.IsTrue(advertised.RootElement.GetProperty("code_challenge_methods_supported")
             .EnumerateArray().Any(method => method.GetString() == "S256"));
         Assert.IsTrue(advertised.RootElement.GetProperty("authorization_response_iss_parameter_supported").GetBoolean());
@@ -115,7 +118,19 @@ public sealed partial class DeployedInvoiceTests
             using HttpResponseMessage wrongResource = await RedeemAsync(code, verifier, "https://unregistered.example.invalid/mcp");
             await AssertDeniedExchange(wrongResource, "invalid_target");
             using HttpResponseMessage answer = await RedeemAsync(code, verifier);
-            string bearer = await ExpectOAuthTokenAsync(answer, InvoiceMcpReadRole);
+            string original = await ExpectOAuthTokenAsync(answer, InvoiceMcpReadRole, revokeAfter: false);
+            string refresh = await ReadRefreshAsync(answer);
+            using HttpResponseMessage increase = await RefreshAsync(refresh, InvoiceMcpReadRole + " " + InvoiceMcpDraftRole);
+            await AssertDeniedExchange(increase, "invalid_scope");
+            using HttpResponseMessage renewed = await RefreshAsync(refresh);
+            string bearer = await ExpectOAuthTokenAsync(renewed, InvoiceMcpReadRole, revokeAfter: false);
+            string replacement = await ReadRefreshAsync(renewed);
+            Assert.IsTrue(original != bearer && refresh != replacement, "Refresh must replace both credentials.");
+            using HttpResponseMessage duplicate = await RefreshAsync(refresh);
+            await AssertDeniedExchange(duplicate, "invalid_grant");
+            using HttpResponseMessage revoked = await RefreshAsync(replacement);
+            await AssertDeniedExchange(revoked, "invalid_grant");
+            TestContext.WriteLine("MCP refresh rotated the read grant, blocked escalation and revoked the family on replay.");
             using HttpResponseMessage replay = await RedeemAsync(code, verifier);
             await AssertDeniedExchange(replay, "invalid_grant");
 
@@ -277,6 +292,35 @@ public sealed partial class DeployedInvoiceTests
                 return await oauth.SendAsync(request);
             }
 
+            async Task<string> ExpectOAuthTokenAsync(HttpResponseMessage response, string scope, bool revokeAfter = true)
+            {
+                Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+                Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
+                using JsonDocument token = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+                Assert.AreEqual(scope, token.RootElement.GetProperty("scope").GetString());
+                if (revokeAfter)
+                {
+                    string current = await ReadRefreshAsync(response);
+                    using HttpResponseMessage revoke = await SendClientAsync("/oauth/revoke", new()
+                    {
+                        ["token"] = current, ["token_type_hint"] = "refresh_token",
+                    });
+                    Assert.AreEqual(HttpStatusCode.OK, revoke.StatusCode);
+                    using HttpResponseMessage denied = await RefreshAsync(current);
+                    await AssertDeniedExchange(denied, "invalid_grant");
+                }
+                return token.RootElement.GetProperty("access_token").GetString()
+                    ?? throw new InvalidOperationException("No scoped token was issued.");
+            }
+
+            static async Task<string> ReadRefreshAsync(HttpResponseMessage response)
+            {
+                using JsonDocument token = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+                string? value = token.RootElement.GetProperty("refresh_token").GetString();
+                Assert.IsFalse(String.IsNullOrWhiteSpace(value));
+                return value;
+            }
+
             async Task<HttpResponseMessage> RedeemAsync(string authorizationCode, string proof, string? requestedResource = null)
             {
                 Dictionary<string, string> values = new()
@@ -284,23 +328,29 @@ public sealed partial class DeployedInvoiceTests
                     ["grant_type"] = "authorization_code", ["code"] = authorizationCode, ["redirect_uri"] = callback,
                     ["resource"] = requestedResource ?? resource, ["code_verifier"] = proof,
                 };
-                using HttpRequestMessage request = new(HttpMethod.Post, "/oauth/token");
+                return await SendClientAsync("/oauth/token", values);
+            }
+
+            Task<HttpResponseMessage> RefreshAsync(string token, string? scope = null)
+            {
+                Dictionary<string, string> values = new()
+                {
+                    ["grant_type"] = "refresh_token", ["refresh_token"] = token,
+                };
+                if (scope != null)
+                    values["scope"] = scope;
+                return SendClientAsync("/oauth/token", values);
+            }
+
+            async Task<HttpResponseMessage> SendClientAsync(string path, Dictionary<string, string> values)
+            {
+                using HttpRequestMessage request = new(HttpMethod.Post, path);
                 request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.ASCII.GetBytes(
                         WebUtility.UrlEncode(client) + ":" + WebUtility.UrlEncode(secret))));
                 request.Content = new FormUrlEncodedContent(values);
                 return await oauth.SendAsync(request);
             }
         }
-    }
-
-    private static async Task<string> ExpectOAuthTokenAsync(HttpResponseMessage response, string scope)
-    {
-        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-        Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
-        using JsonDocument token = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
-        Assert.AreEqual(scope, token.RootElement.GetProperty("scope").GetString());
-        return token.RootElement.GetProperty("access_token").GetString()
-            ?? throw new InvalidOperationException("No scoped token was issued.");
     }
 
     private static string OAuthFormField(string html, string name)
