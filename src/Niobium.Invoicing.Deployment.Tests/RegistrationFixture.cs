@@ -57,17 +57,20 @@ public sealed partial class DeployedInvoiceTests
             };
         }
 
-        internal static async Task<RegistrationFixture> CreateAsync(Guid app)
+        internal static async Task<RegistrationFixture> StartAsync(Guid app)
         {
             Assert.IsTrue(app != Guid.Empty && (app == FirstApplication || app == OtherApplication));
             using HttpClient client = Client();
             RegistrationFixture account = new(app);
             var existing = await account.reader.ReadOwnRowAsync();
             Assert.IsNull(existing, "A new, dedicated TEST account is required.");
+            return account;
+        }
+
+        internal static async Task<RegistrationFixture> CreateAsync(Guid app)
+        {
+            RegistrationFixture account = await StartAsync(app);
             await account.AssertionAsync();
-            Directory.CreateDirectory("artifacts/deployed");
-            await File.AppendAllTextAsync("artifacts/deployed/synthetic-registration-ids.jsonl",
-                JsonSerializer.Serialize(new { application = app, user = account.User, created = DateTimeOffset.UtcNow }) + "\n");
             return account;
         }
 
@@ -116,13 +119,27 @@ public sealed partial class DeployedInvoiceTests
             JsonWebToken token = new(assertion);
             Assert.IsTrue(token.Audiences.SequenceEqual([Application.ToString("D")])
                 && token.GetPayloadValue<string>(ClaimTypes.GroupSid) == Application.ToString("D"));
-            Guid subject = TestSubject(assertion);
-            Assert.IsTrue(User == Guid.Empty || User == subject, "Returning sign-in must preserve the generated subject.");
-            User = subject;
-            var verified = await reader.ReadOwnRowAsync();
-            Assert.IsTrue(verified?.GetGuid("User") == User && verified.GetBoolean("RegistrationPending") == false
-                && String.IsNullOrEmpty(verified.GetString("TestEmailCode")), "The Login must have consumed this code.");
+            await ConfirmRedemptionAsync();
+            Assert.IsTrue(User == TestSubject(assertion), "The signed subject must match the verified Login.");
             return assertion;
+        }
+
+        internal async Task ConfirmRedemptionAsync()
+        {
+            var verified = await reader.ReadOwnRowAsync();
+            Guid subject = verified?.GetGuid("User") ?? Guid.Empty;
+            Assert.IsTrue(subject != Guid.Empty && verified!.GetBoolean("RegistrationPending") == false
+                && String.IsNullOrEmpty(verified.GetString("TestEmailCode")), "The Login must have consumed this code.");
+            if (User != Guid.Empty)
+            {
+                Assert.IsTrue(User == subject, "Returning sign-in must preserve the generated subject.");
+                return;
+            }
+
+            User = subject;
+            Directory.CreateDirectory("artifacts/deployed");
+            await File.AppendAllTextAsync("artifacts/deployed/synthetic-registration-ids.jsonl",
+                JsonSerializer.Serialize(new { application = Application, user = User, created = DateTimeOffset.UtcNow }) + "\n");
         }
 
         internal void AddEmail(Dictionary<string, string> fields) => fields.Add("email", email);

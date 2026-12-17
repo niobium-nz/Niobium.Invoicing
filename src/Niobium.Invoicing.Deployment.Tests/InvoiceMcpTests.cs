@@ -69,7 +69,8 @@ public sealed partial class DeployedInvoiceTests
     [TestMethod]
     public Task Mcp_draft_creation_requires_draft_permission_and_reuses_its_operation() =>
         VerifyMcpDraftAsync(biller, tenant, biller, Token(biller, tenant, InvoiceMcpReadRole),
-            Token(biller, tenant, InvoiceMcpReadRole, InvoiceMcpDraftRole));
+            Token(biller, tenant, InvoiceMcpReadRole, InvoiceMcpDraftRole),
+            otherReadBearer: Token(Guid.NewGuid(), tenant, InvoiceMcpReadRole));
 
     private static async Task VerifyMcpToolsAsync(string bearer, HttpClient? transport, params string[] expected)
     {
@@ -122,7 +123,8 @@ public sealed partial class DeployedInvoiceTests
     }
 
     private static async Task VerifyMcpDraftAsync(Guid owner, Guid group, Guid actor,
-        string readBearer, string draftBearer, HttpClient? transport = null, string? referenceCurrency = null)
+        string readBearer, string draftBearer, HttpClient? transport = null, string? referenceCurrency = null,
+        string? otherReadBearer = null)
     {
         await VerifyMcpToolsAsync(readBearer, transport, "get_invoice_status", "preview_invoice_draft", "get_invoice_draft");
         await VerifyMcpToolsAsync(draftBearer, transport, "get_invoice_status", "preview_invoice_draft", "get_invoice_draft", "create_invoice_draft");
@@ -219,6 +221,17 @@ public sealed partial class DeployedInvoiceTests
             using JsonDocument savedResponse = await McpMessage(saved);
             Assert.AreEqual(id, savedResponse.RootElement.GetProperty("result").GetProperty("structuredContent")
                 .GetProperty("draftId").GetGuid());
+
+            if (otherReadBearer != null)
+            {
+                using HttpResponseMessage foreign = await McpRequest(retrieve, otherReadBearer, transport: transport);
+                Assert.AreEqual(HttpStatusCode.OK, foreign.StatusCode);
+                using JsonDocument foreignResponse = await McpMessage(foreign);
+                JsonElement denied = foreignResponse.RootElement.GetProperty("result");
+                Assert.IsTrue(denied.GetProperty("isError").GetBoolean());
+                Assert.IsFalse(denied.TryGetProperty("structuredContent", out _));
+                Assert.AreEqual(before.ETag, (await drafts.RetrieveAsync(key.PartitionKey, key.RowKey))?.ETag);
+            }
         }
         finally
         {

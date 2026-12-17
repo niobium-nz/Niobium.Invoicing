@@ -37,6 +37,13 @@ fixed account in TEST and PROD. Deployment and client activation are separate.
 | [ChatGPT](authentication-rollout.md#chatgpt-verification-before-cutover) | OAuth was disabled. These checks do not establish live browser sign-in or a second deployed group. Verify an enabled connection across consecutive eligible deployments for [#96](https://github.com/niobium-nz/Niobium.Invoicing/issues/96). |
 | [Initial production attempt](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49867618078/job/153668949931) | Merge `0af5db7` stopped before checkout on missing `TEST_INVOICE_TOKEN`. No production change occurred in that attempt. |
 
+[PR #105](https://github.com/niobium-nz/Niobium.Invoicing/pull/105) updated
+the registration and setup instructions. The subsequent
+[production preflight](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49906300919/job/153806917526)
+also stopped before checkout on the missing fixture secret. Check
+[production registration readiness](environment-configuration.md#production-registration-readiness)
+separately from invoice verification and customer OAuth.
+
 For a retry, [restore the existing production fixture secret](environment-configuration.md#recovering-a-deleted-production-token)
 and [verify the assertion issuer and public key](environment-configuration.md#choosing-the-assertion-settings)
 whenever an application is configured. The token check runs first. Its failure

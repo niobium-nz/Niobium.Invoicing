@@ -81,19 +81,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(HttpStatusCode.OK, retry.StatusCode);
         using HttpResponseMessage conflict = await RegisterAsync("Conflicting TEST biller", app);
         Assert.AreEqual(HttpStatusCode.Conflict, conflict.StatusCode);
-        string returning = await account.AssertionAsync();
-        using HttpResponseMessage exchange = await Exchange(returning, resource, app);
-        Assert.AreEqual(HttpStatusCode.OK, exchange.StatusCode);
-        Assert.IsTrue(exchange.Headers.CacheControl?.NoStore == true);
-        using JsonDocument payload = JsonDocument.Parse(await exchange.Content.ReadAsStreamAsync());
-        Assert.AreEqual("Bearer", payload.RootElement.GetProperty("token_type").GetString());
-        Assert.AreEqual(TokenExchangeProtocol.AccessTokenType, payload.RootElement.GetProperty("issued_token_type").GetString());
-        string token = payload.RootElement.GetProperty("access_token").GetString()
-            ?? throw new InvalidOperationException("No application token was issued.");
-        JsonWebToken issued = new(token);
-        Assert.AreEqual(resource, issued.GetPayloadValue<string>("NB-InvoicingExchangeResource"));
-        Assert.IsTrue(Guid.Parse(issued.GetPayloadValue<string>("NB-IdentitySubject")) == owner);
-        Assert.IsTrue(Guid.Parse(issued.GetPayloadValue<string>("NB-IdentityApplication")) == app);
+        string token = await ExchangeRegisteredAsync(account);
 
         long invoice = await SeedInvoice(owner, app, String.Empty);
         using HttpResponseMessage owned = await LifecycleRequest(invoice, "status", null, token, owner);
@@ -129,6 +117,27 @@ public sealed partial class DeployedInvoiceTests
             });
             return await http.SendAsync(registration);
         }
+    }
+
+    private static async Task<string> ExchangeRegisteredAsync(RegistrationFixture account)
+    {
+        string resource = Required("TEST_IDENTITY_EXCHANGE_RESOURCE");
+        Guid owner = account.User;
+        Guid app = account.Application;
+        string returning = await account.AssertionAsync();
+        using HttpResponseMessage exchange = await Exchange(returning, resource, app);
+        Assert.AreEqual(HttpStatusCode.OK, exchange.StatusCode);
+        Assert.IsTrue(exchange.Headers.CacheControl?.NoStore == true);
+        using JsonDocument payload = JsonDocument.Parse(await exchange.Content.ReadAsStreamAsync());
+        Assert.AreEqual("Bearer", payload.RootElement.GetProperty("token_type").GetString());
+        Assert.AreEqual(TokenExchangeProtocol.AccessTokenType, payload.RootElement.GetProperty("issued_token_type").GetString());
+        string token = payload.RootElement.GetProperty("access_token").GetString()
+            ?? throw new InvalidOperationException("No application token was issued.");
+        JsonWebToken issued = new(token);
+        Assert.AreEqual(resource, issued.GetPayloadValue<string>("NB-InvoicingExchangeResource"));
+        Assert.IsTrue(Guid.Parse(issued.GetPayloadValue<string>("NB-IdentitySubject")) == owner);
+        Assert.IsTrue(Guid.Parse(issued.GetPayloadValue<string>("NB-IdentityApplication")) == app);
+        return token;
     }
 
     private static async Task VerifyFirstIssueAsync(Guid owner, Guid app, string token, string business)

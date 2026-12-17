@@ -650,6 +650,31 @@ public sealed partial class OAuthTransactionStorageTests
             login.Verify(i => i.VerifyEmailAsync(grant.ManagementGroup, address, challenge, "01234567", It.IsAny<CancellationToken>()),
                 signup ? Times.Once() : Times.Never());
 
+            if (scenario == "signup")
+            {
+                // Password and email authentication resolve to the same Identity user.
+                // A second transaction must use that user's Profile without saving again.
+                registration.Setup(r => r.CheckAsync(account, It.IsAny<CancellationToken>())).ReturnsAsync(RegistrationStatus.Active);
+                var next = await AuthorizeAsync(callback);
+                string page = ((ContentResult)next.Result).Content!;
+                transaction = Hidden(page, "transaction");
+                string nextCookie = next.Context.Response.Headers.SetCookie.ToString().Split(';', 2)[0];
+                var returning = await SignInAsync(nextCookie, Hidden(page, "csrf"), usePassword: true);
+                Assert.AreEqual(303, ((StatusCodeResult)returning.Result).StatusCode);
+                var fields = QueryHelpers.ParseQuery(new Uri(returning.Context.Response.Headers.Location.ToString()).Query);
+                var secondGrant = await codes.RedeemAsync(new OAuthCodeRedemption
+                {
+                    Code = fields["code"].ToString(),
+                    ClientId = client,
+                    RedirectUri = callback,
+                    Resource = resource,
+                    CodeVerifier = verifier,
+                }, default);
+                Assert.AreEqual(grant, secondGrant.Code?.Grant);
+                login.Verify(i => i.AuthenticateAsync(grant.ManagementGroup, "owner", "test-only-password", It.IsAny<CancellationToken>()), Times.Once());
+                registration.Verify(r => r.RegisterAsync(account, It.IsAny<BillerRegistration>(), It.IsAny<CancellationToken>()), Times.Once());
+            }
+
             async Task<(IActionResult Result, DefaultHttpContext Context)> AuthorizeAsync(string redirect, string responseType = "code")
             {
                 DefaultHttpContext context = new();
@@ -668,7 +693,7 @@ public sealed partial class OAuthTransactionStorageTests
                 return (await browser.InvoiceMcpOAuthAuthorize(context.Request, default), context);
             }
 
-            async Task<(IActionResult Result, DefaultHttpContext Context)> SignInAsync(string browserCookie, string proof, bool verify = false)
+            async Task<(IActionResult Result, DefaultHttpContext Context)> SignInAsync(string browserCookie, string proof, bool verify = false, bool usePassword = false)
             {
                 Dictionary<string, string> values = new()
                 {
@@ -677,7 +702,7 @@ public sealed partial class OAuthTransactionStorageTests
                     ["account"] = "owner",
                     ["password"] = "test-only-password",
                 };
-                if (signup)
+                if (signup && !usePassword)
                 {
                     values.Remove("account");
                     values.Remove("password");
