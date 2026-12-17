@@ -11,7 +11,7 @@
 | B06 | Verified mail-server acceptance, definitive submission failure and cancellation when evidence confirms no payment ever occurred. [Lifecycle](invoice-lifecycle.md) | Legacy cancellation cases with uncertain payment evidence require reconciliation. |
 | B08 | Committed history, audited soft deletion and a scoped TEST restore from a retained copy. [Recovery drill](#b08-retained-copy-recovery-drill) | Confirm the ten-year retention clock, holds, backup destination and recovery ownership. |
 | B09 | Request and display precedence follows Q20. [Original implementation](#b03-and-b09-changes) | Versioned templates remain deferred. |
-| B10 | The earlier pilot verified four ChatGPT tools. [Public registration](#public-registration-verification) passed deployed API tests with OAuth disabled. Manual payment records, reversals and balances shipped. [Earlier Entra check](#b10-live-chatgpt-test-access) · [Manual payment release](https://github.com/niobium-nz/Niobium.Invoicing/pull/28) | Verify ChatGPT with the registration release. Payment processor integration is deferred by owner decision. Privileged MCP scopes require a separate decision. [Decision record](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations) |
+| B10 | [Public registration](#public-registration-verification) passed TEST with browser sign-up, application issuance and all four OAuth tools. Manual payment records, reversals and balances shipped. [Earlier Entra check](#b10-live-chatgpt-test-access) · [Manual payment release](https://github.com/niobium-nz/Niobium.Invoicing/pull/28) | Track repeat deployments and production readiness separately. Payment processor integration is deferred by owner decision. Privileged MCP scopes require a separate decision. [Decision record](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations) |
 | U01 | AU and NZ rounding, fractional quantity and credit examples were reviewed. [Calculation review](invoice-calculation-policy.md) | Select a versioned calculation policy before changing totals. |
 | U02 | The managed-link reader enforces expiry and revocation. Azure TEST exercises 90-day issuance, audited replacement and revocation using the dedicated signing reference. [Recipient links](invoice-recipient-links.md) | Production activation requires independent signing configuration. |
 
@@ -44,13 +44,29 @@ also stopped before checkout on the missing fixture secret. Check
 [production registration readiness](environment-configuration.md#production-registration-readiness)
 separately from invoice verification and customer OAuth.
 
-For a retry, [restore the existing production fixture secret](environment-configuration.md#recovering-a-deleted-production-token)
-and [verify the assertion issuer and public key](environment-configuration.md#choosing-the-assertion-settings)
-whenever an application is configured. The token check runs first. Its failure
-says nothing about later settings. Use the deployment for the **current** merge,
-then check the running version and read-only results. Recheck live access
-separately. See [public access](https://github.com/niobium-nz/Niobium.Invoicing/issues/94)
-and [biller registration](https://github.com/niobium-nz/Niobium.Invoicing/issues/98).
+[PR #106](https://github.com/niobium-nz/Niobium.Invoicing/pull/106) added the
+browser registration and production configuration checks. Its [production
+preflight](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49988243970/job/154085372623)
+stopped before checkout. After the settings update, the [read-only audit](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49988243641/attempts/2)
+accepted the registration inputs and confirmed that application exchange
+was off. It could not confirm the sender role or read the template. A failed
+read alone cannot establish whether a template exists.
+
+On TEST revision `5856916` the [publisher](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49993865997/job/154105114774)
+verified the deployed `read-draft` policy. The [candidate](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49993865997/job/154107675065)
+and [trusted suite](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/49993865997/job/154116581728)
+each passed 86 tests with no skips. The candidate checked public discovery.
+The trusted suite from `0fd82c4` exercised first registration, return to the
+client, a second sign-in, all four MCP tools and cross-user draft denial.
+It issued a TEST invoice using the same user's billing profile through the
+separate application exchange. Sign-up codes came from TEST Login.
+
+Track successive enabled revisions in [#96](https://github.com/niobium-nz/Niobium.Invoicing/issues/96),
+production verification in [#94](https://github.com/niobium-nz/Niobium.Invoicing/issues/94)
+and biller registration in [#98](https://github.com/niobium-nz/Niobium.Invoicing/issues/98).
+Use only the current merge for production verification. See the
+[fixture recovery procedure](environment-configuration.md#recovering-a-deleted-production-token)
+and [assertion inputs](environment-configuration.md#choosing-the-assertion-settings).
 
 ### Earlier single-account verification
 

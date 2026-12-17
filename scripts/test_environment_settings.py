@@ -23,6 +23,23 @@ class EnvironmentSettingTests(unittest.TestCase):
         self.assertIn("secrets.AZURE_CLIENT_ID", self.test_job)
         self.assertIn("secrets.AZURE_CLIENT_ID", self.prod)
 
+    def test_all_azure_logins_support_shared_repository_variables(self):
+        fields = {"client-id": "AZURE_CLIENT_ID", "tenant-id": "AZURE_TENANT_ID",
+                  "subscription-id": "AZURE_SUBSCRIPTION_ID"}
+        for path in GITHUB.glob("workflows/*.yml"):
+            lines = path.read_text().splitlines()
+            for index, line in enumerate(lines):
+                if "uses: azure/login@" not in line:
+                    continue
+                with self.subTest(workflow=path.name, line=index + 1):
+                    block = []
+                    for following in lines[index + 1:]:
+                        if following.lstrip().startswith("- "):
+                            break
+                        block.append(following.strip())
+                    for field, name in fields.items():
+                        self.assertIn(field + ": ${{ vars." + name + " || secrets." + name + " }}", block)
+
     def test_environment_specific_inputs_are_explicit(self):
         allowed = {"secrets.TEST_NOTIFICATION_RECIPIENT", "vars.TEST_INVOICE_BILLER",
                    "vars.TEST_INVOICE_ID", "secrets.TEST_INVOICE_TOKEN"}

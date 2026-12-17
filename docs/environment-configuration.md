@@ -26,7 +26,8 @@ names directly. There is no compatibility fallback to a retired name.
 | `REFERENCE_MANAGEMENT_GROUP_ID` or `TEST_REFERENCE_MANAGEMENT_GROUP_ID` | Retire with **no replacement**. The [fixture](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs) reads `Invoice.Tenant` from the reference invoice. Choose the logical application independently. |
 | `IDENTITY_MAPPED_SUBJECT_ID`, `MCP_BILLER_ID`, `MCP_MANAGEMENT_GROUP_ID` and their old prefixed variants | Remove in both tiers. Derive the interactive biller from the signed user ID and the group from the verified app. Never assign an older pilot biller's invoices to a new user. |
 | `TEST_MCP_OAUTH_PILOT_COMMIT` | Retire without a replacement SHA. Use `MCP_OAUTH_ACCESS` and [publisher and build verification](delivery-and-operations.md#deployment-authority). |
-| Environment-prefixed Identity assertion, exchange and ChatGPT client settings | Use the [shared names](#production-mcp-oauth) below in each tier. A runner variable such as `TEST_MCP_OAUTH_CLIENT_SECRET` is supplied by the workflow from `MCP_OAUTH_CLIENT_SECRET` when needed. Do not add it to GitHub settings. |
+| `TEST_IDENTITY_APPLICATION_ID`, `TEST_IDENTITY_ASSERTION_ISSUER`, `TEST_IDENTITY_ASSERTION_PUBLIC_KEY`, `TEST_IDENTITY_EXCHANGE_CLIENT_ID`, `TEST_IDENTITY_EXCHANGE_RESOURCE` | Remove the environment prefix from the GitHub name in each tier, including any `PROD_` copies. Keep each tier's own values. The workflow still supplies private runner inputs with a `TEST_` prefix. |
+| `TEST_MCP_OAUTH_CLIENT_ID`, `TEST_MCP_OAUTH_CALLBACK`, `TEST_MCP_OAUTH_CLIENT_SECRET`, `TEST_MCP_OAUTH_SIGNING_KEY` | Use the [shared names](#production-mcp-oauth) without the prefix. Apply the same rule to any `PROD_` copies. Keep credentials in secrets. |
 | `APPSETTING_INVOICEMCPENTRACONFIGURATION` and the old TEST sign-in bundle | Neither supplies credentials to the current workflow. See [retired clients](delivery-and-operations.md#retiring-customer-entra-access). |
 
 Removing an input from GitHub alone does not clear the deployed Function
@@ -83,18 +84,36 @@ inputs only**. Missing inputs stop verification. They never grant access.
 | `TEST_INVOICE_TOKEN` | Secret | Existing PROD invoice's read-only test token |
 | `TEST_NOTIFICATION_RECIPIENT` | Secret | Approved TEST notification mailbox |
 
-Keep the existing neutral deployment names. Variables include `AZURE_LOCATION`
-and `AZURE_RESOURCE_GROUP`. The workflow reads `AZURE_CLIENT_ID`,
-`AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` from repository Actions
-variables. A same-named secret works if no variable is present. Use one source
-per name. Keep `CUSTOM_DOMAIN_NAME` and the existing `APPSETTING_*` secret
-inputs. See [customer Entra retirement](delivery-and-operations.md#retiring-customer-entra-access)
-for the obsolete customer setting. Release inputs `MAJOR_VERSION`, `MINOR_VERSION`
-and `NUGET_USER` retain their current scopes and names. Production uses
-`APPSETTING_BILLINGOPTIONS__INVOICETOKENSECRETSALT`,
-`APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENSECRET`,
-`APPSETTING_RESENDSERVICEOPTIONS__GLOBALAPIKEY` and
-`APPSETTING_STORAGETABLEOPTIONS__KEY` as secrets. Keep those names unchanged.
+## Which settings belong where
+
+Review the **source and scope** before removing a duplicate. GitHub allows
+a same-named environment variable to override a repository variable.
+Check for an intentional override first. Keep the working values in the
+scopes below. Never delete a working copy before verifying its replacement.
+
+| Scope | Variables | Secrets |
+| --- | --- | --- |
+| Both repositories, Actions level | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `MAJOR_VERSION`, `MINOR_VERSION` | Invoicing's [package workflow](../.github/workflows/package-publish.yml) also uses `NUGET_USER` at repository level |
+| Both Invoicing environments | `AZURE_LOCATION`, `AZURE_RESOURCE_GROUP`, `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID` and the [registration inputs](#production-mcp-oauth) | `CUSTOM_DOMAIN_NAME` and the [client credentials](#production-mcp-oauth) in each environment using OAuth |
+| Invoicing TEST only | No separate variable for the mailbox | `TEST_NOTIFICATION_RECIPIENT` |
+| Invoicing PROD only | No additional variable for the read-only check | `TEST_INVOICE_TOKEN`, `APPSETTING_BILLINGOPTIONS__INVOICETOKENSECRETSALT`, `APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENSECRET`, `APPSETTING_RESENDSERVICEOPTIONS__GLOBALAPIKEY`, `APPSETTING_STORAGETABLEOPTIONS__KEY` |
+
+Set both [exchange variables](#invoicing-owned-mcp-oauth-in-test) for TEST. In
+PROD they are optional as a pair.
+
+The deployment, [TEST recovery rehearsal](../.github/workflows/invoice-recovery-rehearsal.yml)
+and [production readiness check](../.github/workflows/registration-readiness.yml)
+all look for the three Azure ID variables first. Each can fall back to a
+same-named secret. With the three shared repository variables set, a second
+copy as a secret is redundant for these workflows. Check any other consumers
+and older runs before retiring it. Keep the OIDC trust configuration in Azure.
+
+The current workflows no longer reference `CUSTOM_DOMAIN_CERTIFICATE_NAME`,
+`DOCKERHUB_USERNAME` or `DOCKERHUB_TOKEN`. Check external automation before
+retiring these older secrets. Keep `CUSTOM_DOMAIN_NAME` in each tier.
+Names beginning with `APPSETTING_KV_` in the workflow are inputs to the
+deployment hook. Store the production GitHub secrets under the names in
+the table. Never remove the corresponding live Key Vault secrets.
 
 Configure the [trusted Profile clients in Niobium.Identity](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/identity-profile-environments.md#profile-grants)
 once per environment. Include the client ID of that environment's Invoicing
@@ -226,8 +245,12 @@ OIDC session and `prod` inputs. No new GitHub settings are needed.
    `templates/<app GUID>/<Blob>`. Confirm the sender domain with the email
    provider separately.
 
-An unverified result can mean the runner lacks read access. Check the
-affected resource with its operator before changing any configuration.
+For a failed template check, inspect the resource named in the result.
+A **template row** failure occurs before a body is selected. A **template
+body** failure concerns the file referenced by the row. For a read denial,
+verify access with the Notification operator. Check the storage network
+rules separately if Azure reports a network restriction. A denied or
+unavailable read cannot establish that the template is missing.
 The check never grants access, reads Login or invoice data, signs up a user,
 sends a message or activates OAuth. Successful configuration checks cannot
 prove email delivery or replace the deployment's read-only invoice tests.
