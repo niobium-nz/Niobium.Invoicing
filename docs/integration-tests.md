@@ -167,8 +167,24 @@ Both test suites must create a fresh profile, retry it, reject conflicting
 details and exercise a returning sign-in. They check application isolation,
 wrong scopes and cross-user invoice access. The reference invoice grants
 no privileges. The trusted [OAuth verification](authentication-rollout.md)
-checks registration and a returning browser on each app when interactive
-access is enabled. A disabled-mode pass confirms that discovery is absent.
+starts with an unused synthetic address when interactive access is enabled.
+It verifies the code was consumed, submits the first billing profile, confirms
+the callback and signs in again without another registration. The MCP token
+can preview a draft. A fresh application exchange for that same user must
+issue a TEST invoice with the saved business name and notifications turned
+off. The MCP token itself has no application API access.
+
+With `read-draft`, two browser users in the primary app exercise ownership.
+The first user cannot retrieve the second user's draft. The draft must
+remain unchanged. The ordinary deployed draft test also checks this boundary
+with a second synthetic principal when interactive access is off. The local
+[OAuth browser test](../src/Niobium.Invoicing.Integration.Tests/OAuthTransactionStorageTests.cs)
+simulates email and password logins resolving to the same Identity user and
+checks that the second method skips enrollment. It does not link live logins.
+
+The trusted runner uses the **main** version of these checks. A feature that
+changes them first exercises the updated interactive checks on a subsequent
+eligible deployment after merge. A disabled-mode pass confirms that discovery is absent.
 [Release evidence](implementation-progress.md#public-registration-verification)
 distinguishes the configured groups, deployed API tests and interactive results.
 For one configured group, do not add another just to populate a test setting.

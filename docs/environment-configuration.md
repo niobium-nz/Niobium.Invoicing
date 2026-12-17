@@ -202,6 +202,36 @@ Select `disabled` and redeploy to turn off interactive access. Keep transaction
 cleanup running. [Production deployment](delivery-and-operations.md#production-mcp-oauth)
 · [ChatGPT setup](authentication-rollout.md#production-chatgpt-connection)
 
+### Production registration readiness
+
+Run [Production registration readiness](../.github/workflows/registration-readiness.yml)
+from **Actions** on the current `main` after changing settings. It also runs
+when the reviewed check itself lands on `main`. It uses the existing Azure
+OIDC session and `prod` inputs. No new GitHub settings are needed.
+
+1. Check the registration inputs and RSA public key format. Confirm the actual
+   [issuer and matching key](#choosing-the-assertion-settings) with Identity.
+   An absent exchange client and resource mean application exchange is off.
+   This check leaves the MCP access setting alone.
+2. Check that the production Identity Function has its expected managed
+   identity and a direct or inherited Service Bus Data Sender or Data Owner
+   role on Notification's `notifycommand` queue. This reads Azure resource
+   metadata only. A conditional, custom or group grant needs separate review.
+3. For each registered app in configured order, check the
+   [email verification template](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/email-registration.md#production-delivery).
+   Notification uses the **app GUID** as the `Template` partition and
+   `EmailVerification` as the row. The sender, sender name and subject must
+   be present. Keep the code out of the subject. Include both
+   `{{VERIFICATIONCODE}}` and `{{VALIDITYMINUTES}}` in the body under
+   `templates/<app GUID>/<Blob>`. Confirm the sender domain with the email
+   provider separately.
+
+An unverified result can mean the runner lacks read access. Check the
+affected resource with its operator before changing any configuration.
+The check never grants access, reads Login or invoice data, signs up a user,
+sends a message or activates OAuth. Successful configuration checks cannot
+prove email delivery or replace the deployment's read-only invoice tests.
+
 ## Invoice terminology and dependency mapping
 
 Use **biller** for the invoice issuer in Invoicing-owned configuration, documentation and tests, including tests of its integration with Notification. Keep the GitHub settings and the runner mappings above separate.
