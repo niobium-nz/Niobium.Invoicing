@@ -65,7 +65,7 @@ public enum RegistrationAction
 public sealed record OAuthRegistration(OAuthAuthorizationRequest Request, OAuthBusinessGrant Grant, int Attempt);
 
 /// <summary>Owns the stored representation of a short-lived, browser-bound authorization transaction.</summary>
-public sealed class OAuthTransaction
+public sealed partial class OAuthTransaction
 {
     private static readonly JsonSerializerOptions Codec = new(JsonSerializerDefaults.Web)
     {

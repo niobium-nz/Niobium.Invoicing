@@ -87,7 +87,7 @@ public sealed class OAuthAuthorizationResult
 }
 
 /// <summary>Applies the static MCP client policy before creating a login or redeeming a code.</summary>
-public sealed class OAuthAuthorizationCodeFlow
+public sealed partial class OAuthAuthorizationCodeFlow
 {
     private static readonly string[] PublicAuthentication = ["none"];
     private static readonly string[] ConfidentialAuthentication = ["client_secret_basic", "client_secret_post"];
@@ -168,7 +168,7 @@ public sealed class OAuthAuthorizationCodeFlow
             ? new(redemption, null) : new(null, "invalid_grant");
     }
 
-    private sealed record RegisteredClient(HashSet<string> RedirectUris, InvoiceMcpScopes Scopes, byte[]? SecretDigest)
+    internal sealed record RegisteredClient(HashSet<string> RedirectUris, InvoiceMcpScopes Scopes, byte[]? SecretDigest)
     {
         internal static RegisteredClient Create(OAuthClientRegistration client)
         {

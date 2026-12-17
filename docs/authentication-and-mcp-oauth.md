@@ -146,7 +146,8 @@ and the callback displayed for that private plugin. No dynamic registration URL 
 | --- | --- |
 | `GET /oauth/authorize` | Validate the client, callback, resource, requested scopes and S256 challenge before displaying the form. |
 | `POST /oauth/login` | Authenticate the selected app and check the user’s billing profile. Show registration when absent, otherwise complete the verified callback. |
-| `POST /oauth/token` | [Redeem the authorization code](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthToken.cs) once for an MCP access token. Only the authorization-code grant is supported. |
+| `POST /oauth/token` | [Redeem the authorization code](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthToken.cs) once for an MCP access token. Confidential clients also receive a rotating refresh token and can use the `refresh_token` grant. |
+| `POST /oauth/revoke` | Authenticate the confidential client and revoke a refresh session. |
 | `POST /oauth/register` | Validate browser and CSRF state, register the first-time user or cancel, then return to the registered callback. |
 | `POST /biller/registration` | [Register the authenticated user](identity-business-binding.md#register-a-biller) using their Identity assertion. |
 | `POST /token` | [Exchange an Identity assertion](identity-business-binding.md) for application access. This exchange rejects MCP scopes and its token cannot authorize MCP. |
@@ -188,6 +189,48 @@ the client, exact callback, resource and S256 verifier before a conditional
 update. Only one competing redemption can commit. [Storage and cleanup](authentication-rollout.md#invoicing-oauth-implementation)
 
 Return OAuth errors without echoing assertions, code verifiers or sensitive validation details. Protect token and callback responses against caching and credential leakage. A failed/expired/replayed code must not create another access token. Define and test persistence failure behavior explicitly; do not report successful redemption when durable state is uncertain.
+
+## Refresh and revocation
+
+The [token endpoint](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthToken.cs)
+returns a refresh token only after confidential-client authentication and
+single-use code redemption. Public clients retain short-lived access only.
+No OIDC, extra scope or additional secret is required. Send a form POST with
+`grant_type=refresh_token`, the latest `refresh_token` and the registered client
+authentication method. An optional `resource` must match the MCP resource.
+An optional `scope` can narrow this access token within the original grant.
+Keep the replacement token and discard its predecessor. Serialize renewals.
+
+The [refresh flow](../src/Niobium.Invoicing.Core/Authentication/OAuthRefreshFlow.cs)
+checks the current callback, permitted scopes, application and active billing
+profile for the same user and group. An unavailable profile service returns
+HTTP 503 without consuming the token. A removed or conflicting profile
+invalidates the session. Each successful refresh returns a fresh five-minute
+access token by default and rotates the refresh token. Sign in again after
+30 days of inactivity or 90 days from initial issuance.
+
+One version 3 row per grant in `OAuthTransaction` uses a separate `refresh-`
+row key and the existing sharded expiry sweep. The row stores the grant,
+deadline and token digest. A domain-separated MAC binds a random family
+handle and nonce to the issuer, resource, client and client credential.
+No reusable token, password or login challenge is stored. Each rotation uses
+the observed ETag. Presenting a genuine spent token, including a competing
+redemption, revokes the current member of that family. If a successful response
+is lost, the client may need to sign in again. Never log token bodies.
+
+On disconnect, a client can POST `token` and `token_type_hint=refresh_token`
+to the advertised revocation endpoint with its registered authentication.
+Unknown or already revoked tokens also return HTTP 200. Presenting the
+client's valid access JWT returns HTTP 400 with `unsupported_token_type`.
+The endpoint recognizes the credential independently of the hint. Disconnecting a client
+that only discards credentials leaves the server session until expiry.
+Already issued access tokens retain their short lifetime. Rotating the signing
+key invalidates both kinds of tokens. Changing the client secret prevents
+renewal using tokens issued against the previous secret.
+
+See [OAuth refresh grants](https://www.rfc-editor.org/rfc/rfc6749#section-6),
+[refresh token protection](https://www.rfc-editor.org/rfc/rfc9700#section-4.14)
+and [token revocation](https://www.rfc-editor.org/rfc/rfc7009).
 
 ## Profile and customer Entra separation
 

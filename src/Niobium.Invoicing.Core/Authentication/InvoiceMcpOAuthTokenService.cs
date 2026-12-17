@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -18,6 +20,13 @@ public sealed class InvoiceMcpAccessToken
 
     [JsonPropertyName("expires_in")]
     public required int ExpiresIn
+    {
+        get; init;
+    }
+
+    [JsonPropertyName("refresh_token")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RefreshToken
     {
         get; init;
     }
@@ -44,6 +53,7 @@ public sealed class InvoiceMcpOAuthTokenService
     private readonly int lifetimeSeconds;
     private readonly TimeProvider clock;
     private readonly SigningCredentials signer;
+    private readonly byte[] refreshKey;
     private readonly TokenValidationParameters validation;
     private readonly JsonWebTokenHandler handler = new();
 
@@ -72,6 +82,7 @@ public sealed class InvoiceMcpOAuthTokenService
         this.lifetimeSeconds = lifetimeSeconds;
         this.clock = clock;
         SymmetricSecurityKey key = new(signingKey.ToArray());
+        refreshKey = HMACSHA256.HashData(signingKey, "Niobium.Invoicing/MCP/refresh/v1"u8);
         signer = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
         validation = new TokenValidationParameters
         {
@@ -98,7 +109,11 @@ public sealed class InvoiceMcpOAuthTokenService
     public bool Accepts(OAuthBusinessGrant grant)
         => grant.Subject != Guid.Empty && grant.Subject == grant.Biller && applications.Contains(grant.ManagementGroup);
 
-    public InvoiceMcpAccessToken Issue(OAuthRedeemedCode redemption)
+    internal byte[] SignRefresh(string value) => HMACSHA256.HashData(refreshKey, Encoding.UTF8.GetBytes(value));
+
+    public InvoiceMcpAccessToken Issue(OAuthRedeemedCode redemption) => Issue(redemption, null);
+
+    internal InvoiceMcpAccessToken Issue(OAuthRedeemedCode redemption, string? refreshToken)
     {
         ArgumentNullException.ThrowIfNull(redemption);
         if (redemption.Resource != resource)
@@ -135,12 +150,15 @@ public sealed class InvoiceMcpOAuthTokenService
         return new InvoiceMcpAccessToken
         {
             AccessToken = accessToken,
+            RefreshToken = refreshToken,
             ExpiresIn = lifetimeSeconds,
             Scope = scope,
         };
     }
 
-    public async Task<ClaimsPrincipal?> AuthenticateAsync(string? accessToken)
+    public Task<ClaimsPrincipal?> AuthenticateAsync(string? accessToken) => AuthenticateAsync(accessToken, null);
+
+    internal async Task<ClaimsPrincipal?> AuthenticateAsync(string? accessToken, string? expectedClientId)
     {
         if (accessToken is not { Length: > 0 and <= 8192 })
             return null;
@@ -151,6 +169,7 @@ public sealed class InvoiceMcpOAuthTokenService
             || !ReadIdentity(token, BillerClaim, out Guid biller)
             || !ReadIdentity(token, GroupClaim, out Guid group) || subject != biller || !applications.Contains(group)
             || !token.TryGetPayloadValue(ClientClaim, out string clientId) || String.IsNullOrWhiteSpace(clientId)
+            || (expectedClientId != null && clientId != expectedClientId)
             || clientId.Length > 128 || !token.TryGetPayloadValue(ScopeClaim, out string scope))
             return null;
         InvoiceMcpScopes scopes = InvoiceMcpScopePolicy.Parse(scope);

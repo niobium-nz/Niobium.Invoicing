@@ -9,6 +9,7 @@ namespace Niobium.Invoicing.Server;
 public sealed class InvoiceMcpOAuthMetadata
 {
     internal const string ProtectedResourceRoute = ".well-known/oauth-protected-resource/mcp";
+    private readonly bool refresh;
     private readonly string issuer;
     private readonly Uri issuerOrigin;
     private readonly string resourceIdentifier;
@@ -19,6 +20,7 @@ public sealed class InvoiceMcpOAuthMetadata
     {
         ArgumentNullException.ThrowIfNull(codes);
         ArgumentNullException.ThrowIfNull(tokens);
+        refresh = codes.SupportsRefresh;
         issuer = tokens.Issuer;
         issuerOrigin = new(issuer);
         Uri resource = new(tokens.Resource);
@@ -32,18 +34,27 @@ public sealed class InvoiceMcpOAuthMetadata
 
     internal string Challenge { get; }
 
-    internal object AuthorizationServer() => new
+    internal object AuthorizationServer()
     {
-        issuer,
-        authorization_endpoint = Url(issuerOrigin, InvoiceMcpOAuthBrowser.AuthorizeRoute),
-        token_endpoint = Url(issuerOrigin, InvoiceMcpOAuthToken.Route),
-        response_types_supported = new[] { "code" },
-        grant_types_supported = new[] { "authorization_code" },
-        code_challenge_methods_supported = new[] { "S256" },
-        token_endpoint_auth_methods_supported = clientAuthentication,
-        authorization_response_iss_parameter_supported = true,
-        scopes_supported = Scopes,
-    };
+        Dictionary<string, object> metadata = new()
+        {
+            ["issuer"] = issuer,
+            ["authorization_endpoint"] = Url(issuerOrigin, InvoiceMcpOAuthBrowser.AuthorizeRoute),
+            ["token_endpoint"] = Url(issuerOrigin, InvoiceMcpOAuthToken.Route),
+            ["response_types_supported"] = new[] { "code" },
+            ["grant_types_supported"] = refresh ? new[] { "authorization_code", "refresh_token" } : new[] { "authorization_code" },
+            ["code_challenge_methods_supported"] = new[] { "S256" },
+            ["token_endpoint_auth_methods_supported"] = clientAuthentication,
+            ["authorization_response_iss_parameter_supported"] = true,
+            ["scopes_supported"] = Scopes,
+        };
+        if (refresh)
+        {
+            metadata["revocation_endpoint"] = Url(issuerOrigin, InvoiceMcpOAuthToken.RevokeRoute);
+            metadata["revocation_endpoint_auth_methods_supported"] = clientAuthentication.Where(method => method != "none").ToArray();
+        }
+        return metadata;
+    }
 
     internal object ProtectedResource() => new
     {

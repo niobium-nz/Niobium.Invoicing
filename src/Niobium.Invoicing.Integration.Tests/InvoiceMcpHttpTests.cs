@@ -247,6 +247,11 @@ public sealed class InvoiceMcpHttpTests
         Assert.AreEqual(issuer, server.GetProperty("issuer").GetString());
         Assert.AreEqual(issuer + "/oauth/authorize", server.GetProperty("authorization_endpoint").GetString());
         Assert.AreEqual(issuer + "/oauth/token", server.GetProperty("token_endpoint").GetString());
+        Assert.AreEqual(issuer + "/oauth/revoke", server.GetProperty("revocation_endpoint").GetString());
+        CollectionAssert.AreEquivalent(new[] { "authorization_code", "refresh_token" }, server.GetProperty("grant_types_supported")
+            .EnumerateArray().Select(method => method.GetString()).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "client_secret_basic", "client_secret_post" },
+            server.GetProperty("revocation_endpoint_auth_methods_supported").EnumerateArray().Select(method => method.GetString()).ToArray());
         Assert.AreEqual("S256", server.GetProperty("code_challenge_methods_supported")[0].GetString());
         Assert.IsTrue(server.GetProperty("authorization_response_iss_parameter_supported").GetBoolean());
         CollectionAssert.AreEquivalent(new[] { "none", "client_secret_basic", "client_secret_post" }, server.GetProperty("token_endpoint_auth_methods_supported")
