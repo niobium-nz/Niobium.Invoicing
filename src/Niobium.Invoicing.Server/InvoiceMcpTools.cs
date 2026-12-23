@@ -63,7 +63,7 @@ internal sealed partial class InvoiceMcpTools
         {
             return await flow.RunAsync(biller, tenant, customerId, lines, dueBy, cancellationToken);
         }
-        catch (ApplicationException failure) when (failure.ErrorCode is 403 or 404)
+        catch (ApplicationException failure) when (failure.ErrorCode is 403 or 404 or 409)
         {
             throw new McpException("Draft profiles are unavailable to the signed-in biller.");
         }

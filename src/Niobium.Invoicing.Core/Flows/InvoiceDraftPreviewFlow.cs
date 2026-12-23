@@ -1,3 +1,4 @@
+using Niobium.Invoicing.Customers;
 using Niobium.Profile;
 
 namespace Niobium.Invoicing.Flows;
@@ -9,7 +10,7 @@ public sealed record InvoiceDraftPreview(string Currency, long SubtotalCents, lo
 
 /// <summary>Calculates a new draft using the same party and billing rules as issuance.</summary>
 public sealed class InvoiceDraftPreviewFlow(IProfileService<Biller> profiles, IRepository<Billee> customers,
-    TimeProvider clock) : IFlow
+    TimeProvider clock, CustomerDisablementStore disablements) : IFlow
 {
     internal const int MaximumLines = 100;
 
@@ -27,6 +28,7 @@ public sealed class InvoiceDraftPreviewFlow(IProfileService<Biller> profiles, IR
             Billee.BuildRowKey(customerID), cancellationToken: cancellationToken)
             ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
 
+        await disablements.RequireNewUseAsync(billerID, customerID, customer, cancellationToken);
         long invoiceID = Invoice.ParseID(clock.GetUtcNow());
         DateTimeOffset issuedAt = Invoice.ParseID(invoiceID);
         IssueInvoiceRequest request = new()

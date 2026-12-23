@@ -191,7 +191,7 @@ public sealed class InvoiceQueueTelemetryTests
     private sealed class Fixture : IDisposable
     {
         public TestClock Clock { get; } = new();
-        public Mock<UpsertFlow> Upsert { get; } = new(MockBehavior.Strict, null!, null!, null!, null!);
+        public Mock<UpsertFlow> Upsert { get; } = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
         public Mock<EmailFlow> Email { get; } = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
         public IssueInvoiceCommandConsumer Consumer { get; }
         private readonly CaptureExporter exporter = new();

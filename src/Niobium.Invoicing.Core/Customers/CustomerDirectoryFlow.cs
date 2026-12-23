@@ -8,7 +8,7 @@ namespace Niobium.Invoicing.Customers;
 
 /// <summary>Directories use the existing biller partition. The single-group reservation is checked before every directory operation.</summary>
 public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IRepository<BillerHome> homes,
-    TimeProvider clock, IOptions<BillingOptions> options) : IFlow
+    TimeProvider clock, IOptions<BillingOptions> options, CustomerDisablementStore disablements) : IFlow
 {
     public async Task<CustomerPage> ListAsync(Guid biller, Guid tenant, int limit, string? cursor, string? name,
         bool includeDisabled, CancellationToken cancellationToken)
@@ -34,12 +34,20 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
         }
 
         List<CustomerSummary> matches = [];
-        foreach (Billee row in page)
+        IEnumerable<Billee> selected = page.Where(row => row.Biller == biller && row.ID != Guid.Empty
+            && (String.IsNullOrWhiteSpace(name) || row.Name.Contains(name, StringComparison.OrdinalIgnoreCase)));
+        // At most the validated storage page size, with bounded concurrency and stable provider order.
+        foreach (Billee[] batch in selected.Take(limit).Chunk(8))
         {
-            if (row.Biller != biller || row.ID == Guid.Empty || (!includeDisabled && row.DisabledAt.HasValue)
-                || (!String.IsNullOrWhiteSpace(name) && !row.Name.Contains(name, StringComparison.OrdinalIgnoreCase)))
-                continue;
-            matches.Add(new(row.ID, row.Name, row.BusinessID, row.City, row.Currency, row.DisabledAt.HasValue));
+            DateTimeOffset?[] states = await Task.WhenAll(batch.Select(row => disablements.DisabledAtAsync(row, cancellationToken)));
+            for (int i = 0; i < batch.Length; i++)
+            {
+                bool disabled = states[i].HasValue;
+                if (!includeDisabled && disabled)
+                    continue;
+                Billee row = batch[i];
+                matches.Add(new(row.ID, row.Name, row.BusinessID, row.City, row.Currency, disabled));
+            }
         }
         string? next = page.ContinuationToken == null ? null : DirectoryCursor.Create(binding, page.ContinuationToken,
             clock.GetUtcNow(), options.Value.InvoiceTokenSecretSalt);
@@ -49,16 +57,22 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
     public async Task<CustomerRecord> GetAsync(Guid biller, Guid tenant, Guid customerId, CancellationToken cancellationToken)
     {
         await RequireHomeAsync(biller, tenant, cancellationToken);
-        return Project(await ReadAsync(biller, customerId, cancellationToken));
+        Billee row = await ReadAsync(biller, customerId, cancellationToken);
+        DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(row, cancellationToken);
+        return new(row.ID, CustomerDetails.From(row), RequireVersion(row), disabledAt);
     }
 
-    public async Task<CustomerRecord> CreateAsync(Guid biller, Guid tenant, Guid actor, Guid customerId,
+    public async Task<CustomerMutationReceipt> CreateAsync(Guid biller, Guid tenant, Guid actor, Guid customerId,
         CustomerDetails details, CancellationToken cancellationToken)
     {
         if (actor == Guid.Empty || customerId == Guid.Empty || details == null)
             throw Invalid();
         details.Validate();
         await RequireHomeAsync(biller, tenant, cancellationToken);
+        string fingerprint = details.CreationKey();
+        CustomerDisablement? stopped = await disablements.ReadAsync(biller, customerId, cancellationToken);
+        if (stopped != null)
+            return ReplayDisabledCreation(stopped, tenant, fingerprint);
         Billee proposed = new()
         {
             Biller = biller,
@@ -67,7 +81,7 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
             Currency = details.Currency,
             Culture = details.Culture,
             TimeZone = details.TimeZone,
-            CreationFingerprint = details.CreationKey(),
+            CreationFingerprint = fingerprint,
             DirectoryActor = actor,
         };
         details.Apply(proposed);
@@ -80,12 +94,15 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
             // Create-only, never upsert: distinguish an exact retry from an unrelated or legacy row.
         }
         Billee saved = await ReadAsync(biller, customerId, cancellationToken);
-        if (saved.CreationFingerprint != proposed.CreationFingerprint)
+        CustomerDisablement? committed = await disablements.ReadAsync(biller, customerId, cancellationToken);
+        if (committed != null)
+            return ReplayDisabledCreation(committed, tenant, fingerprint);
+        if (saved.CreationFingerprint != fingerprint)
             throw Conflict();
-        return Project(saved);
+        return new(saved.ID, RequireVersion(saved), saved.DisabledAt);
     }
 
-    public async Task<CustomerRecord> UpdateAsync(Guid biller, Guid tenant, Guid actor, Guid customerId, string version,
+    public async Task<CustomerMutationReceipt> UpdateAsync(Guid biller, Guid tenant, Guid actor, Guid customerId, string version,
         CustomerDetails details, CancellationToken cancellationToken)
     {
         if (actor == Guid.Empty || !ValidVersion(version) || details == null)
@@ -93,30 +110,32 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
         details.Validate();
         await RequireHomeAsync(biller, tenant, cancellationToken);
         Billee saved = await ReadAsync(biller, customerId, cancellationToken);
-        if (saved.DisabledAt.HasValue || saved.ETag != version)
+        DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(saved, cancellationToken);
+        if (disabledAt.HasValue || saved.ETag != version)
             throw Conflict();
         details.Apply(saved);
         saved.DirectoryActor = actor;
         return await WriteAsync(saved, cancellationToken);
     }
 
-    public async Task<CustomerRecord> DisableAsync(Guid biller, Guid tenant, Guid actor, Guid customerId, string version,
+    public async Task<CustomerMutationReceipt> DisableAsync(Guid biller, Guid tenant, Guid actor, Guid customerId, string version,
         CancellationToken cancellationToken)
     {
-        if (actor == Guid.Empty || !ValidVersion(version))
+        if (actor == Guid.Empty || customerId == Guid.Empty || !ValidVersion(version))
             throw Invalid();
         await RequireHomeAsync(biller, tenant, cancellationToken);
+        CustomerDisablement? existing = await disablements.ReadAsync(biller, customerId, cancellationToken);
+        if (existing != null)
+            return OwnedReceipt(existing, tenant);
         Billee saved = await ReadAsync(biller, customerId, cancellationToken);
-        if (saved.DisabledAt.HasValue)
-            return Project(saved); // idempotent: a retained disabled row was never restored by this operation.
         if (saved.ETag != version)
             throw Conflict();
-        saved.DisabledAt = clock.GetUtcNow();
-        saved.DirectoryActor = actor;
-        return await WriteAsync(saved, cancellationToken);
+        CustomerDisablement proposed = CustomerDisablement.For(saved, tenant, actor, version, clock.GetUtcNow());
+        CustomerDisablement committed = await disablements.DisableAsync(proposed, cancellationToken);
+        return OwnedReceipt(committed, tenant);
     }
 
-    private async Task<CustomerRecord> WriteAsync(Billee saved, CancellationToken cancellationToken)
+    private async Task<CustomerMutationReceipt> WriteAsync(Billee saved, CancellationToken cancellationToken)
     {
         try
         {
@@ -128,7 +147,9 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
             throw Conflict();
         }
         // The adapter does not always return a usable write ETag. Return an independently loaded version and its actual contents.
-        return Project(await ReadAsync(saved.Biller, saved.ID, cancellationToken));
+        Billee current = await ReadAsync(saved.Biller, saved.ID, cancellationToken);
+        DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(current, cancellationToken);
+        return new(current.ID, RequireVersion(current), disabledAt);
     }
 
     internal async Task RequireHomeAsync(Guid biller, Guid tenant, CancellationToken cancellationToken)
@@ -151,8 +172,16 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
         return row;
     }
 
-    private static CustomerRecord Project(Billee row) => new(row.ID, CustomerDetails.From(row),
-        ValidVersion(row.ETag) ? row.ETag! : throw Conflict(), row.DisabledAt);
+    internal Task RequireNewUseAsync(Guid biller, Guid customerId, Billee row, CancellationToken cancellationToken)
+        => disablements.RequireNewUseAsync(biller, customerId, row, cancellationToken);
+
+    private static CustomerMutationReceipt ReplayDisabledCreation(CustomerDisablement marker, Guid tenant, string fingerprint)
+        => marker.CreationFingerprint == fingerprint ? OwnedReceipt(marker, tenant) : throw Conflict();
+
+    private static CustomerMutationReceipt OwnedReceipt(CustomerDisablement marker, Guid tenant)
+        => marker.ManagementGroup == tenant ? marker.Receipt() : throw Unavailable();
+
+    private static string RequireVersion(Billee row) => ValidVersion(row.ETag) ? row.ETag! : throw Conflict();
     private static bool ValidVersion(string? value) => !String.IsNullOrWhiteSpace(value) && value.Length <= 256 && value != "*";
     private static ApplicationException Conflict() => new(InternalError.Conflict, "Customer ID or version conflict. Read the customer before retrying.");
     private static ApplicationException Unavailable() => new(InternalError.NotFound, "The customer directory or record is unavailable to this biller.");

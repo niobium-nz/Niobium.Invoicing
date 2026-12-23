@@ -1,3 +1,4 @@
+using Niobium.Invoicing.Customers;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Items;
 using Niobium.Profile;
@@ -12,11 +13,12 @@ namespace Niobium.Invoicing.Flows;
 /// <param name="itemRepo">Repository for replacing persisted invoice lines.</param>
 /// <param name="billeeRepo">Repository for biller-scoped customer records.</param>
 /// <param name="profileService">External biller profile service.</param>
+/// <param name="disablements">Server-private customer disablement evidence.</param>
 public class UpsertFlow(
     IDomainRepository<InvoiceDomain, Invoice> invoiceRepo,
     InvoiceItemStore itemRepo,
     IRepository<Billee> billeeRepo,
-    IProfileService<Biller> profileService) : IFlow
+    IProfileService<Biller> profileService, CustomerDisablementStore disablements) : IFlow
 {
     /// <summary>
     /// Loads the current invoice, recognizes replays, and prepares changed content before replacing items.
@@ -71,8 +73,7 @@ public class UpsertFlow(
             Billee? directoryCustomer = await billeeRepo.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
                 Billee.BuildRowKey(request.BilleeID), cancellationToken: cancellationToken);
             // Trusted imports can carry an unregistered customer, but cannot override a directory disable.
-            if (directoryCustomer?.DisabledAt != null)
-                throw new ApplicationException(InternalError.Conflict, "This customer is disabled for new invoices.");
+            await disablements.RequireNewUseAsync(request.BillerID, request.BilleeID, directoryCustomer, cancellationToken);
             billee ??= directoryCustomer ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
             InvoiceValidation.ValidateParties(request, biller, billee);
             parent = Invoice.BuildNew(request.InvoiceID, biller, billee);
@@ -90,11 +91,16 @@ public class UpsertFlow(
             {
                 throw new ApplicationException(InternalError.Conflict, "Notification content is frozen; the customer cannot change.");
             }
-            if (billee == null && stored.Billee != request.BilleeID)
+            bool changingCustomer = stored.Billee != request.BilleeID;
+            bool completingUnpreparedInvoice = stored.GetPreparationStage() is not (InvoicePreparationStage.Ready or InvoicePreparationStage.Frozen);
+            if (changingCustomer || completingUnpreparedInvoice)
             {
-                billee = await billeeRepo.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
-                    Billee.BuildRowKey(request.BilleeID), cancellationToken: cancellationToken)
-                    ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
+                Billee? directoryCustomer = await billeeRepo.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
+                    Billee.BuildRowKey(request.BilleeID), cancellationToken: cancellationToken);
+                await disablements.RequireNewUseAsync(request.BillerID, request.BilleeID, directoryCustomer, cancellationToken);
+                if (changingCustomer)
+                    billee ??= directoryCustomer
+                        ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
             }
             if (billee != null)
             {

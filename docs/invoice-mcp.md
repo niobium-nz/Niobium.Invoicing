@@ -65,11 +65,37 @@ then issue and save the receipt. To see that customer's history later, pass the 
 and the returned invoice ID to `get_invoice`. Creating or disabling a customer does not modify
 already-issued invoice snapshots.
 
+Customer mutations return a receipt (customer ID, version and disabled timestamp), not the
+full current profile. Reading contact details requires `get_customer` and directory access.
+Disabling a customer reserves that biller/customer ID as disabled in service-owned storage.
+Older Portal clients can replace their editable customer row, but those writes cannot make a
+disabled ID eligible for a new draft or invoice. The disable operation does not revoke the
+Portal's existing table permissions or delete the historical invoice's own snapshot.
+
 For a new customer, `details` requires `name`, `currency`, `culture` and `timeZone` (for example,
 `NZD`, `en-NZ` and `Pacific/Auckland`); provide business ID, address or contact fields as needed.
 A list can return fewer matches than the page size, even zero; continue while it returns
 a cursor. Use each token only with the same tool, signed-in biller, filters and page size.
 See [the scope matrix and deployment prerequisites](mcp-workflow-authorization.md).
+
+For a concrete synthetic demonstration, suppose you selected a customer ID from the directory
+and the applicable biller tax is 15%. The following is the `arguments` object for
+`preview_invoice_issue`; it does not send or save anything:
+
+```json
+{
+  "input": {
+    "customerId": "40000000-0000-4000-8000-000000000001",
+    "lines": [{"subject": "Fixture consultation", "unitPriceCents": 10000, "quantity": 2}]
+  }
+}
+```
+
+At that tax rate on tax-exclusive unit prices, expect 20,000 subtotal, 3,000 tax and
+23,000 total in the customer's currency, in minor units. These are example amounts;
+use the server's returned totals, due date and review revision for the selected biller.
+In TEST, substitute the selected synthetic customer’s actual ID. Only after confirmation
+call `issue_invoice` with the same `input`, its review values, and one new operation UUID.
 
 Draft previews calculate invoice totals in memory. Saved drafts retain original
 input in the `InvoiceDraft` table and record the creating principal. A repeat

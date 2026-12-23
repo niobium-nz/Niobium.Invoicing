@@ -212,7 +212,7 @@ public sealed class InvoiceBrowseTests
             .ReturnsAsync(new EntityBag<Billee>([s.Billee], null));
 
         CustomerDirectoryFlow flow = new(s.BilleeRepo.Object, homes.Object, s.Clock,
-            Microsoft.Extensions.Options.Options.Create(s.Options));
+            Microsoft.Extensions.Options.Options.Create(s.Options), s.Disablements);
         CustomerPage first = await flow.ListAsync(biller, tenant, 1, null, search, false, default);
         Assert.IsEmpty(first.Customers);
         Assert.IsNotNull(first.NextCursor);

@@ -50,7 +50,7 @@ internal sealed partial class InvoiceMcpTools
 
     [McpServerTool(Name = "create_customer", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Create a customer for the signed-in biller, not an Identity account. Choose a UUID once and retain it with the same details for retries.")]
-    public static Task<CustomerRecord> CreateCustomerAsync(Guid customerId, CustomerDetails details,
+    public static Task<CustomerMutationReceipt> CreateCustomerAsync(Guid customerId, CustomerDetails details,
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
     {
         var (biller, tenant, actor) = RequireWriteAccess(context.User, InvoiceMcpScopePolicy.Customers);
@@ -59,7 +59,7 @@ internal sealed partial class InvoiceMcpTools
 
     [McpServerTool(Name = "update_customer", ReadOnly = false, Destructive = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Replace one active customer's profile using its current version. Include all details to keep; omitted optional fields are cleared. Existing invoice snapshots are not edited.")]
-    public static Task<CustomerRecord> UpdateCustomerAsync(Guid customerId, string version, CustomerDetails details,
+    public static Task<CustomerMutationReceipt> UpdateCustomerAsync(Guid customerId, string version, CustomerDetails details,
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
     {
         var (biller, tenant, actor) = RequireWriteAccess(context.User, InvoiceMcpScopePolicy.Customers);
@@ -68,7 +68,7 @@ internal sealed partial class InvoiceMcpTools
 
     [McpServerTool(Name = "disable_customer", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Soft-disable the selected customer using its current version. Retains the customer's record and prior invoices; no email is sent.")]
-    public static Task<CustomerRecord> DisableCustomerAsync(Guid customerId, string version,
+    public static Task<CustomerMutationReceipt> DisableCustomerAsync(Guid customerId, string version,
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
     {
         var (biller, tenant, actor) = RequireWriteAccess(context.User, InvoiceMcpScopePolicy.Customers);

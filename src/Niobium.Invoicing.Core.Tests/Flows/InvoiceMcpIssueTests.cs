@@ -219,7 +219,7 @@ public sealed class InvoiceMcpIssueTests
                 }).Build());
             flow = new(Operations.Object, Scenario.InvoiceRepo.Object, Scenario.BilleeRepo.Object, Scenario.Profiles.Object,
                 new CustomerDirectoryFlow(Scenario.BilleeRepo.Object, homes.Object, clock.Object,
-                    Microsoft.Extensions.Options.Options.Create(Scenario.Options)), itemStore, Scenario.CreateFlow(), clock.Object);
+                    Microsoft.Extensions.Options.Options.Create(Scenario.Options), Scenario.Disablements), itemStore, Scenario.CreateFlow(), clock.Object);
         }
 
         internal Task<InvoiceIssueQuote> PreviewAsync(InvoiceIssueInput? input = null)

@@ -34,7 +34,7 @@ public sealed class HttpBoundaryTests
     public async Task Authorization_and_date_results_execute_as_expected_HTTP_status(string scenario, int expected)
     {
         IssueInvoiceRequest request = Request();
-        Mock<UpsertFlow> upsert = new(MockBehavior.Strict, null!, null!, null!, null!);
+        Mock<UpsertFlow> upsert = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
         Mock<EmailFlow> email = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
         NewInvoice handler = new(new IssueFlow(upsert.Object, email.Object));
         List<Claim> claims = [new(ClaimTypes.Sid, request.BillerID.ToString()), new(ClaimTypes.GroupSid, request.Tenant.ToString())];
@@ -97,7 +97,7 @@ public sealed class HttpBoundaryTests
     {
         IssueInvoiceRequest request = Request();
         request.NotifyBillee = true;
-        Mock<UpsertFlow> upsert = new(MockBehavior.Strict, null!, null!, null!, null!);
+        Mock<UpsertFlow> upsert = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
         upsert.Setup(x => x.RunAsync(request, null, It.Is<InvoiceChangeOrigin?>(origin => origin != null && origin.Authority == InvoiceChangeAuthority.AuthenticatedBiller), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         Mock<EmailFlow> email = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
         DefaultHttpContext context = new()

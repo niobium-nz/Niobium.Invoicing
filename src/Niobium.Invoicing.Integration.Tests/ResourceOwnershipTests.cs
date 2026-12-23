@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
+using Niobium.Invoicing.Customers;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.History;
 using Niobium.Invoicing.Items;
@@ -12,7 +13,8 @@ public sealed partial class StorageFlowTests
     [TestMethod]
     [DataRow(nameof(InvoiceRevision))]
     [DataRow(nameof(InvoiceRevisionPart))]
-    public async Task History_models_do_not_gain_a_direct_client_table_grant(string table)
+    [DataRow(nameof(CustomerDisablement))]
+    public async Task Private_evidence_models_do_not_gain_a_direct_client_table_grant(string table)
     {
         Guid biller = Guid.NewGuid();
         ClaimsPrincipal principal = ResourcePrincipal(biller);
@@ -23,7 +25,7 @@ public sealed partial class StorageFlowTests
                 continue;
             StorageControl? grant = await control.GrantAsync(principal, ResourceType.AzureStorageTable,
                 table, biller.ToString(), null);
-            Assert.IsNull(grant, "History registration must not grant a client direct access to audit rows.");
+            Assert.IsNull(grant, "Private evidence registration must not grant a client direct access.");
         }
     }
 

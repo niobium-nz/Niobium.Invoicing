@@ -33,6 +33,7 @@ class ProfileEnvironmentTests(unittest.TestCase):
         self.assertIsNotNone(tables)
         names = re.findall(r"'([a-zA-Z]+)'", tables[1])
         self.assertEqual(1, names.count("BillerHome"))
+        self.assertEqual(1, names.count("CustomerDisablement"))
         self.assertCountEqual([name.lower() for name in names], re.findall(r"'([a-z]+)'", reserved[1]))
 
     def test_deployment_inputs_and_authoritative_precedence(self):

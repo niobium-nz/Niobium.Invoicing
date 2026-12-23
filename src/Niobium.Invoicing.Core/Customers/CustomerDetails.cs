@@ -69,3 +69,4 @@ public sealed record CustomerDetails(string Name, string Currency, string Cultur
 public sealed record CustomerSummary(Guid CustomerId, string Name, string? BusinessID, string? City, string Currency, bool Disabled);
 public sealed record CustomerPage(IReadOnlyList<CustomerSummary> Customers, string? NextCursor);
 public sealed record CustomerRecord(Guid CustomerId, CustomerDetails Details, string Version, DateTimeOffset? DisabledAt);
+public sealed record CustomerMutationReceipt(Guid CustomerId, string Version, DateTimeOffset? DisabledAt);

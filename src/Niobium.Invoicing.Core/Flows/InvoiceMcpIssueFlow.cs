@@ -160,6 +160,7 @@ public sealed class InvoiceMcpIssueFlow(IRepository<InvoiceIssueOperation> opera
         Billee customer = await customers.RetrieveAsync(Billee.BuildPartitionKey(biller), Billee.BuildRowKey(input.CustomerId),
             cancellationToken: cancellationToken)
             ?? throw new ApplicationException(InternalError.NotFound, "Customer is unavailable.");
+        await directory.RequireNewUseAsync(biller, input.CustomerId, customer, cancellationToken);
         DateTimeOffset issuedAt = Invoice.ParseID(invoiceId);
         IssueInvoiceRequest request = new()
         {

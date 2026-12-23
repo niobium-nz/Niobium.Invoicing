@@ -11,6 +11,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Moq;
 using Niobium.Invoicing.Authentication;
+using Niobium.Invoicing.Customers;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Server;
 using Niobium.Platform.Identity;
@@ -221,7 +222,7 @@ public sealed class InvoiceMcpHttpTests
                 Culture = "en-NZ", TimeZone = "Pacific/Auckland"
             });
         using IHost host = CreateHost(services => services.AddSingleton(new InvoiceDraftPreviewFlow(
-            profiles.Object, customers.Object, TimeProvider.System)));
+            profiles.Object, customers.Object, TimeProvider.System, new CustomerDisablementStore(Mock.Of<IRepository<CustomerDisablement>>()))));
         ClaimsPrincipal principal = await PrincipalAsync("role");
         object[] lines = emptyLines ? [] : [new { unitPriceCents = 10000, quantity }];
         string json = JsonSerializer.Serialize(new
