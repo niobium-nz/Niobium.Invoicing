@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Logging;
 using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Options;
 using Niobium.Messaging;
@@ -65,6 +66,7 @@ public static class DependencyModule
         builder.Services.TryAddSingleton(TimeProvider.System);
         builder.Services.TryAddTransient<InvoiceItemStore>();
         builder.Services.TryAddTransient<CustomerDisablementStore>();
+        builder.Services.TryAddTransient<InvoiceIssueOperationDomain>();
         builder.Services.RegisterDomainComponents(typeof(DependencyModule));
         return builder;
     }

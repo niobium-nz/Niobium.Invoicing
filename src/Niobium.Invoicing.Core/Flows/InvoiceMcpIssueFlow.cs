@@ -1,9 +1,6 @@
 using Niobium.Invoicing.Customers;
 using Niobium.Invoicing.Drafts;
-
-using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.History;
-using Niobium.Invoicing.Items;
 using Niobium.Profile;
 
 namespace Niobium.Invoicing.Flows;
@@ -18,13 +15,11 @@ public sealed record InvoiceIssueQuote(Guid CustomerId, string CustomerName, str
 public sealed record InvoiceIssueReceipt(long InvoiceId, InvoiceIssueQuote Quote);
 
 /// <summary>Prepare or issue a new standalone invoice without notification, using a durable operation identity.</summary>
-public sealed class InvoiceMcpIssueFlow(IRepository<InvoiceIssueOperation> operations, IRepository<Invoice> invoices,
-    IRepository<Billee> customers, IProfileService<Biller> profiles, CustomerDirectoryFlow directory, InvoiceItemStore items,
+public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
+    IRepository<Billee> customers, IProfileService<Biller> profiles, CustomerDirectoryFlow directory,
     IssueFlow issuer,
     TimeProvider clock) : IFlow
 {
-    private const int MaximumSlots = 64;
-
     public async Task<InvoiceIssueQuote> PreviewAsync(Guid biller, Guid group, InvoiceIssueInput input,
         CancellationToken cancellationToken)
     {
@@ -48,107 +43,34 @@ public sealed class InvoiceMcpIssueFlow(IRepository<InvoiceIssueOperation> opera
             DueBy = reviewedDueBy.ToUniversalTime()
         };
 
-        string inputRevision = InvoiceIssueOperation.ContentRevision(normalized, reviewRevision);
-        InvoiceIssueOperation? operation = await LoadAsync(biller, operationId, cancellationToken);
-        if (operation == null)
+        InvoiceIssueIntent intent = new(biller, group, actor, operationId,
+            InvoiceIssueOperation.ContentRevision(normalized, reviewRevision), reviewRevision);
+        InvoiceIssueDecision next = await operations.ResolveAsync(intent, cancellationToken);
+        if (next.Step == InvoiceIssueStep.Review)
         {
-            RequireScopedItems();
-            long candidate = Invoice.ParseID(clock.GetUtcNow());
-            InvoiceIssuePlan plan = await PlanAsync(biller, group, candidate, normalized, cancellationToken);
-            VerifyQuote(plan.Quote, reviewRevision);
-            InvoiceIssueOperation proposed = InvoiceIssueOperation.Begin(biller, group, actor, operationId, candidate,
-                inputRevision, plan.Quote);
-            operation = await TryWriteAsync(proposed, create: true, cancellationToken);
+            InvoiceIssuePlan plan = await PlanAsync(biller, group, next.InvoiceId, normalized, cancellationToken);
+            next = await operations.ReserveAsync(intent, next.InvoiceId, plan.Quote, cancellationToken);
         }
 
-        for (int attempt = 0; attempt < MaximumSlots; attempt++)
+        while (next is { Step: InvoiceIssueStep.Prepare, Allocation: { } allocation })
         {
-            operation.Verify(biller, group, actor, operationId, inputRevision);
-            if (operation.Completed)
-                return operation.ReadReceipt();
-
-            Invoice? saved = await ReadInvoiceAsync(biller, operation.InvoiceId, cancellationToken);
-            if (saved != null && !OwnsInvoice(saved, operation))
-            {
-                operation = await TryWriteAsync(operation.NextCandidate(MaximumSlots), create: false, cancellationToken);
-                continue;
-            }
-            if (saved != null && IsPrepared(saved))
-                return await CompleteAsync(operation, cancellationToken);
-
-            RequireScopedItems();
-            InvoiceIssuePlan plan = await PlanAsync(biller, group, operation.InvoiceId, normalized, cancellationToken, operation);
-            VerifyQuote(plan.Quote, reviewRevision);
+            InvoiceIssuePlan plan = await PlanAsync(biller, group, next.InvoiceId, normalized, cancellationToken, allocation);
+            InvoiceIssueOperationDomain.RequireReviewedQuote(intent, plan.Quote);
             InvoiceChangeOrigin origin = new(InvoiceChangeAuthority.AuthenticatedBiller, actor.ToString(),
                 "Issued through Invoicing MCP");
+            ApplicationException? conflict = null;
             try
             {
                 await issuer.RunMcpAsync(plan.Request, plan.Customer, plan.Biller, operationId, origin, cancellationToken);
             }
-            catch (ApplicationException conflict) when (conflict.ErrorCode == 409)
+            catch (ApplicationException failure) when (failure.ErrorCode == 409)
             {
-                // Another operation can occupy this slot, or an exact retry can race a worker.
-                // Move only after reading affirmative proof that another operation owns the slot.
-                Invoice? winner = await ReadInvoiceAsync(biller, operation.InvoiceId, cancellationToken);
-                if (winner == null)
-                    throw;
-                if (!OwnsInvoice(winner, operation))
-                {
-                    operation = await TryWriteAsync(operation.NextCandidate(MaximumSlots), create: false, cancellationToken);
-                    continue;
-                }
-                if (!IsPrepared(winner))
-                    throw;
+                conflict = failure;
             }
-
-            return await CompleteAsync(operation, cancellationToken);
+            next = await operations.AfterPreparationAsync(intent, allocation, conflict, cancellationToken);
         }
-        throw Conflict("Invoice allocation is busy. Retry with the same operation ID.");
-    }
 
-    private async Task<InvoiceIssueReceipt> CompleteAsync(InvoiceIssueOperation operation, CancellationToken cancellationToken)
-    {
-        InvoiceIssueOperation completed = await TryWriteAsync(operation.MarkCompleted(), create: false, cancellationToken);
-        if (!completed.Completed || !completed.IsSameAllocation(operation))
-            throw Conflict("The issuance checkpoint changed; retry with the same operation ID.");
-        return completed.ReadReceipt();
-    }
-
-    private static bool OwnsInvoice(Invoice invoice, InvoiceIssueOperation operation)
-        => invoice.Biller == operation.Biller && invoice.Tenant == operation.ManagementGroup
-            && invoice.GetID() == operation.InvoiceId && invoice.McpIssueOperation == operation.OperationId.ToString("D");
-
-    private static bool IsPrepared(Invoice invoice)
-        => invoice.GetPreparationStage() is InvoicePreparationStage.Ready or InvoicePreparationStage.Frozen;
-
-    private Task<InvoiceIssueOperation?> LoadAsync(Guid biller, Guid id, CancellationToken cancellationToken)
-    {
-        StorageKey key = InvoiceIssueOperation.Key(biller, id);
-        return operations.RetrieveAsync(key.PartitionKey, key.RowKey, cancellationToken: cancellationToken);
-    }
-
-    private Task<Invoice?> ReadInvoiceAsync(Guid biller, long invoiceId, CancellationToken cancellationToken)
-        => invoices.RetrieveAsync(Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(invoiceId), cancellationToken: cancellationToken);
-
-    private async Task<InvoiceIssueOperation> TryWriteAsync(InvoiceIssueOperation entry, bool create,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            if (create)
-                await operations.CreateAsync([entry], replaceIfExist: false, cancellationToken: cancellationToken);
-            else
-            {
-                entry.RequireVersion();
-                await operations.UpdateAsync([entry], preconditionCheck: true, mergeIfExists: false, cancellationToken: cancellationToken);
-            }
-        }
-        catch (Exception failure) when (InvoiceIssueOperation.IsWriteConflict(failure))
-        {
-            // Use the conditional winner (not the response copy) on the next decision.
-        }
-        InvoiceIssueOperation? latest = await LoadAsync(entry.Biller, entry.OperationId, cancellationToken);
-        return latest ?? throw Conflict("The issuance checkpoint is unavailable; retry with the same operation ID.");
+        return next.Receipt ?? throw new InvalidOperationException("A completed issuance receipt is required.");
     }
 
     private async Task<InvoiceIssuePlan> PlanAsync(Guid biller, Guid group, long invoiceId, InvoiceIssueInput input,
@@ -225,19 +147,6 @@ public sealed class InvoiceMcpIssueFlow(IRepository<InvoiceIssueOperation> opera
         };
     }
 
-    private static void VerifyQuote(InvoiceIssueQuote quote, string reviewRevision)
-    {
-        if (!String.Equals(quote.ReviewRevision, reviewRevision, StringComparison.Ordinal))
-            throw Conflict("The invoice changed since it was reviewed. Preview again before issuing.");
-    }
-
-    private void RequireScopedItems()
-    {
-        if (!items.UseBillerScopedItemsForNewInvoices)
-            throw new ApplicationException(InternalError.Forbidden, "New MCP issuance is not enabled in this environment.");
-    }
-
     private static ApplicationException BadRequest(string message) => new(InternalError.BadRequest, message);
-    private static ApplicationException Conflict(string message) => new(InternalError.Conflict, message);
     private sealed record InvoiceIssuePlan(IssueInvoiceRequest Request, Biller Biller, Billee Customer, InvoiceIssueQuote Quote);
 }

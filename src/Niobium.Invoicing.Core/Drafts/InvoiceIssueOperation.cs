@@ -1,8 +1,6 @@
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Azure;
 using Niobium.Invoicing.Flows;
 
 namespace Niobium.Invoicing.Drafts;
@@ -143,13 +141,7 @@ public sealed class InvoiceIssueOperation
         value is { Length: 67 } && value.StartsWith("v1:", StringComparison.Ordinal)
         && value.AsSpan(3).ContainsOnlyUppercaseHex();
 
-    internal void Verify(Guid biller, Guid group, Guid actor, Guid id, string inputRevision)
-    {
-        if (Biller != biller || ManagementGroup != group || Actor != actor || OperationId != id)
-            throw new ApplicationException(InternalError.NotFound, "This issue operation is unavailable.");
-        if (Version is not (LegacyLineIdsVersion or CurrentVersion) || InvoiceId <= 0 || Attempt < 0 || InputRevision != inputRevision)
-            throw Conflict("This operation ID is already assigned to another request or is not supported.");
-    }
+    internal bool SupportsLineEncoding() => Version is LegacyLineIdsVersion or CurrentVersion;
 
     internal static long OrderedLineId(int zeroBasedPosition, int lineCount)
     {
@@ -168,12 +160,8 @@ public sealed class InvoiceIssueOperation
         _ => throw Conflict("The stored invoice line representation is not supported."),
     };
 
-    internal InvoiceIssueOperation NextCandidate(int maximumSlots)
-    {
-        if (Completed || Attempt >= maximumSlots - 1 || InvoiceId <= 1)
-            throw Conflict("This operation has no free invoice slot.");
-        return Copy(InvoiceId - 1, Attempt + 1, completed: false);
-    }
+    internal InvoiceIssueOperation WithAllocation(long candidate, int attempt)
+        => Copy(candidate, attempt, completed: false);
 
     internal InvoiceIssueOperation MarkCompleted() => Copy(InvoiceId, Attempt, completed: true);
 
@@ -192,11 +180,6 @@ public sealed class InvoiceIssueOperation
         ReviewedQuote = ReviewedQuote,
     };
 
-    internal bool IsSameAllocation(InvoiceIssueOperation other)
-        => Biller == other.Biller && ManagementGroup == other.ManagementGroup && Actor == other.Actor
-            && OperationId == other.OperationId && InvoiceId == other.InvoiceId && Attempt == other.Attempt
-            && InputRevision == other.InputRevision && ReviewedQuote == other.ReviewedQuote && Version == other.Version;
-
     internal InvoiceIssueReceipt ReadReceipt()
     {
         if (!Completed || String.IsNullOrEmpty(ReviewedQuote) || ReviewedQuote.Length > MaximumQuoteCharacters)
@@ -214,14 +197,6 @@ public sealed class InvoiceIssueOperation
         }
     }
 
-    internal void RequireVersion()
-    {
-        if (String.IsNullOrWhiteSpace(ETag) || ETag == "*")
-            throw Conflict("Cannot change the operation checkpoint without its saved version.");
-    }
-
-    internal static bool IsWriteConflict(Exception failure) => failure is RequestFailedException { Status: 409 or 412 }
-        or HttpRequestException { StatusCode: HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed };
     private static ApplicationException Conflict(string message) => new(InternalError.Conflict, message);
 }
 

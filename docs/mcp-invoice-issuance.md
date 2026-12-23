@@ -39,7 +39,11 @@ parent with a storage-only operation marker. An occupied invoice ID is never tre
 to edit it, including when another writer had the same clock millisecond. The allocator advances
 to another ID only after reading a parent proven to occupy the candidate. Invoice preparation,
 audited content snapshots, item readiness and explicit no-notification behavior still use
-`IssueFlow`; MCP does not create invoice rows independently.
+`IssueFlow`; MCP does not create invoice rows independently. The
+[issue-operation domain](../src/Niobium.Invoicing.Core/Drafts/InvoiceIssueOperationDomain.cs)
+owns the conditional checkpoint transitions. It advances a conflicted allocation
+only after verifying another invoice occupies it. It confirms completion from an
+acknowledged issue flow or an independently read ready invoice for that operation.
 
 New issue operations preserve the submitted line order in stored rows,
 invoice details, HTML and any later notification. Line IDs are opaque.

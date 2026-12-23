@@ -240,9 +240,10 @@ public sealed partial class StorageFlowTests
     }
 
     private static InvoiceMcpIssueFlow NewMcpIssueFlow(IServiceProvider services, TimeProvider clock) => new(
-        services.GetRequiredService<IRepository<InvoiceIssueOperation>>(), services.GetRequiredService<IRepository<Invoice>>(),
+        new InvoiceIssueOperationDomain(services.GetRequiredService<IRepository<InvoiceIssueOperation>>(),
+            services.GetRequiredService<IRepository<Invoice>>(), services.GetRequiredService<InvoiceItemStore>(), clock),
         services.GetRequiredService<IRepository<Billee>>(), services.GetRequiredService<IProfileService<Biller>>(),
-        services.GetRequiredService<CustomerDirectoryFlow>(), services.GetRequiredService<InvoiceItemStore>(),
+        services.GetRequiredService<CustomerDirectoryFlow>(),
         services.GetRequiredService<IssueFlow>(), clock);
 
     private static async Task<IssueInvoiceRequest> IssueFixtureAsync()

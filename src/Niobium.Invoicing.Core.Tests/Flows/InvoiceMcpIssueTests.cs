@@ -251,9 +251,10 @@ public sealed class InvoiceMcpIssueTests
                 {
                     ["AZURE_FUNCTIONS_ENVIRONMENT"] = "test",
                 }).Build());
-            flow = new(Operations.Object, Scenario.InvoiceRepo.Object, Scenario.BilleeRepo.Object, Scenario.Profiles.Object,
+            flow = new(new InvoiceIssueOperationDomain(Operations.Object, Scenario.InvoiceRepo.Object, itemStore, clock.Object),
+                Scenario.BilleeRepo.Object, Scenario.Profiles.Object,
                 new CustomerDirectoryFlow(Scenario.BilleeRepo.Object, homes.Object, clock.Object,
-                    Microsoft.Extensions.Options.Options.Create(Scenario.Options), Scenario.Disablements), itemStore, Scenario.CreateFlow(), clock.Object);
+                    Microsoft.Extensions.Options.Options.Create(Scenario.Options), Scenario.Disablements), Scenario.CreateFlow(), clock.Object);
         }
 
         internal Task<InvoiceIssueQuote> PreviewAsync(InvoiceIssueInput? input = null)
