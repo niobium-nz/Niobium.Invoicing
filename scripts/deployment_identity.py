@@ -14,6 +14,8 @@ from uuid import UUID
 HOSTS = {"test": "test.api.invoicing.niobium.co.nz", "prod": "api.invoicing.niobium.co.nz"}
 READ = "invoicing.mcp.read"
 SCOPES = {"read": READ, "read-draft": READ + " invoicing.mcp.draft"}
+WORKFLOW_PERMISSIONS = ("directory", "customers", "issue")
+WORKFLOW_SETTING = "MCP_OAUTH_WORKFLOW_PERMISSIONS"
 KEY_NAME = "INVOICEMCPOAUTHOPTIONS--SIGNINGKEY"
 
 
@@ -28,10 +30,22 @@ def access(env):
     return mode
 
 
+def workflow_permissions(env):
+    """Canonicalize the separately opted-in scopes; never infer them from a base mode."""
+    raw = env.get(WORKFLOW_SETTING, "")
+    if raw == "":
+        return ""
+    values = raw.split(",")
+    require(WORKFLOW_SETTING, access(env) in SCOPES and len(values) == len(set(values))
+            and all(value in WORKFLOW_PERMISSIONS for value in values))
+    return ",".join(value for value in WORKFLOW_PERMISSIONS if value in values)
+
+
 def user_settings(env):
     stage = env["AZURE_ENV_NAME"]
     require("CUSTOM_DOMAIN_NAME", stage in HOSTS and env["CUSTOM_DOMAIN_NAME"] == HOSTS[stage])
     mode = access(env)
+    workflow_permissions(env)
     settings = {"APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT": "https://" + HOSTS[stage]}
     client, resource = env.get("IDENTITY_EXCHANGE_CLIENT_ID", ""), env.get("IDENTITY_EXCHANGE_RESOURCE", "")
     if stage == "test" or client or resource:
@@ -89,6 +103,7 @@ def digest(env):
 
 def oauth_settings(env, client_digest, key_reference):
     mode = access(env)
+    workflow = workflow_permissions(env)
     if mode == "disabled":
         return {}
     require("MCP client digest", re.fullmatch("[a-f0-9]{64}", client_digest))
@@ -98,11 +113,12 @@ def oauth_settings(env, client_digest, key_reference):
         rf"https://niobiuminvoicing-kv-{stage}\.vault\.azure\.net/secrets/{KEY_NAME}/[a-fA-F0-9]{{32}}",
         key_reference, re.IGNORECASE))
     prefix = "APPSETTING_INVOICEMCPOAUTHOPTIONS__"
+    scopes = SCOPES[mode] + "".join(" invoicing.mcp." + value for value in workflow.split(",") if value)
     options = {"ENABLED": "true", "ISSUER": origin, "RESOURCE": origin + "/mcp",
                "MAXIMUMSTARTSPERMINUTE": "16", "SIGNINGKEY": f"@Microsoft.KeyVault(SecretUri={key_reference})",
                "CLIENTS__0__CLIENTID": env["MCP_OAUTH_CLIENT_ID"], "CLIENTS__0__TYPE": "Confidential",
                "CLIENTS__0__REDIRECTURIS__0": env["MCP_OAUTH_CALLBACK"],
-               "CLIENTS__0__CLIENTSECRETSHA256": client_digest, "CLIENTS__0__ALLOWEDSCOPES": SCOPES[mode]}
+               "CLIENTS__0__CLIENTSECRETSHA256": client_digest, "CLIENTS__0__ALLOWEDSCOPES": scopes}
     return {prefix + key: value for key, value in options.items()}
 
 
@@ -225,7 +241,8 @@ def publish(env):
     if env["AZURE_ENV_NAME"] == "prod":
         hashed, reference = prepare(env)
     else:
-        require("reviewed TEST policy", env.get("REVIEWED_OAUTH_ACCESS") == access(env))
+        require("reviewed TEST policy", env.get("REVIEWED_OAUTH_ACCESS") == access(env)
+                and env.get("REVIEWED_OAUTH_WORKFLOW_PERMISSIONS", "") == workflow_permissions(env))
         hashed, reference = env.get("REVIEWED_CLIENT_DIGEST", ""), env.get("REVIEWED_KEY_REFERENCE", "")
     settings.update(oauth_settings(env, hashed, reference))
     environment = {name: value for name, value in env.items() if not name.startswith(("MCP_OAUTH_", "REVIEWED_", "TEST_"))}
@@ -239,7 +256,8 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["prepare-test"] and os.environ["AZURE_ENV_NAME"] == "test":
         hashed, reference = prepare(os.environ)
         with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
-            outputs.write(f"access={access(os.environ)}\ndigest={hashed}\nreference={reference}\n")
+            outputs.write(f"access={access(os.environ)}\ndigest={hashed}\nreference={reference}\n"
+                          f"workflow-permissions={workflow_permissions(os.environ)}\n")
     elif sys.argv[1:] == ["publish"]:
         publish(os.environ)
     else:

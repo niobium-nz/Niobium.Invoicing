@@ -31,6 +31,7 @@ class ApplicationSettingsTests(unittest.TestCase):
             "IDENTITY_EXCHANGE_CLIENT_ID": "synthetic", "IDENTITY_EXCHANGE_RESOURCE": "https://example.invalid/api",
             "MCP_OAUTH_CLIENT_ID": "example", "MCP_OAUTH_ACCESS": "read",
             "MCP_OAUTH_CALLBACK": "https://chatgpt.com/synthetic/callback",
+            "MCP_OAUTH_WORKFLOW_PERMISSIONS": "",
         }
         cls.credentials = {
             "MCP_OAUTH_CLIENT_SECRET": "synthetic-client-secret-0123456789",
@@ -68,6 +69,44 @@ class ApplicationSettingsTests(unittest.TestCase):
                         self.assertFalse(any(key.startswith(OAUTH) for key in settings))
                     registrations.append(settings)
                 self.assertEqual(*registrations)
+
+    def test_workflow_permissions_are_explicit_independent_and_canonical(self):
+        for stage in ("test", "prod"):
+            for base in ("read", "read-draft"):
+                env = self.env(stage) | {"MCP_OAUTH_ACCESS": base}
+                hashed = policy.digest(self.credentials)
+                ref = self.reference(stage)
+                for configured, expected in (
+                    ("", ""), ("directory", " invoicing.mcp.directory"),
+                    ("customers", " invoicing.mcp.customers"), ("issue", " invoicing.mcp.issue"),
+                    ("issue,directory", " invoicing.mcp.directory invoicing.mcp.issue"),
+                    ("issue,customers,directory", " invoicing.mcp.directory invoicing.mcp.customers invoicing.mcp.issue"),
+                ):
+                    with self.subTest(stage=stage, base=base, configured=configured):
+                        scopes = policy.oauth_settings(env | {policy.WORKFLOW_SETTING: configured}, hashed, ref)
+                        self.assertEqual(policy.SCOPES[base] + expected, scopes[CLIENT + "ALLOWEDSCOPES"])
+
+    def test_invalid_or_unreviewed_workflow_permissions_do_not_reach_azure(self):
+        for stage in ("test", "prod"):
+            env = self.env(stage)
+            for invalid in ("directory,customers,", "directory, directory", "issue,issue", "unknown", "all", "issue\n"):
+                for action in (policy.publish, policy.prepare):
+                    with patch.object(subprocess, "run") as command:
+                        with self.assertRaisesRegex(SystemExit, policy.WORKFLOW_SETTING):
+                            action(env | {policy.WORKFLOW_SETTING: invalid})
+                        command.assert_not_called()
+            with patch.object(subprocess, "run") as command:
+                with self.assertRaisesRegex(SystemExit, policy.WORKFLOW_SETTING):
+                    policy.publish(env | {"MCP_OAUTH_ACCESS": "disabled", policy.WORKFLOW_SETTING: "issue"})
+                command.assert_not_called()
+        with patch.object(subprocess, "run") as command:
+            # Only the local openssl validation may run; provisioning cannot start.
+            command.return_value = subprocess.CompletedProcess([], 0)
+            with self.assertRaisesRegex(SystemExit, "reviewed TEST policy"):
+                policy.publish(self.env("test") | {policy.WORKFLOW_SETTING: "directory,issue",
+                               "REVIEWED_OAUTH_ACCESS": "read", "REVIEWED_OAUTH_WORKFLOW_PERMISSIONS": "directory"})
+            command.assert_called_once()
+            self.assertEqual("openssl", command.call_args.args[0][0])
 
     def test_invalid_configuration_fails_closed(self):
         for stage in ("test", "prod"):
@@ -377,7 +416,7 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertEqual({"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "IDENTITY_EXCHANGE_RESOURCE"},
                          set(re.findall(r"vars\.(\w+)", deploy + candidate + trusted)))
         sources = dict(re.findall(r"^      ([a-z-]+): \$\{\{ vars\.(\w+) \}\}", prepared, re.M))
-        self.assertEqual(set(self.inputs) - {"MCP_OAUTH_ACCESS", "IDENTITY_EXCHANGE_RESOURCE"} |
+        self.assertEqual(set(self.inputs) - {"MCP_OAUTH_ACCESS", "MCP_OAUTH_WORKFLOW_PERMISSIONS", "IDENTITY_EXCHANGE_RESOURCE"} |
                          {"TEST_INVOICE_BILLER", "TEST_INVOICE_ID", "AZURE_LOCATION", "AZURE_RESOURCE_GROUP"},
                          set(sources.values()))
         resource = "${{ vars.IDENTITY_EXCHANGE_RESOURCE }}"
@@ -397,6 +436,13 @@ class ApplicationSettingsTests(unittest.TestCase):
                     "IDENTITY_APPLICATION_ID", "IDENTITY_ADDITIONAL_APPLICATION_IDS", "AZURE_RESOURCE_GROUP"):
                 for verifier in (candidate, trusted):
                     self.assertIn(field + ": " + expression, verifier)
+        self.assertIn("MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}", prepared)
+        self.assertIn("workflow-permissions: ${{ steps.registration.outputs.workflow-permissions }}", prepared)
+        permission = "${{ needs.prepare.outputs.workflow-permissions }}"
+        self.assertIn("MCP_OAUTH_WORKFLOW_PERMISSIONS: " + permission, deploy)
+        self.assertIn("REVIEWED_OAUTH_WORKFLOW_PERMISSIONS: " + permission, deploy)
+        for verifier in (candidate, trusted):
+            self.assertIn("TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: " + permission, verifier)
         # A saved plugin may remain configured while OAuth is disabled.
         # Only the trusted, enabled runner gets the complete client.
         gate = "(needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft')"
