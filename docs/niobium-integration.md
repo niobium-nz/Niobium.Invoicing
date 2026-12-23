@@ -1,11 +1,24 @@
 # Niobium integration
 
+## Shared application-token exchange migration (#109)
+
+The [published framework 5.0.120 release](https://github.com/niobium-nz/Niobium/commit/0faf0b83fa3bdb4c96c41d90143189fc93875cd3), [PR #22](https://github.com/niobium-nz/Niobium/pull/22), and [publish run 51443227425](https://github.com/niobium-nz/Niobium/actions/runs/51443227425) replace service-local token issuance with the shared Platform.Identity pipeline. The relevant seven package downloads were verified against the public NuGet feed: the package version and repository commit match the merged source, and repository signatures passed `dotnet nuget verify --all`. The private development package is not used.
+
+| Direct package references changed | Version |
+| --- | --- |
+| Core: Identity, Database.StorageTable, Profile; Contracts: Profile | 5.0.120 |
+| Server: Platform.Identity, Platform.StorageTable, Platform.ServiceBus, Platform.Profile | 5.0.120 |
+
+Unchanged direct framework references (Abstractions, Helper, Finance, Messaging, Platform.Functions) remain 5.0.0; Notification.Contracts remains 2.0.26. The restored Server and deployment-test assets also resolve Messaging.ServiceBus 5.0.120 and Niobium.Platform 5.0.0. All six project graphs restored from the public feed, the application Release build completed with zero warnings/errors, and the deployed-test project compiled with its three pre-existing nullable warnings. All 77 focused authentication and MCP test method/data-row invocations passed in a local harness; the standard hosted suites verify the complete application independently. No framework ProjectReference or local/private prerelease feed is needed.
+
+The service registers its existing application list, selection header and public exchange resource in the generic handler's options; the internal Invoicing audience stays distinct. The framework issues from the existing Role repository, registered `IEntitlementDescriptor` implementations and standard token builder. The narrow eligibility adapter supplies only the result of existing `IBillerRegistration.CheckAsync`. The central Identity issuer and MCP authorization server stay separate. See [application exchange](identity-business-binding.md#application-exchange) and [the reviewed TEST migration order](integration-tests.md#application-exchange-compatibility-preparation-109).
+
 ## Registration release
 
 The [Contracts](../src/Niobium.Invoicing.Contracts/Niobium.Invoicing.Contracts.csproj),
 [Core](../src/Niobium.Invoicing.Core/Niobium.Invoicing.Core.csproj) and
 [Server](../src/Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj)
-projects reference [Niobium 5.0.0](https://github.com/niobium-nz/Niobium/tree/15f1f77b19f4880993d32459e706adbaa0ca22cc).
+projects referenced [Niobium 5.0.0](https://github.com/niobium-nz/Niobium/tree/15f1f77b19f4880993d32459e706adbaa0ca22cc).
 Core also references Notification.Contracts 2.0.26. Server uses
 ModelContextProtocol.AspNetCore 2.4.0. Use the [current exchange](identity-business-binding.md#application-exchange)
 and [Profile contract](identity-profile-environments.md) for authentication.
