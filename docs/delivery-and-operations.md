@@ -105,13 +105,14 @@ retire the one-time allowance and verify equality with main.
 
 #### Review and activate the MCP workflow publisher pair
 
-This transition stages the exact blobs from publisher proposal
+The reviewed staging PR kept the exact blobs from publisher proposal
 `fd6d5dc5efc5745cacf66967c6799ef1bb2c805c` as data, following
 [#83 → #84](https://github.com/niobium-nz/Niobium.Invoicing/pull/84) and
 [#100 → #101](https://github.com/niobium-nz/Niobium.Invoicing/pull/101).
-The active workflow and active settings helper are unchanged in the staging PR.
-Neither readiness nor the TEST publisher executes the staged copies. Both read
-only Git blob identities from the immutable, reviewed main commit.
+The staging PR did not change either active file. Its one-use controller rule
+read staged Git blob identities from immutable main without executing the
+staged copies. The activation change installs both reviewed files and removes
+that rule and both staging files from the resulting tree.
 
 | Active path | Exact predecessor blob | Staged path | Exact replacement blob |
 | --- | --- | --- | --- |
@@ -147,10 +148,23 @@ only Git blob identities from the immutable, reviewed main commit.
    the resulting production run and read-only checks. Confirm the active blobs on
    main match the reviewed pair, no staged copy/exception remains, and subsequent
    head verification again requires exact main definitions.
-5. Keep the existing access modes unchanged until compatible application code
-   and its required tests are ready in each environment. Then use the separate
-   environment-scoped opt-in and verify the exact enabled/disabled discovery and
-   call permissions. Do not grant production issuance merely to make checks pass.
+5. Keep the original OAuth settings unchanged on activation. After compatible
+   code and the publisher are both on main, use a separately authorized TEST
+   opt-in and a fresh exact-head workflow run with the trusted journey harness.
+   Verify both active and ungranted discovery and calls with synthetic records.
+   PROD stays blank after activation and TEST verification; do not enable
+   production permissions as part of this release.
+
+**Rollback:** First clear the optional TEST variable (PROD remains blank) and
+run the normal reviewed publisher for TEST. Confirm the original discovery and
+verify removed scopes cannot be renewed; already-issued access tokens retain
+their grant until expiry. This operational rollback does not restore either old
+pipeline file or weaken required checks. If the pipeline itself must be
+reverted, stage the last known-good pair under a new reviewed transition from
+the exact currently active pipeline, then take a separately tested and approved
+activation PR. A direct revert of protected file bytes fails exact-main
+authentication. Do not hand-write readiness or change branch/environment rules.
+Keep customer disablement and issued invoice data intact in either rollback.
 
 This route authorizes only the pair of pre-reviewed bytes against the full
 predecessor. Half a pair, an additional protected-file change, or a staged file

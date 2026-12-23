@@ -1,0 +1,491 @@
+using System.Net;
+using System.Text.Json;
+using Azure;
+using Azure.Data.Tables;
+using Microsoft.Extensions.DependencyInjection;
+using Niobium.Invoicing.Items;
+using Niobium.Invoicing.Testing;
+
+namespace Niobium.Invoicing.Deployment.Tests;
+
+public sealed partial class DeployedInvoiceTests
+{
+    // Kept as an independent deployment-harness contract so a candidate model
+    // cannot silently reinterpret the raw checkpoint that the trusted runner verifies.
+    private const string CustomerDisablementTable = "CustomerDisablement";
+    private const string WorkflowOperationsTable = "InvoiceIssueOperation";
+    private const string WorkflowOperationProperty = "McpIssueOperation";
+
+    // Invoked only by the trusted interactive TEST runner with a new Identity fixture.
+    // A subset configuration still verifies its granted tools. These business checks
+    // exercise every available segment and the complete journey when all three are granted.
+    private async Task VerifyMcpWorkflowAsync(Guid owner, Guid group, string baseline, IReadOnlyDictionary<string, string> grants,
+        HttpClient transport)
+    {
+        Assert.AreEqual("test", Required("TEST_ENVIRONMENT"));
+        Assert.AreEqual("test.api.invoicing.niobium.co.nz", transport.BaseAddress?.Host);
+        Assert.AreEqual(Required("TEST_EXPECTED_COMMIT"), verifiedTestCommit);
+        Assert.IsTrue(owner != Guid.Empty && owner != biller && owner != referenceBiller && group == FirstApplication);
+
+        grants.TryGetValue("directory", out string? directory);
+        grants.TryGetValue("customers", out string? management);
+        grants.TryGetValue("issue", out string? issue);
+
+        Guid id = Guid.NewGuid(), operation = Guid.NewGuid();
+        string billerPartition = Invoice.BuildPartitionKey(owner);
+        string customerPartition = Billee.BuildPartitionKey(owner);
+        string customerRow = Billee.BuildRowKey(id);
+        string originalName = "Fixture " + id.ToString("N");
+        string initialName = originalName + " initial";
+        string revisedName = originalName + " invoice";
+        string subsequentName = originalName + " current";
+        string? activeVersion = null;
+        const string omittedAddress = "Synthetic extra line";
+        const string subject = "Synthetic MCP acceptance";
+        const string terms = "Synthetic payment terms";
+        const string payment = "Synthetic payment instructions; do not pay.";
+        const string city = "Auckland";
+        const long unitPrice = 1234;
+        const int quantity = 2;
+        DateTimeOffset dueBy = new(DateTimeOffset.UtcNow.Date.AddDays(14), TimeSpan.Zero);
+        TableClient customerTable = tables.GetTableClient(nameof(Billee));
+        TableClient disablementTable = tables.GetTableClient(CustomerDisablementTable);
+        TableClient parentTable = tables.GetTableClient(nameof(Invoice));
+        TableClient operationTable = tables.GetTableClient(WorkflowOperationsTable);
+        bool uncertainMutation = false;
+        bool mayRemoveCustomer = false;
+        bool checkedIssue = false;
+        long? issuedId = null;
+
+        TestContext.WriteLine($"Synthetic MCP case: owner={owner:D} customer={id:D} operation={operation:D}.");
+        try
+        {
+            Assert.IsFalse((await customerTable.GetEntityIfExistsAsync<TableEntity>(customerPartition, customerRow)).HasValue);
+            if (management != null)
+            {
+                object request = new { customerId = id, details = Details(initialName, omittedAddress) };
+                await ExpectDenied(baseline, "create_customer", request);
+                JsonElement created = await Mutate(management, "create_customer", request);
+                string firstVersion = VerifyMutationReceipt(created, id, disabled: false);
+                mayRemoveCustomer = true;
+
+                JsonElement same = await Mutate(management, "create_customer", request);
+                Assert.AreEqual(firstVersion, VerifyMutationReceipt(same, id, disabled: false),
+                    "An exact create retry must not write the customer again.");
+                await ExpectDenied(management, "get_customer", new { customerId = id });
+                await VerifyCustomerRowAsync(id, initialName, omittedAddress);
+                if (directory != null)
+                {
+                    JsonElement found = await Call(directory, "get_customer", new { customerId = id });
+                    VerifyCustomer(found, initialName);
+                    Assert.AreEqual(omittedAddress, found.GetProperty("details").GetProperty("addressLine2").GetString());
+                    await CheckDirectory(directory, initialName, disabled: false, expected: true);
+                }
+
+                JsonElement updated = await Mutate(management, "update_customer",
+                    new { customerId = id, version = firstVersion, details = Details(revisedName) });
+                activeVersion = VerifyMutationReceipt(updated, id, disabled: false);
+                Assert.AreNotEqual(firstVersion, activeVersion);
+                await VerifyCustomerRowAsync(id, revisedName, addressLine2: null);
+                await ExpectDenied(management, "update_customer",
+                    new { customerId = id, version = firstVersion, details = Details(subsequentName) });
+            }
+            else if (directory != null)
+            {
+                // No management grant: prepare only this fresh owned test record using the TEST Table fixture.
+                var repo = services.GetRequiredService<IRepository<Billee>>();
+                Billee seed = new()
+                {
+                    Biller = owner, ID = id, Name = revisedName, City = city, Currency = "NZD",
+                    Culture = "en-NZ", TimeZone = "Pacific/Auckland", Country = "NZ",
+                };
+                uncertainMutation = true;
+                await repo.CreateAsync([seed], replaceIfExist: false);
+                uncertainMutation = false;
+                mayRemoveCustomer = true;
+            }
+
+            var input = new
+            {
+                customerId = id, dueBy, terms, paymentInstructions = payment,
+                lines = new[] { new { subject, unitPriceCents = unitPrice, quantity } },
+            };
+            JsonElement ownedBefore = default;
+            object? issueRequest = null;
+            if (directory != null)
+            {
+                JsonElement found = await Call(directory, "get_customer", new { customerId = id });
+                VerifyCustomer(found, revisedName);
+                await CheckDirectory(directory, revisedName, disabled: false, expected: true);
+                await ExpectDenied(baseline, "list_customers", new { name = originalName });
+                int initialParents = await CountOwnInvoices(parentTable, billerPartition);
+                JsonElement preview = await Call(directory, "preview_invoice_issue", new { input });
+                Assert.AreEqual(id, preview.GetProperty("customerId").GetGuid());
+                Assert.AreEqual(revisedName, preview.GetProperty("customerName").GetString());
+                Assert.AreEqual("NZD", preview.GetProperty("currency").GetString());
+                Assert.AreEqual(unitPrice * quantity, preview.GetProperty("subtotalCents").GetInt64());
+                long tax = preview.GetProperty("taxCents").GetInt64();
+                Assert.AreEqual(unitPrice * quantity + tax, preview.GetProperty("grandTotalCents").GetInt64());
+                Assert.AreEqual(dueBy, preview.GetProperty("dueBy").GetDateTimeOffset());
+                Assert.AreEqual(initialParents, await CountOwnInvoices(parentTable, billerPartition), "A preview cannot persist an invoice.");
+
+                issueRequest = new
+                {
+                    operationId = operation, input, reviewedDueBy = preview.GetProperty("dueBy").GetDateTimeOffset(),
+                    reviewRevision = preview.GetProperty("reviewRevision").GetString(),
+                };
+                await ExpectDenied(directory, "issue_invoice", issueRequest);
+
+                if (issue != null)
+                {
+                    checkedIssue = true;
+                    JsonElement receipt = await Mutate(issue, "issue_invoice", issueRequest);
+                    issuedId = receipt.GetProperty("invoiceId").GetInt64();
+                    Assert.IsTrue(issuedId > 0);
+                    Assert.IsTrue(JsonElement.DeepEquals(preview, receipt.GetProperty("quote")));
+                    JsonElement retry = await Mutate(issue, "issue_invoice", issueRequest);
+                    Assert.IsTrue(JsonElement.DeepEquals(receipt, retry), "Exact issue retry must return the same invoice and totals.");
+                    Assert.AreEqual(initialParents + 1, await CountOwnInvoices(parentTable, billerPartition),
+                        "Issuance and exact retry must create only one parent invoice.");
+
+                    // The public ID from issue_invoice must work unmodified with the existing
+                    // read-only status tool; creation by itself is not delivery or cancellation.
+                    JsonElement lifecycle = await Call(baseline, "get_invoice_status", new { invoiceId = issuedId.Value });
+                    Assert.IsFalse(lifecycle.GetProperty("cancelled").GetBoolean());
+                    Assert.IsFalse(lifecycle.TryGetProperty("queuedAt", out JsonElement queued) && queued.ValueKind != JsonValueKind.Null);
+                    Assert.IsFalse(lifecycle.TryGetProperty("confirmedDeliveredAt", out JsonElement delivered) && delivered.ValueKind != JsonValueKind.Null);
+
+                    TableEntity parent = await Read(issuedId.Value, owner);
+                    Assert.AreEqual(operation.ToString("D"), parent.GetString(WorkflowOperationProperty));
+                    Assert.AreEqual(group, parent.GetGuid(nameof(Invoice.Tenant)));
+                    Assert.AreEqual(id, parent.GetGuid(nameof(Invoice.Billee)));
+                    Assert.AreEqual(PreparationCheckpoint.Ready, InvoiceCheckpoint.ReadActive(parent), "An issued invoice must be prepared but not frozen for notification.");
+                    Assert.IsNull(parent.GetDateTimeOffset(nameof(Invoice.Delivered)));
+                    Assert.IsTrue(String.IsNullOrEmpty(parent.GetString(nameof(Invoice.Token)))
+                        && String.IsNullOrEmpty(parent.GetString(nameof(Invoice.RecipientEmail))));
+                    await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+                        parent.PartitionKey, parent.RowKey);
+                    var status = await Call(baseline, "get_invoice_status", new { invoiceId = issuedId });
+                    Assert.IsFalse(status.GetProperty("cancelled").GetBoolean());
+
+                    await CheckInvoiceDirectory(directory, id, issuedId.Value);
+                    ownedBefore = await Call(directory, "get_invoice", new { invoiceId = issuedId });
+                    JsonElement summary = ownedBefore.GetProperty("summary");
+                    Assert.AreEqual(id, summary.GetProperty("customerId").GetGuid());
+                    Assert.AreEqual(revisedName, summary.GetProperty("customerName").GetString());
+                    Assert.AreEqual(unitPrice * quantity + tax, summary.GetProperty("grandTotalCents").GetInt64());
+                    Assert.AreEqual(terms, ownedBefore.GetProperty("terms").GetString());
+                    Assert.AreEqual(payment, ownedBefore.GetProperty("paymentInstructions").GetString());
+                    Assert.AreEqual(dueBy, ownedBefore.GetProperty("dueBy").GetDateTimeOffset());
+                    Assert.AreEqual("Verified", ownedBefore.GetProperty("lineStatus").GetString());
+                    JsonElement line = ownedBefore.GetProperty("lines").EnumerateArray().Single();
+                    Assert.AreEqual(subject, line.GetProperty("subject").GetString());
+                    Assert.AreEqual(unitPrice, line.GetProperty("unitPriceCents").GetInt64());
+                    Assert.AreEqual(quantity, line.GetProperty("quantity").GetInt32());
+                    Assert.AreEqual(unitPrice * quantity, line.GetProperty("lineTotalCents").GetInt64());
+                    await ExpectDenied(baseline, "get_invoice", new { invoiceId = issuedId });
+                }
+            }
+
+            if (management != null)
+            {
+                JsonElement updated = await Mutate(management, "update_customer",
+                    new { customerId = id, version = activeVersion, details = Details(subsequentName) });
+                string updatedVersion = VerifyMutationReceipt(updated, id, disabled: false);
+                await VerifyCustomerRowAsync(id, subsequentName, addressLine2: null);
+                JsonElement finalQuote = directory != null && issue != null
+                    ? await Call(directory, "preview_invoice_issue", new { input }) : default;
+                var disable = new { customerId = id, version = updatedVersion };
+                JsonElement disabled = await Mutate(management, "disable_customer", disable);
+                string disabledVersion = VerifyMutationReceipt(disabled, id, disabled: true);
+                Assert.AreEqual(updatedVersion, disabledVersion, "A disable receipt identifies the version on which the conditional transition won.");
+                var disabledRetry = await Mutate(management, "disable_customer", disable);
+                Assert.AreEqual(disabledVersion, VerifyMutationReceipt(disabledRetry, id, disabled: true));
+                await VerifyCustomerRowAsync(id, subsequentName, addressLine2: null);
+
+                // Emulate an existing writer replacing this synthetic profile with the original Billee columns.
+                // The read-only marker is application-owned and must outlive loss of any optional profile metadata.
+                TableEntity original = (await customerTable.GetEntityAsync<TableEntity>(customerPartition, customerRow)).Value;
+                Assert.IsTrue(ValidETag(original));
+                Assert.AreNotEqual(updatedVersion, original.ETag.ToString(), "The edit and disable must contend on the same customer version.");
+                Assert.AreEqual(updatedVersion, original.GetString("DisableRequestVersion"));
+                Assert.IsNotNull(original.GetDateTimeOffset("DisabledAt"));
+                TableEntity legacyReplacement = new(customerPartition, customerRow)
+                {
+                    [nameof(Billee.Name)] = subsequentName, [nameof(Billee.City)] = city,
+                    [nameof(Billee.Currency)] = "NZD", [nameof(Billee.Culture)] = "en-NZ",
+                    [nameof(Billee.TimeZone)] = "Pacific/Auckland", [nameof(Billee.Country)] = "NZ",
+                };
+                uncertainMutation = true;
+                await customerTable.UpdateEntityAsync(legacyReplacement, original.ETag, TableUpdateMode.Replace);
+                uncertainMutation = false;
+                DateTimeOffset disabledAt = disabled.GetProperty("disabledAt").GetDateTimeOffset();
+                TableEntity marker = (await disablementTable.GetEntityAsync<TableEntity>(customerPartition, customerRow)).Value;
+                Assert.AreEqual(disabledAt, marker.GetDateTimeOffset("DisabledAt"));
+                Assert.AreEqual(group, marker.GetGuid("ManagementGroup"));
+                Assert.AreEqual(owner, marker.GetGuid("Actor"));
+                Assert.AreEqual(updatedVersion, marker.GetString("CustomerVersion"));
+                var legacy = (await customerTable.GetEntityAsync<TableEntity>(customerPartition, customerRow)).Value;
+                await ExpectDenied(management, "update_customer",
+                    new { customerId = id, version = legacy.ETag.ToString(), details = Details(revisedName) });
+                JsonElement creationRetry = await Mutate(management, "create_customer",
+                    new { customerId = id, details = Details(initialName, omittedAddress) });
+                Assert.AreEqual(disabledVersion, VerifyMutationReceipt(creationRetry, id, disabled: true));
+                await VerifyCustomerRowAsync(id, subsequentName, addressLine2: null);
+                if (directory != null)
+                {
+                    JsonElement found = await Call(directory, "get_customer", new { customerId = id });
+                    VerifyCustomer(found, subsequentName);
+                    Assert.AreEqual(disabled.GetProperty("disabledAt").GetDateTimeOffset(), found.GetProperty("disabledAt").GetDateTimeOffset());
+                    await CheckDirectory(directory, subsequentName, disabled: false, expected: false);
+                    await CheckDirectory(directory, subsequentName, disabled: true, expected: true);
+                    await ExpectDenied(directory, "preview_invoice_issue", new { input });
+                    if (issue != null)
+                    {
+                        Guid blockedOperation = Guid.NewGuid();
+                        int beforeNewIssue = await CountOwnInvoices(parentTable, billerPartition);
+                        await ExpectDenied(issue, "issue_invoice", new
+                        {
+                            operationId = blockedOperation, input, reviewedDueBy = finalQuote.GetProperty("dueBy").GetDateTimeOffset(),
+                            reviewRevision = finalQuote.GetProperty("reviewRevision").GetString(),
+                        });
+                        Assert.AreEqual(beforeNewIssue, await CountOwnInvoices(parentTable, billerPartition));
+                        Assert.IsFalse((await operationTable.GetEntityIfExistsAsync<TableEntity>(
+                            owner.ToString("D"), blockedOperation.ToString("D"))).HasValue);
+                    }
+                    if (issuedId.HasValue)
+                    {
+                        JsonElement unchanged = await Call(directory, "get_invoice", new { invoiceId = issuedId });
+                        Assert.IsTrue(JsonElement.DeepEquals(ownedBefore, unchanged),
+                            "Editing and disabling the customer must not rewrite the committed invoice snapshot.");
+                        await CheckInvoiceDirectory(directory, id, issuedId.Value);
+                        int beforeRetry = await CountOwnInvoices(parentTable, billerPartition);
+                        JsonElement retry = await Mutate(issue!, "issue_invoice", issueRequest!);
+                        Assert.AreEqual(issuedId.Value, retry.GetProperty("invoiceId").GetInt64());
+                        Assert.AreEqual(beforeRetry, await CountOwnInvoices(parentTable, billerPartition));
+                    }
+                }
+            }
+
+            TestContext.WriteLine(issuedId.HasValue
+                ? "Synthetic scoped MCP preview, persisted issue without notification, exact retry, browsing and available customer transitions verified."
+                : "Synthetic scoped MCP customer and preview operations verified where the configured grants permit them.");
+            if (issue != null && directory == null)
+                TestContext.WriteLine("Issuance business proof requires directory permission to obtain a reviewed quote; the issue grant and its discovery were verified.");
+        }
+        finally
+        {
+            // An uncertain HTTP/storage result may still commit: retain only these synthetic IDs for diagnosis.
+            if (uncertainMutation)
+                TestContext.WriteLine($"Retained uncertain synthetic MCP fixture: owner={owner:D} customer={id:D} operation={operation:D}.");
+            else
+                await RemoveOwnWorkflowFixtureAsync(owner, group, id, operation, subject, checkedIssue, issuedId, mayRemoveCustomer,
+                    customerTable, disablementTable, operationTable, parentTable);
+        }
+
+        object Details(string name, string? addressLine2 = null)
+            => new { name, currency = "NZD", culture = "en-NZ", timeZone = "Pacific/Auckland", city, country = "NZ", addressLine2 };
+
+        async Task VerifyCustomerRowAsync(Guid customerId, string name, string? addressLine2)
+        {
+            TableEntity row = (await customerTable.GetEntityAsync<TableEntity>(customerPartition, Billee.BuildRowKey(customerId))).Value;
+            Assert.AreEqual(name, row.GetString(nameof(Billee.Name)));
+            Assert.AreEqual("NZD", row.GetString(nameof(Billee.Currency)));
+            Assert.AreEqual(addressLine2, row.GetString(nameof(Billee.AddressLine2)));
+        }
+
+        void VerifyCustomer(JsonElement record, string name)
+        {
+            Assert.AreEqual(id, record.GetProperty("customerId").GetGuid());
+            Assert.AreEqual(name, record.GetProperty("details").GetProperty("name").GetString());
+            Assert.AreEqual("NZD", record.GetProperty("details").GetProperty("currency").GetString());
+        }
+
+        async Task CheckDirectory(string token, string name, bool disabled, bool expected)
+        {
+            string? cursor = null;
+            int count = 0;
+            for (int page = 0; page < 32; page++)
+            {
+                JsonElement result = await Call(token, "list_customers", new { name, limit = 1, cursor, includeDisabled = disabled });
+                foreach (JsonElement entry in result.GetProperty("customers").EnumerateArray())
+                {
+                    Assert.AreEqual(id, entry.GetProperty("customerId").GetGuid());
+                    Assert.AreEqual(name, entry.GetProperty("name").GetString());
+                    Assert.AreEqual(disabled, entry.GetProperty("disabled").GetBoolean());
+                    count++;
+                }
+                if (!result.TryGetProperty("nextCursor", out JsonElement next) || next.ValueKind == JsonValueKind.Null)
+                {
+                    Assert.AreEqual(expected ? 1 : 0, count);
+                    return;
+                }
+                cursor = next.GetString();
+                Assert.IsFalse(String.IsNullOrEmpty(cursor));
+            }
+            Assert.Fail("Synthetic customer pagination did not terminate.");
+        }
+
+        async Task CheckInvoiceDirectory(string token, Guid customerId, long invoiceId)
+        {
+            string? continuation = null;
+            int count = 0;
+            for (int page = 0; page < 32; page++)
+            {
+                JsonElement result = await Call(token, "list_invoices", new { customerId, pageSize = 1, continuation });
+                foreach (JsonElement entry in result.GetProperty("invoices").EnumerateArray())
+                {
+                    Assert.AreEqual(invoiceId, entry.GetProperty("invoiceId").GetInt64());
+                    Assert.AreEqual(customerId, entry.GetProperty("customerId").GetGuid());
+                    count++;
+                }
+                if (!result.TryGetProperty("continuation", out JsonElement next) || next.ValueKind == JsonValueKind.Null)
+                {
+                    Assert.AreEqual(1, count);
+                    return;
+                }
+                continuation = next.GetString();
+                Assert.IsFalse(String.IsNullOrEmpty(continuation));
+            }
+            Assert.Fail("Synthetic invoice pagination did not terminate.");
+        }
+
+        async Task<JsonElement> Call(string token, string name, object arguments)
+        {
+            JsonElement result = await RequestTool(token, name, arguments);
+            Assert.IsFalse(IsError(result), $"The TEST tool {name} refused its owned fixture.");
+            return result.GetProperty("structuredContent");
+        }
+
+        async Task<JsonElement> Mutate(string token, string name, object arguments)
+        {
+            uncertainMutation = true;
+            JsonElement result = await RequestTool(token, name, arguments);
+            Assert.IsFalse(IsError(result), $"The TEST tool {name} refused its owned fixture.");
+            JsonElement structured = result.GetProperty("structuredContent");
+            if (name is "create_customer" or "update_customer" or "disable_customer")
+            {
+                // The SDK also sends a JSON text block for clients without structured payload support.
+                JsonElement block = result.GetProperty("content").EnumerateArray().Single();
+                Assert.AreEqual("text", block.GetProperty("type").GetString());
+                using JsonDocument compatibility = JsonDocument.Parse(block.GetProperty("text").GetString()!);
+                Assert.IsTrue(JsonElement.DeepEquals(structured, compatibility.RootElement),
+                    "The fallback response must not disclose details excluded from the mutation receipt.");
+            }
+            uncertainMutation = false;
+            return structured;
+        }
+
+        async Task ExpectDenied(string token, string name, object arguments)
+        {
+            uncertainMutation = true;
+            JsonElement rejected = await RequestTool(token, name, arguments);
+            Assert.IsTrue(IsError(rejected), $"The TEST tool {name} unexpectedly allowed a denied operation.");
+            Assert.IsFalse(rejected.TryGetProperty("structuredContent", out _));
+            uncertainMutation = false;
+        }
+
+        async Task<JsonElement> RequestTool(string token, string name, object arguments)
+        {
+            string request = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name, arguments } });
+            using HttpResponseMessage response = await McpRequest(request, token, transport: transport);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, $"Unexpected TEST HTTP status from {name}.");
+            using JsonDocument body = await McpMessage(response);
+            return body.RootElement.GetProperty("result").Clone();
+        }
+    }
+
+    private static string VerifyMutationReceipt(JsonElement record, Guid customerId, bool disabled)
+    {
+        Assert.AreEqual(customerId, record.GetProperty("customerId").GetGuid());
+        bool hasDisabledAt = record.TryGetProperty("disabledAt", out JsonElement disabledAt);
+        Assert.AreEqual(disabled, hasDisabledAt && disabledAt.ValueKind != JsonValueKind.Null);
+        if (disabled)
+            Assert.IsTrue(disabledAt.GetDateTimeOffset() <= DateTimeOffset.UtcNow.AddMinutes(1));
+        foreach (JsonProperty property in record.EnumerateObject())
+            Assert.IsTrue(property.Name is "customerId" or "version" or "disabledAt", "Management receipts must not disclose directory details.");
+        return record.GetProperty("version").GetString() ?? throw new InvalidOperationException("No conditional customer version.");
+    }
+
+    private static bool IsError(JsonElement result)
+        => result.TryGetProperty("isError", out JsonElement error) && error.GetBoolean();
+
+    private static async Task<int> CountOwnInvoices(TableClient table, string partition)
+    {
+        int count = 0;
+        await foreach (TableEntity _ in table.QueryAsync<TableEntity>(TableClient.CreateQueryFilter($"PartitionKey eq {partition}"),
+            select: ["PartitionKey", "RowKey"]))
+        {
+            count++;
+            Assert.IsTrue(count <= 32, "Fresh synthetic biller unexpectedly has many stored invoices.");
+        }
+        return count;
+    }
+
+    private static async Task RemoveOwnWorkflowFixtureAsync(Guid owner, Guid group, Guid customerId, Guid operationId, string subject,
+        bool checkedIssue, long? issuedId, bool mayRemoveCustomer, TableClient customerTable, TableClient disablementTable,
+        TableClient operationTable, TableClient parentTable)
+    {
+        if (checkedIssue)
+        {
+            string partition = owner.ToString("D"), key = operationId.ToString("D");
+            var checkpoint = await operationTable.GetEntityIfExistsAsync<TableEntity>(partition, key);
+            if (issuedId.HasValue)
+            {
+                Assert.IsTrue(checkpoint.HasValue);
+                TableEntity operation = checkpoint.Value ?? throw new InvalidOperationException("No owned workflow checkpoint.");
+                Assert.IsTrue(operation.PartitionKey == partition && operation.RowKey == key
+                    && operation.GetGuid("ManagementGroup") == group && operation.GetGuid("Actor") == owner
+                    && operation.GetInt64("InvoiceId") == issuedId && operation.GetBoolean("Completed") == true
+                    && ValidETag(operation));
+                long invoice = issuedId.Value;
+                TableEntity parent = await Read(invoice, owner);
+                Assert.IsTrue(parent.GetGuid(nameof(Invoice.Tenant)) == group && parent.GetGuid(nameof(Invoice.Billee)) == customerId
+                    && parent.GetString(WorkflowOperationProperty) == key && InvoiceCheckpoint.HasBillerScopedItems(parent)
+                    && InvoiceCheckpoint.ReadActive(parent) == PreparationCheckpoint.Ready && ValidETag(parent),
+                    "Refusing to remove any invoice not owned by this completed TEST fixture.");
+                await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+                    parent.PartitionKey, parent.RowKey);
+                TableClient items = tables.GetTableClient(nameof(BillerInvoiceItem));
+                string partitionItems = BillerInvoiceItem.BuildPartitionKey(owner, invoice);
+                List<TableEntity> lines = [];
+                await foreach (TableEntity line in items.QueryAsync<TableEntity>(TableClient.CreateQueryFilter($"PartitionKey eq {partitionItems}")))
+                    lines.Add(line);
+                TableEntity single = lines.Single();
+                Assert.IsTrue(single.PartitionKey == partitionItems && single.RowKey == InvoiceItem.BuildRowKey(1)
+                    && single.GetString(nameof(InvoiceItem.Subject)) == subject && ValidETag(single));
+                await InvoiceHistoryFixture.RemoveAsync(tables.GetTableClient(InvoiceHistoryFixture.RevisionsTable),
+                    tables.GetTableClient(InvoiceHistoryFixture.PartsTable), parent, owner, invoice, customerId, async () =>
+                    {
+                        await parentTable.DeleteEntityAsync(parent.PartitionKey, parent.RowKey, parent.ETag);
+                        await items.DeleteEntityAsync(single.PartitionKey, single.RowKey, single.ETag);
+                    });
+                await operationTable.DeleteEntityAsync(operation.PartitionKey, operation.RowKey, operation.ETag);
+            }
+            else
+                Assert.IsFalse(checkpoint.HasValue, "Retain an unresolved issue operation for diagnosis.");
+        }
+        if (mayRemoveCustomer)
+        {
+            string partition = Billee.BuildPartitionKey(owner), key = Billee.BuildRowKey(customerId);
+            TableEntity row = (await customerTable.GetEntityAsync<TableEntity>(partition, key)).Value;
+            Assert.IsTrue(row.PartitionKey == partition && row.RowKey == key && ValidETag(row)
+                && row.GetString(nameof(Billee.Name))?.StartsWith("Fixture " + customerId.ToString("N") + " ", StringComparison.Ordinal) == true,
+                "Refusing to remove an unrecognized customer fixture.");
+            var disablement = await disablementTable.GetEntityIfExistsAsync<TableEntity>(partition, key);
+            TableEntity? marker = disablement.HasValue ? disablement.Value : null;
+            if (marker != null)
+                Assert.IsTrue(marker.PartitionKey == partition && marker.RowKey == key && ValidETag(marker)
+                    && marker.GetGuid("ManagementGroup") == group && marker.GetGuid("Actor") == owner
+                    && marker.GetDateTimeOffset("DisabledAt").HasValue, "Refusing to remove an unrecognized disablement marker.");
+
+            await customerTable.DeleteEntityAsync(row.PartitionKey, row.RowKey, row.ETag);
+            if (marker != null)
+                await disablementTable.DeleteEntityAsync(marker.PartitionKey, marker.RowKey, marker.ETag);
+            Assert.IsFalse((await customerTable.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
+            Assert.IsFalse((await disablementTable.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
+        }
+    }
+
+    private static bool ValidETag(TableEntity row) => row.ETag != ETag.All && !String.IsNullOrWhiteSpace(row.ETag.ToString());
+}
