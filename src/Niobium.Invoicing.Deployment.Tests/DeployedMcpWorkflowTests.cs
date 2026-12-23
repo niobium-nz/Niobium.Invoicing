@@ -191,7 +191,7 @@ public sealed partial class DeployedInvoiceTests
                 var disable = new { customerId = id, version = updatedVersion };
                 JsonElement disabled = await Mutate(management, "disable_customer", disable);
                 string disabledVersion = VerifyMutationReceipt(disabled, id, disabled: true);
-                Assert.AreEqual(updatedVersion, disabledVersion, "Soft-disable is tied to, but does not rewrite, the observed profile version.");
+                Assert.AreEqual(updatedVersion, disabledVersion, "A disable receipt identifies the version on which the conditional transition won.");
                 var disabledRetry = await Mutate(management, "disable_customer", disable);
                 Assert.AreEqual(disabledVersion, VerifyMutationReceipt(disabledRetry, id, disabled: true));
                 await VerifyCustomerRowAsync(id, subsequentName, addressLine2: null);
@@ -200,7 +200,9 @@ public sealed partial class DeployedInvoiceTests
                 // The read-only marker is application-owned and must outlive loss of any optional profile metadata.
                 TableEntity original = (await customerTable.GetEntityAsync<TableEntity>(customerPartition, customerRow)).Value;
                 Assert.IsTrue(ValidETag(original));
-                Assert.AreEqual(updatedVersion, original.ETag.ToString(), "Recording disablement must not rewrite the client-facing Billee row.");
+                Assert.AreNotEqual(updatedVersion, original.ETag.ToString(), "The edit and disable must contend on the same customer version.");
+                Assert.AreEqual(updatedVersion, original.GetString("DisableRequestVersion"));
+                Assert.IsNotNull(original.GetDateTimeOffset("DisabledAt"));
                 TableEntity legacyReplacement = new(customerPartition, customerRow)
                 {
                     [nameof(Billee.Name)] = subsequentName, [nameof(Billee.City)] = city,
