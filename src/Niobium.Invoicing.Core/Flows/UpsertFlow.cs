@@ -42,10 +42,10 @@ public class UpsertFlow(
 
     internal Task RunMcpAsync(IssueInvoiceRequest request, Billee customer, Biller biller, Guid operationId,
         InvoiceChangeOrigin origin, CancellationToken cancellationToken)
-        => PrepareAsync(request, customer, origin, operationId.ToString("D"), biller, cancellationToken);
+        => PrepareAsync(request, customer, origin, operationId, biller, cancellationToken);
 
     private async Task PrepareAsync(IssueInvoiceRequest request, Billee? billee, InvoiceChangeOrigin? origin,
-        string? mcpOperation, Biller? reviewedBiller, CancellationToken cancellationToken)
+        Guid? mcpOperation, Biller? reviewedBiller, CancellationToken cancellationToken)
     {
         InvoiceValidation.ValidateRequest(request);
         if (mcpOperation != null && !itemRepo.UseBillerScopedItemsForNewInvoices)
@@ -56,8 +56,7 @@ public class UpsertFlow(
         Invoice? stored = await domain.TryGetEntityAsync(cancellationToken);
         if (stored != null && mcpOperation != null)
         {
-            if (stored.McpIssueOperation != mcpOperation || stored.Tenant != request.Tenant
-                || stored.Biller != request.BillerID || stored.GetID() != request.InvoiceID)
+            if (!stored.OwnedByMcpOperation(request.BillerID, request.Tenant, request.InvoiceID, mcpOperation.Value))
                 throw new ApplicationException(InternalError.Conflict, "Invoice identifier is held by another operation.");
             if (stored.GetPreparationStage() is InvoicePreparationStage.Ready or InvoicePreparationStage.Frozen)
                 return;
@@ -77,7 +76,8 @@ public class UpsertFlow(
             billee ??= directoryCustomer ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
             InvoiceValidation.ValidateParties(request, biller, billee);
             parent = Invoice.BuildNew(request.InvoiceID, biller, billee);
-            parent.McpIssueOperation = mcpOperation;
+            if (mcpOperation.HasValue)
+                parent.ClaimMcpOperation(mcpOperation.Value);
             domain = await invoiceRepo.BuildAsync(parent, cancellationToken);
         }
         else

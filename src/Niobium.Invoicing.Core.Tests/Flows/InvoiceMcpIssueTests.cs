@@ -152,6 +152,26 @@ public sealed class InvoiceMcpIssueTests
     }
 
     [TestMethod]
+    public void Operation_marker_is_once_only_and_matches_all_owner_coordinates()
+    {
+        Fixture f = new(scoped: true);
+        long id = Invoice.ParseID(IssuedAt);
+        Invoice row = Invoice.BuildNew(id, f.Scenario.Biller, f.Scenario.Billee);
+        Assert.IsFalse(row.OwnedByMcpOperation(f.Biller, f.Group, id, Guid.Empty));
+        Assert.ThrowsExactly<ArgumentException>(() => row.ClaimMcpOperation(Guid.Empty));
+        row.ClaimMcpOperation(f.Operation);
+        row.ClaimMcpOperation(f.Operation);
+        Assert.AreEqual(f.Operation.ToString("D"), row.McpIssueOperation);
+        Assert.IsTrue(row.OwnedByMcpOperation(f.Biller, f.Group, id, f.Operation));
+        Assert.IsFalse(row.OwnedByMcpOperation(Guid.NewGuid(), f.Group, id, f.Operation));
+        Assert.IsFalse(row.OwnedByMcpOperation(f.Biller, Guid.NewGuid(), id, f.Operation));
+        Assert.IsFalse(row.OwnedByMcpOperation(f.Biller, f.Group, id - 1, f.Operation));
+        Assert.IsFalse(row.OwnedByMcpOperation(f.Biller, f.Group, id, Guid.NewGuid()));
+        Assert.ThrowsExactly<InvalidOperationException>(() => row.ClaimMcpOperation(Guid.NewGuid()));
+        Assert.AreEqual(f.Operation.ToString("D"), row.McpIssueOperation);
+    }
+
+    [TestMethod]
     public async Task A_lost_receipt_write_response_does_not_repeat_invoice_preparation()
     {
         Fixture f = new(scoped: true);
@@ -165,7 +185,7 @@ public sealed class InvoiceMcpIssueTests
         typeof(InvoiceIssueOperation).GetProperty(nameof(InvoiceIssueOperation.ETag))!.SetValue(pending, "synthetic-version");
         f.Stored = pending;
         Invoice ready = Invoice.BuildNew(id, f.Scenario.Biller, f.Scenario.Billee);
-        ready.McpIssueOperation = f.Operation.ToString("D");
+        ready.ClaimMcpOperation(f.Operation);
         ready.SetPreparationStage(InvoicePreparationStage.Ready);
         f.Scenario.InvoiceRepo.Setup(r => r.RetrieveAsync(Invoice.BuildPartitionKey(f.Biller), Invoice.BuildRowKey(id),
             null, It.IsAny<CancellationToken>())).ReturnsAsync(ready);
