@@ -108,13 +108,13 @@ public sealed partial class DeployedInvoiceTests
             return;
         }
         var first = await VerifyBrowserAsync(await RegistrationFixture.StartAsync(FirstApplication), verifyWorkflow: true);
-        if (mode == "read-draft")
+        if (mode == "read-draft" || workflow.Contains("directory"))
             await VerifyBrowserAsync(await RegistrationFixture.StartAsync(FirstApplication), first);
         if (OtherApplication is Guid second)
             await VerifyBrowserAsync(await RegistrationFixture.StartAsync(second));
 
-        async Task<(Guid User, string ReadToken)> VerifyBrowserAsync(RegistrationFixture fixture,
-            (Guid User, string ReadToken)? otherAccount = null, bool verifyWorkflow = false)
+        async Task<(Guid User, string ReadToken, string? DirectoryToken)> VerifyBrowserAsync(RegistrationFixture fixture,
+            (Guid User, string ReadToken, string? DirectoryToken)? otherAccount = null, bool verifyWorkflow = false)
         {
             string callback = Required("TEST_MCP_OAUTH_CALLBACK");
             string secret = Required("TEST_MCP_OAUTH_CLIENT_SECRET");
@@ -193,6 +193,7 @@ public sealed partial class DeployedInvoiceTests
             string applicationToken = await ExchangeRegisteredAsync(fixture);
             await VerifyFirstIssueAsync(owner, application, applicationToken, business);
 
+            string? ownDirectory = null;
             if (verifyWorkflow && workflow.Length > 0)
             {
                 Dictionary<string, string> grants = new(StringComparer.Ordinal);
@@ -218,8 +219,23 @@ public sealed partial class DeployedInvoiceTests
                     await VerifyMcpToolsAsync(granted, oauth, ["get_invoice_status", "preview_invoice_draft", "get_invoice_draft", .. tools]);
                     grants.Add(permission, granted);
                 }
+                grants.TryGetValue("directory", out ownDirectory);
                 await VerifyMcpWorkflowAsync(owner, application, bearer, grants, oauth);
                 TestContext.WriteLine("Explicit MCP workflow grants and discovery verified; legacy credentials retain their original tools.");
+            }
+
+            if (otherAccount is { DirectoryToken: not null } firstDirectory)
+            {
+                string scope = InvoiceMcpReadRole + " invoicing.mcp.directory";
+                string directoryVerifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+                string directoryCode = await SignInAsync(AuthorizeQuery(directoryVerifier, scope), checkMissingCookie: false);
+                using HttpResponseMessage directoryAnswer = await RedeemAsync(directoryCode, directoryVerifier);
+                string directoryBearer = await ExpectOAuthTokenAsync(directoryAnswer, scope);
+                JsonWebToken directoryToken = new(directoryBearer);
+                Assert.AreEqual(owner, Guid.Parse(directoryToken.Subject));
+                Assert.AreEqual(application, Guid.Parse(directoryToken.GetPayloadValue<string>("management_group")));
+                await VerifyMcpOwnerParityAsync(firstDirectory.User, firstDirectory.DirectoryToken, owner, directoryBearer,
+                    application, oauth);
             }
 
             string draftScope = InvoiceMcpReadRole + " " + InvoiceMcpDraftRole;
@@ -239,7 +255,7 @@ public sealed partial class DeployedInvoiceTests
                 string retryBearer = await ExpectOAuthTokenAsync(retry, InvoiceMcpReadRole);
                 Assert.AreEqual(owner, Guid.Parse(new JsonWebToken(retryBearer).Subject));
                 TestContext.WriteLine("MCP OAuth interactive read-only sign-in verified. Draft scope was refused.");
-                return (owner, bearer);
+                return (owner, bearer, ownDirectory);
             }
             string draftCode = await SignInAsync(AuthorizeQuery(draftVerifier, draftScope), checkMissingCookie: false);
             using HttpResponseMessage draftAnswer = await RedeemAsync(draftCode, draftVerifier);
@@ -249,7 +265,7 @@ public sealed partial class DeployedInvoiceTests
             await VerifyMcpDraftAsync(owner, group, owner, bearer, draftBearer, oauth, currency, otherAccount?.ReadToken);
             TestContext.WriteLine("MCP OAuth sign-in, code redemption, ownership and all four scoped tools verified with the registered TEST client.");
 
-            return (owner, bearer);
+            return (owner, bearer, ownDirectory);
 
             Dictionary<string, string?> AuthorizeQuery(string proof, string scope) => new()
             {
