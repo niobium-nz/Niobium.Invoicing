@@ -206,7 +206,14 @@ and `directory,issue` also authorizes a separate issuance grant. The publisher
 validates this value before resolving the OAuth signing key or publishing,
 canonicalizes it and passes the reviewed value to both TEST verification jobs. Confirm metadata, complete
 a fresh sign-in with explicit scopes, and compare tool discovery and operations
-in TEST using only synthetic records. Existing tokens do not gain access.
+in TEST using only synthetic records. For the complete test journey set all
+three permissions in TEST. The trusted suite uses a newly registered biller
+with no recipient email, verifies customer discovery and maintenance, previews
+and issues without notification, retries without creating a second invoice,
+and checks saved details and unchanged history after customer disablement.
+It removes only version-checked synthetic rows after a settled outcome and
+reports identifiers for any fixtures left after an uncertain operation.
+Existing tokens do not gain access.
 
 Define the variable only in the intended GitHub environment, not at
 repository or organization level. Leave PROD blank until TEST is verified

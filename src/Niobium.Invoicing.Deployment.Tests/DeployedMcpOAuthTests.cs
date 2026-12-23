@@ -107,14 +107,14 @@ public sealed partial class DeployedInvoiceTests
             TestContext.WriteLine("MCP OAuth public discovery verified without client credentials.");
             return;
         }
-        var first = await VerifyBrowserAsync(await RegistrationFixture.StartAsync(FirstApplication));
+        var first = await VerifyBrowserAsync(await RegistrationFixture.StartAsync(FirstApplication), verifyWorkflow: true);
         if (mode == "read-draft")
             await VerifyBrowserAsync(await RegistrationFixture.StartAsync(FirstApplication), first);
         if (OtherApplication is Guid second)
             await VerifyBrowserAsync(await RegistrationFixture.StartAsync(second));
 
         async Task<(Guid User, string ReadToken)> VerifyBrowserAsync(RegistrationFixture fixture,
-            (Guid User, string ReadToken)? otherAccount = null)
+            (Guid User, string ReadToken)? otherAccount = null, bool verifyWorkflow = false)
         {
             string callback = Required("TEST_MCP_OAUTH_CALLBACK");
             string secret = Required("TEST_MCP_OAUTH_CLIENT_SECRET");
@@ -193,8 +193,9 @@ public sealed partial class DeployedInvoiceTests
             string applicationToken = await ExchangeRegisteredAsync(fixture);
             await VerifyFirstIssueAsync(owner, application, applicationToken, business);
 
-            if (workflow.Length > 0)
+            if (verifyWorkflow && workflow.Length > 0)
             {
+                Dictionary<string, string> grants = new(StringComparer.Ordinal);
                 // Request each grant independently so another allowed scope cannot hide
                 // an accidental permission implication.
                 foreach ((string permission, string[] tools) in supportedWorkflow)
@@ -215,7 +216,9 @@ public sealed partial class DeployedInvoiceTests
                     string granted = await ExpectOAuthTokenAsync(workflowAnswer, scope);
                     Assert.AreEqual(owner, Guid.Parse(new JsonWebToken(granted).Subject));
                     await VerifyMcpToolsAsync(granted, oauth, ["get_invoice_status", "preview_invoice_draft", "get_invoice_draft", .. tools]);
+                    grants.Add(permission, granted);
                 }
+                await VerifyMcpWorkflowAsync(owner, application, bearer, grants, oauth);
                 TestContext.WriteLine("Explicit MCP workflow grants and discovery verified; legacy credentials retain their original tools.");
             }
 
