@@ -134,9 +134,27 @@ public sealed partial class DeployedInvoiceTests
         string token = payload.RootElement.GetProperty("access_token").GetString()
             ?? throw new InvalidOperationException("No application token was issued.");
         JsonWebToken issued = new(token);
-        Assert.AreEqual(resource, issued.GetPayloadValue<string>("NB-InvoicingExchangeResource"));
-        Assert.IsTrue(Guid.Parse(issued.GetPayloadValue<string>("NB-IdentitySubject")) == owner);
-        Assert.IsTrue(Guid.Parse(issued.GetPayloadValue<string>("NB-IdentityApplication")) == app);
+        // Validate the standard claims and the internal audience for both the existing
+        // Invoicing-specific issuer and the reviewed shared-exchange migration. Neither
+        // format can omit the signed application-exchange marker or borrow MCP authority.
+        Assert.AreEqual("Niobium.Invoicing.Client.Test", issued.Audiences.Single());
+        Assert.AreEqual(owner, Guid.Parse(issued.GetPayloadValue<string>(ClaimTypes.Sid)));
+        Assert.AreEqual(app, Guid.Parse(issued.GetPayloadValue<string>(ClaimTypes.GroupSid)));
+        bool legacy = issued.TryGetPayloadValue("NB-InvoicingExchangeResource", out string? legacyResource);
+        bool shared = issued.TryGetPayloadValue("NB-ApplicationExchangeResource", out string? sharedResource);
+        Assert.AreNotEqual(legacy, shared, "Exactly one supported signed exchange-resource marker is required.");
+        if (legacy)
+        {
+            Assert.AreEqual(resource, legacyResource);
+            Assert.AreEqual(owner, Guid.Parse(issued.GetPayloadValue<string>("NB-IdentitySubject")));
+            Assert.AreEqual(app, Guid.Parse(issued.GetPayloadValue<string>("NB-IdentityApplication")));
+        }
+        else
+        {
+            Assert.AreEqual(resource, sharedResource);
+            Assert.IsFalse(issued.TryGetPayloadValue("NB-IdentitySubject", out string? _));
+            Assert.IsFalse(issued.TryGetPayloadValue("NB-IdentityApplication", out string? _));
+        }
         return token;
     }
 
