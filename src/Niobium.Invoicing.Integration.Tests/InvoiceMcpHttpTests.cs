@@ -23,6 +23,12 @@ public sealed class InvoiceMcpHttpTests
 {
     private const string ReadRole = "invoicing.mcp.read";
     private const string DraftRole = "invoicing.mcp.draft";
+    private const string DirectoryRole = "invoicing.mcp.directory";
+    private const string CustomerRole = "invoicing.mcp.customers";
+    private const string IssueRole = "invoicing.mcp.issue";
+    private static readonly string[] BaselineTools = ["get_invoice_status", "preview_invoice_draft", "get_invoice_draft"];
+    private static readonly string[] DirectoryTools = ["list_customers", "get_customer", "list_invoices", "get_invoice", "preview_invoice_issue"];
+    private static readonly string[] CustomerTools = ["create_customer", "update_customer", "disable_customer"];
     private static readonly Guid BillerID = Guid.NewGuid();
     private static readonly Guid Tenant = Guid.NewGuid();
     private static readonly Guid CustomerID = Guid.NewGuid();
@@ -120,6 +126,80 @@ public sealed class InvoiceMcpHttpTests
     }
 
     [TestMethod]
+    [DataRow("")]
+    [DataRow(DraftRole)]
+    [DataRow(DirectoryRole)]
+    [DataRow(CustomerRole)]
+    [DataRow(IssueRole)]
+    [DataRow(DraftRole + " " + DirectoryRole + " " + CustomerRole + " " + IssueRole)]
+    public async Task Scoped_OAuth_discovery_lists_only_tools_granted_to_this_token(string additionalScopes)
+    {
+        using IHost host = CreateHost();
+        InvoiceMcpOAuthTokenService tokens = new("https://invoices.example.invalid", Resource,
+            RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Tenant]);
+        string token = tokens.Issue(new OAuthRedeemedCode("synthetic", Resource,
+            new OAuthBusinessGrant(BillerID, BillerID, Tenant, ReadRole + " " + additionalScopes))).AccessToken;
+        (int status, string body, _) = await SendAsync(host, new ClaimsPrincipal(), "POST", false,
+            """{"jsonrpc":"2.0","id":4,"method":"tools/list"}""", token, tokens);
+
+        Assert.AreEqual(200, status);
+        using JsonDocument discovery = ParseMessage(body);
+        List<string> tools = [.. BaselineTools];
+        string[] granted = additionalScopes.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (granted.Contains(DraftRole))
+            tools.Add("create_invoice_draft");
+        if (granted.Contains(DirectoryRole))
+            tools.AddRange(DirectoryTools);
+        if (granted.Contains(CustomerRole))
+            tools.AddRange(CustomerTools);
+        if (granted.Contains(IssueRole))
+            tools.Add("issue_invoice");
+
+        JsonElement[] available = discovery.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
+        CollectionAssert.AreEquivalent(tools, available.Select(tool => tool.GetProperty("name").GetString()).ToArray());
+        foreach (JsonElement tool in available)
+        {
+            string name = tool.GetProperty("name").GetString()!;
+            bool readOnly = BaselineTools.Contains(name) || DirectoryTools.Contains(name);
+            Assert.AreEqual(readOnly, tool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
+        }
+    }
+
+    [TestMethod]
+    [DataRow("list_customers", DraftRole, "permission to browse")]
+    [DataRow("get_customer", DraftRole, "permission to browse")]
+    [DataRow("list_invoices", CustomerRole, "permission to browse")]
+    [DataRow("get_invoice", IssueRole, "permission to browse")]
+    [DataRow("preview_invoice_issue", IssueRole, "permission to browse")]
+    [DataRow("create_customer", DirectoryRole, "permission to manage customers")]
+    [DataRow("update_customer", DraftRole, "permission to manage customers")]
+    [DataRow("disable_customer", IssueRole, "permission to manage customers")]
+    [DataRow("issue_invoice", CustomerRole + " " + DirectoryRole, "permission to issue invoices")]
+    public async Task A_direct_MCP_call_is_denied_before_argument_binding_without_its_own_permission(
+        string name, string additionalScopes, string permission)
+    {
+        using IHost host = CreateHost();
+        InvoiceMcpOAuthTokenService tokens = new("https://invoices.example.invalid", Resource,
+            RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Tenant]);
+        string token = tokens.Issue(new OAuthRedeemedCode("synthetic", Resource,
+            new OAuthBusinessGrant(BillerID, BillerID, Tenant, ReadRole + " " + additionalScopes))).AccessToken;
+        string request = JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            id = 4,
+            method = "tools/call",
+            @params = new { name, arguments = new { } },
+        });
+
+        (int status, string body, _) = await SendAsync(host, new ClaimsPrincipal(), "POST", false, request, token, tokens);
+        Assert.AreEqual(200, status);
+        using JsonDocument message = ParseMessage(body);
+        JsonElement result = message.RootElement.GetProperty("result");
+        Assert.IsTrue(result.GetProperty("isError").GetBoolean());
+        StringAssert.Contains(result.GetRawText(), permission);
+    }
+
+    [TestMethod]
     [DataRow(1, false)]
     [DataRow(0, true)]
     public async Task Draft_tool_applies_the_authenticated_biller_and_shared_calculation(int quantity, bool emptyLines)
@@ -201,9 +281,12 @@ public sealed class InvoiceMcpHttpTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task Scoped_discovery_publishes_the_configured_issuer_resource_and_client_authentication(bool allClientsAllowDrafts)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task Scoped_discovery_publishes_the_configured_issuer_resource_and_client_authentication(
+        bool allClientsAllowDrafts, bool allowsWorkflow)
     {
         const string issuer = "https://auth.example.invalid";
         InvoiceMcpOAuthTokenService tokens = new(issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Guid.NewGuid()]);
@@ -222,7 +305,8 @@ public sealed class InvoiceMcpHttpTests
                 ClientId = "confidential-synthetic",
                 Type = OAuthClientType.Confidential,
                 RedirectUris = ["https://another-client.example.invalid/callback"],
-                AllowedScopes = "invoicing.mcp.read invoicing.mcp.draft",
+                AllowedScopes = ReadRole + " " + DraftRole
+                    + (allowsWorkflow ? " " + DirectoryRole + " " + IssueRole : ""),
                 ClientSecretSha256 = new string('a', 64),
             },
         ], maximumStartsPerMinute: 10);
@@ -239,12 +323,15 @@ public sealed class InvoiceMcpHttpTests
         JsonElement resource = JsonSerializer.SerializeToElement(((JsonResult)resourceResult).Value);
         Assert.AreEqual(Resource, resource.GetProperty("resource").GetString());
         Assert.AreEqual(issuer, resource.GetProperty("authorization_servers")[0].GetString());
-        Assert.AreEqual("invoicing.mcp.draft", resource.GetProperty("scopes_supported")[1].GetString());
+        string[] supported = allowsWorkflow ? [ReadRole, DraftRole, DirectoryRole, IssueRole] : [ReadRole, DraftRole];
+        CollectionAssert.AreEqual(supported,
+            resource.GetProperty("scopes_supported").EnumerateArray().Select(scope => scope.GetString()).ToArray());
 
         IActionResult discovery = new InvoiceMcpOAuthDiscovery(scoped).InvoiceMcpOAuthAuthorizationServer(context.Request);
         Assert.IsInstanceOfType<JsonResult>(discovery);
         JsonElement server = JsonSerializer.SerializeToElement(((JsonResult)discovery).Value);
         Assert.AreEqual(issuer, server.GetProperty("issuer").GetString());
+        CollectionAssert.AreEqual(supported, server.GetProperty("scopes_supported").EnumerateArray().Select(scope => scope.GetString()).ToArray());
         Assert.AreEqual(issuer + "/oauth/authorize", server.GetProperty("authorization_endpoint").GetString());
         Assert.AreEqual(issuer + "/oauth/token", server.GetProperty("token_endpoint").GetString());
         Assert.AreEqual(issuer + "/oauth/revoke", server.GetProperty("revocation_endpoint").GetString());

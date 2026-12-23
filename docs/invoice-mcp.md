@@ -1,7 +1,10 @@
 # Invoice MCP
 
 The Invoicing MCP endpoint lets a signed-in biller inspect invoice status,
-preview totals and save and retrieve drafts. The stateless Streamable HTTP
+preview totals and save and retrieve drafts. With explicit additional grants it also
+manages the biller's customer directory, issues an invoice without emailing it, and
+browses committed invoices. Deploying code alone does not grant these permissions.
+The stateless Streamable HTTP
 endpoint is `/mcp`. The Azure Functions route delegates protocol handling to the
 [MCP .NET SDK 2.4.0](https://www.nuget.org/packages/ModelContextProtocol.AspNetCore/2.4.0).
 
@@ -42,6 +45,31 @@ and `text/event-stream` in `Accept`. Responses carry `Cache-Control: no-store`.
 | `preview_invoice_draft` | `customerId`, 1 to 100 `lines` with `unitPriceCents` and `quantity`, and optional ISO 8601 `dueBy` | Currency, subtotal, tax, grand total and due time. The calculation uses the biller's current profile, its stored customer and the existing whole-unit and tax rules. The seven-day default uses the server's draft calculation time. |
 | `get_invoice_draft` | `draftId`, the UUID used to create the draft | Saved customer, lines, optional due time and creation time. The owning biller and management group must match the claims. |
 | `create_invoice_draft` | Client-generated UUID `draftId` and `draft` with `customerId`, `lines` and optional `dueBy`. Lines include `subject`, optional `description`, `unitPriceCents` and `quantity`. | Saves the draft for an existing customer of the signed-in biller. Requires draft permission. |
+
+### Additional opt-in biller workflows
+
+| Tool | What to supply | What to expect |
+| --- | --- | --- |
+| `list_customers` | Optional `name`, `includeDisabled`, `limit` (1–100; defaults to 25), and `cursor` | Matching named customers with IDs and distinguishing business/location fields. Disabled customers are hidden by default. |
+| `get_customer` | Selected `customerId` | Full biller-owned profile, edit version and disabled state. |
+| `create_customer` | New client-generated UUID and `details` | Creates a customer of this biller, not an Identity account; retry the same ID and identical input if the response is lost. |
+| `update_customer` | `customerId`, current `version`, complete `details` | Replaces the profile. Read it first: omitted optional values are cleared. If the version changed, re-read before applying the edit. |
+| `disable_customer` | `customerId`, current `version` | Soft-disables without sending email or erasing historical invoices. Disabled customers cannot be used for new drafts/issuance. |
+| `preview_invoice_issue` / `issue_invoice` | Owned active customer, lines, reviewed quote and retained operation ID | [Detailed example, retry rules and environment limits](mcp-invoice-issuance.md). Issue does not send. |
+| `list_invoices` | Optional `customerId`, `pageSize` (1–50; defaults to 25), and `continuation` | Committed biller-owned invoice headers with customer, issue date, totals and preparation/cancellation state. |
+| `get_invoice` | Selected `invoiceId` | Frozen parties/addresses, dates, terms, amounts and lines from verified committed history. Legacy rows whose lines cannot be verified return `lineStatus: Unverified` and no guessed line items. No recipient link or token is returned. |
+
+**Example:** Find customers named “Acme”. If two names match, choose by business ID or location,
+not by the first result. Use the chosen ID to preview the invoice, check the tax, total and due date,
+then issue and save the receipt. To see that customer's history later, pass the ID to `list_invoices`
+and the returned invoice ID to `get_invoice`. Creating or disabling a customer does not modify
+already-issued invoice snapshots.
+
+For a new customer, `details` requires `name`, `currency`, `culture` and `timeZone` (for example,
+`NZD`, `en-NZ` and `Pacific/Auckland`); provide business ID, address or contact fields as needed.
+A list can return fewer matches than the page size, even zero; continue while it returns
+a cursor. Use each token only with the same tool, signed-in biller, filters and page size.
+See [the scope matrix and deployment prerequisites](mcp-workflow-authorization.md).
 
 Draft previews calculate invoice totals in memory. Saved drafts retain original
 input in the `InvoiceDraft` table and record the creating principal. A repeat

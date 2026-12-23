@@ -30,7 +30,7 @@ public sealed class InvoiceDraftDomain(Lazy<IRepository<InvoiceDraft>> repositor
 
         Billee? customer = await customers.Value.RetrieveAsync(Billee.BuildPartitionKey(biller),
             Billee.BuildRowKey(content.CustomerId), cancellationToken: cancellationToken);
-        if (customer == null || customer.Biller != biller || customer.ID != content.CustomerId)
+        if (customer == null || customer.DisabledAt.HasValue || customer.Biller != biller || customer.ID != content.CustomerId)
             throw new ApplicationException(InternalError.NotFound, "The draft customer is unavailable.");
 
         try

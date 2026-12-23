@@ -282,6 +282,13 @@ public sealed partial class OAuthTransactionStorageTests
             {
                 Scope = read + " invoicing.mcp.draft",
             }, "code", "S256", default)).Error);
+            foreach (string scope in new[] { InvoiceMcpScopePolicy.Directory, InvoiceMcpScopePolicy.Customers, InvoiceMcpScopePolicy.Issue })
+            {
+                Assert.AreEqual("invalid_scope", (await flow.BeginAsync(request with
+                {
+                    Scope = read + " " + scope,
+                }, "code", "S256", default)).Error);
+            }
             Assert.AreEqual("invalid_request", (await flow.BeginAsync(request, "code", "plain", default)).Error);
             Assert.AreEqual("invalid_request", (await flow.BeginAsync(request, null, "S256", default)).Error);
             Assert.AreEqual("unsupported_response_type", (await flow.BeginAsync(request, "token", "S256", default)).Error);
@@ -472,6 +479,7 @@ public sealed partial class OAuthTransactionStorageTests
 
     [TestMethod]
     [DataRow("returning")]
+    [DataRow("workflow-email")]
     [DataRow("signup")]
     [DataRow("throttled")]
     [DataRow("last-attempt")]
@@ -489,7 +497,10 @@ public sealed partial class OAuthTransactionStorageTests
         const string resource = issuer + "/mcp";
         const string callback = "https://client.example.invalid/callback?channel=synthetic";
         const string client = "synthetic-browser";
-        const string scope = "invoicing.mcp.read";
+        bool workflow = scenario == "workflow-email";
+        string scope = workflow
+            ? "invoicing.mcp.read invoicing.mcp.directory invoicing.mcp.customers invoicing.mcp.issue"
+            : "invoicing.mcp.read";
         const string state = "synthetic state+with&punctuation";
         string verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         TableServiceClient service = LocalStore();
@@ -525,7 +536,7 @@ public sealed partial class OAuthTransactionStorageTests
             });
             registration.Setup(service => service.RegisterAsync(account, It.Is<BillerRegistration>(d => d.BusinessName == "Example" && d.TaxRatePercentile == 1500),
                 It.IsAny<CancellationToken>())).ReturnsAsync(scenario == "save-failed" ? RegistrationStatus.Unavailable : RegistrationStatus.Created);
-            bool signup = scenario is "signup" or "last-attempt" or "throttled" or "mismatch" or "wrong-code" or "email-returning";
+            bool signup = scenario is "signup" or "last-attempt" or "throttled" or "mismatch" or "wrong-code" or "email-returning" or "workflow-email";
             InvoiceIdentityResolver identities = new(Microsoft.Extensions.Options.Options.Create(
                 new InvoiceIdentityOptions { Applications = [grant.ManagementGroup] }),
                 new Niobium.Platform.Identity.PrincipalParser(Microsoft.Extensions.Options.Options.Create(new Niobium.Platform.Identity.IdentityServiceOptions())));
@@ -565,6 +576,10 @@ public sealed partial class OAuthTransactionStorageTests
             Assert.IsInstanceOfType<ContentResult>(pending.Result);
             string html = ((ContentResult)pending.Result).Content!;
             StringAssert.Contains(html, "Sign in or create a free account with email");
+            if (workflow)
+                VerifyWorkflowNotice(html);
+            else
+                Assert.IsFalse(html.Contains("Requested access", StringComparison.Ordinal));
             string transaction = Hidden(html, "transaction");
             string csrf = Hidden(html, "csrf");
             string setCookie = pending.Context.Response.Headers.SetCookie.ToString();
@@ -612,6 +627,8 @@ public sealed partial class OAuthTransactionStorageTests
                 }
                 Assert.AreEqual(200, page.StatusCode);
                 StringAssert.Contains(page.Content, "Verify your email");
+                if (workflow)
+                    VerifyWorkflowNotice(page.Content);
                 StringAssert.Contains(page.Content, "autocomplete=\"one-time-code\"");
                 completed = await SignInAsync(cookie, csrf, true);
                 if (scenario == "mismatch")
@@ -641,6 +658,8 @@ public sealed partial class OAuthTransactionStorageTests
             {
                 string page = ((ContentResult)completed.Result).Content!;
                 StringAssert.Contains(page, "Register as a biller");
+                if (workflow)
+                    VerifyWorkflowNotice(page);
                 StringAssert.Contains(page, "Billing details (required)");
                 StringAssert.Contains(page, "Tax and payment (optional)");
                 StringAssert.Contains(completed.Context.Response.Headers["Content-Security-Policy"].ToString(), "style-src 'nonce-");
@@ -827,6 +846,13 @@ public sealed partial class OAuthTransactionStorageTests
         private DateTimeOffset now = DateTimeOffset.UtcNow;
         public override DateTimeOffset GetUtcNow() => now;
         public void Advance(TimeSpan duration) => now += duration;
+    }
+
+    private static void VerifyWorkflowNotice(string html)
+    {
+        StringAssert.Contains(html, "Browse your customers and saved invoices");
+        StringAssert.Contains(html, "Create, update and disable your customers");
+        StringAssert.Contains(html, "Issue invoices. This does not send them or collect payments.");
     }
 
     private static TableServiceClient LocalStore()

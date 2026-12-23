@@ -1,0 +1,42 @@
+using Niobium.Invoicing.Flows;
+using Niobium.Invoicing.History;
+
+namespace Niobium.Invoicing.Domains;
+
+public partial class InvoiceDomain
+{
+    internal async Task<InvoiceBrowseDetails> BrowseAsync(Guid biller, Guid tenant, long invoiceId, CancellationToken cancellationToken)
+    {
+        Invoice invoice = await GetEntityAsync(cancellationToken);
+        VerifyOwner(invoice, tenant, biller);
+        InvoiceBrowseSummary? summary = InvoiceBrowseFlow.ProjectVisible(invoice);
+        if (summary == null || summary.InvoiceId != invoiceId)
+            throw new ApplicationException(InternalError.NotFound, "Invoice was not found.");
+
+        InvoiceBrowseLine[]? lines = null;
+        Guid? revision = invoice.ReadLifecycle()?.HistoryRevision;
+        if (revision is { } committed)
+        {
+            InvoiceHistoryDomain history = await LoadRevisionAsync(invoice, committed, cancellationToken);
+            InvoiceRevisionSnapshot snapshot = await history.ReadSnapshotAsync(cancellationToken);
+            if (snapshot.LineEvidence == InvoiceLineEvidence.Verified
+                && InvoiceRevision.MatchesInvoice(snapshot, invoice))
+            {
+                lines = snapshot.Lines.Select(line => new InvoiceBrowseLine(line.ID, line.Subject, line.Description,
+                    line.Quantity, line.UnitPriceCurrency, line.UnitPriceCents, line.LineTotalCurrency, line.LineTotalCents)).ToArray();
+            }
+        }
+
+        // A shared legacy item partition can contain another biller's lines under
+        // the same invoice ID. A read never treats those mutable rows as evidence.
+        return new(summary, invoice.BillerName, invoice.BillerBusinessID,
+            new(invoice.BillerAddressLine1, invoice.BillerAddressLine2, invoice.BillerAddressSuburb, invoice.BillerAddressCity,
+                invoice.BillerAddressState, invoice.BillerAddressCountry, invoice.BillerAddressZipcode),
+            invoice.BilleeBusinessID,
+            new(invoice.BilleeAddressLine1, invoice.BilleeAddressLine2, invoice.BilleeAddressSuburb, invoice.BilleeAddressCity,
+                invoice.BilleeAddressState, invoice.BilleeAddressCountry, invoice.BilleeAddressZipcode),
+            invoice.DueBy, invoice.InvoiceCycle, invoice.BillingPeriodStartDay, invoice.BillingPeriodEndDay, invoice.TaxRatePercentile,
+            invoice.Reference, invoice.Terms, invoice.PaymentInstructions,
+            lines == null ? InvoiceBrowseLineStatus.Unverified : InvoiceBrowseLineStatus.Verified, lines);
+    }
+}

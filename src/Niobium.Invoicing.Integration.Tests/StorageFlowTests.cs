@@ -39,7 +39,7 @@ public sealed partial class StorageFlowTests
     private static readonly string prefix = "Inv" + Guid.NewGuid().ToString("N");
     private static readonly string[] IntegrationTables =
     [
-        nameof(Invoice), nameof(InvoiceItem), nameof(BillerInvoiceItem), nameof(Billee), nameof(InvoiceDraft),
+        nameof(Invoice), nameof(InvoiceItem), nameof(BillerInvoiceItem), nameof(Billee), nameof(InvoiceDraft), nameof(InvoiceIssueOperation),
         InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable,
         nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table,
         nameof(OAuthTransaction), nameof(BillerHome),

@@ -103,6 +103,10 @@ public sealed partial class OAuthAuthorizationCodeFlow
         ? InvoiceMcpScopePolicy.Read + " " + InvoiceMcpScopePolicy.Draft
         : InvoiceMcpScopePolicy.Read;
 
+    /// <summary>Scopes available to at least one configured client, not the unauthenticated challenge.</summary>
+    public IReadOnlyList<string> SupportedScopes => InvoiceMcpScopePolicy.Names(
+        clients.Values.Aggregate(InvoiceMcpScopes.None, (scopes, client) => scopes | client.Scopes)).ToArray();
+
     public IReadOnlyList<string> TokenEndpointAuthenticationMethods => clients.Values
         .SelectMany(client => client.SecretDigest == null ? PublicAuthentication : ConfidentialAuthentication)
         .Distinct(StringComparer.Ordinal).ToArray();

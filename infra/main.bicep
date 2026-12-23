@@ -193,7 +193,7 @@ module dataStorageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {
       ]
     }
     tableServices: {
-      tables: [for tableName in concat(configuredStorageTables, ['InvoiceDraft', 'BillerInvoiceItem', 'BillerHome'], invoiceMcpOAuthTables): { name: tableName }]
+      tables: [for tableName in concat(configuredStorageTables, ['InvoiceDraft', 'InvoiceIssueOperation', 'BillerInvoiceItem', 'BillerHome'], invoiceMcpOAuthTables): { name: tableName }]
       corsRules: [
         {
           allowedOrigins: ['*']

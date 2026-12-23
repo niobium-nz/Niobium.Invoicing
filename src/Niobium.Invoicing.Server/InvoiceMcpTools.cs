@@ -12,7 +12,7 @@ using Niobium.Platform;
 namespace Niobium.Invoicing.Server;
 
 [McpServerToolType]
-internal sealed class InvoiceMcpTools
+internal sealed partial class InvoiceMcpTools
 {
     internal const string ReadRole = "invoicing.mcp.read";
     internal const string DraftRole = "invoicing.mcp.draft";

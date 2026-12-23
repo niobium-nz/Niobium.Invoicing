@@ -36,22 +36,47 @@ public class UpsertFlow(
 
     public virtual async Task RunAsync(IssueInvoiceRequest request, Billee? billee, InvoiceChangeOrigin? origin,
         CancellationToken cancellationToken)
+        => await PrepareAsync(request, billee, origin, null, null, cancellationToken);
+
+    internal Task RunMcpAsync(IssueInvoiceRequest request, Billee customer, Biller biller, Guid operationId,
+        InvoiceChangeOrigin origin, CancellationToken cancellationToken)
+        => PrepareAsync(request, customer, origin, operationId.ToString("D"), biller, cancellationToken);
+
+    private async Task PrepareAsync(IssueInvoiceRequest request, Billee? billee, InvoiceChangeOrigin? origin,
+        string? mcpOperation, Biller? reviewedBiller, CancellationToken cancellationToken)
     {
         InvoiceValidation.ValidateRequest(request);
+        if (mcpOperation != null && !itemRepo.UseBillerScopedItemsForNewInvoices)
+            throw new ApplicationException(InternalError.Forbidden, "New MCP issuance requires biller-scoped invoice items.");
         InvoiceDomain domain = await invoiceRepo.GetAsync(
             Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID),
             forceLoad: true, cancellationToken: cancellationToken);
         Invoice? stored = await domain.TryGetEntityAsync(cancellationToken);
+        if (stored != null && mcpOperation != null)
+        {
+            if (stored.McpIssueOperation != mcpOperation || stored.Tenant != request.Tenant
+                || stored.Biller != request.BillerID || stored.GetID() != request.InvoiceID)
+                throw new ApplicationException(InternalError.Conflict, "Invoice identifier is held by another operation.");
+            if (stored.GetPreparationStage() is InvoicePreparationStage.Ready or InvoicePreparationStage.Frozen)
+                return;
+            // An exact retry must keep the original customer snapshot and preparation fingerprint.
+            billee = null;
+        }
         Invoice parent;
         if (stored == null)
         {
-            Biller biller = await profileService.RetrieveAsync(request.Tenant, request.BillerID, cancellationToken: cancellationToken)
+            Biller biller = reviewedBiller
+                ?? await profileService.RetrieveAsync(request.Tenant, request.BillerID, cancellationToken: cancellationToken)
                 ?? throw new ApplicationException(InternalError.NotFound, "Biller does not exist.");
-            billee ??= await billeeRepo.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
-                Billee.BuildRowKey(request.BilleeID), cancellationToken: cancellationToken)
-                ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
+            Billee? directoryCustomer = await billeeRepo.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
+                Billee.BuildRowKey(request.BilleeID), cancellationToken: cancellationToken);
+            // Trusted imports can carry an unregistered customer, but cannot override a directory disable.
+            if (directoryCustomer?.DisabledAt != null)
+                throw new ApplicationException(InternalError.Conflict, "This customer is disabled for new invoices.");
+            billee ??= directoryCustomer ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
             InvoiceValidation.ValidateParties(request, biller, billee);
             parent = Invoice.BuildNew(request.InvoiceID, biller, billee);
+            parent.McpIssueOperation = mcpOperation;
             domain = await invoiceRepo.BuildAsync(parent, cancellationToken);
         }
         else

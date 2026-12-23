@@ -31,11 +31,35 @@ public class UpsertFlowTests
     }
 
     [TestMethod]
-    public async Task Supplied_billee_does_not_require_customer_lookup()
+    public async Task Trusted_import_accepts_an_unregistered_embedded_customer_but_consults_the_directory()
+    {
+        IssuanceScenario scenario = new()
+        {
+            MissingBillee = true
+        };
+        await scenario.RunAsync(scenario.Billee);
+        scenario.BilleeRepo.Verify(r => r.RetrieveAsync(Billee.BuildPartitionKey(scenario.Request.BillerID),
+            Billee.BuildRowKey(scenario.Request.BilleeID), It.IsAny<IList<string>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        scenario.InvoiceWrites.Should().BeGreaterThan(0);
+    }
+
+    [TestMethod]
+    public async Task Trusted_import_cannot_override_a_disabled_directory_customer_with_an_inline_profile()
     {
         IssuanceScenario scenario = new();
-        await scenario.RunAsync(scenario.Billee);
-        scenario.BilleeRepo.Verify(r => r.RetrieveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IList<string>?>(), It.IsAny<CancellationToken>()), Times.Never);
+        scenario.Billee.DisabledAt = DateTimeOffset.UtcNow;
+        Billee supplied = new()
+        {
+            Biller = scenario.Billee.Biller,
+            ID = scenario.Billee.ID,
+            Name = "Inline",
+            Currency = "NZD",
+            Culture = "en-NZ",
+            TimeZone = "UTC",
+        };
+        Func<Task> action = () => scenario.RunAsync(supplied);
+        (await action.Should().ThrowAsync<ApplicationException>()).Which.ErrorCode.Should().Be(409);
+        scenario.InvoiceWrites.Should().Be(0);
     }
 
     [TestMethod]

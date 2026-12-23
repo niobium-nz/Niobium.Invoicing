@@ -500,6 +500,14 @@ public partial class Invoice
         set;
     }
 
+    /// <summary>Durable identity of the MCP operation that created this invoice; never an API field.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? McpIssueOperation
+    {
+        get;
+        set;
+    }
+
     /// <summary>Original particulars default used for null request values; excluded from JSON.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? IssuanceDefaultParticulars
