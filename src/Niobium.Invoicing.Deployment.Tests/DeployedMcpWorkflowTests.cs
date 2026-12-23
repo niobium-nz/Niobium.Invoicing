@@ -148,6 +148,13 @@ public sealed partial class DeployedInvoiceTests
                     Assert.AreEqual(initialParents + 1, await CountOwnInvoices(parentTable, billerPartition),
                         "Issuance and exact retry must create only one parent invoice.");
 
+                    // The public ID from issue_invoice must work unmodified with the existing
+                    // read-only status tool; creation by itself is not delivery or cancellation.
+                    JsonElement lifecycle = await Call(baseline, "get_invoice_status", new { invoiceId = issuedId.Value });
+                    Assert.IsFalse(lifecycle.GetProperty("cancelled").GetBoolean());
+                    Assert.IsFalse(lifecycle.TryGetProperty("queuedAt", out JsonElement queued) && queued.ValueKind != JsonValueKind.Null);
+                    Assert.IsFalse(lifecycle.TryGetProperty("confirmedDeliveredAt", out JsonElement delivered) && delivered.ValueKind != JsonValueKind.Null);
+
                     TableEntity parent = await Read(issuedId.Value, owner);
                     Assert.AreEqual(operation.ToString("D"), parent.GetString(WorkflowOperationProperty));
                     Assert.AreEqual(group, parent.GetGuid(nameof(Invoice.Tenant)));
