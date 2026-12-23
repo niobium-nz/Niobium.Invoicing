@@ -103,6 +103,7 @@ jobs:
       digest: ${{ steps.registration.outputs.digest }}
       reference: ${{ steps.registration.outputs.reference }}
       access: ${{ steps.registration.outputs.access }}
+      workflow-permissions: ${{ steps.registration.outputs.workflow-permissions }}
       location: ${{ vars.AZURE_LOCATION }}
       issuer: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
       public-key: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
@@ -169,6 +170,7 @@ jobs:
           IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
+          MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}
           MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
@@ -295,11 +297,13 @@ jobs:
           IDENTITY_EXCHANGE_CLIENT_ID: ${{ needs.prepare.outputs.exchange-client }}
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
+          MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
           MCP_OAUTH_CLIENT_ID: ${{ needs.prepare.outputs.client }}
           MCP_OAUTH_CALLBACK: ${{ needs.prepare.outputs.callback }}
           REVIEWED_CLIENT_DIGEST: ${{ needs.prepare.outputs.digest }}
           REVIEWED_KEY_REFERENCE: ${{ needs.prepare.outputs.reference }}
           REVIEWED_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
+          REVIEWED_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
         run: python3 scripts/deployment_identity.py publish
 
   test:
@@ -361,6 +365,7 @@ jobs:
           TEST_IDENTITY_APPLICATION_ID: ${{ needs.prepare.outputs.application }}
           TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
           TEST_MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
+          TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
           TEST_OAUTH_VERIFICATION: discovery
         run: &run_deployed_tests |
           dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --report-trx --results-directory artifacts/deployed
@@ -464,6 +469,7 @@ jobs:
           TEST_IDENTITY_APPLICATION_ID: ${{ needs.prepare.outputs.application }}
           TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
           TEST_MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
+          TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
           TEST_OAUTH_VERIFICATION: interactive
           TEST_MCP_OAUTH_CLIENT_ID: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && needs.prepare.outputs.client || '' }}
           TEST_MCP_OAUTH_CALLBACK: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && needs.prepare.outputs.callback || '' }}
@@ -548,6 +554,7 @@ jobs:
           IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
+          MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}
           MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}

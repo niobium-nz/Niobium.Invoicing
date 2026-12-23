@@ -187,6 +187,37 @@ The service verifies assertions in TEST even if OAuth is off.
    revision. Do not replay an older workflow. Review the public `/health`
    commit and each test outcome. Disabled discovery is a separate test.
 
+### Opt in to biller workflow permissions
+
+Do not set `MCP_OAUTH_WORKFLOW_PERMISSIONS` while activating the publisher
+changes. The setting is blank for both environments by default and does not
+change a client's original `read` or `read-draft` scope. First review/install
+the publisher changes on main using the
+[workflow activation process](delivery-and-operations.md#deployment-authority),
+then deploy the server that implements the new scopes. The incumbent trusted
+publisher cannot verify a change to its own workflow or deployment helper:
+do not weaken required checks to treat a feature run as approval.
+
+Once both parts are present, set the TEST environment variable to a
+comma-separated subset of `directory,customers,issue` on the existing private
+TEST plugin's registration via normal deployment. Each entry is independent.
+For example, `directory` authorizes the client to request read-only discovery,
+and `directory,issue` also authorizes a separate issuance grant. The publisher
+validates this value before resolving the OAuth signing key or publishing,
+canonicalizes it and passes the reviewed value to both TEST verification jobs. Confirm metadata, complete
+a fresh sign-in with explicit scopes, and compare tool discovery and operations
+in TEST using only synthetic records. Existing tokens do not gain access.
+
+Define the variable only in the intended GitHub environment, not at
+repository or organization level. Leave PROD blank until TEST is verified
+and activation is authorized. An opt-in in TEST does not apply to PROD, and
+production's automated tests stay read-only. Clear the variable before
+rolling back to a server that does not support these scopes. To remove authorization, clear the variable (or remove one scope)
+and redeploy that same environment; already issued access tokens expire on their
+original schedule. Refresh cannot keep requesting removed scopes.
+Do not manually edit Function App settings: normal deployment reconciles
+the client settings with the GitHub environment configuration.
+
 ## Production MCP OAuth
 
 Use the same names in TEST and PROD with separate values. In PROD keep
@@ -205,6 +236,7 @@ OAuth-only deployment. No integration sign-in credentials are needed in PROD.
 | `IDENTITY_EXCHANGE_CLIENT_ID` | Variable | Registered application exchange client, separate from ChatGPT |
 | `IDENTITY_EXCHANGE_RESOURCE` | Variable | Exact HTTPS application resource, separate from the MCP URL |
 | `MCP_OAUTH_ACCESS` | Variable | Blank or `disabled` for no MCP OAuth, `read` for three read tools, `read-draft` to permit draft creation too |
+| `MCP_OAUTH_WORKFLOW_PERMISSIONS` | Variable | Optional, blank by default. Comma-separated subset of `directory,customers,issue` for the configured client. Requires an enabled base access mode and a deployed server that supports these permissions. |
 | `MCP_OAUTH_CLIENT_ID` | Variable | Dedicated confidential client identifier for this ChatGPT plugin |
 | `MCP_OAUTH_CALLBACK` | Variable | Exact HTTPS ChatGPT callback copied from this plugin |
 | `MCP_OAUTH_CLIENT_SECRET` | Secret | Same random secret used by ChatGPT, 32–512 printable ASCII characters without spaces |

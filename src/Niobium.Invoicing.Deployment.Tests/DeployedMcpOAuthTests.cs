@@ -20,6 +20,16 @@ public sealed partial class DeployedInvoiceTests
         string? client = Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_CLIENT_ID");
         string mode = Required("TEST_MCP_OAUTH_ACCESS");
         Assert.IsTrue(mode is "disabled" or "read" or "read-draft");
+        string[] workflow = (Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS") ?? String.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries);
+        (string Permission, string[] Tools)[] supportedWorkflow =
+        [
+            ("directory", ["list_customers", "get_customer", "list_invoices", "get_invoice", "preview_invoice_issue"]),
+            ("customers", ["create_customer", "update_customer", "disable_customer"]),
+            ("issue", ["issue_invoice"]),
+        ];
+        Assert.IsTrue(workflow.SequenceEqual(supportedWorkflow.Select(entry => entry.Permission).Where(workflow.Contains)));
+        Assert.IsTrue(mode != "disabled" || workflow.Length == 0);
         string verification = Required("TEST_OAUTH_VERIFICATION");
         Assert.IsTrue(verification is "interactive" or "discovery");
         Assert.AreEqual(verification == "interactive" && mode != "disabled", !String.IsNullOrWhiteSpace(client));
@@ -83,6 +93,15 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(expectedResource.RootElement.GetProperty("resource").GetString() == resource);
         Assert.IsTrue(expectedResource.RootElement.GetProperty("authorization_servers")[0].GetString() == approvedOrigin);
 
+        string[] requestedWorkflowScopes = workflow.Select(permission => "invoicing.mcp." + permission).ToArray();
+        string[] knownWorkflowScopes = supportedWorkflow.Select(entry => "invoicing.mcp." + entry.Permission).ToArray();
+        foreach (JsonElement document in new[] { advertised.RootElement, expectedResource.RootElement })
+        {
+            string?[] expanded = document.GetProperty("scopes_supported").EnumerateArray().Select(value => value.GetString())
+                .Where(value => knownWorkflowScopes.Contains(value, StringComparer.Ordinal)).ToArray();
+            CollectionAssert.AreEqual(requestedWorkflowScopes, expanded);
+        }
+
         if (String.IsNullOrWhiteSpace(client))
         {
             TestContext.WriteLine("MCP OAuth public discovery verified without client credentials.");
@@ -122,6 +141,11 @@ public sealed partial class DeployedInvoiceTests
             string refresh = await ReadRefreshAsync(answer);
             using HttpResponseMessage increase = await RefreshAsync(refresh, InvoiceMcpReadRole + " " + InvoiceMcpDraftRole);
             await AssertDeniedExchange(increase, "invalid_scope");
+            foreach (string permission in requestedWorkflowScopes)
+            {
+                using HttpResponseMessage escalated = await RefreshAsync(refresh, InvoiceMcpReadRole + " " + permission);
+                await AssertDeniedExchange(escalated, "invalid_scope");
+            }
             using HttpResponseMessage renewed = await RefreshAsync(refresh);
             string bearer = await ExpectOAuthTokenAsync(renewed, InvoiceMcpReadRole, revokeAfter: false);
             string replacement = await ReadRefreshAsync(renewed);
@@ -164,10 +188,36 @@ public sealed partial class DeployedInvoiceTests
             using HttpResponseMessage applicationApi = await LifecycleRequest(ownedInvoice, "status", null, bearer, owner, oauth);
             Assert.AreEqual(HttpStatusCode.Unauthorized, applicationApi.StatusCode);
 
-            // MCP never issues invoices. Exchange a fresh assertion for this same
-            // browser-registered account and verify its saved Profile on first issue.
+            // Baseline MCP access never issues invoices. Exchange a fresh assertion for
+            // the browser-registered account and verify its saved Profile on first issue.
             string applicationToken = await ExchangeRegisteredAsync(fixture);
             await VerifyFirstIssueAsync(owner, application, applicationToken, business);
+
+            if (workflow.Length > 0)
+            {
+                // Request each grant independently so another allowed scope cannot hide
+                // an accidental permission implication.
+                foreach ((string permission, string[] tools) in supportedWorkflow)
+                {
+                    string scope = InvoiceMcpReadRole + " invoicing.mcp." + permission;
+                    string workflowVerifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+                    var workflowQuery = AuthorizeQuery(workflowVerifier, scope);
+                    if (!workflow.Contains(permission))
+                    {
+                        using HttpResponseMessage refusal = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", workflowQuery));
+                        Assert.AreEqual(HttpStatusCode.SeeOther, refusal.StatusCode);
+                        Assert.IsNotNull(refusal.Headers.Location);
+                        Assert.AreEqual("invalid_scope", QueryHelpers.ParseQuery(refusal.Headers.Location.Query)["error"].ToString());
+                        continue;
+                    }
+                    string workflowCode = await SignInAsync(workflowQuery, checkMissingCookie: false);
+                    using HttpResponseMessage workflowAnswer = await RedeemAsync(workflowCode, workflowVerifier);
+                    string granted = await ExpectOAuthTokenAsync(workflowAnswer, scope);
+                    Assert.AreEqual(owner, Guid.Parse(new JsonWebToken(granted).Subject));
+                    await VerifyMcpToolsAsync(granted, oauth, ["get_invoice_status", "preview_invoice_draft", "get_invoice_draft", .. tools]);
+                }
+                TestContext.WriteLine("Explicit MCP workflow grants and discovery verified; legacy credentials retain their original tools.");
+            }
 
             string draftScope = InvoiceMcpReadRole + " " + InvoiceMcpDraftRole;
             string draftVerifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
