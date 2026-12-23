@@ -553,3 +553,10 @@ cases cover Notification receipts and individual invoice recovery. These
 checks do not establish external entitlement administration, inbox delivery
 or recovery of the whole account. The [progress ledger](implementation-progress.md)
 records the limits of each result.
+
+
+### Synthetic sign-in budget for scoped MCP acceptance
+
+The private TEST email-code provider [permits five challenges per mailbox in an hour](https://github.com/niobium-nz/Niobium.Identity/blob/7afabbc384c4aa7b05f20d99b7f5d46d4ca338bd/src/Niobium.Identity.API.Core/Login.Email.cs#L62-L75). The fully opted-in first biller spends one code on initial read-only sign-in, three on independent directory/customer/issue grants, and one on the legacy draft sign-in (or read-only sign-in when drafts are disabled). It verifies first issuance through MCP rather than spending a sixth code to repeat a backend-only exchange. Normal baseline and dedicated exchange tests still exercise application-token issuance. The second equally authorized biller's grant is used to verify its own independently labeled records at matching IDs, not to work around a code limit.
+
+An earlier TEST run completed the actual customer-to-invoice journey and then failed during legacy sign-in; its Invoicing 503 correlated with Identity 429 responses. Do not rotate accounts just to evade limits, increase Identity settings, or mistake that partial run for a full pass.
