@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Azure.Messaging.ServiceBus;
+using Azure.Data.Tables;
+using Niobium.Database.StorageTable;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,7 +20,7 @@ public sealed partial class StorageFlowTests
     [TestMethod]
     public async Task Two_registered_apps_share_one_host_and_keep_registration_preview_and_issuance_in_the_selected_partition()
     {
-        using InvoiceIdentityExchangeTests.Fixture fixture = new();
+        using InvoiceIdentityExchangeTests.Fixture fixture = new(host!.Services.GetRequiredService<IAzureTableClientFactory>());
         fixture.Bindings.Applications = [fixture.App, fixture.OtherApp];
         Guid resource = Guid.NewGuid();
         HashSet<Guid> permitted = [fixture.App, fixture.OtherApp];
@@ -35,7 +37,7 @@ public sealed partial class StorageFlowTests
         BillerAccount second = new(fixture.OtherApp, fixture.SecondSubject);
         foreach (var (account, variant, tax) in new[] { (first, "valid", 1500), (second, "second", 1000) })
         {
-            fixture.Roles.Invocations.Clear();
+            fixture.RoleReads.Clear();
             fixture.Builder.Invocations.Clear();
             string assertion = fixture.Assertion(variant);
             var form = fixture.Form();
@@ -51,7 +53,12 @@ public sealed partial class StorageFlowTests
                 TimeZone = "Pacific/Auckland", TaxRatePercentile = tax,
             };
             Assert.AreEqual(RegistrationStatus.Created, await registrations.RegisterAsync(verified!, details, default));
+            // Read a real, old-format Role row through the shared repository; no local role projection.
+            string assignedRole = variant == "valid" ? "SYNTHETIC-FIRST" : "SYNTHETIC-SECOND";
+            await tableService!.GetTableClient(prefix + "Role").AddEntityAsync(new TableEntity(
+                account.ApplicationId.ToString("D"), account.UserId.ToString("D")) { ["Roles"] = assignedRole });
             Assert.AreEqual(200, (await fixture.Invoke(form, configure: Select)).Response.StatusCode);
+            CollectionAssert.AreEqual(new[] { "User", assignedRole }, fixture.IssuedRoles!);
             Assert.AreEqual(account.ApplicationId, fixture.IssuedTenant);
             Assert.AreEqual(account.UserId.ToKey(), fixture.IssuedSubject);
 

@@ -134,27 +134,22 @@ public sealed partial class DeployedInvoiceTests
         string token = payload.RootElement.GetProperty("access_token").GetString()
             ?? throw new InvalidOperationException("No application token was issued.");
         JsonWebToken issued = new(token);
-        // Validate the standard claims and the internal audience for both the existing
-        // Invoicing-specific issuer and the reviewed shared-exchange migration. Neither
-        // format can omit the signed application-exchange marker or borrow MCP authority.
+        // Candidate tests require the shared wire format. The separately pinned main
+        // verifier also accepts the verified old format during the migration only.
         Assert.AreEqual("Niobium.Invoicing.Client.Test", issued.Audiences.Single());
         Assert.AreEqual(owner, Guid.Parse(issued.GetPayloadValue<string>(ClaimTypes.Sid)));
         Assert.AreEqual(app, Guid.Parse(issued.GetPayloadValue<string>(ClaimTypes.GroupSid)));
-        bool legacy = issued.TryGetPayloadValue("NB-InvoicingExchangeResource", out string? legacyResource);
-        bool shared = issued.TryGetPayloadValue("NB-ApplicationExchangeResource", out string? sharedResource);
-        Assert.AreNotEqual(legacy, shared, "Exactly one supported signed exchange-resource marker is required.");
-        if (legacy)
-        {
-            Assert.AreEqual(resource, legacyResource);
-            Assert.AreEqual(owner, Guid.Parse(issued.GetPayloadValue<string>("NB-IdentitySubject")));
-            Assert.AreEqual(app, Guid.Parse(issued.GetPayloadValue<string>("NB-IdentityApplication")));
-        }
-        else
-        {
-            Assert.AreEqual(resource, sharedResource);
-            Assert.IsFalse(issued.TryGetPayloadValue("NB-IdentitySubject", out string? _));
-            Assert.IsFalse(issued.TryGetPayloadValue("NB-IdentityApplication", out string? _));
-        }
+        Assert.AreEqual(resource, issued.GetPayloadValue<string>(Niobium.Identity.Constants.ApplicationExchangeResourceClaim));
+        Assert.IsFalse(issued.TryGetPayloadValue("NB-InvoicingExchangeResource", out string? _));
+        Assert.IsFalse(issued.TryGetPayloadValue("NB-IdentitySubject", out string? _));
+        Assert.IsFalse(issued.TryGetPayloadValue("NB-IdentityApplication", out string? _));
+        // These are the actual production composition's default personalized Table grants,
+        // not aliases or an Invoicing-owned grants loop. The item grant remains ownership based.
+        string resourcePrefix = $"{Niobium.Constants.CustomClaimPrefix}{(int)ResourceType.AzureStorageTable}://{tables.Uri.Host}/";
+        Assert.AreEqual("QUERY", issued.GetPayloadValue<string>($"{resourcePrefix}{nameof(Invoice)}/{owner:D}"));
+        Assert.AreEqual("QUERY,ADD,DELETE", issued.GetPayloadValue<string>($"{resourcePrefix}{nameof(Billable)}/{owner:D}"));
+        Assert.AreEqual("QUERY,ADD,UPDATE,DELETE", issued.GetPayloadValue<string>($"{resourcePrefix}{nameof(Billee)}/{owner:D}"));
+        Assert.IsFalse(issued.Claims.Any(claim => claim.Type.StartsWith(resourcePrefix + nameof(InvoiceItem) + "/", StringComparison.Ordinal)));
         return token;
     }
 

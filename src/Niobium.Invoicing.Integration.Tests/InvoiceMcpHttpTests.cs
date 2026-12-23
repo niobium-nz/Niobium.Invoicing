@@ -99,12 +99,14 @@ public sealed class InvoiceMcpHttpTests
     }
 
     [TestMethod]
-    public async Task An_exchanged_application_token_cannot_use_mcp_even_with_an_mcp_role()
+    [DataRow("NB-InvoicingExchangeResource")]
+    [DataRow(Niobium.Identity.Constants.ApplicationExchangeResourceClaim)]
+    public async Task An_exchanged_application_token_cannot_use_mcp_even_with_an_mcp_role(string marker)
     {
         using IHost host = CreateHost();
         string token = HttpBoundaryTests.Token([
             new(ClaimTypes.Sid, BillerID.ToString("D")), new(ClaimTypes.GroupSid, Tenant.ToString("D")),
-            new(ClaimTypes.Role, ReadRole), new("NB-InvoicingExchangeResource", "https://invoices.example.invalid/api"),
+            new(ClaimTypes.Role, ReadRole), new(marker, "https://invoices.example.invalid/api"),
         ]);
         (int status, string body, _) = await SendAsync(host, new ClaimsPrincipal(), "POST", false,
             """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", token);

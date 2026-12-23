@@ -11,6 +11,8 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Moq;
 using Niobium.Identity;
+using Niobium.Database.StorageTable;
+using Niobium.Platform;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Server;
 using Niobium.Platform.Identity;
@@ -31,9 +33,11 @@ public sealed partial class InvoiceIdentityExchangeTests
         Assert.AreEqual(fixture.Biller.ToKey(), fixture.IssuedSubject);
         Assert.AreEqual(fixture.App, fixture.IssuedTenant);
         CollectionAssert.AreEqual(new[] { "User" }, fixture.IssuedRoles!);
-        Assert.IsTrue(fixture.IssuedClaims!.Any(c => c.Key == "IdentitySubject" && c.Value == fixture.Subject.ToString("D")));
-        Assert.IsTrue(fixture.IssuedClaims!.Any(c => c.Key == "InvoicingExchangeResource" && c.Value == fixture.Bindings.ExchangeResource));
-        fixture.Roles.Verify(r => r.ForBillerAsync(fixture.Group, fixture.Biller, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.IsTrue(fixture.IssuedClaims!.Any(c => c.Key == Niobium.Identity.Constants.ApplicationExchangeResourceClaim
+            && c.Value == fixture.Bindings.ExchangeResource));
+        Assert.IsFalse(fixture.IssuedClaims!.Any(c => c.Key is "IdentitySubject" or "IdentityApplication" or "InvoicingExchangeResource"));
+        Assert.AreEqual((fixture.Group.ToString("D"), fixture.Biller.ToString("D")), fixture.RoleReads.Single());
+        fixture.Registration.Verify(r => r.CheckAsync(new BillerAccount(fixture.Group, fixture.Biller), It.IsAny<CancellationToken>()), Times.Once);
         fixture.Descriptor.Verify(d => d.DescribeAsync(fixture.Group, fixture.Biller, "User"), Times.Once);
         Assert.IsFalse(fixture.NextCalled);
         using JsonDocument json = fixture.Response(context);
@@ -193,7 +197,7 @@ public sealed partial class InvoiceIdentityExchangeTests
         DefaultHttpContext context = await fixture.Invoke(fixture.Form(), method, contentType);
         Assert.AreEqual(expected, context.Response.StatusCode);
         Assert.IsFalse(fixture.NextCalled);
-        Assert.AreEqual(0, fixture.Roles.Invocations.Count);
+        Assert.AreEqual(0, fixture.RoleReads.Count);
         Assert.AreEqual(0, fixture.Builder.Invocations.Count);
         if (expected == 405)
             Assert.AreEqual("POST", context.Response.Headers.Allow.ToString());
@@ -272,7 +276,39 @@ public sealed partial class InvoiceIdentityExchangeTests
         var response = await fixture.Invoke(form);
         Assert.AreEqual(200, response.Response.StatusCode);
         Assert.AreEqual(fixture.SecondSubject.ToKey(), fixture.IssuedSubject);
-        fixture.Roles.Verify(r => r.ForBillerAsync(fixture.App, fixture.SecondSubject, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.AreEqual((fixture.App.ToString("D"), fixture.SecondSubject.ToString("D")), fixture.RoleReads.Single());
+    }
+
+    [TestMethod]
+    [DataRow(RegistrationStatus.Unavailable, 503, "temporarily_unavailable")]
+    [DataRow(RegistrationStatus.Missing, 400, "registration_required")]
+    [DataRow(RegistrationStatus.Conflict, 400, "invalid_grant")]
+    [DataRow(RegistrationStatus.Invalid, 400, "invalid_grant")]
+    [DataRow(RegistrationStatus.Created, 400, "invalid_grant")]
+    public async Task Registration_outcomes_are_mapped_without_role_reads_or_issuance(RegistrationStatus registration, int status, string error)
+    {
+        using Fixture fixture = new();
+        fixture.Registration.Setup(r => r.CheckAsync(new BillerAccount(fixture.App, fixture.Subject), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(registration);
+        DefaultHttpContext response = await fixture.Invoke(fixture.Form());
+        fixture.AssertDenied(response, error, status);
+        fixture.Registration.Verify(r => r.CheckAsync(new BillerAccount(fixture.App, fixture.Subject), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.AreEqual(0, fixture.Descriptor.Invocations.Count);
+        Assert.AreEqual("no-store", response.Response.Headers.CacheControl.ToString());
+    }
+
+    [TestMethod]
+    public async Task Invoicing_registration_options_cannot_be_overridden_by_an_untrusted_header_or_generic_defaults()
+    {
+        using Fixture fixture = new();
+        fixture.Bindings.Applications = [fixture.App, fixture.App];
+        fixture.AssertDenied(await fixture.Invoke(fixture.Form()), "invalid_grant");
+        fixture.Bindings.Applications = [fixture.App];
+        fixture.AssertDenied(await fixture.Invoke(fixture.Form(), configure: c =>
+            c.Request.Headers[InvoiceIdentityResolver.ApplicationHeader] = new Microsoft.Extensions.Primitives.StringValues([fixture.App.ToString("D"), fixture.App.ToString("D")])), "invalid_grant");
+        var form = fixture.Form();
+        form["subject_token"] = new string('x', 8193);
+        fixture.AssertDenied(await fixture.Invoke(form), "invalid_grant");
     }
 
     private sealed class IdentityResponse(Func<HttpRequestMessage, HttpResponseMessage> createResponse) : HttpMessageHandler
@@ -284,6 +320,27 @@ public sealed partial class InvoiceIdentityExchangeTests
         }
     }
 
+    private sealed class EmptyRoleRepository<T>(List<(string Partition, string Row)> reads) : IRepository<T>
+    {
+        public Task<T?> RetrieveAsync(string partitionKey, string rowKey, IList<string>? fields = null, CancellationToken cancellationToken = default)
+        {
+            Assert.AreEqual("Role", typeof(T).Name);
+            Assert.IsNull(fields);
+            cancellationToken.ThrowIfCancellationRequested();
+            reads.Add((partitionKey, rowKey));
+            return Task.FromResult<T?>(default);
+        }
+
+        public Task<bool> ExistsAsync(string partitionKey, string rowKey, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IEnumerable<T>> CreateAsync(IEnumerable<T> entities, bool replaceIfExist = false, DateTimeOffset? expiry = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<IEnumerable<T>> UpdateAsync(IEnumerable<T> entities, bool preconditionCheck = true, bool mergeIfExists = false, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task DeleteAsync(IEnumerable<T> entities, bool preconditionCheck = true, bool successIfNotExist = true, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<EntityBag<T>> GetAsync(int limit, string? continuationToken = null, IList<string>? fields = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<EntityBag<T>> GetAsync(string partitionKey, int limit, string? continuationToken = null, IList<string>? fields = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public IAsyncEnumerable<T> GetAsync(IList<string>? fields = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public IAsyncEnumerable<T> GetAsync(string partitionKey, IList<string>? fields = null, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
     internal sealed class Fixture : IDisposable
     {
         private const string ApiAudience = "Niobium.Invoicing.Client.Test";
@@ -291,8 +348,8 @@ public sealed partial class InvoiceIdentityExchangeTests
         private const string Issuer = "https://identity.example.invalid";
         private readonly RSA key = RSA.Create(2048);
         private readonly RSA otherKey = RSA.Create(2048);
-        private readonly ServiceProvider services = new ServiceCollection().AddOptions().BuildServiceProvider();
-        private readonly InvoiceAccessTokenMiddleware middleware;
+        private readonly ServiceProvider services;
+        private readonly IMiddleware middleware;
         public readonly Guid App = Guid.NewGuid();
         public readonly Guid Subject = Guid.NewGuid();
         public Guid Biller => Subject;
@@ -301,7 +358,7 @@ public sealed partial class InvoiceIdentityExchangeTests
         public readonly Guid OtherApp = Guid.NewGuid();
         public readonly Mock<IBillerRegistration> Registration = new(MockBehavior.Strict);
         public readonly InvoiceIdentityResolver Resolver;
-        public readonly Mock<IInvoiceApplicationRoles> Roles = new(MockBehavior.Strict);
+        public readonly List<(string Partition, string Row)> RoleReads = [];
         public readonly Mock<IEntitlementDescriptor> Descriptor = new();
         public readonly Mock<ITokenBuilder> Builder = new(MockBehavior.Strict);
         public readonly InvoiceIdentityOptions Bindings;
@@ -313,7 +370,7 @@ public sealed partial class InvoiceIdentityExchangeTests
         public KeyValuePair<string, string>[]? IssuedClaims { get; private set; }
         public bool NextCalled { get; private set; }
 
-        public Fixture()
+        public Fixture(IAzureTableClientFactory? roleStore = null)
         {
             IdentityServiceOptions options = new()
             {
@@ -332,10 +389,6 @@ public sealed partial class InvoiceIdentityExchangeTests
             Resolver = new InvoiceIdentityResolver(Microsoft.Extensions.Options.Options.Create(Bindings), Parser);
             Registration.Setup(r => r.CheckAsync(It.IsAny<BillerAccount>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(RegistrationStatus.Active);
-            Roles.Setup(r => r.ForBillerAsync(It.IsAny<Guid>(), SecondSubject, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(Array.Empty<string>());
-            Roles.Setup(r => r.ForBillerAsync(Group, Biller, It.IsAny<CancellationToken>()))
-                .ReturnsAsync(Array.Empty<string>());
             Descriptor.Setup(d => d.CanDescribe(Group, Biller, "User")).Returns(true);
             Descriptor.Setup(d => d.DescribeAsync(Group, Biller, "User")).ReturnsAsync(Array.Empty<EntitlementDescription>());
             string issued = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
@@ -351,10 +404,27 @@ public sealed partial class InvoiceIdentityExchangeTests
                     IssuedTenant = tenant; IssuedSubject = user; IssuedClaims = claims?.ToArray(); IssuedRoles = roles?.ToArray();
                     Assert.AreEqual(ApiAudience, audience);
                 }).ReturnsAsync(issued);
-            middleware = new InvoiceAccessTokenMiddleware(Roles.Object,
-                new Lazy<IEnumerable<IEntitlementDescriptor>>(() => [Descriptor.Object]), Builder.Object,
-                Registration.Object, Resolver,
-                Microsoft.Extensions.Options.Options.Create(Bindings), ConfiguredIdentity);
+            // Use the real package middleware and the real Invoicing registration adapter.
+            // The framework's Role model remains internal; the local boundary tests use an
+            // open-generic empty repository spy, and the storage test uses the actual Table adapter.
+            IServiceCollection registrations = new ServiceCollection().AddOptions().AddLogging()
+                .AddSingleton(ConfiguredIdentity).AddSingleton(Microsoft.Extensions.Options.Options.Create(Bindings))
+                .AddSingleton(Parser).AddSingleton(Builder.Object).AddSingleton(Registration.Object)
+                .AddSingleton(Descriptor.Object).AddTransient(typeof(Lazy<>), typeof(LazyWrapper<>))
+                .AddInvoicingTokenExchange();
+            if (roleStore == null)
+            {
+                registrations.AddSingleton(RoleReads);
+                registrations.AddTransient(typeof(IRepository<>), typeof(EmptyRoleRepository<>));
+            }
+            else
+            {
+                registrations.AddSingleton(roleStore);
+                registrations.AddTransient(typeof(IRepository<>), typeof(CloudTableRepository<>));
+            }
+            services = registrations.BuildServiceProvider();
+            Type shared = typeof(IdentityServiceOptions).Assembly.GetType("Niobium.Platform.Identity.AccessTokenMiddleware", throwOnError: true)!;
+            middleware = (IMiddleware)ActivatorUtilities.CreateInstance(services, shared);
         }
 
         public Dictionary<string, string> Form()
@@ -392,6 +462,10 @@ public sealed partial class InvoiceIdentityExchangeTests
             context.Request.Body = new MemoryStream(bytes); context.Request.ContentLength = bytes.Length;
             context.Response.Body = new MemoryStream();
             configure?.Invoke(context);
+            // Tests deliberately mutate the registry to exercise each configuration; production
+            // uses the same registered configuration action once when options are resolved.
+            foreach (var configuration in services.GetServices<IConfigureOptions<IdentityServiceOptions>>())
+                configuration.Configure(ConfiguredIdentity.Value);
             await middleware.InvokeAsync(context, _ => { NextCalled = true; return Task.CompletedTask; });
             return context;
         }
@@ -402,13 +476,13 @@ public sealed partial class InvoiceIdentityExchangeTests
             return JsonDocument.Parse(context.Response.Body);
         }
 
-        public void AssertDenied(DefaultHttpContext context, string expected)
+        public void AssertDenied(DefaultHttpContext context, string expected, int status = 400)
         {
-            Assert.AreEqual(400, context.Response.StatusCode);
+            Assert.AreEqual(status, context.Response.StatusCode);
             using JsonDocument json = Response(context);
             Assert.AreEqual(expected, json.RootElement.GetProperty("error").GetString());
             Assert.IsFalse(NextCalled);
-            Assert.AreEqual(0, Roles.Invocations.Count);
+            Assert.AreEqual(0, RoleReads.Count);
             Assert.AreEqual(0, Builder.Invocations.Count);
         }
 
