@@ -10,6 +10,9 @@ namespace Niobium.Invoicing.Deployment.Tests;
 
 public sealed partial class DeployedInvoiceTests
 {
+    // Kept as an independent deployment-harness contract so a candidate model
+    // cannot silently reinterpret the raw checkpoint that the trusted runner verifies.
+    private const string CustomerDisablementTable = "CustomerDisablement";
     private const string WorkflowOperationsTable = "InvoiceIssueOperation";
     private const string WorkflowOperationProperty = "McpIssueOperation";
 
@@ -36,6 +39,8 @@ public sealed partial class DeployedInvoiceTests
         string initialName = originalName + " initial";
         string revisedName = originalName + " invoice";
         string subsequentName = originalName + " current";
+        string? activeVersion = null;
+        const string omittedAddress = "Synthetic extra line";
         const string subject = "Synthetic MCP acceptance";
         const string terms = "Synthetic payment terms";
         const string payment = "Synthetic payment instructions; do not pay.";
@@ -44,6 +49,7 @@ public sealed partial class DeployedInvoiceTests
         const int quantity = 2;
         DateTimeOffset dueBy = new(DateTimeOffset.UtcNow.Date.AddDays(14), TimeSpan.Zero);
         TableClient customerTable = tables.GetTableClient(nameof(Billee));
+        TableClient disablementTable = tables.GetTableClient(CustomerDisablementTable);
         TableClient parentTable = tables.GetTableClient(nameof(Invoice));
         TableClient operationTable = tables.GetTableClient(WorkflowOperationsTable);
         bool uncertainMutation = false;
@@ -57,26 +63,30 @@ public sealed partial class DeployedInvoiceTests
             Assert.IsFalse((await customerTable.GetEntityIfExistsAsync<TableEntity>(customerPartition, customerRow)).HasValue);
             if (management != null)
             {
-                object request = new { customerId = id, details = Details(initialName) };
+                object request = new { customerId = id, details = Details(initialName, omittedAddress) };
                 await ExpectDenied(baseline, "create_customer", request);
                 JsonElement created = await Mutate(management, "create_customer", request);
-                VerifyCustomer(created, initialName);
-                string firstVersion = CustomerVersion(created);
+                string firstVersion = VerifyMutationReceipt(created, id, disabled: false);
                 mayRemoveCustomer = true;
 
                 JsonElement same = await Mutate(management, "create_customer", request);
-                Assert.AreEqual(firstVersion, CustomerVersion(same), "An exact create retry must not write the customer again.");
+                Assert.AreEqual(firstVersion, VerifyMutationReceipt(same, id, disabled: false),
+                    "An exact create retry must not write the customer again.");
+                await ExpectDenied(management, "get_customer", new { customerId = id });
+                await VerifyCustomerRowAsync(id, initialName, omittedAddress);
                 if (directory != null)
                 {
                     JsonElement found = await Call(directory, "get_customer", new { customerId = id });
                     VerifyCustomer(found, initialName);
+                    Assert.AreEqual(omittedAddress, found.GetProperty("details").GetProperty("addressLine2").GetString());
                     await CheckDirectory(directory, initialName, disabled: false, expected: true);
                 }
 
                 JsonElement updated = await Mutate(management, "update_customer",
                     new { customerId = id, version = firstVersion, details = Details(revisedName) });
-                VerifyCustomer(updated, revisedName);
-                Assert.AreNotEqual(firstVersion, CustomerVersion(updated));
+                activeVersion = VerifyMutationReceipt(updated, id, disabled: false);
+                Assert.AreNotEqual(firstVersion, activeVersion);
+                await VerifyCustomerRowAsync(id, revisedName, addressLine2: null);
                 await ExpectDenied(management, "update_customer",
                     new { customerId = id, version = firstVersion, details = Details(subsequentName) });
             }
@@ -172,17 +182,52 @@ public sealed partial class DeployedInvoiceTests
 
             if (management != null)
             {
-                var row = (await customerTable.GetEntityAsync<TableEntity>(customerPartition, customerRow)).Value;
                 JsonElement updated = await Mutate(management, "update_customer",
-                    new { customerId = id, version = row.ETag.ToString(), details = Details(subsequentName) });
-                VerifyCustomer(updated, subsequentName);
+                    new { customerId = id, version = activeVersion, details = Details(subsequentName) });
+                string updatedVersion = VerifyMutationReceipt(updated, id, disabled: false);
+                await VerifyCustomerRowAsync(id, subsequentName, addressLine2: null);
                 JsonElement finalQuote = directory != null && issue != null
                     ? await Call(directory, "preview_invoice_issue", new { input }) : default;
-                JsonElement disabled = await Mutate(management, "disable_customer", new { customerId = id, version = CustomerVersion(updated) });
-                Assert.AreEqual(id, disabled.GetProperty("customerId").GetGuid());
-                Assert.IsTrue(disabled.GetProperty("disabledAt").GetDateTimeOffset() <= DateTimeOffset.UtcNow.AddMinutes(1));
+                var disable = new { customerId = id, version = updatedVersion };
+                JsonElement disabled = await Mutate(management, "disable_customer", disable);
+                string disabledVersion = VerifyMutationReceipt(disabled, id, disabled: true);
+                Assert.AreEqual(updatedVersion, disabledVersion, "Soft-disable is tied to, but does not rewrite, the observed profile version.");
+                var disabledRetry = await Mutate(management, "disable_customer", disable);
+                Assert.AreEqual(disabledVersion, VerifyMutationReceipt(disabledRetry, id, disabled: true));
+                await VerifyCustomerRowAsync(id, subsequentName, addressLine2: null);
+
+                // Emulate an existing writer replacing this synthetic profile with the original Billee columns.
+                // The read-only marker is application-owned and must outlive loss of any optional profile metadata.
+                TableEntity original = (await customerTable.GetEntityAsync<TableEntity>(customerPartition, customerRow)).Value;
+                Assert.IsTrue(ValidETag(original));
+                Assert.AreEqual(updatedVersion, original.ETag.ToString(), "Recording disablement must not rewrite the client-facing Billee row.");
+                TableEntity legacyReplacement = new(customerPartition, customerRow)
+                {
+                    [nameof(Billee.Name)] = subsequentName, [nameof(Billee.City)] = city,
+                    [nameof(Billee.Currency)] = "NZD", [nameof(Billee.Culture)] = "en-NZ",
+                    [nameof(Billee.TimeZone)] = "Pacific/Auckland", [nameof(Billee.Country)] = "NZ",
+                };
+                uncertainMutation = true;
+                await customerTable.UpdateEntityAsync(legacyReplacement, original.ETag, TableUpdateMode.Replace);
+                uncertainMutation = false;
+                DateTimeOffset disabledAt = disabled.GetProperty("disabledAt").GetDateTimeOffset();
+                TableEntity marker = (await disablementTable.GetEntityAsync<TableEntity>(customerPartition, customerRow)).Value;
+                Assert.AreEqual(disabledAt, marker.GetDateTimeOffset("DisabledAt"));
+                Assert.AreEqual(group, marker.GetGuid("ManagementGroup"));
+                Assert.AreEqual(owner, marker.GetGuid("Actor"));
+                Assert.AreEqual(updatedVersion, marker.GetString("CustomerVersion"));
+                var legacy = (await customerTable.GetEntityAsync<TableEntity>(customerPartition, customerRow)).Value;
+                await ExpectDenied(management, "update_customer",
+                    new { customerId = id, version = legacy.ETag.ToString(), details = Details(revisedName) });
+                JsonElement creationRetry = await Mutate(management, "create_customer",
+                    new { customerId = id, details = Details(initialName, omittedAddress) });
+                Assert.AreEqual(disabledVersion, VerifyMutationReceipt(creationRetry, id, disabled: true));
+                await VerifyCustomerRowAsync(id, subsequentName, addressLine2: null);
                 if (directory != null)
                 {
+                    JsonElement found = await Call(directory, "get_customer", new { customerId = id });
+                    VerifyCustomer(found, subsequentName);
+                    Assert.AreEqual(disabled.GetProperty("disabledAt").GetDateTimeOffset(), found.GetProperty("disabledAt").GetDateTimeOffset());
                     await CheckDirectory(directory, subsequentName, disabled: false, expected: false);
                     await CheckDirectory(directory, subsequentName, disabled: true, expected: true);
                     await ExpectDenied(directory, "preview_invoice_issue", new { input });
@@ -226,10 +271,19 @@ public sealed partial class DeployedInvoiceTests
                 TestContext.WriteLine($"Retained uncertain synthetic MCP fixture: owner={owner:D} customer={id:D} operation={operation:D}.");
             else
                 await RemoveOwnWorkflowFixtureAsync(owner, group, id, operation, subject, checkedIssue, issuedId, mayRemoveCustomer,
-                    customerTable, operationTable, parentTable);
+                    customerTable, disablementTable, operationTable, parentTable);
         }
 
-        object Details(string name) => new { name, currency = "NZD", culture = "en-NZ", timeZone = "Pacific/Auckland", city, country = "NZ" };
+        object Details(string name, string? addressLine2 = null)
+            => new { name, currency = "NZD", culture = "en-NZ", timeZone = "Pacific/Auckland", city, country = "NZ", addressLine2 };
+
+        async Task VerifyCustomerRowAsync(Guid customerId, string name, string? addressLine2)
+        {
+            TableEntity row = (await customerTable.GetEntityAsync<TableEntity>(customerPartition, Billee.BuildRowKey(customerId))).Value;
+            Assert.AreEqual(name, row.GetString(nameof(Billee.Name)));
+            Assert.AreEqual("NZD", row.GetString(nameof(Billee.Currency)));
+            Assert.AreEqual(addressLine2, row.GetString(nameof(Billee.AddressLine2)));
+        }
 
         void VerifyCustomer(JsonElement record, string name)
         {
@@ -297,9 +351,20 @@ public sealed partial class DeployedInvoiceTests
         async Task<JsonElement> Mutate(string token, string name, object arguments)
         {
             uncertainMutation = true;
-            JsonElement result = await Call(token, name, arguments);
+            JsonElement result = await RequestTool(token, name, arguments);
+            Assert.IsFalse(IsError(result), $"The TEST tool {name} refused its owned fixture.");
+            JsonElement structured = result.GetProperty("structuredContent");
+            if (name is "create_customer" or "update_customer" or "disable_customer")
+            {
+                // The SDK also sends a JSON text block for clients without structured payload support.
+                JsonElement block = result.GetProperty("content").EnumerateArray().Single();
+                Assert.AreEqual("text", block.GetProperty("type").GetString());
+                using JsonDocument compatibility = JsonDocument.Parse(block.GetProperty("text").GetString()!);
+                Assert.IsTrue(JsonElement.DeepEquals(structured, compatibility.RootElement),
+                    "The fallback response must not disclose details excluded from the mutation receipt.");
+            }
             uncertainMutation = false;
-            return result;
+            return structured;
         }
 
         async Task ExpectDenied(string token, string name, object arguments)
@@ -321,8 +386,17 @@ public sealed partial class DeployedInvoiceTests
         }
     }
 
-    private static string CustomerVersion(JsonElement record)
-        => record.GetProperty("version").GetString() ?? throw new InvalidOperationException("No conditional customer version.");
+    private static string VerifyMutationReceipt(JsonElement record, Guid customerId, bool disabled)
+    {
+        Assert.AreEqual(customerId, record.GetProperty("customerId").GetGuid());
+        bool hasDisabledAt = record.TryGetProperty("disabledAt", out JsonElement disabledAt);
+        Assert.AreEqual(disabled, hasDisabledAt && disabledAt.ValueKind != JsonValueKind.Null);
+        if (disabled)
+            Assert.IsTrue(disabledAt.GetDateTimeOffset() <= DateTimeOffset.UtcNow.AddMinutes(1));
+        foreach (JsonProperty property in record.EnumerateObject())
+            Assert.IsTrue(property.Name is "customerId" or "version" or "disabledAt", "Management receipts must not disclose directory details.");
+        return record.GetProperty("version").GetString() ?? throw new InvalidOperationException("No conditional customer version.");
+    }
 
     private static bool IsError(JsonElement result)
         => result.TryGetProperty("isError", out JsonElement error) && error.GetBoolean();
@@ -340,7 +414,8 @@ public sealed partial class DeployedInvoiceTests
     }
 
     private static async Task RemoveOwnWorkflowFixtureAsync(Guid owner, Guid group, Guid customerId, Guid operationId, string subject,
-        bool checkedIssue, long? issuedId, bool mayRemoveCustomer, TableClient customerTable, TableClient operationTable, TableClient parentTable)
+        bool checkedIssue, long? issuedId, bool mayRemoveCustomer, TableClient customerTable, TableClient disablementTable,
+        TableClient operationTable, TableClient parentTable)
     {
         if (checkedIssue)
         {
@@ -388,7 +463,18 @@ public sealed partial class DeployedInvoiceTests
             Assert.IsTrue(row.PartitionKey == partition && row.RowKey == key && ValidETag(row)
                 && row.GetString(nameof(Billee.Name))?.StartsWith("Fixture " + customerId.ToString("N") + " ", StringComparison.Ordinal) == true,
                 "Refusing to remove an unrecognized customer fixture.");
+            var disablement = await disablementTable.GetEntityIfExistsAsync<TableEntity>(partition, key);
+            TableEntity? marker = disablement.HasValue ? disablement.Value : null;
+            if (marker != null)
+                Assert.IsTrue(marker.PartitionKey == partition && marker.RowKey == key && ValidETag(marker)
+                    && marker.GetGuid("ManagementGroup") == group && marker.GetGuid("Actor") == owner
+                    && marker.GetDateTimeOffset("DisabledAt").HasValue, "Refusing to remove an unrecognized disablement marker.");
+
             await customerTable.DeleteEntityAsync(row.PartitionKey, row.RowKey, row.ETag);
+            if (marker != null)
+                await disablementTable.DeleteEntityAsync(marker.PartitionKey, marker.RowKey, marker.ETag);
+            Assert.IsFalse((await customerTable.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
+            Assert.IsFalse((await disablementTable.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
         }
     }
 

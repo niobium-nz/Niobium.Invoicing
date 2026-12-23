@@ -211,6 +211,8 @@ three permissions in TEST. The trusted suite uses a newly registered biller
 with no recipient email, verifies customer discovery and maintenance, previews
 and issues without notification, retries without creating a second invoice,
 and checks saved details and unchanged history after customer disablement.
+Management-only receipts expose no directory details; a TEST-only legacy
+profile replacement of the synthetic row must not remove the disablement.
 It removes only version-checked synthetic rows after a settled outcome and
 reports identifiers for any fixtures left after an uncertain operation.
 Existing tokens do not gain access.
