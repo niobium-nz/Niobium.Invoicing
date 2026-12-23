@@ -188,13 +188,19 @@ public sealed partial class DeployedInvoiceTests
             using HttpResponseMessage applicationApi = await LifecycleRequest(ownedInvoice, "status", null, bearer, owner, oauth);
             Assert.AreEqual(HttpStatusCode.Unauthorized, applicationApi.StatusCode);
 
-            // Baseline MCP access never issues invoices. Exchange a fresh assertion for
-            // the browser-registered account and verify its saved Profile on first issue.
-            string applicationToken = await ExchangeRegisteredAsync(fixture);
-            await VerifyFirstIssueAsync(owner, application, applicationToken, business);
+            bool exercisingWorkflow = verifyWorkflow && workflow.Length > 0;
+            // A first account proving the scoped MCP journey uses its five-code budget on
+            // interactive client sign-ins, not a redundant backend application exchange.
+            // The dedicated exchange test and non-workflow browser account(s) still prove
+            // legacy first issuance independently. No service limits or grants are changed.
+            if (!exercisingWorkflow)
+            {
+                string applicationToken = await ExchangeRegisteredAsync(fixture);
+                await VerifyFirstIssueAsync(owner, application, applicationToken, business);
+            }
 
             string? ownDirectory = null;
-            if (verifyWorkflow && workflow.Length > 0)
+            if (exercisingWorkflow)
             {
                 Dictionary<string, string> grants = new(StringComparer.Ordinal);
                 // Request each grant independently so another allowed scope cannot hide
