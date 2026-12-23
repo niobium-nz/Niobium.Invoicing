@@ -41,6 +41,15 @@ to another ID only after reading a parent proven to occupy the candidate. Invoic
 audited content snapshots, item readiness and explicit no-notification behavior still use
 `IssueFlow`; MCP does not create invoice rows independently.
 
+New issue operations preserve the submitted line order in stored rows,
+invoice details, HTML and any later notification. Line IDs are opaque.
+Version-2 issue operations use a fixed-width sequence for documents with ten
+to 100 lines. Shorter documents keep their original line IDs. Existing version-1 issue operations keep their original line IDs
+and retry behavior, including any older display order. Existing invoices,
+fingerprints, history and previously frozen notifications are not rewritten.
+Use a compatible publisher on rollback: older MCP issue code does not resume
+version-2 operation records.
+
 **Rollout boundary:** New issue calls require the existing biller-scoped invoice-item layout
 pilot, presently enabled in TEST only. The legacy line partition contains the timestamp-based
 invoice ID but not the biller; two billers can hold invoices at the same millisecond. Do not enable

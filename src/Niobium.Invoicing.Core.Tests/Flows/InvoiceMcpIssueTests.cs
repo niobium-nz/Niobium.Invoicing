@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Configuration;
 using Moq;
 using Niobium.Invoicing.Authentication;
@@ -179,6 +180,19 @@ public sealed class InvoiceMcpIssueTests
         f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
         f.Scenario.ItemRepo.VerifyNoOtherCalls();
         Assert.IsEmpty(f.Scenario.Messages);
+    }
+
+    [TestMethod]
+    [DataRow(1, 1)]
+    [DataRow(9, 1)]
+    [DataRow(10, 1001)]
+    [DataRow(100, 1001)]
+    public void New_operations_keep_amount_independent_line_order_for_every_storage_consumer(int count, int first)
+    {
+        long[] ids = Enumerable.Range(0, count).Select(index => InvoiceIssueOperation.OrderedLineId(index, count)).ToArray();
+        CollectionAssert.AreEqual(Enumerable.Range(first, count).Select(value => (long)value).ToArray(), ids);
+        long[] rowOrder = ids.OrderBy(id => id.ToString(CultureInfo.InvariantCulture), StringComparer.Ordinal).ToArray();
+        CollectionAssert.AreEqual(ids, rowOrder);
     }
 
     private sealed class Fixture

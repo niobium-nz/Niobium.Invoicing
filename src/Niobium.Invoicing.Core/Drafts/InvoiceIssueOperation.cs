@@ -10,7 +10,9 @@ namespace Niobium.Invoicing.Drafts;
 /// <summary>Durable ownership, approved quote and result of one biller-initiated MCP issue operation.</summary>
 public sealed class InvoiceIssueOperation
 {
-    private const int CurrentVersion = 1;
+    private const int LegacyLineIdsVersion = 1;
+    private const int CurrentVersion = 2;
+    private const int OrderedLineIdOffset = 1001;
     private const int MaximumQuoteCharacters = 8192;
     private static readonly JsonSerializerOptions Codec = new(JsonSerializerDefaults.Web) { MaxDepth = 8 };
 
@@ -145,9 +147,26 @@ public sealed class InvoiceIssueOperation
     {
         if (Biller != biller || ManagementGroup != group || Actor != actor || OperationId != id)
             throw new ApplicationException(InternalError.NotFound, "This issue operation is unavailable.");
-        if (Version != CurrentVersion || InvoiceId <= 0 || Attempt < 0 || InputRevision != inputRevision)
+        if (Version is not (LegacyLineIdsVersion or CurrentVersion) || InvoiceId <= 0 || Attempt < 0 || InputRevision != inputRevision)
             throw Conflict("This operation ID is already assigned to another request or is not supported.");
     }
+
+    internal static long OrderedLineId(int zeroBasedPosition, int lineCount)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(zeroBasedPosition);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(lineCount, InvoiceDraftPreviewFlow.MaximumLines);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(zeroBasedPosition, lineCount);
+        // Keeping all representations four digits lets Azure Table's ordinal row-key order,
+        // the existing notification sort and numerical history agree without changing those contracts.
+        return lineCount < 10 ? zeroBasedPosition + 1L : OrderedLineIdOffset + zeroBasedPosition;
+    }
+
+    internal long LineId(int zeroBasedPosition, int lineCount) => Version switch
+    {
+        LegacyLineIdsVersion => zeroBasedPosition + 1L,
+        CurrentVersion => OrderedLineId(zeroBasedPosition, lineCount),
+        _ => throw Conflict("The stored invoice line representation is not supported."),
+    };
 
     internal InvoiceIssueOperation NextCandidate(int maximumSlots)
     {

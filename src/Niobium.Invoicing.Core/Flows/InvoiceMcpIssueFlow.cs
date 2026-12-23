@@ -77,7 +77,7 @@ public sealed class InvoiceMcpIssueFlow(IRepository<InvoiceIssueOperation> opera
                 return await CompleteAsync(operation, cancellationToken);
 
             RequireScopedItems();
-            InvoiceIssuePlan plan = await PlanAsync(biller, group, operation.InvoiceId, normalized, cancellationToken);
+            InvoiceIssuePlan plan = await PlanAsync(biller, group, operation.InvoiceId, normalized, cancellationToken, operation);
             VerifyQuote(plan.Quote, reviewRevision);
             InvoiceChangeOrigin origin = new(InvoiceChangeAuthority.AuthenticatedBiller, actor.ToString(),
                 "Issued through Invoicing MCP");
@@ -152,7 +152,7 @@ public sealed class InvoiceMcpIssueFlow(IRepository<InvoiceIssueOperation> opera
     }
 
     private async Task<InvoiceIssuePlan> PlanAsync(Guid biller, Guid group, long invoiceId, InvoiceIssueInput input,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, InvoiceIssueOperation? operation = null)
     {
         await directory.RequireHomeAsync(biller, group, cancellationToken);
         Biller profile = await profiles.RetrieveAsync(group, biller, cancellationToken: cancellationToken)
@@ -177,7 +177,8 @@ public sealed class InvoiceMcpIssueFlow(IRepository<InvoiceIssueOperation> opera
             InvoiceItems = [.. input.Lines.Select((line, index) => new InvoiceItem
             {
                 Invoice = issuedAt,
-                ID = index + 1,
+                ID = operation?.LineId(index, input.Lines.Count)
+                    ?? InvoiceIssueOperation.OrderedLineId(index, input.Lines.Count),
                 Subject = line.Subject,
                 Description = line.Description,
                 UnitPriceCents = line.UnitPriceCents,
