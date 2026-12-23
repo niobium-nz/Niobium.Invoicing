@@ -71,7 +71,12 @@ Edits and disables compete on the same customer-row ETag: only one transition ca
 Disabling first conditionally marks the profile, remembering the input version so an interrupted
 request can finish on retry. The service only reports success after it independently verifies
 a permanent stop for that biller/customer ID in service-owned storage. A lost race with an edit
-returns a conflict, not an acknowledged disable.
+returns a conflict, not an acknowledged disable. The profile fence alone is **pending**:
+if a call is interrupted before the private stop is written and an older client replaces or
+deletes that profile before a retry, the pending fence can be lost. A failed call is not a
+disable receipt. Read the customer again and, if it still exists and should be disabled,
+retry with its current version. After the private stop exists, even a lost success response
+or an old client deleting and recreating the profile cannot re-enable that customer ID.
 Older Portal clients can replace their editable customer row, but those writes cannot make a
 disabled ID eligible for a new draft or invoice. The disable operation does not revoke the
 Portal's existing table permissions or delete the historical invoice's own snapshot.

@@ -118,6 +118,30 @@ public sealed class CustomerMutationRaceTests
         Assert.AreEqual(afterCas, fixture.Profile.ETag);
     }
 
+    [TestMethod]
+    public async Task Legacy_replacement_between_an_interruption_and_retry_requires_a_new_version_before_disabling()
+    {
+        Fixture fixture = new(Interruption.BeforeMarker);
+        _ = await Assert.ThrowsExactlyAsync<RequestFailedException>(() => fixture.DisableAsync());
+        Assert.IsNull(fixture.Marker);
+        // A legacy full-row writer is outside the service's profile protocol. Its new version is
+        // independent and the caller never received an acknowledged private stop for the old one.
+        fixture.Profile.DisabledAt = null;
+        fixture.Profile.DisableRequestVersion = null;
+        fixture.Profile.DirectoryActor = null;
+        fixture.Profile.ETag = "legacy-replacement-etag";
+        CustomerRecord replacement = await fixture.ReadAsync();
+        Assert.IsNull(replacement.DisabledAt);
+        ApplicationException old = await Assert.ThrowsExactlyAsync<ApplicationException>(() => fixture.DisableAsync());
+        Assert.AreEqual(409, old.ErrorCode);
+        Assert.IsNull(fixture.Marker);
+
+        CustomerMutationReceipt verified = await fixture.DisableWithVersionAsync(replacement.Version);
+        Assert.AreEqual(replacement.Version, verified.Version);
+        Assert.AreEqual(verified.DisabledAt, fixture.Marker?.DisabledAt);
+        Assert.AreEqual(1, fixture.MarkerWrites);
+    }
+
     public enum Interruption
     {
         None,
