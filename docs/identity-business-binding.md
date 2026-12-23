@@ -229,6 +229,23 @@ reads the saved profile and resumes without creating another.
 
 ## Application exchange
 
+### Who owns the exchange?
+
+The standalone [Niobium.Identity service](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/authentication-contract.md) issues an identity assertion for one registered logical application. Invoicing hosts `/token`. The [shared framework](https://github.com/niobium-nz/Niobium/blob/main/docs/rfc8693-exchange.md) owns how to exchange that assertion: POST/form, assertion validation, roles, resource grants, token construction, and OAuth JSON. The Invoicing MCP code/refresh endpoint `/oauth/token` is a separate protocol and remains service-owned.
+
+**Observed at [0945e6d](https://github.com/niobium-nz/Niobium.Invoicing/commit/0945e6dde08d4f247a236a0e3bd664c0a6591dcc):** [startup](../src/Niobium.Invoicing.Server/Program.cs) registers a local [InvoiceAccessTokenMiddleware](../src/Niobium.Invoicing.Server/InvoiceAccessTokenMiddleware.cs) first. It reads the framework Role table via a local projection and repeats the shared descriptor loop. This is the current implementation, **not** the desired integration pattern.
+
+**Agreed migration:** use the shared handler once; keep the existing resource grant registrations and the existing biller registration domain. Do not create a second claims policy or reimplement issuance. [IEntitlementDescriptor](https://github.com/niobium-nz/Niobium/blob/ae839114fbda52f938664608589fcafb6d101d24/Niobium.Identity/IEntitlementDescriptor.cs) adds resource permissions based on verified tenant, user and role; returning no grants still yields a token with the configured default role. It cannot represent “registration required” vs “Profile could not be reached.” Use [the existing domain result](../src/Niobium.Invoicing.Core/Authentication/BillerRegistrationDomain.cs) to preserve that difference; do not silently turn refusal into an empty-grant token.
+
+Keep these compatibility checks explicit during migration:
+- Bind a selected registered management group to the assertion's exact signed application before looking up biller data; retain support for two groups on one host.
+- Distinguish the requested public HTTPS resource from the internal JWT audience validated by this API. Check which consumers need the extra identity aliases; the standard token already carries verified subject and group.
+- [MCP](../src/Niobium.Invoicing.Server/InvoiceMcp.cs) uses a signed exchange-resource marker to refuse ordinary application tokens. Preserve that separation or migrate both ends to an equivalent verified distinction.
+
+[Server migration #109](https://github.com/niobium-nz/Niobium.Invoicing/issues/109) and [framework #21](https://github.com/niobium-nz/Niobium/issues/21) track these differences. The [Portal repair](https://github.com/niobium-nz/Niobium.Invoicing.Portal/issues/1) does not depend on removing local middleware: the supported v5 client can speak the current API's documented wire contract. A health or invoice-link smoke check does not exercise browser login or renewal. No migration or deployment is implied by this decision.
+
+### Calling the current endpoint
+
 Send the standard token-exchange grant with the registered `client_id`,
 `subject_token`, `subject_token_type` and configured `resource`. Omit scopes.
 Select the app exactly as for enrollment. A `registration_required` error
