@@ -130,7 +130,7 @@ public sealed class InvoiceIssueOperationDomainTests
         internal Invoice Parent(long id, Guid operation)
         {
             Invoice parent = Invoice.BuildNew(id, fixtures.Biller, fixtures.Billee);
-            parent.McpIssueOperation = operation.ToString("D");
+            parent.ClaimMcpOperation(operation);
             return parent;
         }
 

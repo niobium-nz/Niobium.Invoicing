@@ -185,7 +185,7 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
         => new(InvoiceIssueStep.Completed, operation.InvoiceId, Receipt: operation.ReadReceipt());
 
     private static bool OwnsInvoice(Invoice invoice, InvoiceIssueOperation operation)
-        => invoice.Tenant == operation.ManagementGroup && invoice.McpIssueOperation == operation.OperationId.ToString("D");
+        => invoice.OwnedByMcpOperation(operation.Biller, operation.ManagementGroup, operation.InvoiceId, operation.OperationId);
 
     private static bool IsPrepared(Invoice invoice)
         => invoice.GetPreparationStage() is InvoicePreparationStage.Ready or InvoicePreparationStage.Frozen;
