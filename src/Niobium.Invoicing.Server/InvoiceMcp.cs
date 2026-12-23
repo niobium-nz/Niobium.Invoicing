@@ -22,7 +22,10 @@ public sealed class InvoiceMcp(InvoiceMcpEndpoint endpoint,
             return new StatusCodeResult(StatusCodes.Status403Forbidden);
 
         ClaimsPrincipal principal = request.HttpContext.User;
-        if (principal.Identity?.IsAuthenticated == true && principal.HasClaim(claim => claim.Type == InvoiceAccessTokenMiddleware.ExchangeResourceClaim))
+        // Previously issued application tokens have an eight-hour lifetime. Refuse both
+        // the historical marker and the new shared marker, even if a stored role is MCP-enabled.
+        if (principal.Identity?.IsAuthenticated == true && principal.HasClaim(claim =>
+            claim.Type is Niobium.Identity.Constants.ApplicationExchangeResourceClaim or "NB-InvoicingExchangeResource"))
             return new StatusCodeResult(StatusCodes.Status403Forbidden);
         if (scopedTokens != null && request.Headers.Authorization.Count == 1
             && AuthenticationHeaderValue.TryParse(request.Headers.Authorization[0], out AuthenticationHeaderValue? bearer)

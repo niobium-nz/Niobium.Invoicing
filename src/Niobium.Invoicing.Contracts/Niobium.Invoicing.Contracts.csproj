@@ -33,7 +33,7 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Niobium.Abstractions" Version="5.0.0" />
     <PackageReference Include="Niobium.Helper" Version="5.0.0" />
-    <PackageReference Include="Niobium.Profile" Version="5.0.0" />
+    <PackageReference Include="Niobium.Profile" Version="5.0.120" />
     <PackageReference Include="Niobium.Finance" Version="5.0.0" />
   </ItemGroup>
 </Project>

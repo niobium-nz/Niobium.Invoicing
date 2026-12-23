@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.Authentication;
 using Niobium.Platform.Identity;
 
@@ -53,6 +54,42 @@ public sealed class InvoiceIdentityResolver(IOptions<InvoiceIdentityOptions> opt
         catch (Niobium.ApplicationException)
         {
             return null;
+        }
+    }
+}
+
+/// <summary>Maps the existing Invoicing application registry to the shared exchange handler.</summary>
+public static class InvoicingTokenExchangeComposition
+{
+    public static IServiceCollection AddInvoicingTokenExchange(this IServiceCollection services)
+    {
+        // One registry is shared by registration, MCP login and application exchange.
+        // An absent/invalid registry or absent public resource must not enable generic fallback.
+        services.AddOptions<IdentityServiceOptions>().Configure<IOptions<InvoiceIdentityOptions>>((shared, apps) =>
+        {
+            shared.TokenExchangeApplicationIds = apps.Value.IsValid() ? apps.Value.Applications : [];
+            shared.TokenExchangeApplicationHeader = InvoiceIdentityResolver.ApplicationHeader;
+            shared.TokenExchangeResource = apps.Value.ExchangeResource ?? String.Empty;
+            shared.TokenExchangeSubjectTokenMaximumLength = 8192;
+        });
+        services.AddTransient<ITokenExchangeEligibility>(provider => new BillerTokenExchangeEligibility(provider.GetRequiredService<IBillerRegistration>()));
+        return services;
+    }
+
+    // The existing registration domain is the only source of this business fact.
+    // This adapter cannot choose roles, grants, claims, audience or the HTTP response.
+    private sealed class BillerTokenExchangeEligibility(IBillerRegistration registration) : ITokenExchangeEligibility
+    {
+        public async Task<TokenExchangeEligibility> CheckAsync(Guid tenant, Guid user, CancellationToken cancellationToken)
+        {
+            RegistrationStatus result = await registration.CheckAsync(new BillerAccount(tenant, user), cancellationToken);
+            return result switch
+            {
+                RegistrationStatus.Active => TokenExchangeEligibility.Eligible,
+                RegistrationStatus.Missing => TokenExchangeEligibility.RegistrationRequired,
+                RegistrationStatus.Unavailable => TokenExchangeEligibility.Unavailable,
+                _ => TokenExchangeEligibility.Denied,
+            };
         }
     }
 }
