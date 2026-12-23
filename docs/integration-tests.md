@@ -25,6 +25,23 @@ Unknown-outcome storage failures and definite rejection injection are covered by
 the unit suite. The partial integration test explicitly creates an acknowledged
 partial checkpoint; it does not simulate a network timeout or prove safe takeover.
 
+## Application exchange compatibility preparation (#109)
+
+The existing immutable-main deployed verifier checks the old service-local token
+marker and its two duplicate identity aliases. Before the shared handler replaces
+it, teach the verifier to recognize the two explicit formats. Both must contain
+the standard signed subject and group, configured internal TEST audience and
+exact external exchange resource. The old format must also carry both correct
+legacy aliases, whereas the shared format must carry the new shared marker and
+no aliases. Missing, conflicting or ambiguous format markers fail verification.
+Existing HTTP tests still prove registration-required behavior, correct biller
+and application isolation, and refusal of this token at MCP.
+
+This is a test-only preparation: it does not alter service behavior, configuration,
+request parsing, token issuance, production smoke checks or the trusted pipeline.
+The subsequent consuming change will separately assert the shared format in its
+candidate tests and verify deployed parity with this reviewed main verifier.
+
 ## Lifecycle checkpoint compatibility preparation
 
 The deployed harness independently recognizes the existing preparation checkpoints
