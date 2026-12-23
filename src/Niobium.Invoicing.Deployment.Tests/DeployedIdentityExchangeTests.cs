@@ -82,6 +82,26 @@ public sealed partial class DeployedInvoiceTests
         using HttpResponseMessage conflict = await RegisterAsync("Conflicting TEST biller", app);
         Assert.AreEqual(HttpStatusCode.Conflict, conflict.StatusCode);
         string token = await ExchangeRegisteredAsync(account);
+        // The actual exchanged token must still acquire precisely the configured
+        // personalized resource signatures under the shared descriptors and controls.
+        foreach (var (table, permissions) in new[]
+        {
+            (nameof(Invoice), DatabasePermissions.Query),
+            (nameof(Billable), DatabasePermissions.Query | DatabasePermissions.Add | DatabasePermissions.Delete),
+            (nameof(Billee), DatabasePermissions.Query | DatabasePermissions.Add | DatabasePermissions.Update | DatabasePermissions.Delete),
+        })
+        {
+            using HttpResponseMessage grant = await ItemResourceToken(owner.ToString("D"), token, table);
+            Assert.AreEqual(HttpStatusCode.OK, grant.StatusCode);
+            StorageSignature signature = await ReadStorageSignature(grant);
+            Assert.IsFalse(String.IsNullOrWhiteSpace(signature.Signature));
+            Assert.AreEqual(table, signature.Control.Resource);
+            Assert.AreEqual((int)permissions, signature.Control.Permission);
+            Assert.AreEqual(owner.ToString("D"), signature.Control.StartPartitionKey);
+            Assert.AreEqual(owner.ToString("D"), signature.Control.EndPartitionKey);
+            using HttpResponseMessage foreignGrant = await ItemResourceToken(stranger.ToString("D"), token, table);
+            Assert.AreEqual(HttpStatusCode.Forbidden, foreignGrant.StatusCode);
+        }
 
         long invoice = await SeedInvoice(owner, app, String.Empty);
         using HttpResponseMessage owned = await LifecycleRequest(invoice, "status", null, token, owner);
