@@ -43,7 +43,7 @@ public sealed partial class StorageFlowTests
         nameof(Invoice), nameof(InvoiceItem), nameof(BillerInvoiceItem), nameof(Billee), nameof(CustomerDisablement), nameof(InvoiceDraft), nameof(InvoiceIssueOperation),
         InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable,
         nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table,
-        nameof(OAuthTransaction), nameof(BillerHome),
+        nameof(OAuthTransaction), nameof(BillerHome), "Role",
         LegacyInventoryParents, LegacyInventoryLines,
     ];
     private static readonly Dictionary<(Guid, Guid), Biller> profiles = [];

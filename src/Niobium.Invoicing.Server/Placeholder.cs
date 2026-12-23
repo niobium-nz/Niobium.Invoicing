@@ -10,12 +10,12 @@ namespace Niobium.Invoicing.Server
     public class Placeholder
     {
         /// <summary>
-        /// Exposes the application-token route for the service-owned Identity exchange.
+        /// Exposes the application-token route for the shared Identity exchange.
         /// </summary>
         /// <param name="req">Incoming Functions HTTP request.</param>
         /// <returns>A failure response if the token middleware did not handle the route.</returns>
         /// <remarks>
-        /// Token issuance belongs to InvoiceAccessTokenMiddleware, not this method.
+        /// Token issuance belongs to the shared Platform.Identity middleware, not this method.
         /// </remarks>
         [Function(nameof(Auth))]
         public IActionResult Auth([HttpTrigger(AuthorizationLevel.Anonymous, "get", "post", Route = Niobium.Identity.Constants.DefaultAccessTokenEndpoint)] HttpRequest req)

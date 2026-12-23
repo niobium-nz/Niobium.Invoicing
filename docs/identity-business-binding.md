@@ -233,16 +233,16 @@ reads the saved profile and resumes without creating another.
 
 The standalone [Niobium.Identity service](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/authentication-contract.md) issues an identity assertion for one registered logical application. Invoicing hosts `/token`. The [shared framework](https://github.com/niobium-nz/Niobium/blob/main/docs/rfc8693-exchange.md) owns how to exchange that assertion: POST/form, assertion validation, roles, resource grants, token construction, and OAuth JSON. The Invoicing MCP code/refresh endpoint `/oauth/token` is a separate protocol and remains service-owned.
 
-**Observed at [0945e6d](https://github.com/niobium-nz/Niobium.Invoicing/commit/0945e6dde08d4f247a236a0e3bd664c0a6591dcc):** [startup](../src/Niobium.Invoicing.Server/Program.cs) registers a local [InvoiceAccessTokenMiddleware](../src/Niobium.Invoicing.Server/InvoiceAccessTokenMiddleware.cs) first. It reads the framework Role table via a local projection and repeats the shared descriptor loop. This is the current implementation, **not** the desired integration pattern.
+**Observed at [0945e6d](https://github.com/niobium-nz/Niobium.Invoicing/commit/0945e6dde08d4f247a236a0e3bd664c0a6591dcc):** [historic startup](https://github.com/niobium-nz/Niobium.Invoicing/blob/0945e6dde08d4f247a236a0e3bd664c0a6591dcc/src/Niobium.Invoicing.Server/Program.cs) registered a local [InvoiceAccessTokenMiddleware](https://github.com/niobium-nz/Niobium.Invoicing/blob/0945e6dde08d4f247a236a0e3bd664c0a6591dcc/src/Niobium.Invoicing.Server/InvoiceAccessTokenMiddleware.cs) first. It read the framework Role table via a local projection and repeated the shared descriptor loop. Both duplicates are removed by the [shared composition](../src/Niobium.Invoicing.Server/Program.cs).
 
-**Agreed migration:** use the shared handler once; keep the existing resource grant registrations and the existing biller registration domain. Do not create a second claims policy or reimplement issuance. [IEntitlementDescriptor](https://github.com/niobium-nz/Niobium/blob/ae839114fbda52f938664608589fcafb6d101d24/Niobium.Identity/IEntitlementDescriptor.cs) adds resource permissions based on verified tenant, user and role; returning no grants still yields a token with the configured default role. It cannot represent “registration required” vs “Profile could not be reached.” Use [the existing domain result](../src/Niobium.Invoicing.Core/Authentication/BillerRegistrationDomain.cs) to preserve that difference; do not silently turn refusal into an empty-grant token.
+**Shared application exchange:** use the shared handler once. The [options and registration adapter](../src/Niobium.Invoicing.Server/InvoiceIdentityOptions.cs) maps the same existing registry, selector and external resource into the package options. Its narrow eligibility adapter calls the existing biller registration domain and maps only its status; it specifies no roles, claims, response body or token. Keep the existing resource grant registrations. [IEntitlementDescriptor](https://github.com/niobium-nz/Niobium/blob/ae839114fbda52f938664608589fcafb6d101d24/Niobium.Identity/IEntitlementDescriptor.cs) adds resource permissions based on verified tenant, user and role; returning no grants still yields a token with the configured default role. It cannot represent “registration required” vs “Profile could not be reached.” Use [the existing domain result](../src/Niobium.Invoicing.Core/Authentication/BillerRegistrationDomain.cs) to preserve that difference; do not silently turn refusal into an empty-grant token.
 
 Keep these compatibility checks explicit during migration:
 - Bind a selected registered management group to the assertion's exact signed application before looking up biller data; retain support for two groups on one host.
-- Distinguish the requested public HTTPS resource from the internal JWT audience validated by this API. Check which consumers need the extra identity aliases; the standard token already carries verified subject and group.
-- [MCP](../src/Niobium.Invoicing.Server/InvoiceMcp.cs) uses a signed exchange-resource marker to refuse ordinary application tokens. Preserve that separation or migrate both ends to an equivalent verified distinction.
+- Distinguish the requested public HTTPS resource from the internal JWT audience validated by this API. The standard token carries verified subject and group; the historical duplicate aliases are no longer emitted. The current Portal and service authorization use the standard claims.
+- [MCP](../src/Niobium.Invoicing.Server/InvoiceMcp.cs) refuses both the shared and historical signed exchange-resource markers, including for ordinary application tokens issued before cutover.
 
-[Server migration #109](https://github.com/niobium-nz/Niobium.Invoicing/issues/109) and [framework #21](https://github.com/niobium-nz/Niobium/issues/21) track these differences. The [Portal repair](https://github.com/niobium-nz/Niobium.Invoicing.Portal/issues/1) does not depend on removing local middleware: the supported v5 client can speak the current API's documented wire contract. A health or invoice-link smoke check does not exercise browser login or renewal. No migration or deployment is implied by this decision.
+[Server migration #109](https://github.com/niobium-nz/Niobium.Invoicing/issues/109) and [framework #21](https://github.com/niobium-nz/Niobium/issues/21) track these differences. The [Portal repair](https://github.com/niobium-nz/Niobium.Invoicing.Portal/issues/1) uses the equivalent POST/form wire contract before and after cutover. A health or invoice-link smoke check does not exercise browser login or renewal. Record the tested published package/API/Portal revisions in the linked rollout issues.
 
 ### Calling the current endpoint
 
@@ -263,10 +263,10 @@ POST uses UTF-8 form encoding, rejects query-string credentials and Authorizatio
 headers, bounds the request body, and returns RFC 8693 JSON with no-store/no-cache.
 Existing GET/Authorization-response-header clients must be upgraded together.
 Public client IDs are registration identifiers, not client authentication secrets.
-Register third-party MCP clients through the separate scoped OAuth flow. Each
-exchanged application token carries the signed `NB-InvoicingExchangeResource`
-claim. The MCP endpoint denies these tokens even when a biller's stored roles
-include an MCP permission.
+Register third-party MCP clients through the separate scoped OAuth flow. Each shared
+exchanged application token carries the signed `NB-ApplicationExchangeResource`
+claim. The MCP endpoint denies this and the historical `NB-InvoicingExchangeResource`
+marker even when a biller's stored roles include an MCP permission.
 
 ## Verification
 

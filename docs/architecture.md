@@ -32,7 +32,7 @@ Evidence: [Program.cs](../src/Niobium.Invoicing.Server/Program.cs), Server [Depe
 2. `AddInvoicing` adds platform, identity, service-principal profile access, messaging, tables, resource-token support and Core.
 3. Core binds `BillingOptions`, selects development messaging, sets IdentityModel PII logging according to the framework development check, and scans its assembly for domain components/flows.
 4. Server registers invoice-item ownership control/default table entitlements and a `NotifyCommand` broker using `NotificationQueueOptions`.
-5. The worker adds [biller registration](identity-business-binding.md), application roles and [MCP OAuth](authentication-and-mcp-oauth.md). `UsePlatform` runs before `InvoiceAccessTokenMiddleware`. The Invoicing handler owns `POST /token` ahead of `UsePlatformIdentity`.
+5. The worker adds [biller registration](identity-business-binding.md), maps the existing registered applications and eligibility fact onto the shared Identity options, and adds [MCP OAuth](authentication-and-mcp-oauth.md). `UsePlatform` then `UsePlatformIdentity` compose the single shared bearer, `POST /token` and resource-token pipeline.
 6. `Build().Run()` starts the host. It was not run during discovery/validation.
 
 Flows, domains, repositories and relevant profile/broker registrations are transient; the HTTP context accessor is singleton. `Lazy<T>` supports deferred resolution. Static `loaded` flags guard registration process-wide, so separate builders in one process cannot be assumed independent. Templates also use static caches. No application-specific domain-event handlers are registered here; generic support does not prove an application event publication workflow.

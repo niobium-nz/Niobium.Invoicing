@@ -42,6 +42,20 @@ request parsing, token issuance, production smoke checks or the trusted pipeline
 The subsequent consuming change will separately assert the shared format in its
 candidate tests and verify deployed parity with this reviewed main verifier.
 
+## Shared application exchange (#109)
+
+The candidate boundary tests resolve the actual internal Platform.Identity handler
+from its NuGet assembly with the production Invoicing options/eligibility adapter.
+They use signed assertions, an isolated role-read spy, and existing domain fixture.
+The two-group Table integration uses the real framework repository and real old
+Role row layout in its disposable prefixed emulator tables. It verifies assigned
+and default roles, refusal without registration, and the existing two-group
+preview, issuance and Profile behavior. There is no service-owned role projection.
+The deployed candidate requires the new shared marker (not legacy aliases),
+standard subject/group and internal audience, all configured personalized default
+Table grants, MCP refusal, owned read/issue and cross-biller denial. Independently
+pinned main verifies the reviewed compatibility contract against the same deployment.
+
 ## Lifecycle checkpoint compatibility preparation
 
 The deployed harness independently recognizes the existing preparation checkpoints
