@@ -81,6 +81,34 @@ public sealed class InvoiceMcpIssueTests
     }
 
     [TestMethod]
+    [DataRow("customer address")]
+    [DataRow("biller tax ID")]
+    [DataRow("recipient contact")]
+    public async Task Material_party_changes_at_unchanged_totals_require_new_review(string field)
+    {
+        Fixture f = new(scoped: true);
+        InvoiceIssueQuote original = await f.PreviewAsync();
+        switch (field)
+        {
+            case "customer address":
+                f.Scenario.Billee.AddressLine1 = "42 Example Road";
+                break;
+            case "biller tax ID":
+                f.Scenario.Biller.TaxID = "changed synthetic tax ID";
+                break;
+            case "recipient contact":
+                f.Scenario.Billee.Email = "revised@example.invalid";
+                break;
+        }
+        InvoiceIssueQuote revised = await f.PreviewAsync();
+        Assert.AreEqual(original.GrandTotalCents, revised.GrandTotalCents);
+        Assert.AreNotEqual(original.ReviewRevision, revised.ReviewRevision);
+        ApplicationException rejected = await Assert.ThrowsExactlyAsync<ApplicationException>(() => f.IssueAsync(original));
+        Assert.AreEqual(409, rejected.ErrorCode);
+        f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
     [DataRow(false, 403)]
     [DataRow(true, 409)]
     public async Task Non_scoped_layout_or_stale_tax_quote_cannot_reserve_an_operation(bool scoped, int status)

@@ -196,7 +196,7 @@ public sealed class InvoiceMcpIssueFlow(IRepository<InvoiceIssueOperation> opera
         {
             DueBy = quote.DueBy
         },
-            quote, snapshot.TaxRatePercentile, snapshot.TaxKind);
+            quote, snapshot);
         return new(request, profile, customer, quote with
         {
             ReviewRevision = revision

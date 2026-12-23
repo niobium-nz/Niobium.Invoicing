@@ -95,15 +95,43 @@ public sealed class InvoiceIssueOperation
         });
 
     internal static string ReviewRevision(Guid biller, Guid group, InvoiceIssueInput input, InvoiceIssueQuote quote,
-        int taxRate, int? taxKind)
+        Invoice document)
         => Revision(new
         {
             biller,
             group,
             input,
             quote,
-            taxRate,
-            taxKind
+            // Only fields copied onto the final commercial document. Never include the new
+            // invoice ID/reference, server-generated issue time or an unreviewed default due date.
+            document.BillerName,
+            document.BillerBusinessID,
+            document.BillerTaxID,
+            document.BillerLogo,
+            document.BillerAddressLine1,
+            document.BillerAddressLine2,
+            document.BillerAddressSuburb,
+            document.BillerAddressCity,
+            document.BillerAddressState,
+            document.BillerAddressZipcode,
+            document.BillerAddressCountry,
+            document.ContactName,
+            document.ContactEmailAddress,
+            document.ContactPhoneNumber,
+            document.BilleeBusinessID,
+            document.BilleeAddressLine1,
+            document.BilleeAddressLine2,
+            document.BilleeAddressSuburb,
+            document.BilleeAddressCity,
+            document.BilleeAddressState,
+            document.BilleeAddressZipcode,
+            document.BilleeAddressCountry,
+            document.RecipientEmail,
+            document.TimeZone,
+            document.Culture,
+            document.Template,
+            document.TaxRatePercentile,
+            document.TaxKind
         });
 
     private static string Revision<T>(T value)

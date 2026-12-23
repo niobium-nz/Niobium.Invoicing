@@ -19,7 +19,12 @@ an invoice without sending it. It does not collect payment, cancel an invoice, o
    MCP permission, not merely read or draft authority. If editable input, currency, tax treatment
    or the effective due date changed, review the new quote before issuing with a new operation ID.
    The revision is a comparison value, not an access token; scope and authenticated ownership
-   are checked separately.
+   are checked separately. The revision also covers the biller and customer identities,
+   addresses and contact fields that appear on the final invoice, tax identity and treatment,
+   logo/template, currency, culture and time zone. Changes to those fields invalidate the
+   quote even when the total is unchanged; the revision does not expose the underlying
+   private values. The saved invoice ID, issue time and derived reference are allocated
+   when issuing and do not invalidate an otherwise identical quote.
 4. Save the invoice ID returned in the receipt. Use `get_invoice_status` with it. If an issue
    call times out or returns a concurrent preparation conflict, retry with the **same** operation
    ID, reviewed values and input. Never start a replacement operation merely because the first
