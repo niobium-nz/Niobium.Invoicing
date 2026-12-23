@@ -67,7 +67,11 @@ already-issued invoice snapshots.
 
 Customer mutations return a receipt (customer ID, version and disabled timestamp), not the
 full current profile. Reading contact details requires `get_customer` and directory access.
-Disabling a customer reserves that biller/customer ID as disabled in service-owned storage.
+Edits and disables compete on the same customer-row ETag: only one transition can win a version.
+Disabling first conditionally marks the profile, remembering the input version so an interrupted
+request can finish on retry. The service only reports success after it independently verifies
+a permanent stop for that biller/customer ID in service-owned storage. A lost race with an edit
+returns a conflict, not an acknowledged disable.
 Older Portal clients can replace their editable customer row, but those writes cannot make a
 disabled ID eligible for a new draft or invoice. The disable operation does not revoke the
 Portal's existing table permissions or delete the historical invoice's own snapshot.

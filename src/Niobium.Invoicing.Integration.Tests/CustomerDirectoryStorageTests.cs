@@ -236,12 +236,13 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(fixture.Tenant, marker.ManagementGroup);
         Assert.AreEqual(replays[0].DisabledAt, marker.DisabledAt);
         Assert.HasCount(1, await markers.GetAsync(partition).ToArrayAsync());
-        Billee? unmodified = await customers.RetrieveAsync(partition, rowKey);
-        Assert.IsNotNull(unmodified);
-        Assert.AreEqual(version, unmodified.ETag);
-        Assert.IsNull(unmodified.DisabledAt);
+        Billee? fenced = await customers.RetrieveAsync(partition, rowKey);
+        Assert.IsNotNull(fenced);
+        Assert.AreNotEqual(version, fenced.ETag);
+        Assert.AreEqual(version, fenced.DisableRequestVersion);
+        Assert.AreEqual(marker.DisabledAt, fenced.DisabledAt);
 
-        await customers.UpdateAsync([LegacyReplacement("Synthetic replaced", version)], preconditionCheck: true, mergeIfExists: false);
+        await customers.UpdateAsync([LegacyReplacement("Synthetic replaced", fenced.ETag)], preconditionCheck: true, mergeIfExists: false);
         await RequireIneligibleAsync("Synthetic replaced");
         Billee? replaced = await customers.RetrieveAsync(partition, rowKey);
         Assert.IsNotNull(replaced);

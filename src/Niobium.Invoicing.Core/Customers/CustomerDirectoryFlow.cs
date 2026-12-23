@@ -10,6 +10,8 @@ namespace Niobium.Invoicing.Customers;
 public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IRepository<BillerHome> homes,
     TimeProvider clock, IOptions<BillingOptions> options, CustomerDisablementStore disablements) : IFlow
 {
+    private readonly CustomerDirectoryDomain domain = new(customers, disablements, clock);
+
     public async Task<CustomerPage> ListAsync(Guid biller, Guid tenant, int limit, string? cursor, string? name,
         bool includeDisabled, CancellationToken cancellationToken)
     {
@@ -57,99 +59,30 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
     public async Task<CustomerRecord> GetAsync(Guid biller, Guid tenant, Guid customerId, CancellationToken cancellationToken)
     {
         await RequireHomeAsync(biller, tenant, cancellationToken);
-        Billee row = await ReadAsync(biller, customerId, cancellationToken);
+        Billee row = await domain.ReadAsync(biller, customerId, cancellationToken);
         DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(row, cancellationToken);
-        return new(row.ID, CustomerDetails.From(row), RequireVersion(row), disabledAt);
+        return new(row.ID, CustomerDetails.From(row), CustomerDirectoryDomain.RequireVersion(row), disabledAt);
     }
 
     public async Task<CustomerMutationReceipt> CreateAsync(Guid biller, Guid tenant, Guid actor, Guid customerId,
         CustomerDetails details, CancellationToken cancellationToken)
     {
-        if (actor == Guid.Empty || customerId == Guid.Empty || details == null)
-            throw Invalid();
-        details.Validate();
         await RequireHomeAsync(biller, tenant, cancellationToken);
-        string fingerprint = details.CreationKey();
-        CustomerDisablement? stopped = await disablements.ReadAsync(biller, customerId, cancellationToken);
-        if (stopped != null)
-            return ReplayDisabledCreation(stopped, tenant, fingerprint);
-        Billee proposed = new()
-        {
-            Biller = biller,
-            ID = customerId,
-            Name = details.Name,
-            Currency = details.Currency,
-            Culture = details.Culture,
-            TimeZone = details.TimeZone,
-            CreationFingerprint = fingerprint,
-            DirectoryActor = actor,
-        };
-        details.Apply(proposed);
-        try
-        {
-            await customers.CreateAsync([proposed], replaceIfExist: false, cancellationToken: cancellationToken);
-        }
-        catch (Exception error) when (error is RequestFailedException { Status: 409 } or HttpRequestException { StatusCode: HttpStatusCode.Conflict })
-        {
-            // Create-only, never upsert: distinguish an exact retry from an unrelated or legacy row.
-        }
-        Billee saved = await ReadAsync(biller, customerId, cancellationToken);
-        CustomerDisablement? committed = await disablements.ReadAsync(biller, customerId, cancellationToken);
-        if (committed != null)
-            return ReplayDisabledCreation(committed, tenant, fingerprint);
-        if (saved.CreationFingerprint != fingerprint)
-            throw Conflict();
-        return new(saved.ID, RequireVersion(saved), saved.DisabledAt);
+        return await domain.CreateAsync(biller, tenant, actor, customerId, details, cancellationToken);
     }
 
     public async Task<CustomerMutationReceipt> UpdateAsync(Guid biller, Guid tenant, Guid actor, Guid customerId, string version,
         CustomerDetails details, CancellationToken cancellationToken)
     {
-        if (actor == Guid.Empty || !ValidVersion(version) || details == null)
-            throw Invalid();
-        details.Validate();
         await RequireHomeAsync(biller, tenant, cancellationToken);
-        Billee saved = await ReadAsync(biller, customerId, cancellationToken);
-        DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(saved, cancellationToken);
-        if (disabledAt.HasValue || saved.ETag != version)
-            throw Conflict();
-        details.Apply(saved);
-        saved.DirectoryActor = actor;
-        return await WriteAsync(saved, cancellationToken);
+        return await domain.UpdateAsync(biller, actor, customerId, version, details, cancellationToken);
     }
 
     public async Task<CustomerMutationReceipt> DisableAsync(Guid biller, Guid tenant, Guid actor, Guid customerId, string version,
         CancellationToken cancellationToken)
     {
-        if (actor == Guid.Empty || customerId == Guid.Empty || !ValidVersion(version))
-            throw Invalid();
         await RequireHomeAsync(biller, tenant, cancellationToken);
-        CustomerDisablement? existing = await disablements.ReadAsync(biller, customerId, cancellationToken);
-        if (existing != null)
-            return OwnedReceipt(existing, tenant);
-        Billee saved = await ReadAsync(biller, customerId, cancellationToken);
-        if (saved.ETag != version)
-            throw Conflict();
-        CustomerDisablement proposed = CustomerDisablement.For(saved, tenant, actor, version, clock.GetUtcNow());
-        CustomerDisablement committed = await disablements.DisableAsync(proposed, cancellationToken);
-        return OwnedReceipt(committed, tenant);
-    }
-
-    private async Task<CustomerMutationReceipt> WriteAsync(Billee saved, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await customers.UpdateAsync([saved], preconditionCheck: true, mergeIfExists: false, cancellationToken: cancellationToken);
-        }
-        catch (Exception error) when (error is RequestFailedException { Status: 404 or 409 or 412 }
-            or HttpRequestException { StatusCode: HttpStatusCode.Conflict or HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed })
-        {
-            throw Conflict();
-        }
-        // The adapter does not always return a usable write ETag. Return an independently loaded version and its actual contents.
-        Billee current = await ReadAsync(saved.Biller, saved.ID, cancellationToken);
-        DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(current, cancellationToken);
-        return new(current.ID, RequireVersion(current), disabledAt);
+        return await domain.DisableAsync(biller, tenant, actor, customerId, version, cancellationToken);
     }
 
     internal async Task RequireHomeAsync(Guid biller, Guid tenant, CancellationToken cancellationToken)
@@ -162,28 +95,9 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
             throw Unavailable();
     }
 
-    private async Task<Billee> ReadAsync(Guid biller, Guid customerId, CancellationToken cancellationToken)
-    {
-        if (customerId == Guid.Empty)
-            throw Invalid();
-        Billee? row = await customers.RetrieveAsync(Billee.BuildPartitionKey(biller), Billee.BuildRowKey(customerId), cancellationToken: cancellationToken);
-        if (row?.Biller != biller || row.ID != customerId)
-            throw Unavailable();
-        return row;
-    }
-
     internal Task RequireNewUseAsync(Guid biller, Guid customerId, Billee row, CancellationToken cancellationToken)
         => disablements.RequireNewUseAsync(biller, customerId, row, cancellationToken);
 
-    private static CustomerMutationReceipt ReplayDisabledCreation(CustomerDisablement marker, Guid tenant, string fingerprint)
-        => marker.CreationFingerprint == fingerprint ? OwnedReceipt(marker, tenant) : throw Conflict();
-
-    private static CustomerMutationReceipt OwnedReceipt(CustomerDisablement marker, Guid tenant)
-        => marker.ManagementGroup == tenant ? marker.Receipt() : throw Unavailable();
-
-    private static string RequireVersion(Billee row) => ValidVersion(row.ETag) ? row.ETag! : throw Conflict();
-    private static bool ValidVersion(string? value) => !String.IsNullOrWhiteSpace(value) && value.Length <= 256 && value != "*";
-    private static ApplicationException Conflict() => new(InternalError.Conflict, "Customer ID or version conflict. Read the customer before retrying.");
     private static ApplicationException Unavailable() => new(InternalError.NotFound, "The customer directory or record is unavailable to this biller.");
     private static ApplicationException Invalid() => new(InternalError.BadRequest, "Check the customer ID, version and directory input.");
 }

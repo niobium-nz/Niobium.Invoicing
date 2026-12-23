@@ -56,6 +56,13 @@ public class Billee : ITrackable
         get; set;
     }
 
+    /// <summary>ETag on which an in-progress conditional disable won. Allows retry before the private stop is confirmed.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DisableRequestVersion
+    {
+        get; set;
+    }
+
     /// <summary>Immutable fingerprint of the initial MCP create instruction; absent on older rows.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? CreationFingerprint
