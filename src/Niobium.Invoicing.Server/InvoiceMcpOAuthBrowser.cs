@@ -59,7 +59,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
         CookieOptions cookie = BrowserCookie();
         cookie.Expires = ticket.ExpiresAt;
         request.HttpContext.Response.Cookies.Append(CookiePrefix + ticket.Transaction, ticket.BrowserSecret, cookie);
-        return SignInForm(request.HttpContext.Response, callback, ticket.Transaction, ticket.Csrf, failed: false);
+        return SignInForm(request.HttpContext.Response, callback, authorization.Scope, ticket.Transaction, ticket.Csrf, failed: false);
     }
 
     [Function(nameof(InvoiceMcpOAuthSignIn))]
@@ -101,7 +101,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
         OAuthAuthorizationRequest authorization = attempt.Request;
 
         ContentResult Failure(string reason, int status) => SignInForm(request.HttpContext.Response,
-            new Uri(authorization.RedirectUri), transaction, csrf, true, application, reason, status);
+            new Uri(authorization.RedirectUri), authorization.Scope, transaction, csrf, true, application, reason, status);
         BillerAccount? authenticated;
         try
         {
@@ -139,7 +139,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
             return Failure("We could not reach Niobium.Identity. Try signing in again.", StatusCodes.Status503ServiceUnavailable);
         }
         if (authenticated == null || authenticated.ApplicationId != application || authenticated.UserId == Guid.Empty)
-            return SignInForm(request.HttpContext.Response, new Uri(authorization.RedirectUri), transaction, csrf, failed: true, application);
+            return SignInForm(request.HttpContext.Response, new Uri(authorization.RedirectUri), authorization.Scope, transaction, csrf, failed: true, application);
         OAuthBusinessGrant grant = new(authenticated.UserId, authenticated.UserId, application, authorization.Scope);
         RegistrationStatus status = await registration.CheckAsync(authenticated, cancellationToken);
         if (status == RegistrationStatus.Missing)
@@ -220,6 +220,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
                   <p><strong>{{HtmlEncoder.Default.Encode(email)}}</strong></p>
                   <p id="instructions">{{instruction}}</p>
                   {{message}}
+                  {{RequestedWorkflowPermissions(authorization.Scope)}}
                   <form action="/{{SignInRoute}}" method="post">
                     <input type="hidden" name="transaction" value="{{HtmlEncoder.Default.Encode(transaction)}}">
                     <input type="hidden" name="csrf" value="{{HtmlEncoder.Default.Encode(csrf)}}">
@@ -237,7 +238,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
         };
     }
 
-    private ContentResult SignInForm(HttpResponse response, Uri callback, string transaction, string csrf, bool failed, Guid? selected = null,
+    private ContentResult SignInForm(HttpResponse response, Uri callback, string scopes, string transaction, string csrf, bool failed, Guid? selected = null,
         string? registrationError = null, int errorStatus = StatusCodes.Status401Unauthorized)
     {
         string callbackOrigin = callback.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped);
@@ -288,6 +289,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
               <h1>Sign in</h1>
               <p>Use your Niobium.Identity account. If this is your first visit, you can register as a biller for free after signing in.</p>
               {{message}}
+              {{RequestedWorkflowPermissions(scopes)}}
               <form action="/{{SignInRoute}}" method="post">
                 <input type="hidden" name="transaction" value="{{HtmlEncoder.Default.Encode(transaction)}}">
                 <input type="hidden" name="csrf" value="{{HtmlEncoder.Default.Encode(csrf)}}">

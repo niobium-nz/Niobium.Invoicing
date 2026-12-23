@@ -1,10 +1,26 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http;
+using Niobium.Invoicing.Authentication;
 
 namespace Niobium.Invoicing.Server;
 
 public sealed partial class InvoiceMcpOAuthBrowser
 {
+    private static string RequestedWorkflowPermissions(string scopes)
+    {
+        string[] granted = scopes.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        List<string> actions = [];
+        if (granted.Contains(InvoiceMcpScopePolicy.Directory, StringComparer.Ordinal))
+            actions.Add("<li>Browse your customers and saved invoices, and preview issuance.</li>");
+        if (granted.Contains(InvoiceMcpScopePolicy.Customers, StringComparer.Ordinal))
+            actions.Add("<li>Create, update and disable your customers.</li>");
+        if (granted.Contains(InvoiceMcpScopePolicy.Issue, StringComparer.Ordinal))
+            actions.Add("<li>Issue invoices. This does not send them or collect payments.</li>");
+        return actions.Count == 0 ? String.Empty
+            : "<section aria-label=\"Requested access\"><p>Continuing grants the connecting app additional access:</p><ul>"
+                + String.Concat(actions) + "</ul><p>Close this page if you do not want to grant this access.</p></section>";
+    }
+
     // Connect and registration pages have no scripts, external resources or third-party fonts.
     private static string PageStyle(HttpResponse response, string callbackOrigin)
     {

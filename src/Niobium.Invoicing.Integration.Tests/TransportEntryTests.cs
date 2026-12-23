@@ -42,7 +42,7 @@ public sealed class TransportEntryTests
     [DataRow("application/json", "invalid-json")]
     public async Task Queue_consumer_rejects_invalid_transport_payloads(string contentType, string body)
     {
-        Mock<UpsertFlow> upsert = new(MockBehavior.Strict, null!, null!, null!, null!);
+        Mock<UpsertFlow> upsert = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
         Mock<EmailFlow> email = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
         using ServiceProvider services = new ServiceCollection().AddInvoiceQueueTelemetry(new ConfigurationBuilder().Build()).BuildServiceProvider();
         IssueInvoiceCommandConsumer consumer = new(new IssueFlow(upsert.Object, email.Object), NullLogger<IssueInvoiceCommandConsumer>.Instance, services.GetRequiredService<InvoiceQueueTelemetry>());
@@ -80,7 +80,7 @@ public sealed class TransportEntryTests
             Billee = customer,
             InvoiceItems = []
         };
-        Mock<UpsertFlow> upsert = new(MockBehavior.Strict, null!, null!, null!, null!);
+        Mock<UpsertFlow> upsert = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
         upsert.Setup(x => x.RunAsync(It.Is<IssueInvoiceRequest>(r => r.BilleeID == customer.ID), It.Is<Billee?>(b => b!.ID == customer.ID), It.Is<InvoiceChangeOrigin?>(origin => origin != null && origin.Authority == InvoiceChangeAuthority.TrustedQueue && origin.Actor == nameof(IssueInvoiceCommandConsumer)), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         Mock<EmailFlow> email = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
         using ServiceProvider services = new ServiceCollection().AddInvoiceQueueTelemetry(new ConfigurationBuilder().Build()).BuildServiceProvider();

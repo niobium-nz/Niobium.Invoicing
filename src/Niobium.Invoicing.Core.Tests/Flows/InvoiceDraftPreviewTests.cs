@@ -66,7 +66,7 @@ public sealed class InvoiceDraftPreviewTests
     {
         Mock<TimeProvider> clock = new();
         clock.Setup(c => c.GetUtcNow()).Returns(IssuedAt);
-        InvoiceDraftPreviewFlow flow = new(scenario.Profiles.Object, scenario.BilleeRepo.Object, clock.Object);
+        InvoiceDraftPreviewFlow flow = new(scenario.Profiles.Object, scenario.BilleeRepo.Object, clock.Object, scenario.Disablements);
         return flow.RunAsync(scenario.Request.BillerID, scenario.Request.Tenant, scenario.Request.BilleeID, lines, dueBy,
             CancellationToken.None);
     }

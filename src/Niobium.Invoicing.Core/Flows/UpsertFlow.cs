@@ -1,3 +1,4 @@
+using Niobium.Invoicing.Customers;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Items;
 using Niobium.Profile;
@@ -12,11 +13,12 @@ namespace Niobium.Invoicing.Flows;
 /// <param name="itemRepo">Repository for replacing persisted invoice lines.</param>
 /// <param name="billeeRepo">Repository for biller-scoped customer records.</param>
 /// <param name="profileService">External biller profile service.</param>
+/// <param name="disablements">Server-private customer disablement evidence.</param>
 public class UpsertFlow(
     IDomainRepository<InvoiceDomain, Invoice> invoiceRepo,
     InvoiceItemStore itemRepo,
     IRepository<Billee> billeeRepo,
-    IProfileService<Biller> profileService) : IFlow
+    IProfileService<Biller> profileService, CustomerDisablementStore disablements) : IFlow
 {
     /// <summary>
     /// Loads the current invoice, recognizes replays, and prepares changed content before replacing items.
@@ -36,22 +38,46 @@ public class UpsertFlow(
 
     public virtual async Task RunAsync(IssueInvoiceRequest request, Billee? billee, InvoiceChangeOrigin? origin,
         CancellationToken cancellationToken)
+        => await PrepareAsync(request, billee, origin, null, null, cancellationToken);
+
+    internal Task RunMcpAsync(IssueInvoiceRequest request, Billee customer, Biller biller, Guid operationId,
+        InvoiceChangeOrigin origin, CancellationToken cancellationToken)
+        => PrepareAsync(request, customer, origin, operationId, biller, cancellationToken);
+
+    private async Task PrepareAsync(IssueInvoiceRequest request, Billee? billee, InvoiceChangeOrigin? origin,
+        Guid? mcpOperation, Biller? reviewedBiller, CancellationToken cancellationToken)
     {
         InvoiceValidation.ValidateRequest(request);
+        if (mcpOperation != null && !itemRepo.UseBillerScopedItemsForNewInvoices)
+            throw new ApplicationException(InternalError.Forbidden, "New MCP issuance requires biller-scoped invoice items.");
         InvoiceDomain domain = await invoiceRepo.GetAsync(
             Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID),
             forceLoad: true, cancellationToken: cancellationToken);
         Invoice? stored = await domain.TryGetEntityAsync(cancellationToken);
+        if (stored != null && mcpOperation != null)
+        {
+            if (!stored.OwnedByMcpOperation(request.BillerID, request.Tenant, request.InvoiceID, mcpOperation.Value))
+                throw new ApplicationException(InternalError.Conflict, "Invoice identifier is held by another operation.");
+            if (stored.GetPreparationStage() is InvoicePreparationStage.Ready or InvoicePreparationStage.Frozen)
+                return;
+            // An exact retry must keep the original customer snapshot and preparation fingerprint.
+            billee = null;
+        }
         Invoice parent;
         if (stored == null)
         {
-            Biller biller = await profileService.RetrieveAsync(request.Tenant, request.BillerID, cancellationToken: cancellationToken)
+            Biller biller = reviewedBiller
+                ?? await profileService.RetrieveAsync(request.Tenant, request.BillerID, cancellationToken: cancellationToken)
                 ?? throw new ApplicationException(InternalError.NotFound, "Biller does not exist.");
-            billee ??= await billeeRepo.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
-                Billee.BuildRowKey(request.BilleeID), cancellationToken: cancellationToken)
-                ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
+            Billee? directoryCustomer = await billeeRepo.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
+                Billee.BuildRowKey(request.BilleeID), cancellationToken: cancellationToken);
+            // Trusted imports can carry an unregistered customer, but cannot override a directory disable.
+            await disablements.RequireNewUseAsync(request.BillerID, request.BilleeID, directoryCustomer, cancellationToken);
+            billee ??= directoryCustomer ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
             InvoiceValidation.ValidateParties(request, biller, billee);
             parent = Invoice.BuildNew(request.InvoiceID, biller, billee);
+            if (mcpOperation.HasValue)
+                parent.ClaimMcpOperation(mcpOperation.Value);
             domain = await invoiceRepo.BuildAsync(parent, cancellationToken);
         }
         else
@@ -61,15 +87,21 @@ public class UpsertFlow(
             {
                 throw new ApplicationException(InternalError.BadRequest, "Invoice tenant must match the request.");
             }
-            if (InvoiceContent.IsFrozen(stored) && stored.Billee != request.BilleeID)
+            bool frozen = InvoiceContent.IsFrozen(stored);
+            if (frozen && stored.Billee != request.BilleeID)
             {
                 throw new ApplicationException(InternalError.Conflict, "Notification content is frozen; the customer cannot change.");
             }
-            if (billee == null && stored.Billee != request.BilleeID)
+            bool changingCustomer = stored.Billee != request.BilleeID;
+            bool completingUnpreparedInvoice = !frozen && stored.GetPreparationStage() != InvoicePreparationStage.Ready;
+            if (changingCustomer || completingUnpreparedInvoice)
             {
-                billee = await billeeRepo.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
-                    Billee.BuildRowKey(request.BilleeID), cancellationToken: cancellationToken)
-                    ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
+                Billee? directoryCustomer = await billeeRepo.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
+                    Billee.BuildRowKey(request.BilleeID), cancellationToken: cancellationToken);
+                await disablements.RequireNewUseAsync(request.BillerID, request.BilleeID, directoryCustomer, cancellationToken);
+                if (changingCustomer)
+                    billee ??= directoryCustomer
+                        ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
             }
             if (billee != null)
             {

@@ -1,11 +1,13 @@
 using Azure;
+using Niobium.Invoicing.Customers;
 using Niobium.Invoicing.Flows;
 using System.Net;
 
 namespace Niobium.Invoicing.Drafts;
 
 public sealed class InvoiceDraftDomain(Lazy<IRepository<InvoiceDraft>> repository,
-    IEnumerable<IDomainEventHandler<IDomain<InvoiceDraft>>> handlers, Lazy<IRepository<Billee>> customers, TimeProvider clock)
+    IEnumerable<IDomainEventHandler<IDomain<InvoiceDraft>>> handlers, Lazy<IRepository<Billee>> customers, TimeProvider clock,
+    CustomerDisablementStore disablements)
     : GenericDomain<InvoiceDraft>(repository, handlers)
 {
     internal async Task<SavedInvoiceDraft> ReadAsync(Guid biller, Guid group, Guid draftId, CancellationToken cancellationToken)
@@ -31,6 +33,9 @@ public sealed class InvoiceDraftDomain(Lazy<IRepository<InvoiceDraft>> repositor
         Billee? customer = await customers.Value.RetrieveAsync(Billee.BuildPartitionKey(biller),
             Billee.BuildRowKey(content.CustomerId), cancellationToken: cancellationToken);
         if (customer == null || customer.Biller != biller || customer.ID != content.CustomerId)
+            throw new ApplicationException(InternalError.NotFound, "The draft customer is unavailable.");
+        DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(customer, cancellationToken);
+        if (disabledAt.HasValue)
             throw new ApplicationException(InternalError.NotFound, "The draft customer is unavailable.");
 
         try

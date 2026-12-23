@@ -13,6 +13,9 @@ public sealed class InvoiceMcpOAuthTokenTests
     private const string Resource = Issuer + "/mcp";
     private const string ReadScope = "invoicing.mcp.read";
     private const string DraftScope = "invoicing.mcp.draft";
+    private const string DirectoryScope = "invoicing.mcp.directory";
+    private const string CustomerScope = "invoicing.mcp.customers";
+    private const string IssueScope = "invoicing.mcp.issue";
     private const string Client = "registered-synthetic-client";
 
     [TestMethod]
@@ -36,6 +39,39 @@ public sealed class InvoiceMcpOAuthTokenTests
         Assert.AreEqual(canDraft, principal.IsInRole(DraftScope));
         Assert.AreEqual(scope, issued.Scope);
         Assert.AreEqual(300, issued.ExpiresIn);
+    }
+
+    [TestMethod]
+    [DataRow(ReadScope)]
+    [DataRow(ReadScope + " " + DraftScope)]
+    [DataRow(ReadScope + " " + DirectoryScope)]
+    [DataRow(ReadScope + " " + CustomerScope)]
+    [DataRow(ReadScope + " " + IssueScope)]
+    [DataRow(ReadScope + " " + DraftScope + " " + DirectoryScope + " " + CustomerScope + " " + IssueScope)]
+    public async Task Workflow_token_never_projects_permissions_beyond_the_exact_grant(string grant)
+    {
+        InvoiceMcpOAuthTokenService service = new(Issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Application]);
+        Guid user = Guid.NewGuid();
+        string nonCanonicalGrant = "  " + String.Join(' ', grant.Split(' ').Reverse()) + " " + ReadScope;
+        InvoiceMcpAccessToken issued = service.Issue(new OAuthRedeemedCode(Client, Resource,
+            new OAuthBusinessGrant(user, user, Application, nonCanonicalGrant)));
+        Assert.AreEqual(grant, issued.Scope);
+        ClaimsPrincipal? principal = await service.AuthenticateAsync(issued.AccessToken);
+        Assert.IsNotNull(principal);
+        CollectionAssert.AreEquivalent(grant.Split(' '), principal.FindAll(ClaimTypes.Role).Select(role => role.Value).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(DirectoryScope)]
+    [DataRow(CustomerScope)]
+    [DataRow(IssueScope)]
+    [DataRow(ReadScope + " invoicing.mcp.unknown")]
+    public void Workflow_grant_must_explicitly_include_read_and_no_unknown_scopes(string scope)
+    {
+        InvoiceMcpOAuthTokenService service = new(Issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Application]);
+        Guid user = Guid.NewGuid();
+        Assert.ThrowsExactly<ArgumentException>(() => service.Issue(new OAuthRedeemedCode(Client, Resource,
+            new OAuthBusinessGrant(user, user, Application, scope))));
     }
 
     [TestMethod]

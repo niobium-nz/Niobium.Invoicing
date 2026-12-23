@@ -1,9 +1,11 @@
+using System.Security.Claims;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
+using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Options;
 using Niobium.Messaging.ServiceBus;
 using Niobium.Notification;
@@ -62,14 +64,37 @@ namespace Niobium.Invoicing.Server
                 options.Filters.Request.ListToolsFilters.Add(next => async (context, cancellationToken) =>
                 {
                     ListToolsResult result = await next(context, cancellationToken);
-                    if (context.User?.IsInRole(InvoiceMcpTools.DraftRole) != true)
-                        result.Tools = [.. result.Tools.Where(tool => tool.Name != InvoiceMcpTools.CreateDraftTool)];
+                    result.Tools = [.. result.Tools.Where(tool => MissingPermission(tool.Name, context.User) == null)];
                     return result;
+                });
+                options.Filters.Request.CallToolFilters.Add(next => (context, cancellationToken) =>
+                {
+                    string? missing = MissingPermission(context.Params?.Name, context.User);
+                    return missing == null ? next(context, cancellationToken) : ValueTask.FromResult(new CallToolResult
+                    {
+                        IsError = true,
+                        Content = [new TextContentBlock { Text = missing }],
+                    });
                 });
             })
                 .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
                 .WithTools<InvoiceMcpTools>();
             return services;
+        }
+
+        private static string? MissingPermission(string? tool, ClaimsPrincipal? principal)
+        {
+            (string? Role, string? Message) requirement = tool switch
+            {
+                InvoiceMcpTools.CreateDraftTool => (InvoiceMcpScopePolicy.Draft, "The signed-in biller needs permission to create drafts."),
+                "list_customers" or "get_customer" or "list_invoices" or "get_invoice" or "preview_invoice_issue"
+                    => (InvoiceMcpScopePolicy.Directory, "The signed-in biller needs permission to browse customer and invoice details."),
+                "create_customer" or "update_customer" or "disable_customer"
+                    => (InvoiceMcpScopePolicy.Customers, "The signed-in biller needs permission to manage customers."),
+                "issue_invoice" => (InvoiceMcpScopePolicy.Issue, "The signed-in biller needs permission to issue invoices."),
+                _ => default,
+            };
+            return requirement.Role != null && principal?.IsInRole(requirement.Role) != true ? requirement.Message : null;
         }
 
         /// <summary>

@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Moq;
 using Niobium.Database.StorageTable;
+using Niobium.Invoicing.Customers;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.History;
@@ -250,7 +251,7 @@ public sealed partial class StorageFlowTests
         InvoiceItemStore itemStore = new(services.GetRequiredService<IRepository<InvoiceItem>>(), items.Object,
             services.GetRequiredService<IOptions<BillingOptions>>(), services.GetRequiredService<IConfiguration>());
         UpsertFlow upsert = new(services.GetRequiredService<IDomainRepository<InvoiceDomain, Invoice>>(),
-            itemStore, customers, services.GetRequiredService<IProfileService<Biller>>());
+            itemStore, customers, services.GetRequiredService<IProfileService<Biller>>(), services.GetRequiredService<CustomerDisablementStore>());
 
         await RunWithScopedPilot("test", async () =>
         {

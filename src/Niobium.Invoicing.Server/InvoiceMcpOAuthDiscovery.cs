@@ -14,7 +14,7 @@ public sealed class InvoiceMcpOAuthMetadata
     private readonly Uri issuerOrigin;
     private readonly string resourceIdentifier;
     private readonly IReadOnlyList<string> clientAuthentication;
-    private static readonly string[] Scopes = [InvoiceMcpTools.ReadRole, InvoiceMcpTools.DraftRole];
+    private readonly IReadOnlyList<string> scopes;
 
     public InvoiceMcpOAuthMetadata(OAuthAuthorizationCodeFlow codes, InvoiceMcpOAuthTokenService tokens)
     {
@@ -25,6 +25,7 @@ public sealed class InvoiceMcpOAuthMetadata
         issuerOrigin = new(issuer);
         Uri resource = new(tokens.Resource);
         clientAuthentication = codes.TokenEndpointAuthenticationMethods;
+        scopes = codes.SupportedScopes;
         if (issuerOrigin.AbsolutePath != "/" || resource.AbsolutePath != "/mcp" || resource.Query.Length != 0
             || tokens.Resource != codes.Resource || clientAuthentication.Count == 0)
             throw new ArgumentException("MCP OAuth discovery requires an issuer at the origin, an exact MCP resource and registered clients.", nameof(codes));
@@ -46,7 +47,7 @@ public sealed class InvoiceMcpOAuthMetadata
             ["code_challenge_methods_supported"] = new[] { "S256" },
             ["token_endpoint_auth_methods_supported"] = clientAuthentication,
             ["authorization_response_iss_parameter_supported"] = true,
-            ["scopes_supported"] = Scopes,
+            ["scopes_supported"] = scopes,
         };
         if (refresh)
         {
@@ -60,7 +61,7 @@ public sealed class InvoiceMcpOAuthMetadata
     {
         resource = resourceIdentifier,
         authorization_servers = new[] { issuer },
-        scopes_supported = Scopes,
+        scopes_supported = scopes,
         bearer_methods_supported = new[] { "header" },
     };
 

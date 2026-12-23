@@ -49,6 +49,34 @@ public class Billee : ITrackable
         get; set;
     }
 
+    /// <summary>UTC time of soft-disablement. A missing value on existing rows means active.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTimeOffset? DisabledAt
+    {
+        get; set;
+    }
+
+    /// <summary>ETag on which an in-progress conditional disable won. Allows retry before the private stop is confirmed.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DisableRequestVersion
+    {
+        get; set;
+    }
+
+    /// <summary>Immutable fingerprint of the initial MCP create instruction; absent on older rows.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? CreationFingerprint
+    {
+        get; set;
+    }
+
+    /// <summary>Verified actor responsible for the last directory mutation (absent on older rows).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Guid? DirectoryActor
+    {
+        get; set;
+    }
+
     /// <summary>
     /// First postal-address line.
     /// </summary>

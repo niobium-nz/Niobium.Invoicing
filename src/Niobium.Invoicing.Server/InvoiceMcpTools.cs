@@ -12,7 +12,7 @@ using Niobium.Platform;
 namespace Niobium.Invoicing.Server;
 
 [McpServerToolType]
-internal sealed class InvoiceMcpTools
+internal sealed partial class InvoiceMcpTools
 {
     internal const string ReadRole = "invoicing.mcp.read";
     internal const string DraftRole = "invoicing.mcp.draft";
@@ -63,7 +63,7 @@ internal sealed class InvoiceMcpTools
         {
             return await flow.RunAsync(biller, tenant, customerId, lines, dueBy, cancellationToken);
         }
-        catch (ApplicationException failure) when (failure.ErrorCode is 403 or 404)
+        catch (ApplicationException failure) when (failure.ErrorCode is 403 or 404 or 409)
         {
             throw new McpException("Draft profiles are unavailable to the signed-in biller.");
         }

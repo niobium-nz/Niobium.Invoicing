@@ -58,7 +58,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
             var req = MakeRequest(notify: false);
             var billee = MakeBillee(req.BillerID);
 
-            var upsert = new Mock<UpsertFlow>(MockBehavior.Strict, null!, null!, null!, null!);
+            var upsert = new Mock<UpsertFlow>(MockBehavior.Strict, null!, null!, null!, null!, null!);
             upsert.Setup(x => x.RunAsync(req, billee, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
             var email = new Mock<EmailFlow>(MockBehavior.Strict, null!, null!, null!, null!, null!);
@@ -80,7 +80,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
             var req = MakeRequest(notify: true);
             var billee = MakeBillee(req.BillerID);
 
-            var upsert = new Mock<UpsertFlow>(MockBehavior.Strict, null!, null!, null!, null!);
+            var upsert = new Mock<UpsertFlow>(MockBehavior.Strict, null!, null!, null!, null!, null!);
             upsert.Setup(x => x.RunAsync(req, billee, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
 
             var email = new Mock<EmailFlow>(MockBehavior.Strict, null!, null!, null!, null!, null!);
@@ -104,7 +104,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
             var req = MakeRequest(notify: true);
             var billee = MakeBillee(req.BillerID);
 
-            var upsert = new Mock<UpsertFlow>(MockBehavior.Strict, null!, null!, null!, null!);
+            var upsert = new Mock<UpsertFlow>(MockBehavior.Strict, null!, null!, null!, null!, null!);
             upsert.Setup(x => x.RunAsync(req, billee, It.IsAny<CancellationToken>()))
                   .ThrowsAsync(new ApplicationException(InternalError.NotFound, "Billee does not exist."));
 
@@ -131,7 +131,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
             CancellationToken? tokenSeenByUpsert = null;
             CancellationToken? tokenSeenByEmail = null;
 
-            var upsert = new Mock<UpsertFlow>(MockBehavior.Strict, null!, null!, null!, null!);
+            var upsert = new Mock<UpsertFlow>(MockBehavior.Strict, null!, null!, null!, null!, null!);
             upsert.Setup(x => x.RunAsync(req, billee, It.IsAny<CancellationToken>()))
                   .Callback<IssueInvoiceRequest, Billee?, CancellationToken>((_, __, t) => tokenSeenByUpsert = t)
                   .Returns(Task.CompletedTask);

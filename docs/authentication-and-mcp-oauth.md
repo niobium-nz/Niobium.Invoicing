@@ -119,6 +119,9 @@ flowchart TD
 `invoicing.mcp.read` and `invoicing.mcp.draft` on every applicable call.
 For OAuth, the principal receives only the permissions from the scoped token.
 A draft-capable user signing in with the read scope alone cannot save drafts.
+The [optional biller workflow scopes](mcp-workflow-authorization.md) separately
+grant directory access, customer management, and issuance. Historical grants
+are unchanged.
 
 | Tool | Minimum grant and business restriction |
 | --- | --- |

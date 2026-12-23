@@ -84,6 +84,9 @@ internal static class InvoiceValidation
             throw Invalid("Biller and customer ownership must match the request.");
         }
 
+        if (billee.DisabledAt.HasValue)
+            throw new ApplicationException(InternalError.Conflict, "This customer is disabled for new invoices.");
+
         if (string.IsNullOrWhiteSpace(biller.BusinessName) || string.IsNullOrWhiteSpace(billee.Name))
         {
             throw Invalid("Biller and customer names are required.");

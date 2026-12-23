@@ -125,8 +125,7 @@ public sealed class InvoiceMcpOAuthTokenService
             || !Accepts(grant) || !InvoiceMcpScopePolicy.Allows(scopes, scopes))
             throw new ArgumentException("The authorized MCP grant is invalid.", nameof(redemption));
 
-        bool draft = (scopes & InvoiceMcpScopes.Draft) != 0;
-        string scope = draft ? InvoiceMcpScopePolicy.Read + " " + InvoiceMcpScopePolicy.Draft : InvoiceMcpScopePolicy.Read;
+        string scope = String.Join(' ', InvoiceMcpScopePolicy.Names(scopes));
         DateTime now = clock.GetUtcNow().UtcDateTime;
         string accessToken = handler.CreateToken(new SecurityTokenDescriptor
         {
@@ -182,10 +181,8 @@ public sealed class InvoiceMcpOAuthTokenService
             new(ClaimTypes.Sid, biller.ToString("D")),
             new(ClaimTypes.GroupSid, group.ToString("D")),
             new(ScopeClaim, scope),
-            new(ClaimTypes.Role, InvoiceMcpScopePolicy.Read),
         ];
-        if ((scopes & InvoiceMcpScopes.Draft) != 0)
-            claims.Add(new(ClaimTypes.Role, InvoiceMcpScopePolicy.Draft));
+        claims.AddRange(InvoiceMcpScopePolicy.Names(scopes).Select(role => new Claim(ClaimTypes.Role, role)));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, AuthenticationScheme));
     }
 

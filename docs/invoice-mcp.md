@@ -1,7 +1,10 @@
 # Invoice MCP
 
 The Invoicing MCP endpoint lets a signed-in biller inspect invoice status,
-preview totals and save and retrieve drafts. The stateless Streamable HTTP
+preview totals and save and retrieve drafts. With explicit additional grants it also
+manages the biller's customer directory, issues an invoice without emailing it, and
+browses committed invoices. Deploying code alone does not grant these permissions.
+The stateless Streamable HTTP
 endpoint is `/mcp`. The Azure Functions route delegates protocol handling to the
 [MCP .NET SDK 2.4.0](https://www.nuget.org/packages/ModelContextProtocol.AspNetCore/2.4.0).
 
@@ -42,6 +45,66 @@ and `text/event-stream` in `Accept`. Responses carry `Cache-Control: no-store`.
 | `preview_invoice_draft` | `customerId`, 1 to 100 `lines` with `unitPriceCents` and `quantity`, and optional ISO 8601 `dueBy` | Currency, subtotal, tax, grand total and due time. The calculation uses the biller's current profile, its stored customer and the existing whole-unit and tax rules. The seven-day default uses the server's draft calculation time. |
 | `get_invoice_draft` | `draftId`, the UUID used to create the draft | Saved customer, lines, optional due time and creation time. The owning biller and management group must match the claims. |
 | `create_invoice_draft` | Client-generated UUID `draftId` and `draft` with `customerId`, `lines` and optional `dueBy`. Lines include `subject`, optional `description`, `unitPriceCents` and `quantity`. | Saves the draft for an existing customer of the signed-in biller. Requires draft permission. |
+
+### Additional opt-in biller workflows
+
+| Tool | What to supply | What to expect |
+| --- | --- | --- |
+| `list_customers` | Optional `name`, `includeDisabled`, `limit` (1–100; defaults to 25), and `cursor` | Matching named customers with IDs and distinguishing business/location fields. Disabled customers are hidden by default. |
+| `get_customer` | Selected `customerId` | Full biller-owned profile, edit version and disabled state. |
+| `create_customer` | New client-generated UUID and `details` | Creates a customer of this biller, not an Identity account; retry the same ID and identical input if the response is lost. |
+| `update_customer` | `customerId`, current `version`, complete `details` | Replaces the profile. Read it first: omitted optional values are cleared. If the version changed, re-read before applying the edit. |
+| `disable_customer` | `customerId`, current `version` | Soft-disables without sending email or erasing historical invoices. Disabled customers cannot be used for new drafts/issuance. |
+| `preview_invoice_issue` / `issue_invoice` | Owned active customer, lines, reviewed quote and retained operation ID | [Detailed example, retry rules and environment limits](mcp-invoice-issuance.md). Issue does not send. |
+| `list_invoices` | Optional `customerId`, `pageSize` (1–50; defaults to 25), and `continuation` | Committed biller-owned invoice headers with customer, issue date, totals and preparation/cancellation state. |
+| `get_invoice` | Selected `invoiceId` | Frozen parties/addresses, dates, terms, amounts and lines from verified committed history. Legacy rows whose lines cannot be verified return `lineStatus: Unverified` and no guessed line items. No recipient link or token is returned. |
+
+**Example:** Find customers named “Acme”. If two names match, choose by business ID or location,
+not by the first result. Use the chosen ID to preview the invoice, check the tax, total and due date,
+then issue and save the receipt. To see that customer's history later, pass the ID to `list_invoices`
+and the returned invoice ID to `get_invoice`. Creating or disabling a customer does not modify
+already-issued invoice snapshots.
+
+Customer mutations return a receipt (customer ID, version and disabled timestamp), not the
+full current profile. Reading contact details requires `get_customer` and directory access.
+Edits and disables compete on the same customer-row ETag: only one transition can win a version.
+Disabling first conditionally marks the profile, remembering the input version so an interrupted
+request can finish on retry. The service only reports success after it independently verifies
+a permanent stop for that biller/customer ID in service-owned storage. A lost race with an edit
+returns a conflict, not an acknowledged disable. The profile fence alone is **pending**:
+if a call is interrupted before the private stop is written and an older client replaces or
+deletes that profile before a retry, the pending fence can be lost. A failed call is not a
+disable receipt. Read the customer again and, if it still exists and should be disabled,
+retry with its current version. After the private stop exists, even a lost success response
+or an old client deleting and recreating the profile cannot re-enable that customer ID.
+Older Portal clients can replace their editable customer row, but those writes cannot make a
+disabled ID eligible for a new draft or invoice. The disable operation does not revoke the
+Portal's existing table permissions or delete the historical invoice's own snapshot.
+
+For a new customer, `details` requires `name`, `currency`, `culture` and `timeZone` (for example,
+`NZD`, `en-NZ` and `Pacific/Auckland`); provide business ID, address or contact fields as needed.
+A list can return fewer matches than the page size, even zero; continue while it returns
+a cursor. Use each token only with the same tool, signed-in biller, filters and page size.
+See [the scope matrix and deployment prerequisites](mcp-workflow-authorization.md).
+
+For a concrete synthetic demonstration, suppose you selected a customer ID from the directory
+and the applicable biller tax is 15%. The following is the `arguments` object for
+`preview_invoice_issue`; it does not send or save anything:
+
+```json
+{
+  "input": {
+    "customerId": "40000000-0000-4000-8000-000000000001",
+    "lines": [{"subject": "Fixture consultation", "unitPriceCents": 10000, "quantity": 2}]
+  }
+}
+```
+
+At that tax rate on tax-exclusive unit prices, expect 20,000 subtotal, 3,000 tax and
+23,000 total in the customer's currency, in minor units. These are example amounts;
+use the server's returned totals, due date and review revision for the selected biller.
+In TEST, substitute the selected synthetic customer’s actual ID. Only after confirmation
+call `issue_invoice` with the same `input`, its review values, and one new operation UUID.
 
 Draft previews calculate invoice totals in memory. Saved drafts retain original
 input in the `InvoiceDraft` table and record the creating principal. A repeat

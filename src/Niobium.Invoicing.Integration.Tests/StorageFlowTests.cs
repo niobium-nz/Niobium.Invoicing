@@ -13,6 +13,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Niobium.Database.StorageTable;
 using Niobium.Invoicing.Authentication;
+using Niobium.Invoicing.Customers;
 using Niobium.Invoicing.Delivery;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Domains;
@@ -39,7 +40,7 @@ public sealed partial class StorageFlowTests
     private static readonly string prefix = "Inv" + Guid.NewGuid().ToString("N");
     private static readonly string[] IntegrationTables =
     [
-        nameof(Invoice), nameof(InvoiceItem), nameof(BillerInvoiceItem), nameof(Billee), nameof(InvoiceDraft),
+        nameof(Invoice), nameof(InvoiceItem), nameof(BillerInvoiceItem), nameof(Billee), nameof(CustomerDisablement), nameof(InvoiceDraft), nameof(InvoiceIssueOperation),
         InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable,
         nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table,
         nameof(OAuthTransaction), nameof(BillerHome),

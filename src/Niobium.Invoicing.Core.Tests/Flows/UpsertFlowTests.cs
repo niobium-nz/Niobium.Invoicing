@@ -21,6 +21,32 @@ public class UpsertFlowTests
     }
 
     [TestMethod]
+    [DataRow("token")]
+    [DataRow("delivered")]
+    public async Task Legacy_frozen_invoice_without_preparation_checkpoint_remains_replayable_after_customer_disable(string marker)
+    {
+        IssuanceScenario scenario = new();
+        await scenario.RunAsync();
+        Invoice old = scenario.Stored!;
+        old.IssuanceState = null;
+        old.IssuanceFingerprint = null;
+        typeof(Invoice).GetProperty(nameof(Invoice.LifecycleData))!.SetValue(old, null);
+        old.Token = marker == "token" ? "synthetic-existing-link" : null;
+        old.Delivered = marker == "delivered" ? DateTimeOffset.UtcNow : null;
+        scenario.Billee.DisabledAt = DateTimeOffset.UtcNow;
+        int writes = scenario.InvoiceWrites;
+        int lineWrites = scenario.ItemWrites;
+        await scenario.RunAsync();
+        scenario.InvoiceWrites.Should().Be(writes);
+        scenario.ItemWrites.Should().Be(lineWrites);
+        scenario.Request.InvoiceItems[0].UnitPriceCents++;
+        Func<Task> changed = () => scenario.RunAsync();
+        (await changed.Should().ThrowAsync<ApplicationException>()).Which.ErrorCode.Should().Be(409);
+        scenario.InvoiceWrites.Should().Be(writes);
+        scenario.ItemWrites.Should().Be(lineWrites);
+    }
+
+    [TestMethod]
     public async Task Existing_items_are_replaced()
     {
         IssuanceScenario scenario = new();
@@ -31,11 +57,35 @@ public class UpsertFlowTests
     }
 
     [TestMethod]
-    public async Task Supplied_billee_does_not_require_customer_lookup()
+    public async Task Trusted_import_accepts_an_unregistered_embedded_customer_but_consults_the_directory()
+    {
+        IssuanceScenario scenario = new()
+        {
+            MissingBillee = true
+        };
+        await scenario.RunAsync(scenario.Billee);
+        scenario.BilleeRepo.Verify(r => r.RetrieveAsync(Billee.BuildPartitionKey(scenario.Request.BillerID),
+            Billee.BuildRowKey(scenario.Request.BilleeID), It.IsAny<IList<string>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        scenario.InvoiceWrites.Should().BeGreaterThan(0);
+    }
+
+    [TestMethod]
+    public async Task Trusted_import_cannot_override_a_disabled_directory_customer_with_an_inline_profile()
     {
         IssuanceScenario scenario = new();
-        await scenario.RunAsync(scenario.Billee);
-        scenario.BilleeRepo.Verify(r => r.RetrieveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IList<string>?>(), It.IsAny<CancellationToken>()), Times.Never);
+        scenario.Billee.DisabledAt = DateTimeOffset.UtcNow;
+        Billee supplied = new()
+        {
+            Biller = scenario.Billee.Biller,
+            ID = scenario.Billee.ID,
+            Name = "Inline",
+            Currency = "NZD",
+            Culture = "en-NZ",
+            TimeZone = "UTC",
+        };
+        Func<Task> action = () => scenario.RunAsync(supplied);
+        (await action.Should().ThrowAsync<ApplicationException>()).Which.ErrorCode.Should().Be(409);
+        scenario.InvoiceWrites.Should().Be(0);
     }
 
     [TestMethod]

@@ -76,7 +76,7 @@ internal static class InvoiceContent
     internal static bool SamePersistedContent(Invoice left, Invoice right) =>
         Fingerprint(left, []) == Fingerprint(right, []) && left.Token == right.Token && left.Delivered == right.Delivered &&
         left.IssuanceState == right.IssuanceState && left.IssuanceOperation == right.IssuanceOperation &&
-        left.IssuanceFingerprint == right.IssuanceFingerprint &&
+        left.IssuanceFingerprint == right.IssuanceFingerprint && left.McpIssueOperation == right.McpIssueOperation &&
         left.IssuanceDefaultParticulars == right.IssuanceDefaultParticulars &&
         left.IssuanceDefaultReference == right.IssuanceDefaultReference &&
         left.IssuanceDefaultPaymentInstructions == right.IssuanceDefaultPaymentInstructions &&

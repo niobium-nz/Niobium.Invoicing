@@ -500,6 +500,30 @@ public partial class Invoice
         set;
     }
 
+    /// <summary>Durable identity of the MCP operation that created this invoice; never an API field.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? McpIssueOperation
+    {
+        get;
+        private set;
+    }
+
+    /// <summary>Associate a new invoice with its server-owned issuance operation. A claimed document cannot change owners.</summary>
+    public void ClaimMcpOperation(Guid operationId)
+    {
+        if (operationId == Guid.Empty)
+            throw new ArgumentException("An issuance operation is required.", nameof(operationId));
+        string key = operationId.ToString("D");
+        if (McpIssueOperation != null && McpIssueOperation != key)
+            throw new InvalidOperationException("The invoice is already associated with a different issuance operation.");
+        McpIssueOperation = key;
+    }
+
+    /// <summary>Recognize this exact biller, management group, invoice ID and persisted operation, never merely a matching row key.</summary>
+    public bool OwnedByMcpOperation(Guid biller, Guid group, long invoiceId, Guid operationId)
+        => operationId != Guid.Empty && Biller == biller && Tenant == group && GetID() == invoiceId
+            && McpIssueOperation == operationId.ToString("D");
+
     /// <summary>Original particulars default used for null request values; excluded from JSON.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? IssuanceDefaultParticulars
