@@ -87,12 +87,13 @@ public class UpsertFlow(
             {
                 throw new ApplicationException(InternalError.BadRequest, "Invoice tenant must match the request.");
             }
-            if (InvoiceContent.IsFrozen(stored) && stored.Billee != request.BilleeID)
+            bool frozen = InvoiceContent.IsFrozen(stored);
+            if (frozen && stored.Billee != request.BilleeID)
             {
                 throw new ApplicationException(InternalError.Conflict, "Notification content is frozen; the customer cannot change.");
             }
             bool changingCustomer = stored.Billee != request.BilleeID;
-            bool completingUnpreparedInvoice = stored.GetPreparationStage() is not (InvoicePreparationStage.Ready or InvoicePreparationStage.Frozen);
+            bool completingUnpreparedInvoice = !frozen && stored.GetPreparationStage() != InvoicePreparationStage.Ready;
             if (changingCustomer || completingUnpreparedInvoice)
             {
                 Billee? directoryCustomer = await billeeRepo.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),

@@ -21,6 +21,32 @@ public class UpsertFlowTests
     }
 
     [TestMethod]
+    [DataRow("token")]
+    [DataRow("delivered")]
+    public async Task Legacy_frozen_invoice_without_preparation_checkpoint_remains_replayable_after_customer_disable(string marker)
+    {
+        IssuanceScenario scenario = new();
+        await scenario.RunAsync();
+        Invoice old = scenario.Stored!;
+        old.IssuanceState = null;
+        old.IssuanceFingerprint = null;
+        typeof(Invoice).GetProperty(nameof(Invoice.LifecycleData))!.SetValue(old, null);
+        old.Token = marker == "token" ? "synthetic-existing-link" : null;
+        old.Delivered = marker == "delivered" ? DateTimeOffset.UtcNow : null;
+        scenario.Billee.DisabledAt = DateTimeOffset.UtcNow;
+        int writes = scenario.InvoiceWrites;
+        int lineWrites = scenario.ItemWrites;
+        await scenario.RunAsync();
+        scenario.InvoiceWrites.Should().Be(writes);
+        scenario.ItemWrites.Should().Be(lineWrites);
+        scenario.Request.InvoiceItems[0].UnitPriceCents++;
+        Func<Task> changed = () => scenario.RunAsync();
+        (await changed.Should().ThrowAsync<ApplicationException>()).Which.ErrorCode.Should().Be(409);
+        scenario.InvoiceWrites.Should().Be(writes);
+        scenario.ItemWrites.Should().Be(lineWrites);
+    }
+
+    [TestMethod]
     public async Task Existing_items_are_replaced()
     {
         IssuanceScenario scenario = new();
