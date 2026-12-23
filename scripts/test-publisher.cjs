@@ -23,14 +23,8 @@ async function authorizePublisher({ github, context, trustedSha, triggeringActor
   }
   const { data } = await github.rest.repos.compareCommits({ owner, repo, base: trustedSha, head: context.sha });
   if (!['ahead', 'identical'].includes(data.status)) throw new Error('Update the deployment branch from main.');
+  // Includes the settings helper and any exact two-file activation staged on immutable main.
   await authenticatePipeline(github, owner, repo, context.sha, trustedSha);
-  // This additional helper controls settings only after the staged workflow has been installed.
-  const settings = async ref => (await github.rest.repos.getContent({
-    owner, repo, ref, path: 'scripts/deployment_identity.py',
-  })).data;
-  const [candidate, reviewed] = await Promise.all([settings(context.sha), settings(trustedSha)]);
-  if (candidate.type !== 'file' || reviewed.type !== 'file' || !candidate.sha || candidate.sha !== reviewed.sha)
-    throw new Error('Identity deployment settings must match reviewed main.');
 }
 
 // GitHub applies any environment rules before starting the job. Verify the

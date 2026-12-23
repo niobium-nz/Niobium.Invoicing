@@ -43,7 +43,7 @@ The package workflow fetches the merge commit and its first parent, then compare
 
 [`scripts/delivery-policy.cjs`](../scripts/delivery-policy.cjs) implements exact-feature-run evidence, readiness status and pre-merge eligibility. It contains no PR-creation path. Its pre-merge check verifies approval of the current head, successful test deployment and a main ancestor without running as an independent production gate. The branch author owns PR creation and reviewer assignment. The agent must additionally handle review comments, including actionable conversation comments that cannot be classified automatically. It must not submit an approval merely to end its own wait for review.
 
-[`pr-readiness.yml`](../.github/workflows/pr-readiness.yml) owns workflow readiness-status writes. Its token permits contents/actions reads and status writes, with no pull-request permission. Its checkout is pinned to `github.workflow_sha`, the immutable main commit defining that controller. It never executes feature code or downloaded artifacts. Feature deployment jobs have no status/PR write permission. The controller checks the run's repository, SHA, push event and workflow path, then compares the Git blob identities of `azure-deploy.yml`, `azure.yaml`, `check-coverage.py` `test-resources.py` and `report-storage-recovery.py` with its trusted main commit. Only then does it accept successful build/deployment jobs, candidate integration and the separate trusted integration step pinned to that same main SHA. Green feature tests cannot replace the reviewed harness, and a failed triggering run cannot borrow success from an older run. If main advances between harness selection and certification, repeat verification against current main.
+[`pr-readiness.yml`](../.github/workflows/pr-readiness.yml) owns workflow readiness-status writes. Its token permits contents/actions reads and status writes, with no pull-request permission. Its checkout is pinned to `github.workflow_sha`, the immutable main commit defining that controller. It never executes feature code or downloaded artifacts. Feature deployment jobs have no status/PR write permission. The controller checks the run's repository, SHA, push event and workflow path, then compares the Git blob identities of `azure-deploy.yml`, `azure.yaml`, `check-coverage.py`, `test-resources.py`, `report-storage-recovery.py` and `deployment_identity.py` with its trusted main commit. Only then does it accept successful build/deployment jobs, candidate integration and the separate trusted integration step pinned to that same main SHA. Green feature tests cannot replace the reviewed harness, and a failed triggering run cannot borrow success from an older run. If main advances between harness selection and certification, repeat verification against current main.
 
 Keep implementation and formal approval in separate sessions. [Native Codex background reviews](https://learn.chatgpt.com/docs/third-party/github) publish code/security findings; their completion is not GitHub approval. The implementation agent must also invoke the separate `pr_approver` agent under the [versioned handoff procedure](pr-approval-handoff.md). That reviewer independently inspects the current change and evidence, verifies its authorized identity/permission, and submits its own formal decision as `5he11` for `niobium-nz` authorship. The implementation agent fixes findings and verifies the recorded review without submitting its own verdict or directing a rubber stamp. Pending review remains active work, not a reason to mark the goal blocked or request repeated owner authorization.
 
@@ -102,6 +102,60 @@ Changes to a protected pipeline must be reviewed before activation. Stage the
 new bytes as data in a separate PR. The main controller can then verify the
 exact replacement against its immutable predecessor. After activation,
 retire the one-time allowance and verify equality with main.
+
+#### Review and activate the MCP workflow publisher pair
+
+This transition stages the exact blobs from publisher proposal
+`fd6d5dc5efc5745cacf66967c6799ef1bb2c805c` as data, following
+[#83 → #84](https://github.com/niobium-nz/Niobium.Invoicing/pull/84) and
+[#100 → #101](https://github.com/niobium-nz/Niobium.Invoicing/pull/101).
+The active workflow and active settings helper are unchanged in the staging PR.
+Neither readiness nor the TEST publisher executes the staged copies. Both read
+only Git blob identities from the immutable, reviewed main commit.
+
+| Active path | Exact predecessor blob | Staged path | Exact replacement blob |
+| --- | --- | --- | --- |
+| `.github/workflows/azure-deploy.yml` | `1260ddf47578dcca077b69f061188620e47ee9dc` | `.github/reviewed-pipelines/azure-deploy.yml` | `edf85f0c0c69037ecd2b6883f11e33c060a405e5` |
+| `scripts/deployment_identity.py` | `81713d9de3f54c08283ff302ddc5ec3fa010aae5` | `.github/reviewed-pipelines/deployment_identity.py` | `de2a2d6442ad1c5ec34bd574e475e102b7f4a01a` |
+
+1. Keep `MCP_OAUTH_WORKFLOW_PERMISSIONS` unset in TEST and PROD during staging and
+   activation. On activation's TEST run, the prepare job still reads the prior
+   trusted-main settings helper. It cannot emit the new permissions output; an
+   empty value is the compatible activation case. Do not use a feature helper
+   for preparation, reinterpret the old OAuth mode, or activate extra grants
+   as part of either infrastructure PR.
+2. Get a normal staging feature run with successful candidate and independent
+   trusted integration against the exact deployed TEST commit, successful
+   `Test deployment verified`, and an independent current-head PR approval.
+   Merge normally; verify the resulting production deployment and read-only
+   checks. Re-read the new main commit; its two active paths must still match the
+   predecessor blobs and its staged copies must match both replacement blobs.
+   If any protected predecessor differs, stop; a newly reviewed stage is required.
+3. From that confirmed main, create a separate activation branch. Install the two
+   exact staged copies at their corresponding active paths byte for byte and remove
+   the staged copies and one-use replacement rule/tests in the same change.
+   Keep the settings helper in the permanent protected file set. Remove only the
+   transitional checks; preserve exact-main equality, ordinary tamper and
+   deployment-evidence tests, and the approved publisher/reviewer requirements.
+   Verify both active blob IDs from the candidate tree before pushing. No other
+   authenticated pipeline definition may differ.
+4. On that exact activation head, require a fresh successful TEST publication,
+   candidate and independently trusted-main integration, and
+   `Test deployment verified` from the immutable staged main controller. Request
+   the designated independent review of the exact head and merge normally only
+   once repository checks, branch currency and approval are confirmed. Verify
+   the resulting production run and read-only checks. Confirm the active blobs on
+   main match the reviewed pair, no staged copy/exception remains, and subsequent
+   head verification again requires exact main definitions.
+5. Keep the existing access modes unchanged until compatible application code
+   and its required tests are ready in each environment. Then use the separate
+   environment-scoped opt-in and verify the exact enabled/disabled discovery and
+   call permissions. Do not grant production issuance merely to make checks pass.
+
+This route authorizes only the pair of pre-reviewed bytes against the full
+predecessor. Half a pair, an additional protected-file change, or a staged file
+from feature fails closed. It does not replace successful real TEST evidence,
+permit posting readiness by hand, or change any GitHub protection.
 
 #### Removing obsolete authorization settings
 
