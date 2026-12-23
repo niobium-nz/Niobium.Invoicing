@@ -84,6 +84,7 @@ public sealed partial class StorageFlowTests
             details = adjusted
         }));
         string updatedVersion = updated.GetProperty("version").GetString()!;
+        Assert.IsTrue(!updated.GetProperty("details").TryGetProperty("email", out var removedEmail) || removedEmail.ValueKind == JsonValueKind.Null);
         Assert.AreNotEqual(version, updatedVersion);
         var stale = await CallCustomer(writer, "disable_customer", new
         {

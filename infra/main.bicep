@@ -168,7 +168,7 @@ var invoiceMcpOAuthSettings = [
 
 var dataStorageAccountName = replace('${appShortName}-${abbrs.storageStorageAccounts}d${environmentName}', '-', '')
 var configuredStorageTables = filter(split(storageTableNames, ','), tableName =>
-  !empty(tableName) && !contains(['invoicedraft', 'billerinvoiceitem', 'billerhome'], toLower(tableName)))
+  !empty(tableName) && !contains(['invoicedraft', 'invoiceissueoperation', 'billerinvoiceitem', 'billerhome'], toLower(tableName)))
 var invoiceMcpOAuthTables = invoiceMcpOAuthCleanupEnabled && !contains(map(configuredStorageTables, tableName => toLower(tableName)), 'oauthtransaction')
   ? ['OAuthTransaction']
   : []
