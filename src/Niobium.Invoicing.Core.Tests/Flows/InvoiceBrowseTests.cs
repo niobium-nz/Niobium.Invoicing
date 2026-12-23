@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Moq;
 using Niobium.Invoicing.Authentication;
+using Niobium.Invoicing.Browsing;
 using Niobium.Invoicing.Customers;
 using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.Domains;
@@ -58,6 +59,40 @@ public sealed class InvoiceBrowseTests
         await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, customer, 51, null, default));
         await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, Guid.Empty, 5, null, default));
         await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, customer, 5, "invalid", default));
+    }
+
+    [TestMethod]
+    [DataRow(null, InvoicePreparationStage.Draft, true)]
+    [DataRow("ready-v1", InvoicePreparationStage.Ready, true)]
+    [DataRow("frozen-v1", InvoicePreparationStage.Frozen, true)]
+    [DataRow("preparing-v1", InvoicePreparationStage.Preparing, false)]
+    [DataRow("retryable-v1", InvoicePreparationStage.Retryable, false)]
+    [DataRow("unsupported-invoice-state", InvoicePreparationStage.Draft, false)]
+    public async Task List_and_details_agree_on_invoice_visibility(string? checkpoint, InvoicePreparationStage stage, bool visible)
+    {
+        IssuanceScenario s = new();
+        Invoice invoice = Invoice.BuildNew(s.Request.InvoiceID, s.Biller, s.Billee);
+        invoice.IssuanceState = checkpoint;
+        s.Stored = invoice;
+        SetPage(s, 5, null, [invoice], null);
+        InvoiceBrowseFlow flow = CreateFlow(s);
+
+        InvoiceBrowsePage list = await flow.ListAsync(s.Request.BillerID, s.Request.Tenant, null, 5, null, default);
+        if (visible)
+        {
+            InvoiceBrowseDetails details = await flow.GetAsync(s.Request.BillerID, s.Request.Tenant, s.Request.InvoiceID, default);
+            Assert.AreEqual(stage, details.Summary.Preparation);
+            Assert.AreEqual(details.Summary, list.Invoices.Single());
+        }
+        else
+        {
+            Assert.IsEmpty(list.Invoices);
+            ApplicationException error = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+                flow.GetAsync(s.Request.BillerID, s.Request.Tenant, s.Request.InvoiceID, default));
+            Assert.AreEqual(404, error.ErrorCode);
+        }
+
+        s.ItemRepo.VerifyNoOtherCalls();
     }
 
     [TestMethod]

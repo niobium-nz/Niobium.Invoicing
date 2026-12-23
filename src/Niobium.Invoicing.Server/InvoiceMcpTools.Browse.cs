@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Niobium.Invoicing.Browsing;
 using Niobium.Invoicing.Flows;
 
 namespace Niobium.Invoicing.Server;

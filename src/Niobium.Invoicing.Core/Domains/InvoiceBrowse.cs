@@ -1,4 +1,4 @@
-using Niobium.Invoicing.Flows;
+using Niobium.Invoicing.Browsing;
 using Niobium.Invoicing.History;
 
 namespace Niobium.Invoicing.Domains;
@@ -9,7 +9,7 @@ public partial class InvoiceDomain
     {
         Invoice invoice = await GetEntityAsync(cancellationToken);
         VerifyOwner(invoice, tenant, biller);
-        InvoiceBrowseSummary? summary = InvoiceBrowseFlow.ProjectVisible(invoice);
+        InvoiceBrowseSummary? summary = ProjectVisible(invoice);
         if (summary == null || summary.InvoiceId != invoiceId)
             throw new ApplicationException(InternalError.NotFound, "Invoice was not found.");
 
@@ -38,5 +38,25 @@ public partial class InvoiceDomain
             invoice.DueBy, invoice.InvoiceCycle, invoice.BillingPeriodStartDay, invoice.BillingPeriodEndDay, invoice.TaxRatePercentile,
             invoice.Reference, invoice.Terms, invoice.PaymentInstructions,
             lines == null ? InvoiceBrowseLineStatus.Unverified : InvoiceBrowseLineStatus.Verified, lines);
+    }
+
+    internal static InvoiceBrowseSummary? ProjectVisible(Invoice invoice)
+    {
+        try
+        {
+            InvoiceLifecycleSnapshot? lifecycle = invoice.ReadLifecycle();
+            if (lifecycle?.SoftDeletion != null)
+                return null;
+            InvoicePreparationStage preparation = lifecycle?.Preparation ?? invoice.GetPreparationStage();
+            if (preparation is InvoicePreparationStage.Preparing or InvoicePreparationStage.Retryable)
+                return null;
+            return new(invoice.GetID(), invoice.Created, invoice.Billee, invoice.BilleeName, invoice.GrandTotalCurrency,
+                invoice.SubtotalCents, invoice.TaxCents, invoice.GrandTotalCents, preparation, lifecycle?.Cancellation != null);
+        }
+        catch (InvalidOperationException)
+        {
+            // Do not expose a row whose visibility may depend on an unsupported state.
+            return null;
+        }
     }
 }

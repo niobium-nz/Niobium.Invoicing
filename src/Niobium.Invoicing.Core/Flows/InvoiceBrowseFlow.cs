@@ -1,33 +1,9 @@
-using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
+using Niobium.Invoicing.Browsing;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Options;
 
 namespace Niobium.Invoicing.Flows;
-
-public sealed record InvoiceBrowseSummary(long InvoiceId, DateTimeOffset IssuedAt, Guid CustomerId, string CustomerName,
-    string Currency, long SubtotalCents, long TaxCents, long GrandTotalCents, InvoicePreparationStage Preparation, bool Cancelled);
-
-public sealed record InvoiceBrowsePage(IReadOnlyList<InvoiceBrowseSummary> Invoices, string? Continuation);
-
-public sealed record InvoiceBrowseLine(long LineId, string Subject, string? Description, int Quantity,
-    string UnitPriceCurrency, long UnitPriceCents, string LineTotalCurrency, long LineTotalCents);
-
-[JsonConverter(typeof(JsonStringEnumConverter<InvoiceBrowseLineStatus>))]
-public enum InvoiceBrowseLineStatus
-{
-    Verified,
-    Unverified,
-}
-
-public sealed record InvoiceBrowseAddress(string? AddressLine1, string? AddressLine2, string? Suburb,
-    string? City, string? State, string? Country, string? PostalCode);
-
-public sealed record InvoiceBrowseDetails(InvoiceBrowseSummary Summary, string BillerName, string? BillerBusinessId,
-    InvoiceBrowseAddress BillerAddress, string? CustomerBusinessId, InvoiceBrowseAddress CustomerAddress,
-    DateTimeOffset? DueBy, int BillingCycle, DateTimeOffset? BillingPeriodStart, DateTimeOffset? BillingPeriodEnd,
-    int TaxRatePercentile, string? Reference, string? Terms, string? PaymentInstructions,
-    InvoiceBrowseLineStatus LineStatus, IReadOnlyList<InvoiceBrowseLine>? Lines);
 
 /// <summary>Enumerates only the caller's biller partition and retrieves no unverified legacy lines.</summary>
 public sealed class InvoiceBrowseFlow(IRepository<Invoice> invoices, IDomainRepository<InvoiceDomain, Invoice> domains,
@@ -53,7 +29,7 @@ public sealed class InvoiceBrowseFlow(IRepository<Invoice> invoices, IDomainRepo
         {
             if (invoice.Biller != biller || invoice.Tenant != tenant || (customerId.HasValue && invoice.Billee != customerId))
                 continue;
-            InvoiceBrowseSummary? summary = ProjectVisible(invoice);
+            InvoiceBrowseSummary? summary = InvoiceDomain.ProjectVisible(invoice);
             if (summary != null)
                 visible.Add(summary);
         }
@@ -70,25 +46,5 @@ public sealed class InvoiceBrowseFlow(IRepository<Invoice> invoices, IDomainRepo
         InvoiceDomain domain = await domains.GetAsync(Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(invoiceId),
             forceLoad: true, cancellationToken: cancellationToken);
         return await domain.BrowseAsync(biller, tenant, invoiceId, cancellationToken);
-    }
-
-    internal static InvoiceBrowseSummary? ProjectVisible(Invoice invoice)
-    {
-        try
-        {
-            InvoiceLifecycleSnapshot? lifecycle = invoice.ReadLifecycle();
-            if (lifecycle?.SoftDeletion != null)
-                return null;
-            InvoicePreparationStage preparation = invoice.GetPreparationStage();
-            if (preparation is InvoicePreparationStage.Preparing or InvoicePreparationStage.Retryable)
-                return null;
-            return new(invoice.GetID(), invoice.Created, invoice.Billee, invoice.BilleeName, invoice.GrandTotalCurrency,
-                invoice.SubtotalCents, invoice.TaxCents, invoice.GrandTotalCents, preparation, lifecycle?.Cancellation != null);
-        }
-        catch (InvalidOperationException)
-        {
-            // Do not expose a row whose visibility may depend on an unsupported state.
-            return null;
-        }
     }
 }

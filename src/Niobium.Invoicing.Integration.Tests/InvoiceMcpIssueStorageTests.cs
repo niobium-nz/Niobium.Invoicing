@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.Authentication;
+using Niobium.Invoicing.Browsing;
 using Niobium.Invoicing.Customers;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
