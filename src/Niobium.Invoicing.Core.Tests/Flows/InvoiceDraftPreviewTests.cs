@@ -28,7 +28,7 @@ public sealed class InvoiceDraftPreviewTests
 
     [TestMethod]
     [DataRow("missing-biller", 404)]
-    [DataRow("missing-customer", 404)]
+    [DataRow("missing-billee", 404)]
     [DataRow("wrong-owner", 400)]
     [DataRow("currency", 400)]
     [DataRow("due-date", 400)]
@@ -44,7 +44,7 @@ public sealed class InvoiceDraftPreviewTests
         switch (invalid)
         {
             case "missing-biller": scenario.MissingBiller = true; break;
-            case "missing-customer": scenario.MissingBillee = true; break;
+            case "missing-billee": scenario.MissingBillee = true; break;
             case "wrong-owner": scenario.Billee.Biller = Guid.NewGuid(); break;
             case "currency": scenario.Billee.Currency = "AUD"; break;
             case "due-date": dueBy = IssuedAt.AddMilliseconds(-1); break;

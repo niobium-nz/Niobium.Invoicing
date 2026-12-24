@@ -3,10 +3,10 @@
 Tracks [#112](https://github.com/niobium-nz/Niobium.Invoicing/issues/112). This path issues
 an invoice without sending it. It does not collect payment, cancel an invoice, or create a recipient link.
 
-1. Use `list_customers` or `get_customer` with the directory permission to select
+1. Use `list_billees` or `get_billee` with the directory permission to select
    an active billee. The tool resolves biller and management group from the signed-in
    account, never from model-supplied owner IDs.
-2. Call `preview_invoice_issue` with the selected `customerId`, lines (subject, description,
+2. Call `preview_invoice_issue` with the selected `billeeId`, lines (subject, description,
    unit price in integer cents, and whole-unit quantity), and any due date, billing cycle,
    billing period start/end, terms or payment instructions. The quote includes the effective due date,
    applied payment instructions, and exact tax, subtotal, total and currency. Correct the input and

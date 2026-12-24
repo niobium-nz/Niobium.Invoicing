@@ -7,7 +7,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows;
 public sealed partial class InvoiceLifecycleTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 14, 12, 0, 0, TimeSpan.Zero);
-    private static CancelInvoiceRequest Cancellation() => new() { Operation = Guid.NewGuid(), Reason = "Customer cancelled the service" };
+    private static CancelInvoiceRequest Cancellation() => new() { Operation = Guid.NewGuid(), Reason = "Billee cancelled the service" };
     private static ReconcileInvoicePaymentHistoryRequest Reconciliation(InvoicePaymentHistory finding) => new()
     {
         Operation = Guid.NewGuid(),

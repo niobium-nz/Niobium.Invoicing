@@ -19,7 +19,7 @@ public sealed partial class OAuthTransactionStorageTests
         const string clientId = "synthetic-client";
         const string read = "invoicing.mcp.read";
         const string both = read + " invoicing.mcp.draft";
-        const string workflow = both + " invoicing.mcp.directory invoicing.mcp.customers invoicing.mcp.issue";
+        const string workflow = both + " invoicing.mcp.directory invoicing.mcp.billees invoicing.mcp.issue";
         string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         byte[] key = RandomNumberGenerator.GetBytes(32);
         var clock = new TestClock();
@@ -82,7 +82,7 @@ public sealed partial class OAuthTransactionStorageTests
             Assert.AreEqual("invalid_grant", (await Renew("not-a-token")).Error);
             Assert.AreEqual("invalid_scope", (await Renew(first, both)).Error);
             OAuthAuthorizationCodeFlow expandedClient = Worker(scopes: workflow);
-            foreach (string added in new[] { InvoiceMcpScopePolicy.Directory, InvoiceMcpScopePolicy.Customers, InvoiceMcpScopePolicy.Issue })
+            foreach (string added in new[] { InvoiceMcpScopePolicy.Directory, InvoiceMcpScopePolicy.Billees, InvoiceMcpScopePolicy.Issue })
                 Assert.AreEqual("invalid_scope", (await Renew(first, read + " " + added, worker: expandedClient)).Error);
             Assert.AreEqual("invalid_scope", (await Renew(first, "offline_access")).Error);
             Assert.AreEqual("invalid_client", await Worker().RevokeAsync(clientId, "wrong", first, Authority(), default));

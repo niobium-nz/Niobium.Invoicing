@@ -40,7 +40,7 @@ public sealed partial class DeployedInvoiceTests
         string[] parts = run.Split('-');
         if (parts.Length != 2 || parts.Any(part => part.Length is < 1 or > 20 || !part.All(Char.IsAsciiDigit)))
             throw new InvalidOperationException("The recovery run must identify the workflow run and attempt.");
-        (tenant, biller, customer) = (RecoveryScope(run, "group"), RecoveryScope(run, "biller"), RecoveryScope(run, "customer"));
+        (tenant, biller, billee) = (RecoveryScope(run, "group"), RecoveryScope(run, "biller"), RecoveryScope(run, "billee"));
         return selected;
     }
 

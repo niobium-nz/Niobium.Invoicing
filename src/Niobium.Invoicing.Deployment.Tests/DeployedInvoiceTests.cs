@@ -29,7 +29,7 @@ public sealed partial class DeployedInvoiceTests
     private static ServiceProvider services = null!;
     private static Guid tenant = Guid.NewGuid();
     private static Guid biller = Guid.NewGuid();
-    private static Guid customer = Guid.NewGuid();
+    private static Guid billee = Guid.NewGuid();
     private static string itemSubject => $"Synthetic CI service {biller:N}";
     private static readonly List<(Guid Biller, long ID)> invoices = [];
     private static readonly HashSet<(Guid Biller, long ID)> notificationFixtures = [];
@@ -191,9 +191,9 @@ public sealed partial class DeployedInvoiceTests
         {
             Tenant = tenant,
             BillerID = biller,
-            BilleeID = customer,
+            BilleeID = billee,
             InvoiceID = id,
-            Billee = Customer(),
+            Billee = BuildFixtureBillee(),
             InvoiceItems = request.InvoiceItems,
             Terms = request.Terms,
             NotifyBillee = false
@@ -234,9 +234,9 @@ public sealed partial class DeployedInvoiceTests
         {
             Tenant = group,
             BillerID = sender,
-            BilleeID = customer,
+            BilleeID = billee,
             InvoiceID = id,
-            Billee = Customer(sender, recipient),
+            Billee = BuildFixtureBillee(sender, recipient),
             InvoiceItems = Request(id).InvoiceItems,
             NotifyBillee = true
         };
@@ -773,7 +773,7 @@ public sealed partial class DeployedInvoiceTests
     private static async Task DeleteOwnedInvoiceRows(Guid owningBiller, long id)
     {
         TableEntity owned = await Read(id, owningBiller);
-        Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == customer, "Refusing to delete an unrelated invoice.");
+        Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == billee, "Refusing to delete an unrelated invoice.");
         bool ownsScopedFixture = scopedItemFixtures.Contains((owningBiller, id));
         bool scoped = InvoiceCheckpoint.HasBillerScopedItems(owned);
         Assert.IsTrue(ownsScopedFixture || !scoped,
@@ -782,8 +782,8 @@ public sealed partial class DeployedInvoiceTests
             "Scoped fixture preparation must resolve before cleanup.");
         await InvoicePaymentFixture.RemoveAsync(tables.GetTableClient(InvoicePaymentFixture.PaymentsTable),
             tables.GetTableClient(InvoicePaymentFixture.PostingsTable), tables.GetTableClient(InvoicePaymentIndexFixture.Table),
-            owned, owningBiller, id, customer, () => InvoiceHistoryFixture.RemoveAsync(tables.GetTableClient(InvoiceHistoryFixture.RevisionsTable),
-            tables.GetTableClient(InvoiceHistoryFixture.PartsTable), owned, owningBiller, id, customer, async () =>
+            owned, owningBiller, id, billee, () => InvoiceHistoryFixture.RemoveAsync(tables.GetTableClient(InvoiceHistoryFixture.RevisionsTable),
+            tables.GetTableClient(InvoiceHistoryFixture.PartsTable), owned, owningBiller, id, billee, async () =>
             {
                 TableClient items = tables.GetTableClient(nameof(InvoiceItem));
                 List<(TableClient Table, TableEntity Row)> ownedItems = [];
@@ -834,7 +834,7 @@ public sealed partial class DeployedInvoiceTests
             Currency = "NZD",
             Culture = "en-NZ",
             TimeZone = "Pacific/Auckland"
-        }, Customer(owningBiller, recipient));
+        }, BuildFixtureBillee(owningBiller, recipient));
         InvoiceItem[] lines = legacyFrozen ? Request(id).InvoiceItems.ToArray() : [];
         if (legacyFrozen)
         {
@@ -860,12 +860,12 @@ public sealed partial class DeployedInvoiceTests
         return id;
     }
 
-    private static Billee Customer(Guid? issuer = null, string? recipient = null) => new() { Biller = issuer ?? biller, ID = customer, Name = "Synthetic CI customer", Email = recipient ?? "unused@example.invalid", Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland" };
+    private static Billee BuildFixtureBillee(Guid? issuer = null, string? recipient = null) => new() { Biller = issuer ?? biller, ID = billee, Name = "Synthetic CI customer", Email = recipient ?? "unused@example.invalid", Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland" };
     private static IssueInvoiceRequest Request(long id) => new()
     {
         Tenant = tenant,
         BillerID = biller,
-        BilleeID = customer,
+        BilleeID = billee,
         InvoiceID = id,
         Terms = "<script>literal</script>",
         InvoiceItems = [new InvoiceItem { Invoice = Invoice.ParseID(id), ID = 1, Subject = itemSubject, UnitPriceCents = 10000, Quantity = 1, UnitPriceCurrency = "NZD", LineTotalCurrency = "NZD" }]

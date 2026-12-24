@@ -1,13 +1,13 @@
 using Azure;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Flows;
 using System.Net;
 
 namespace Niobium.Invoicing.Drafts;
 
 public sealed class InvoiceDraftDomain(Lazy<IRepository<InvoiceDraft>> repository,
-    IEnumerable<IDomainEventHandler<IDomain<InvoiceDraft>>> handlers, Lazy<IRepository<Billee>> customers, TimeProvider clock,
-    CustomerDisablementStore disablements)
+    IEnumerable<IDomainEventHandler<IDomain<InvoiceDraft>>> handlers, Lazy<IRepository<Billee>> billees, TimeProvider clock,
+    BilleeDisablementStore disablements)
     : GenericDomain<InvoiceDraft>(repository, handlers)
 {
     internal async Task<SavedInvoiceDraft> ReadAsync(Guid biller, Guid group, Guid draftId, CancellationToken cancellationToken)
@@ -20,7 +20,7 @@ public sealed class InvoiceDraftDomain(Lazy<IRepository<InvoiceDraft>> repositor
     internal async Task<SavedInvoiceDraft> CreateAsync(Guid biller, Guid group, Guid draftId, Guid actor,
         InvoiceDraftContent content, CancellationToken cancellationToken)
     {
-        if (actor == Guid.Empty || content == null || content.CustomerId == Guid.Empty || content.Lines == null
+        if (actor == Guid.Empty || content == null || content.BilleeId == Guid.Empty || content.Lines == null
             || content.Lines.Count is < 1 or > InvoiceDraftPreviewFlow.MaximumLines
             || content.Lines.Any(item => item?.Subject == null))
             throw new ApplicationException(InternalError.BadRequest, "A billee and between 1 and 100 draft items are required.");
@@ -30,11 +30,11 @@ public sealed class InvoiceDraftDomain(Lazy<IRepository<InvoiceDraft>> repositor
         if (existing != null)
             return ReadReplay(existing, proposed);
 
-        Billee? customer = await customers.Value.RetrieveAsync(Billee.BuildPartitionKey(biller),
-            Billee.BuildRowKey(content.CustomerId), cancellationToken: cancellationToken);
-        if (customer == null || customer.Biller != biller || customer.ID != content.CustomerId)
+        Billee? billee = await billees.Value.RetrieveAsync(Billee.BuildPartitionKey(biller),
+            Billee.BuildRowKey(content.BilleeId), cancellationToken: cancellationToken);
+        if (billee == null || billee.Biller != biller || billee.ID != content.BilleeId)
             throw new ApplicationException(InternalError.NotFound, "The draft billee is unavailable.");
-        DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(customer, cancellationToken);
+        DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(billee, cancellationToken);
         if (disabledAt.HasValue)
             throw new ApplicationException(InternalError.NotFound, "The draft billee is unavailable.");
 

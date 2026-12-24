@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using Niobium.Finance;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Items;
@@ -45,7 +45,7 @@ internal sealed class IssuanceScenario
     {
         get;
     }
-    internal CustomerDisablementStore Disablements { get; } = new(Mock.Of<IRepository<CustomerDisablement>>());
+    internal BilleeDisablementStore Disablements { get; } = new(Mock.Of<IRepository<BilleeDisablement>>());
     internal Mock<IRepository<Billee>> BilleeRepo { get; } = new(MockBehavior.Strict);
     internal Mock<IProfileService<Biller>> Profiles { get; } = new(MockBehavior.Strict);
     internal int InvoiceWrites
@@ -116,7 +116,7 @@ internal sealed class IssuanceScenario
             InvoiceItems = [new InvoiceItem { Invoice = Invoice.ParseID(id), ID = 1, Subject = "Synthetic service", UnitPriceCurrency = "NZD", UnitPriceCents = 10000, Quantity = 1, LineTotalCurrency = "NZD" }]
         };
         Biller = new Biller { PartitionKey = tenant, RowKey = biller, BusinessName = "Synthetic biller", Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland", Country = "NZ", TaxRatePercentile = 1500, PaymentInstructions = "Bank transfer" };
-        Billee = new Billee { Biller = biller, ID = billee, Name = "Synthetic customer", Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland", Country = "NZ", Email = "recipient@example.invalid" };
+        Billee = new Billee { Biller = biller, ID = billee, Name = "Synthetic billee", Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland", Country = "NZ", Email = "recipient@example.invalid" };
 
         Profiles.Setup(p => p.RetrieveAsync(tenant, biller, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Guid _, Guid __, bool ___, CancellationToken token) => { Seen(token); return MissingBiller ? null : Biller; });

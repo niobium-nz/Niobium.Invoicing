@@ -4,7 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Browsing;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.History;
@@ -67,12 +67,12 @@ public sealed partial class StorageFlowTests
             Assert.AreEqual(9600L, line.LineTotalCents);
 
             IServiceProvider services = host!.Services;
-            IRepository<Billee> customers = services.GetRequiredService<IRepository<Billee>>();
-            Billee? customer = await customers.RetrieveAsync(Billee.BuildPartitionKey(fixture.BillerID), Billee.BuildRowKey(fixture.BilleeID));
-            Assert.IsNotNull(customer);
-            CustomerDirectoryFlow directory = services.GetRequiredService<CustomerDirectoryFlow>();
+            IRepository<Billee> billees = services.GetRequiredService<IRepository<Billee>>();
+            Billee? billee = await billees.RetrieveAsync(Billee.BuildPartitionKey(fixture.BillerID), Billee.BuildRowKey(fixture.BilleeID));
+            Assert.IsNotNull(billee);
+            BilleeDirectoryFlow directory = services.GetRequiredService<BilleeDirectoryFlow>();
             await directory.DisableAsync(fixture.BillerID, fixture.Tenant, fixture.BillerID,
-                fixture.BilleeID, customer.ETag!, default);
+                fixture.BilleeID, billee.ETag!, default);
             JsonElement retry = await InvokeAsync("issue_invoice", arguments);
             Assert.AreEqual(first.GetRawText(), retry.GetRawText());
             Assert.AreEqual(invoice.ETag, (await ReadMcpInvoiceAsync(fixture.BillerID, id))!.ETag);
@@ -316,7 +316,7 @@ public sealed partial class StorageFlowTests
         new InvoiceIssueOperationDomain(services.GetRequiredService<IRepository<InvoiceIssueOperation>>(),
             services.GetRequiredService<IRepository<Invoice>>(), clock),
         services.GetRequiredService<IRepository<Billee>>(), services.GetRequiredService<IProfileService<Biller>>(),
-        services.GetRequiredService<CustomerDirectoryFlow>(),
+        services.GetRequiredService<BilleeDirectoryFlow>(),
         services.GetRequiredService<IssueFlow>(), clock);
 
     private static async Task<IssueInvoiceRequest> IssueFixtureAsync()

@@ -15,9 +15,9 @@ public sealed partial class StorageFlowTests
     {
         IssueInvoiceRequest request = await NewRequest();
         Biller owner = profiles[(request.Tenant, request.BillerID)];
-        Billee customer = (await host!.Services.GetRequiredService<IRepository<Billee>>().RetrieveAsync(request.BillerID.ToString(), request.BilleeID.ToString()))!;
+        Billee billee = (await host!.Services.GetRequiredService<IRepository<Billee>>().RetrieveAsync(request.BillerID.ToString(), request.BilleeID.ToString()))!;
         IRepository<Invoice> invoices = host.Services.GetRequiredService<IRepository<Invoice>>();
-        await invoices.CreateAsync([Invoice.BuildNew(request.InvoiceID, owner, customer)]);
+        await invoices.CreateAsync([Invoice.BuildNew(request.InvoiceID, owner, billee)]);
         var domains = host.Services.GetRequiredService<IDomainRepository<InvoiceDomain, Invoice>>();
         InvoiceDomain domain = await domains.GetAsync(Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID), forceLoad: true);
         await domain.EnsureAccessTokenAsync("synthetic-legacy-history-key", default);

@@ -125,7 +125,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
                 Created = Invoice.ParseID(20250101010101),
                 BillerName = "Acme Ltd",
                 Billee = billee,
-                BilleeName = "John Customer",
+                BilleeName = "John Billee",
                 GrandTotalCurrency = currency,
                 SubtotalCurrency = currency,
                 TaxCurrency = currency,

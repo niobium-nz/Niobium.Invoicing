@@ -109,11 +109,11 @@ public sealed partial class DeployedInvoiceTests
         await AssertEmptyItemPartition(nameof(InvoiceItem), invoiceKey);
         await AssertEmptyItemPartition(nameof(BillerInvoiceItem), BillerInvoiceItem.BuildPartitionKey(owner, id));
 
-        Billee fixtureCustomer = Customer(owner, String.Empty);
-        fixtureCustomer.Name = "Synthetic scoped pilot customer " + customer.ToString("N");
-        fixtureCustomer.Currency = currency!;
-        TableClient customers = tables.GetTableClient(nameof(Billee));
-        await services.GetRequiredService<IRepository<Billee>>().CreateAsync([fixtureCustomer], replaceIfExist: false);
+        Billee fixtureBillee = BuildFixtureBillee(owner, String.Empty);
+        fixtureBillee.Name = "Synthetic scoped pilot billee " + billee.ToString("N");
+        fixtureBillee.Currency = currency!;
+        TableClient billees = tables.GetTableClient(nameof(Billee));
+        await services.GetRequiredService<IRepository<Billee>>().CreateAsync([fixtureBillee], replaceIfExist: false);
         HttpStatusCode? status = null;
         bool requestStarted = false;
         try
@@ -134,13 +134,13 @@ public sealed partial class DeployedInvoiceTests
         {
             TableClient parents = tables.GetTableClient(nameof(Invoice));
             NullableResponse<TableEntity> observed = await parents.GetEntityIfExistsAsync<TableEntity>(billerKey, invoiceKey);
-            bool mayRemoveCustomer = !requestStarted
+            bool mayRemoveBillee = !requestStarted
                 || (!observed.HasValue && status is HttpStatusCode.BadRequest or HttpStatusCode.NotFound
                     or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden);
             if (observed.HasValue)
             {
                 TableEntity saved = observed.Value;
-                Assert.IsTrue(saved.GetGuid(nameof(Invoice.Billee)) == customer
+                Assert.IsTrue(saved.GetGuid(nameof(Invoice.Billee)) == billee
                     && saved.GetGuid(nameof(Invoice.Tenant)) == group
                     && saved.GetString(nameof(Invoice.Terms)) == marker,
                     "The pilot runner may clean up only its own invoice.");
@@ -151,17 +151,17 @@ public sealed partial class DeployedInvoiceTests
                     await DeleteOwnedInvoice(owner, id);
                     Assert.IsTrue(invoices.Remove((owner, id)));
                     Assert.IsTrue(scopedItemFixtures.Remove((owner, id)));
-                    mayRemoveCustomer = true;
+                    mayRemoveBillee = true;
                 }
             }
-            if (mayRemoveCustomer)
+            if (mayRemoveBillee)
             {
-                TableEntity createdCustomer = (await customers.GetEntityAsync<TableEntity>(billerKey, Billee.BuildRowKey(customer))).Value;
-                Assert.IsTrue(createdCustomer.GetString(nameof(Billee.Name)) == fixtureCustomer.Name
-                    && createdCustomer.ETag != ETag.All && !String.IsNullOrWhiteSpace(createdCustomer.ETag.ToString()),
-                    "Customer cleanup requires the fixture identity and observed version.");
-                Response removed = await customers.DeleteEntityAsync(
-                    createdCustomer.PartitionKey, createdCustomer.RowKey, createdCustomer.ETag);
+                TableEntity createdBillee = (await billees.GetEntityAsync<TableEntity>(billerKey, Billee.BuildRowKey(billee))).Value;
+                Assert.IsTrue(createdBillee.GetString(nameof(Billee.Name)) == fixtureBillee.Name
+                    && createdBillee.ETag != ETag.All && !String.IsNullOrWhiteSpace(createdBillee.ETag.ToString()),
+                    "Billee cleanup requires the fixture identity and observed version.");
+                Response removed = await billees.DeleteEntityAsync(
+                    createdBillee.PartitionKey, createdBillee.RowKey, createdBillee.ETag);
                 Assert.AreEqual((int)HttpStatusCode.NoContent, removed.Status);
             }
             else

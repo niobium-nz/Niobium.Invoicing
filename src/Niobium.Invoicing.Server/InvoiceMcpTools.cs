@@ -52,7 +52,7 @@ internal sealed partial class InvoiceMcpTools
     [McpServerTool(Name = "preview_invoice_draft", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Calculate a new invoice draft for one of the signed-in biller's billees using current tax and currency settings.")]
     public static async Task<InvoiceDraftPreview> PreviewAsync(
-        [Description("The existing billee identifier.")] Guid customerId,
+        [Description("The existing billee identifier.")] Guid billeeId,
         [Description("One to 100 lines with unit price in cents and whole-unit quantity.")] IReadOnlyList<InvoiceDraftLine> lines,
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken,
         [Description("Optional ISO 8601 due time. The default is seven days from today.")] DateTimeOffset? dueBy = null)
@@ -61,7 +61,7 @@ internal sealed partial class InvoiceMcpTools
         InvoiceDraftPreviewFlow flow = context.Services!.GetRequiredService<InvoiceDraftPreviewFlow>();
         try
         {
-            return await flow.RunAsync(biller, tenant, customerId, lines, dueBy, cancellationToken);
+            return await flow.RunAsync(biller, tenant, billeeId, lines, dueBy, cancellationToken);
         }
         catch (ApplicationException failure) when (failure.ErrorCode is 403 or 404 or 409)
         {
