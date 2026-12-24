@@ -48,8 +48,6 @@ public class UpsertFlow(
         Guid? mcpOperation, Biller? reviewedBiller, CancellationToken cancellationToken)
     {
         InvoiceValidation.ValidateRequest(request);
-        if (mcpOperation != null && !itemRepo.UseBillerScopedItemsForNewInvoices)
-            throw new ApplicationException(InternalError.Forbidden, "New MCP issuance requires biller-scoped invoice items.");
         InvoiceDomain domain = await invoiceRepo.GetAsync(
             Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID),
             forceLoad: true, cancellationToken: cancellationToken);
@@ -58,6 +56,8 @@ public class UpsertFlow(
         {
             if (!stored.OwnedByMcpOperation(request.BillerID, request.Tenant, request.InvoiceID, mcpOperation.Value))
                 throw new ApplicationException(InternalError.Conflict, "Invoice identifier is held by another operation.");
+            if (InvoiceItemStore.GetLayout(stored) != InvoiceItemLayout.BillerScoped)
+                throw new ApplicationException(InternalError.Conflict, "The MCP allocation does not select biller-scoped invoice items.");
             if (stored.GetPreparationStage() is InvoicePreparationStage.Ready or InvoicePreparationStage.Frozen)
                 return;
             // An exact retry must keep the original customer snapshot and preparation fingerprint.
@@ -114,7 +114,8 @@ public class UpsertFlow(
         {
             Reason = request.ChangeReason?.Trim() ?? caller.Reason
         });
-        bool initializeScopedItems = stored == null && itemRepo.UseBillerScopedItemsForNewInvoices;
+        // MCP always claims isolated line storage from its first committed preparation.
+        bool initializeScopedItems = stored == null && (mcpOperation.HasValue || itemRepo.UseBillerScopedItemsForNewInvoices);
         InvoiceItem[] existing;
         if (initializeScopedItems)
         {

@@ -1,10 +1,8 @@
 using Azure;
-using Microsoft.Extensions.Configuration;
 using Moq;
 using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
-using Niobium.Invoicing.Items;
 
 namespace Niobium.Invoicing.Core.Tests.Drafts;
 
@@ -89,6 +87,21 @@ public sealed class InvoiceIssueOperationDomainTests
         f.Invoices.VerifyNoOtherCalls();
     }
 
+    [TestMethod]
+    public async Task Matching_marker_on_a_legacy_parent_cannot_be_completed_or_reallocated()
+    {
+        Scenario f = new();
+        InvoiceIssueOperation original = f.Operation(f.Id);
+        f.MockCheckpointReads(original);
+        Invoice legacy = f.Parent(f.Id, f.Intent.OperationId);
+        legacy.SetPreparationStage(InvoicePreparationStage.Ready);
+        f.MockParent(f.Id, legacy);
+        ApplicationException denied = await Assert.ThrowsExactlyAsync<ApplicationException>(() => f.Domain.ResolveAsync(f.Intent, default));
+        Assert.AreEqual(409, denied.ErrorCode);
+        f.Operations.Verify(r => r.RetrieveAsync(It.IsAny<string>(), It.IsAny<string>(), null, It.IsAny<CancellationToken>()), Times.Once);
+        f.Operations.VerifyNoOtherCalls();
+    }
+
     private sealed class Scenario
     {
         private static readonly DateTimeOffset Now = new(2026, 11, 30, 0, 0, 0, TimeSpan.Zero);
@@ -109,14 +122,7 @@ public sealed class InvoiceIssueOperationDomainTests
                 null, quoteRevision);
             Mock<TimeProvider> clock = new();
             clock.Setup(c => c.GetUtcNow()).Returns(Now);
-            fixtures.Options.UseBillerScopedItemsForNewInvoices = true;
-            InvoiceItemStore items = new(fixtures.ItemRepo.Object, Mock.Of<IRepository<BillerInvoiceItem>>(),
-                Microsoft.Extensions.Options.Options.Create(fixtures.Options),
-                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["AZURE_FUNCTIONS_ENVIRONMENT"] = "test",
-                }).Build());
-            Domain = new(Operations.Object, Invoices.Object, items, clock.Object);
+            Domain = new(Operations.Object, Invoices.Object, clock.Object);
         }
 
         internal InvoiceIssueOperation Operation(long id)

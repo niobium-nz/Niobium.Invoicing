@@ -74,8 +74,11 @@ parent row. The TEST pilot pairs the initial scope selection with the
 first committed preparation proposal, before the first line write.
 It checks that the prospective scoped partition is empty and uses the
 saved checkpoint to complete and retry preparation. A scoped write conflict
-keeps the preparation fenced for recovery. Production creates new invoices
-on the legacy layout.
+keeps the preparation fenced for recovery. Production ordinary HTTP/queue
+issuance creates new invoices on the legacy layout. New MCP issuance selects
+the scoped layout from its first committed preparation in either environment,
+without migrating any existing invoice; recovered MCP allocations reject a
+matching parent that does not select scoped lines.
 [Item store](../src/Niobium.Invoicing.Core/Items/InvoiceItemStore.cs) ·
 [Checkpoint](invoice-lifecycle.md#representation-and-compatibility)
 

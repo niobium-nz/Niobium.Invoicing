@@ -372,7 +372,9 @@ composing the storage table list, including deployments with a
 `STORAGE_TABLE_NAMES` override. It sets
 `BillingOptions__UseBillerScopedItemsForNewInvoices` from the deployment
 environment. TEST pilots scoped issuance and production uses the legacy
-layout for new invoices. The deployed pilot uses the configured TEST biller
+layout for ordinary new HTTP or queue invoices. New MCP issuance always selects
+biller-scoped storage regardless of the pilot; the separately granted MCP issue
+scope controls its availability. The deployed pilot uses the configured TEST biller
 and its existing management-group profile with a temporary customer.
 [MCP configuration](invoice-mcp.md) · [Item storage pilot](invoice-item-isolation.md#staged-rollout-and-rollback)
 
