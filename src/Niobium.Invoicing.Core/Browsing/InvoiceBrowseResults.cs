@@ -27,5 +27,9 @@ public sealed record InvoiceBrowseDetails(InvoiceBrowseSummary Summary, string B
     InvoiceBrowseLineStatus LineStatus, IReadOnlyList<InvoiceBrowseLine>? Lines)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public InvoiceHtmlLink? HtmlView { get; init; }
+    public InvoiceHtmlLink? HtmlView
+    {
+        get;
+        init;
+    }
 }

@@ -124,7 +124,7 @@ public sealed partial class StorageFlowTests
         Assert.AreNotEqual(previewHandle, invoiceHandle);
         (int actualStatus, string? actualHtml, _) = await Browser(invoiceHandle);
         Assert.AreEqual(200, actualStatus);
-        Assert.AreEqual(await host.Services.GetRequiredService<HTMLFlow>().RunForBillerAsync(fixture.BillerID, fixture.Tenant, id, default), actualHtml);
+        Assert.AreEqual(await host!.Services.GetRequiredService<HTMLFlow>().RunForBillerAsync(fixture.BillerID, fixture.Tenant, id, default), actualHtml);
         StringAssert.Contains(actualHtml!, "Visible &lt;synthetic&gt; service");
         Assert.IsFalse(actualHtml!.Contains("Preview — not issued", StringComparison.Ordinal));
         Assert.AreEqual(issued.ETag, (await ReadMcpInvoiceAsync(fixture.BillerID, id))!.ETag);

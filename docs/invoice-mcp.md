@@ -1,5 +1,11 @@
 # Invoice MCP
 
+For a browser document preview, pass `includeHtmlLink: true` to
+`preview_invoice_issue`; for an actual saved invoice, pass that option to
+`get_invoice`. The returned private HTML link expires after 30 minutes, is not
+a recipient delivery link, and creates no invoice, durable draft or email.
+See [visual links](mcp-invoice-issuance.md#visual-links).
+
 The Invoicing MCP endpoint lets a signed-in biller inspect invoice status,
 preview totals and save and retrieve drafts. With explicit additional grants it also
 manages the biller's billee directory, issues an invoice without emailing it, and
