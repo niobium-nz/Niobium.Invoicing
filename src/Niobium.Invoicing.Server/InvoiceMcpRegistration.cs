@@ -131,6 +131,7 @@ public sealed partial class InvoiceMcpOAuthBrowser
             <main><p class="brand">Niobium Invoicing</p>
             <h1>Register as a biller</h1>
             <p>Registration is free. Your billing details appear on invoices. You only need to register once.</p>
+            <p>After registration, you can return to {{ConnectingAppName(new Uri(request.RedirectUri))}} to finish connecting.</p>
             {{RequestedWorkflowPermissions(request.Scope)}}
             <form method="post" action="/oauth/register">
             """);

@@ -1,11 +1,56 @@
 using System.Security.Cryptography;
+using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Niobium.Invoicing.Authentication;
 
 namespace Niobium.Invoicing.Server;
 
 public sealed partial class InvoiceMcpOAuthBrowser
 {
+    private static bool IsChatGptCallback(Uri callback)
+        => callback.Scheme == Uri.UriSchemeHttps && callback.IsDefaultPort
+            && callback.IdnHost == "chatgpt.com" && callback.AbsolutePath == "/connector_platform_oauth_redirect";
+
+    private static string ConnectingAppName(Uri callback) => IsChatGptCallback(callback) ? "ChatGPT" : "the connecting app";
+
+    // This page confirms the local authentication and grant, never the client's
+    // subsequent code redemption. The only outgoing URL is the validated callback.
+    private static ContentResult CompletionPage(HttpResponse response, string destination)
+    {
+        Uri callback = new(destination);
+        bool chatGpt = IsChatGptCallback(callback);
+        string name = ConnectingAppName(callback);
+        string origin = callback.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped);
+        string style = PageStyle(response, origin);
+        string next = chatGpt
+            ? "ChatGPT may return you to the Plugins page. Check that Niobium Invoicing is connected there."
+            : "Check the connection status in the app you return to.";
+        return new ContentResult
+        {
+            StatusCode = StatusCodes.Status200OK,
+            ContentType = "text/html; charset=utf-8",
+            Content = $$"""
+                <!doctype html>
+                <html lang="en">
+                <meta charset="utf-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <title>Signed in successfully · Niobium Invoicing</title>
+                {{style}}
+                <main>
+                  <p class="brand">Niobium Invoicing</p>
+                  <h1>Signed in successfully</h1>
+                  <p>Your account has been verified and the requested Invoicing access has been authorized.</p>
+                  <p>Continue to {{name}} to finish connecting. {{next}}</p>
+                  <p><a class="continue" rel="noreferrer" href="{{HtmlEncoder.Default.Encode(destination)}}">Continue to {{name}}</a></p>
+                  <p class="destination">You’ll return to <strong>{{HtmlEncoder.Default.Encode(origin)}}</strong>.</p>
+                  <p>If the link expires (two minutes), restart the connection in {{name}}.</p>
+                </main>
+                </html>
+                """,
+        };
+    }
+
     private static string RequestedWorkflowPermissions(string scopes)
     {
         string[] granted = scopes.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -48,6 +93,10 @@ public sealed partial class InvoiceMcpOAuthBrowser
             textarea { resize: vertical }
             button { background: #00665d; color: white; font-weight: 650; border: 0; cursor: pointer }
             button:hover { background: #004c45 }
+            a.continue { display: block; text-align: center; text-decoration: none; background: #00665d;
+              color: white; font-weight: 650; padding: .75rem .8rem; border-radius: .5rem }
+            a.continue:hover { background: #004c45 }
+            .destination { color: #435d70; font-size: .95rem }
             button[value=cancel] { background: transparent; color: #175365 }
             button[value=cancel]:hover { background: #edf4f7 }
             :focus-visible { outline: 3px solid #2162ca; outline-offset: 3px }

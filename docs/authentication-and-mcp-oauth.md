@@ -46,8 +46,13 @@ sequenceDiagram
         ID-->>Policy: Confirm saved profile
     end
     Policy-->>AS: Authorized service identity and bounded grant
-    AS-->>Browser: Redirect to exact callback with code, state and iss
-    Browser-->>Client: Authorization response
+    alt Browser accepts HTML
+        AS-->>Browser: Signed in successfully, Continue to client
+        Browser->>Client: User follows exact callback with code, state and iss
+    else Non-HTML client
+        AS-->>Browser: 303 to exact callback with code, state and iss
+        Browser-->>Client: Authorization response
+    end
     Client->>AS: POST code, redirect_uri, resource and code_verifier
     AS->>AS: Validate binding and atomically redeem code once
     AS-->>Client: Invoicing access token JSON response
@@ -63,6 +68,35 @@ and [verified email](identity-business-binding.md#sign-up-or-return-with-a-verif
 for registered apps. Store only the challenge handle and a browser-bound
 digest of the submitted address in the pending transaction. Clear both
 when the user enters registration or completes authorization.
+
+### A visible sign-in result
+
+Returning directly to the ChatGPT Plugins page after submitting a valid email
+code did not tell a biller whether authentication had succeeded
+([#123](https://github.com/niobium-nz/Niobium.Invoicing/issues/123)). The Invoicing
+server now tells a browser that explicitly accepts HTML when the account has
+signed in and access has been authorized. This applies to password and email
+sign-in and successful first registration. The **Continue to ChatGPT** (or
+connecting app) link takes the user to the already validated registered callback.
+The page stays visible until the user chooses Continue, without scripts or a
+timed redirect. Continue within the existing two-minute code lifetime; restart
+the connection if it expires.
+
+The message describes successful Invoicing authentication and authorization,
+not successful redemption of the code by ChatGPT. The provider controls the
+subsequent callback page. ChatGPT may land on Plugins; check the private
+plugin's connection status there. Invoicing does not claim the plugin is
+connected until the client finishes its own token exchange. Explicit non-HTML
+clients retain the existing HTTP 303 response; OAuth cancellation/errors also
+retain their existing behavior. No separate consent or permission is added.
+The single-use code, original state and issuer use the same URL-building path,
+unchanged PKCE/client validation and expiry. The HTML response retains
+no-store, no-referrer, CSP and the existing transaction-cookie deletion. No
+credentials, Identity assertion or access token appear in the completion page.
+This browser handoff is allowed by
+[RFC 6749 §3.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.1)
+and preserves the POST-to-GET credential boundary described in
+[RFC 9700 §4.12](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.12).
 
 Validate the client and callback **before** redirecting to login. An invalid or unknown callback must not receive an OAuth error redirect. Bind the browser transaction to the validated request and protect completion against tampering and login CSRF. Keep assertions and credentials out of callback URLs. Only the authorization code, preserved state and consistent issuer belong in the successful client callback.
 
@@ -148,10 +182,10 @@ and the callback displayed for that private plugin. No dynamic registration URL 
 | Route | Behavior |
 | --- | --- |
 | `GET /oauth/authorize` | Validate the client, callback, resource, requested scopes and S256 challenge before displaying the form. |
-| `POST /oauth/login` | Authenticate the selected app and check the user’s billing profile. Show registration when absent, otherwise complete the verified callback. |
+| `POST /oauth/login` | Authenticate the selected app and check the user’s billing profile. Show registration when absent; otherwise show the completion link to the verified callback for HTML browsers or return HTTP 303. |
 | `POST /oauth/token` | [Redeem the authorization code](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthToken.cs) once for an MCP access token. Confidential clients also receive a rotating refresh token and can use the `refresh_token` grant. |
 | `POST /oauth/revoke` | Authenticate the confidential client and revoke a refresh session. |
-| `POST /oauth/register` | Validate browser and CSRF state, register the first-time user or cancel, then return to the registered callback. |
+| `POST /oauth/register` | Validate browser and CSRF state, register the first-time user or cancel, then show the same completion link or redirect to the registered callback. |
 | `POST /biller/registration` | [Register the authenticated user](identity-business-binding.md#register-a-biller) using their Identity assertion. |
 | `POST /token` | [Exchange an Identity assertion](identity-business-binding.md) for application access. This exchange rejects MCP scopes and its token cannot authorize MCP. |
 | `GET /.well-known/oauth-authorization-server` | Publish the configured issuer, authorization and token URLs, S256 support and client authentication methods. |
