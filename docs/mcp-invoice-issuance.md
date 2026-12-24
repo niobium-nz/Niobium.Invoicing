@@ -51,9 +51,13 @@ actual invoice link stores only the owned invoice identity and rechecks ownershi
 visibility and verified committed lines at each GET. Unavailable or unverified
 historical line evidence does not expose other billers' legacy rows.
 
-The browser route `/invoice-views/{handle}` returns no-store HTML, does not
-redirect to a recipient credential, and never issues or sends anything. Only
-digest keys are stored, never the raw handle. Expired links return 404 immediately;
+The browser link uses an opaque URL fragment (`/invoice-views#…`). Its
+same-origin opening page submits only the random capability in a bounded form
+POST and displays the server-rendered HTML. The fragment is never in an HTTP
+request path/query/referrer or request-URL telemetry. The route returns
+no-store HTML, does not redirect to a recipient credential, and never issues
+or sends anything. The private cache stores only digest keys, never the raw
+handle. Expired links return 404 immediately;
 a bounded rotating cleanup frees expired preview/header/part rows with exact
 ETags. The original recipient and key-protected debug routes are unchanged.
 Existing biller data and invoice history are not changed by either link. If a

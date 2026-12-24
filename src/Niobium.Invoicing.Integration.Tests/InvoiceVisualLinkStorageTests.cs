@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text;
 using Azure;
 using Azure.Data.Tables;
 using Microsoft.AspNetCore.Http;
@@ -47,6 +48,14 @@ public sealed partial class StorageFlowTests
             store.CreateAsync(key, new(biller, group, expiry, null, "<html>overwrite</html>"), default));
         Assert.AreEqual(html, (await store.GetAsync(key, now, default))!.PreviewHtml);
 
+        // Wrong Azure property types fail closed rather than leaking a public 500.
+        header["Version"] = "wrong-type";
+        await table.UpdateEntityAsync(header, header.ETag, TableUpdateMode.Replace);
+        Assert.IsNull(await store.GetAsync(key, now, default));
+        header = (await table.GetEntityAsync<TableEntity>(key.Shard, key.Header)).Value;
+        header["Version"] = 1;
+        await table.UpdateEntityAsync(header, header.ETag, TableUpdateMode.Replace);
+
         // A corrupted part cannot be served, and an independent active link remains live.
         TableEntity part = (await table.GetEntityAsync<TableEntity>(key.Shard, key.Part(1))).Value;
         part["Content"] = new byte[InvoiceVisualLinkTableStore.ChunkSize];
@@ -60,6 +69,25 @@ public sealed partial class StorageFlowTests
         Assert.IsNotNull(await store.GetAsync(safeKey, expiry, default));
         Assert.IsNull(await store.GetAsync(safeKey, expiry.AddMinutes(1), default));
         Assert.AreEqual(1, await store.DeleteExpiredAsync(safeKey.Shard, expiry.AddMinutes(1), default));
+    }
+
+    [TestMethod]
+    public async Task Visual_preview_exact_two_MiB_boundary_and_oversize_rejection_are_atomic()
+    {
+        IInvoiceVisualLinkStore store = host!.Services.GetRequiredService<IInvoiceVisualLinkStore>();
+        (_, InvoiceVisualLinkKey key) = InvoiceVisualLinkKey.Generate();
+        (_, InvoiceVisualLinkKey tooLarge) = InvoiceVisualLinkKey.Generate();
+        DateTimeOffset now = DateTimeOffset.UtcNow, expiry = now.AddMinutes(30);
+        Guid biller = Guid.NewGuid(), group = Guid.NewGuid();
+        string limit = new('x', InvoiceVisualLinkTableStore.MaximumBytes);
+        await store.CreateAsync(key, new(biller, group, expiry, null, limit), default);
+        Assert.AreEqual(limit, (await store.GetAsync(key, now, default))!.PreviewHtml);
+        TableClient table = tableService!.GetTableClient(prefix + InvoiceVisualLinkTableStore.Table);
+        Assert.AreEqual(64, (await table.GetEntityAsync<TableEntity>(key.Shard, key.Header)).Value.GetInt32("PartCount"));
+        await Assert.ThrowsAsync<ApplicationException>(() =>
+            store.CreateAsync(tooLarge, new(biller, group, expiry, null, limit + "x"), default));
+        Assert.IsFalse((await table.GetEntityIfExistsAsync<TableEntity>(tooLarge.Shard, tooLarge.Header)).HasValue);
+        Assert.AreEqual(65, await store.DeleteExpiredAsync(key.Shard, expiry, default));
     }
 
     [TestMethod]
@@ -126,7 +154,9 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(200, actualStatus);
         Assert.AreEqual(await host!.Services.GetRequiredService<HTMLFlow>().RunForBillerAsync(fixture.BillerID, fixture.Tenant, id, default), actualHtml);
         StringAssert.Contains(actualHtml!, "Visible &lt;synthetic&gt; service");
-        Assert.IsFalse(actualHtml!.Contains("Preview — not issued", StringComparison.Ordinal));
+        StringAssert.Contains(actualHtml!, "Tax Invoice");
+        Assert.IsFalse(actualHtml!.Contains("Invoice preview", StringComparison.Ordinal));
+        Assert.IsFalse(actualHtml.Contains("Assigned when issued", StringComparison.Ordinal));
         Assert.AreEqual(issued.ETag, (await ReadMcpInvoiceAsync(fixture.BillerID, id))!.ETag);
         Assert.AreEqual(1, await Count(invoices));
         Assert.AreEqual(1, await Count(operations));
@@ -168,17 +198,30 @@ public sealed partial class StorageFlowTests
         {
             Uri url = new(link.GetProperty("url").GetString()!);
             Assert.AreEqual("invoice.example.invalid", url.Host);
-            Assert.IsTrue(url.AbsolutePath.StartsWith("/invoice-views/", StringComparison.Ordinal));
+            Assert.AreEqual("/invoice-views", url.AbsolutePath);
             Assert.IsTrue(String.IsNullOrEmpty(url.Query));
             Assert.IsTrue(link.GetProperty("expiresAt").GetDateTimeOffset() > DateTimeOffset.UtcNow);
-            return url.AbsolutePath.Split('/').Last();
+            Assert.AreEqual(44, url.Fragment.Length);
+            return url.Fragment[1..];
         }
         async Task<(int Status, string? Html, IHeaderDictionary Headers)> Browser(string handle)
         {
-            DefaultHttpContext http = new();
+            DefaultHttpContext opening = new(), http = new();
             Mock<FunctionContext> context = new();
             context.SetupGet(c => c.InstanceServices).Returns(host!.Services);
-            IActionResult result = await new InvoiceVisualLinkView().Run(http.Request, handle, context.Object, default);
+            InvoiceVisualLinkView function = new();
+            opening.Request.Method = "GET";
+            ContentResult bootstrap = (ContentResult)await function.Run(opening.Request, context.Object, default);
+            Assert.AreEqual(200, bootstrap.StatusCode);
+            StringAssert.Contains(bootstrap.Content!, "location.hash");
+            StringAssert.Contains(bootstrap.Content!, "form.method = 'post'");
+            Assert.IsFalse(bootstrap.Content!.Contains(handle, StringComparison.Ordinal) && handle.Length == 43);
+            http.Request.Method = "POST";
+            http.Request.ContentType = "application/x-www-form-urlencoded";
+            byte[] body = Encoding.ASCII.GetBytes("handle=" + handle);
+            http.Request.ContentLength = body.Length;
+            http.Request.Body = new MemoryStream(body);
+            IActionResult result = await function.Run(http.Request, context.Object, default);
             return result is ContentResult content
                 ? (content.StatusCode ?? 200, content.Content, http.Response.Headers)
                 : (404, null, http.Response.Headers);

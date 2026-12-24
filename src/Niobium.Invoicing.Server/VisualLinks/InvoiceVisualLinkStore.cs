@@ -150,7 +150,7 @@ internal sealed class InvoiceVisualLinkTableStore(IAzureTableClientFactory facto
                 return null;
             return new(biller, group, expiry, null, Utf8.GetString(html));
         }
-        catch (Exception format) when (format is InvalidCastException or FormatException or DecoderFallbackException or ArgumentException)
+        catch (Exception format) when (format is InvalidOperationException or InvalidCastException or FormatException or DecoderFallbackException or ArgumentException)
         {
             // Malformed or incomplete private cache data never establishes access.
             return null;
@@ -168,9 +168,12 @@ internal sealed class InvoiceVisualLinkTableStore(IAzureTableClientFactory facto
         {
             foreach (TableEntity row in page.Values)
             {
+                DateTimeOffset? expiry;
+                try { expiry = row.GetDateTimeOffset("ExpiresAt"); }
+                catch (InvalidOperationException) { continue; }
                 if (row.PartitionKey != shard || String.IsNullOrWhiteSpace(row.RowKey)
                     || row.ETag == ETag.All || String.IsNullOrWhiteSpace(row.ETag.ToString())
-                    || row.GetDateTimeOffset("ExpiresAt") is not DateTimeOffset expiry || expiry > cutoff)
+                    || expiry == null || expiry > cutoff)
                     continue;
                 try
                 {
