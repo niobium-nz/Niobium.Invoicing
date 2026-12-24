@@ -218,6 +218,53 @@ actually owned by another group, a separate approved migration or registration
 of that group is needed; merely repointing the Login will not make its invoices
 visible under the new group.
 
+### Moving historical invoice data between verified billers
+
+An ownership migration is a separate, explicit data operation, not an Identity
+account-link repair. If a historical group is no longer registered and the
+biller has an established billing home under the current application, verify
+the old and new billing Profiles describe the intended same business before
+moving data. The source and destination biller IDs and signed management
+groups are distinct inputs. Do not infer old tenant attribution solely from a
+matching email or from the current application ID.
+
+For a one-off legacy-table transfer:
+
+- Inventory the complete old Billee directory (including entries not referenced
+  by an invoice), invoice parents, the actual line layout, revisions/parts,
+  notification receipts and operation/disablement markers. Distinguish absent
+  historical Tenant values from contradictory ownership. Verify attribution
+  of any missing values with the operator. Legacy `InvoiceItem` keys are not
+  biller-scoped; verify each source invoice ID is unambiguous before using them.
+- Preserve the original IDs, business fields, currency, line order and exact
+  totals. Inspect raw typed fields as well as the current model: retired legacy
+  commercial fields can still exist, including `Billee.TradeName` and
+  `Invoice.BillingPeriodKind`. Azure's generated OData ETag is server metadata,
+  not a business property.
+- If the agreed transfer omits historical link credentials, payment ledger and
+  revision history, preserve the numeric settled amount and the original
+  notification enqueue timestamp. A legacy enqueue timestamp is not proof of
+  successful delivery. Do not carry old public tokens or automatically issue or
+  send anything. Keep original history/receipts and raw backup separately.
+- Plan the new biller/group and scoped line partitions. Create the new directory,
+  scoped lines and fresh revision proposal/verified baseline using the current
+  domain format. Verify source financial facts and independently reopen the
+  staged lines/history before creating the final invoice parents.
+- Keep a protected, verified typed source backup (including unknown properties,
+  keys and original ETags) and an exact operation journal. Use create-only
+  destination rows and exact conditional source deletes only after all target
+  rows and original identities are independently verified. On uncertain write
+  responses, reconcile exact keys and stored ETags rather than blindly retrying.
+  Retained legacy lines/history/receipts are not part of source-parent removal.
+- Confirm the owner can browse the new complete directory and invoices through
+  the current service. Verify the source live parents are retired and the
+  retained source evidence is still present. Do not rewrite Identity Login,
+  User, Profile or billing-home records merely to perform this transfer.
+
+This is an operator runbook boundary; normal MCP and Portal requests must never
+perform cross-biller ownership changes. There is no runtime account-merge
+endpoint. Keep operation-specific customer data and backup keys out of Git.
+
 ## Register a biller
 
 Send `POST /biller/registration` with Content-Type `application/json` and
