@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Azure;
 using Azure.Data.Tables;
@@ -56,6 +58,7 @@ public sealed partial class DeployedInvoiceTests
         bool mayRemoveCustomer = false;
         bool checkedIssue = false;
         long? issuedId = null;
+        List<(string Shard, string Digest)> visualLinks = [];
 
         TestContext.WriteLine($"Synthetic MCP case: owner={owner:D} customer={id:D} operation={operation:D}.");
         try
@@ -125,6 +128,16 @@ public sealed partial class DeployedInvoiceTests
                 Assert.AreEqual(unitPrice * quantity + tax, preview.GetProperty("grandTotalCents").GetInt64());
                 Assert.AreEqual(dueBy, preview.GetProperty("dueBy").GetDateTimeOffset());
                 Assert.AreEqual(initialParents, await CountOwnInvoices(parentTable, billerPartition), "A preview cannot persist an invoice.");
+                Assert.IsFalse(preview.TryGetProperty("htmlPreview", out _));
+                JsonElement visualPreview = await Call(directory, "preview_invoice_issue", new { input, includeHtmlLink = true });
+                Assert.AreEqual(preview.GetProperty("reviewRevision").GetString(), visualPreview.GetProperty("reviewRevision").GetString());
+                Assert.AreEqual(preview.GetProperty("grandTotalCents").GetInt64(), visualPreview.GetProperty("grandTotalCents").GetInt64());
+                string previewDocument = await ReadVisualLink(visualPreview.GetProperty("htmlPreview"), null);
+                StringAssert.Contains(previewDocument, "Preview");
+                StringAssert.Contains(previewDocument, subject);
+                StringAssert.Contains(previewDocument, payment);
+                Assert.AreEqual(initialParents, await CountOwnInvoices(parentTable, billerPartition), "A rendered preview cannot persist an invoice.");
+                Assert.IsFalse((await operationTable.GetEntityIfExistsAsync<TableEntity>(billerPartition, operation.ToString("D"))).HasValue);
 
                 issueRequest = new
                 {
@@ -181,6 +194,15 @@ public sealed partial class DeployedInvoiceTests
 
                     await CheckInvoiceDirectory(directory, id, issuedId.Value);
                     ownedBefore = await Call(directory, "get_invoice", new { invoiceId = issuedId });
+                    Assert.IsFalse(ownedBefore.TryGetProperty("htmlView", out _));
+                    JsonElement visualInvoice = await Call(directory, "get_invoice", new { invoiceId = issuedId, includeHtmlLink = true });
+                    string actualDocument = await ReadVisualLink(visualInvoice.GetProperty("htmlView"), issuedId.Value);
+                    StringAssert.Contains(actualDocument, subject);
+                    StringAssert.Contains(actualDocument, payment);
+                    Assert.IsFalse(actualDocument.Contains("Preview — not issued", StringComparison.Ordinal));
+                    Assert.AreEqual(parent.ETag, (await Read(issuedId.Value, owner)).ETag,
+                        "Biller view must not change the saved invoice or create a recipient token.");
+                    await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table), parent.PartitionKey, parent.RowKey);
                     JsonElement summary = ownedBefore.GetProperty("summary");
                     Assert.AreEqual(id, McpBilleeWire.Selected.Field(summary, McpBilleeWire.Selected.Id).GetGuid());
                     Assert.AreEqual(revisedName, McpBilleeWire.Selected.Field(summary, McpBilleeWire.Selected.Name).GetString());
@@ -287,11 +309,86 @@ public sealed partial class DeployedInvoiceTests
         finally
         {
             // An uncertain HTTP/storage result may still commit: retain only these synthetic IDs for diagnosis.
-            if (uncertainMutation)
-                TestContext.WriteLine($"Retained uncertain synthetic MCP fixture: owner={owner:D} customer={id:D} operation={operation:D}.");
-            else
-                await RemoveOwnWorkflowFixtureAsync(owner, group, id, operation, subject, checkedIssue, issuedId, mayRemoveCustomer,
-                    customerTable, disablementTable, operationTable, parentTable);
+            try
+            {
+                await RemoveOwnVisualLinks();
+            }
+            finally
+            {
+                if (uncertainMutation)
+                    TestContext.WriteLine($"Retained uncertain synthetic MCP fixture: owner={owner:D} customer={id:D} operation={operation:D}.");
+                else
+                    await RemoveOwnWorkflowFixtureAsync(owner, group, id, operation, subject, checkedIssue, issuedId, mayRemoveCustomer,
+                        customerTable, disablementTable, operationTable, parentTable);
+            }
+        }
+
+        async Task<string> ReadVisualLink(JsonElement link, long? invoiceId)
+        {
+            Uri url = new(link.GetProperty("url").GetString()!);
+            Assert.AreEqual("https", url.Scheme);
+            Assert.AreEqual("test.api.invoicing.niobium.co.nz", url.Host);
+            Assert.IsTrue(String.IsNullOrEmpty(url.Query) && String.IsNullOrEmpty(url.Fragment));
+            string[] segments = url.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            Assert.AreEqual(2, segments.Length);
+            Assert.AreEqual("invoice-views", segments[0]);
+            string handle = segments[1];
+            Assert.IsTrue(handle.Length == 43 && handle.All(c => Char.IsAsciiLetterOrDigit(c) || c is '-' or '_'));
+            DateTimeOffset expires = link.GetProperty("expiresAt").GetDateTimeOffset();
+            Assert.IsTrue(expires > DateTimeOffset.UtcNow && expires <= DateTimeOffset.UtcNow.AddMinutes(31));
+            string digest = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(handle)));
+            string shard = digest[..2];
+            visualLinks.Add((shard, digest));
+            TableClient cache = tables.GetTableClient("InvoiceVisualLink");
+            TableEntity header = (await cache.GetEntityAsync<TableEntity>(shard, digest + ".h")).Value;
+            Assert.AreEqual(owner, header.GetGuid("Biller"));
+            Assert.AreEqual(group, header.GetGuid("ManagementGroup"));
+            Assert.AreEqual(invoiceId, header.GetInt64("InvoiceId"));
+            Assert.AreEqual(invoiceId == null ? "preview" : "invoice", header.GetString("Kind"));
+            Assert.IsTrue(ValidETag(header));
+            using HttpClient browser = new(new HttpClientHandler { AllowAutoRedirect = false });
+            using HttpResponseMessage response = await browser.GetAsync(url);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.AreEqual("text/html", response.Content.Headers.ContentType?.MediaType);
+            Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
+            Assert.AreEqual("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
+            string document = await response.Content.ReadAsStringAsync();
+            string tampered = (handle[0] == 'A' ? "B" : "A") + handle[1..];
+            using HttpResponseMessage rejected = await browser.GetAsync(new Uri(url, tampered));
+            Assert.AreEqual(HttpStatusCode.NotFound, rejected.StatusCode);
+            Assert.AreEqual(header.ETag, (await cache.GetEntityAsync<TableEntity>(shard, digest + ".h")).Value.ETag);
+            return document;
+        }
+
+        async Task RemoveOwnVisualLinks()
+        {
+            TableClient cache = tables.GetTableClient("InvoiceVisualLink");
+            foreach ((string shard, string digest) in visualLinks)
+            {
+                NullableResponse<TableEntity> headerResponse = await cache.GetEntityIfExistsAsync<TableEntity>(shard, digest + ".h");
+                if (!headerResponse.HasValue)
+                    continue; // Expiry retention can remove an already expired link.
+                TableEntity header = headerResponse.Value!;
+                Assert.AreEqual(owner, header.GetGuid("Biller"));
+                Assert.AreEqual(group, header.GetGuid("ManagementGroup"));
+                Assert.IsTrue(ValidETag(header));
+                int count = header.GetInt32("PartCount")!.Value;
+                Assert.IsTrue(count is >= 0 and <= 64);
+                string first = digest + ".", last = digest + ".h";
+                string filter = TableClient.CreateQueryFilter($"PartitionKey eq {shard} and RowKey ge {first} and RowKey le {last}");
+                List<TableTransactionAction> deletions = [];
+                HashSet<string> expected = Enumerable.Range(0, count)
+                    .Select(index => digest + "." + index.ToString("D4", System.Globalization.CultureInfo.InvariantCulture))
+                    .Append(digest + ".h").ToHashSet(StringComparer.Ordinal);
+                await foreach (TableEntity row in cache.QueryAsync<TableEntity>(filter, maxPerPage: 65))
+                {
+                    Assert.IsTrue(row.PartitionKey == shard && expected.Remove(row.RowKey)
+                        && ValidETag(row) && row.GetDateTimeOffset("ExpiresAt") == header.GetDateTimeOffset("ExpiresAt"));
+                    deletions.Add(new(TableTransactionActionType.Delete, row, row.ETag));
+                }
+                Assert.IsEmpty(expected, "The owned synthetic visual-link cache is incomplete.");
+                await cache.SubmitTransactionAsync(deletions);
+            }
         }
 
         object Details(string name, string? addressLine2 = null)

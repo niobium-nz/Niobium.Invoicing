@@ -17,7 +17,11 @@ public sealed record InvoiceIssueQuote(Guid BilleeId, string BilleeName, string 
     long TaxCents, long GrandTotalCents, DateTimeOffset DueBy, string? PaymentInstructions, string ReviewRevision)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public InvoiceHtmlLink? HtmlPreview { get; init; }
+    public InvoiceHtmlLink? HtmlPreview
+    {
+        get;
+        init;
+    }
 }
 
 public sealed record InvoiceIssueReceipt(long InvoiceId, InvoiceIssueQuote Quote);
