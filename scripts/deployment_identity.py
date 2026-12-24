@@ -9,13 +9,12 @@ import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
-from urllib import request, error
 from uuid import UUID
 
 HOSTS = {"test": "test.api.invoicing.niobium.co.nz", "prod": "api.invoicing.niobium.co.nz"}
 READ = "invoicing.mcp.read"
 SCOPES = {"read": READ, "read-draft": READ + " invoicing.mcp.draft"}
-WORKFLOW_PERMISSIONS = ("directory", "customers", "billees", "issue")
+WORKFLOW_PERMISSIONS = ("directory", "customers", "issue")
 WORKFLOW_SETTING = "MCP_OAUTH_WORKFLOW_PERMISSIONS"
 KEY_NAME = "INVOICEMCPOAUTHOPTIONS--SIGNINGKEY"
 
@@ -38,8 +37,7 @@ def workflow_permissions(env):
         return ""
     values = raw.split(",")
     require(WORKFLOW_SETTING, access(env) in SCOPES and len(values) == len(set(values))
-            and all(value in WORKFLOW_PERMISSIONS for value in values)
-            and not {"customers", "billees"}.issubset(values))
+            and all(value in WORKFLOW_PERMISSIONS for value in values))
     return ",".join(value for value in WORKFLOW_PERMISSIONS if value in values)
 
 
@@ -237,83 +235,14 @@ def reconcile_authorization(env, settings):
     print("Verified the deployed Invoicing group, exchange and OAuth client settings.")
 
 
-def deployed_billee_contract(stage):
-    """A deployed binary, not proposed settings, establishes completed cutover."""
-    class NoRedirect(request.HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg, headers, newurl):
-            return None
-
-    target = "https://" + HOSTS[stage] + "/health"
-    try:
-        opener = request.build_opener(NoRedirect())
-        with opener.open(request.Request(target, headers={"Accept": "application/json", "Cache-Control": "no-cache"}), timeout=10) as response:
-            if response.status != 200 or response.geturl() != target:
-                return False
-            body = response.read(4097)
-            if len(body) > 4096:
-                return False
-            status = json.loads(body)
-            return (isinstance(status, dict) and status.get("status") == "ready"
-                    and type(status.get("billeeWireVersion")) is int and status["billeeWireVersion"] == 2
-                    and re.fullmatch("[a-fA-F0-9]{40}", status.get("commit", "") or "") is not None)
-    except (error.URLError, OSError, ValueError, TypeError):
-        return False
-
-
-def guard_billee_cutover(env):
-    """One-time gate for replacing the old directory representation.
-
-    Run with old writers quiesced. A healthy, already-renamed deployed binary
-    establishes completed cutover, so subsequent releases may retain legitimate
-    new drafts/operations. No key is printed or passed on the command line.
-    """
-    stage, _ = deployment_target(env)
-    if "billees" not in workflow_permissions(env).split(","):
-        return
-    if deployed_billee_contract(stage):
-        return
-
-    key = env.get("APPSETTING_KV_STORAGETABLEOPTIONS__KEY", "")
-    require("existing Invoicing Table deployment key", bool(key))
-    account = f"niobiuminvoicingstd{stage}"
-    child_env = {name: value for name, value in env.items()
-                 if not name.startswith(("AZURE_STORAGE_", "APPSETTING_", "MCP_OAUTH_", "REVIEWED_"))}
-    child_env.update(AZURE_STORAGE_ACCOUNT=account, AZURE_STORAGE_KEY=key)
-    for table, predicate in (
-        ("CustomerDisablement", None),
-        ("InvoiceDraft", None),
-        ("InvoiceIssueOperation", None),
-        ("Billee", "CreationFingerprint gt ''"),
-    ):
-        command = ["az", "storage", "entity", "query", "--account-name", account,
-                   "--auth-mode", "key", "--table-name", table,
-                   "--select", "PartitionKey", "RowKey", "--num-results", "1",
-                   "--query", "{count:length(items),next:nextMarker}", "--output", "json",
-                   "--only-show-errors"]
-        if predicate:
-            command.extend(["--filter", predicate])
-        result = subprocess.run(command, env=child_env, text=True, capture_output=True, timeout=90)
-        require("Billee cutover inventory of " + table, result.returncode == 0)
-        try:
-            evidence = json.loads(result.stdout)
-        except (ValueError, TypeError):
-            raise SystemExit("Invalid Billee cutover inventory of " + table + ".") from None
-        require("complete empty legacy representation in " + table,
-                isinstance(evidence, dict) and evidence.get("count") == 0
-                and "next" in evidence and evidence["next"] in (None, {}))
-    print("Verified empty legacy Billee representations before cutover.")
-
-
 def publish(env):
     deployment_target(env)
     settings = user_settings(env)
     if env["AZURE_ENV_NAME"] == "prod":
-        guard_billee_cutover(env)
         hashed, reference = prepare(env)
     else:
         require("reviewed TEST policy", env.get("REVIEWED_OAUTH_ACCESS") == access(env)
                 and env.get("REVIEWED_OAUTH_WORKFLOW_PERMISSIONS", "") == workflow_permissions(env))
-        guard_billee_cutover(env)
         hashed, reference = env.get("REVIEWED_CLIENT_DIGEST", ""), env.get("REVIEWED_KEY_REFERENCE", "")
     settings.update(oauth_settings(env, hashed, reference))
     environment = {name: value for name, value in env.items() if not name.startswith(("MCP_OAUTH_", "REVIEWED_", "TEST_"))}

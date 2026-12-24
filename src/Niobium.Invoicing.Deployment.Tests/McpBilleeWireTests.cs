@@ -6,11 +6,11 @@ namespace Niobium.Invoicing.Deployment.Tests;
 public sealed class McpBilleeWireTests
 {
     [TestMethod]
-    [DataRow("directory,customers,issue", "customers", "customerId", "customerName", "list_customers", "CustomerDisablement", "CustomerVersion")]
-    [DataRow("directory,billees,issue", "billees", "billeeId", "billeeName", "list_billees", "BilleeDisablement", "BilleeVersion")]
-    public void Exact_reviewed_workflow_selects_one_schema(string policy, string permission, string id, string name, string list, string marker, string version)
+    [DataRow("1", "directory,customers,issue", "customers", "customerId", "customerName", "list_customers", "CustomerDisablement", "CustomerVersion")]
+    [DataRow("2", "directory,billees,issue", "billees", "billeeId", "billeeName", "list_billees", "BilleeDisablement", "BilleeVersion")]
+    public void Exact_reviewed_workflow_selects_one_schema(string versionId, string policy, string permission, string id, string name, string list, string marker, string version)
     {
-        McpBilleeWire schema = McpBilleeWire.FromPermissions(policy);
+        McpBilleeWire schema = McpBilleeWire.FromPolicy(versionId, policy);
         Assert.AreEqual(permission, schema.Permission);
         Assert.AreEqual(id, schema.Id);
         Assert.AreEqual(name, schema.Name);
@@ -36,5 +36,30 @@ public sealed class McpBilleeWireTests
     [DataRow("issue,billees,directory")]
     [DataRow("billee")]
     public void Ambiguous_or_invalid_workflow_does_not_select_a_schema(string policy)
-        => Assert.ThrowsExactly<InvalidOperationException>(() => McpBilleeWire.FromPermissions(policy));
+        => Assert.ThrowsExactly<InvalidOperationException>(() => McpBilleeWire.FromPolicy("1", policy));
+
+    [TestMethod]
+    [DataRow("1", "", false)]
+    [DataRow("2", "", true)]
+    [DataRow("1", "directory", false)]
+    [DataRow("2", "directory", true)]
+    public void Wire_version_is_independent_of_grants(string version, string grants, bool renamed)
+    {
+        McpBilleeWire wire = McpBilleeWire.FromPolicy(version, grants);
+        Assert.AreEqual(renamed, wire.Renamed);
+        wire.AssertDeployed(JsonSerializer.SerializeToElement(new { billeeWireVersion = wire.Version }));
+        Assert.ThrowsExactly<InvalidOperationException>(() => wire.AssertDeployed(
+            JsonSerializer.SerializeToElement(new { billeeWireVersion = renamed ? 1 : 2 })));
+        if (renamed)
+            Assert.ThrowsExactly<InvalidOperationException>(() => wire.AssertDeployed(JsonSerializer.SerializeToElement(new {})));
+        else
+            wire.AssertDeployed(JsonSerializer.SerializeToElement(new {}));
+    }
+
+    [TestMethod]
+    [DataRow("1", "billees")]
+    [DataRow("2", "customers")]
+    [DataRow("3", "directory")]
+    public void Version_and_policy_must_agree(string version, string grants)
+        => Assert.ThrowsExactly<InvalidOperationException>(() => McpBilleeWire.FromPolicy(version, grants));
 }

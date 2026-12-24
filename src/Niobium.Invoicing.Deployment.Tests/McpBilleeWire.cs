@@ -6,22 +6,36 @@ namespace Niobium.Invoicing.Deployment.Tests;
 // exact wire schema; discovery never determines which schema the test expects.
 internal sealed record McpBilleeWire(bool Renamed)
 {
-    internal static McpBilleeWire Selected => FromPermissions(
+    internal int Version => Renamed ? 2 : 1;
+
+    internal static McpBilleeWire Selected => FromPolicy(
+        Environment.GetEnvironmentVariable("TEST_MCP_WIRE_VERSION") ?? "1",
         Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS") ?? String.Empty);
 
-    internal static McpBilleeWire FromPermissions(string configured)
+    internal static McpBilleeWire FromPolicy(string version, string configured)
     {
+        McpBilleeWire contract = version switch
+        {
+            "1" => new(false),
+            "2" => new(true),
+            _ => throw new InvalidOperationException("Invalid reviewed MCP wire version."),
+        };
         string[] permissions = configured.Length == 0 ? [] : configured.Split(',');
-        bool old = permissions.Contains("customers");
-        bool renamed = permissions.Contains("billees");
-        if (old && renamed)
-            throw new InvalidOperationException("Conflicting MCP directory wire schemas.");
-
-        McpBilleeWire contract = new(renamed);
         string[] expected = new[] { "directory", contract.Permission, "issue" }.Where(permissions.Contains).ToArray();
         if (!permissions.SequenceEqual(expected))
-            throw new InvalidOperationException("Noncanonical MCP workflow policy.");
+            throw new InvalidOperationException("Noncanonical MCP workflow policy or inconsistent wire version.");
         return contract;
+    }
+
+    internal void AssertDeployed(JsonElement health)
+    {
+        if (health.TryGetProperty("billeeWireVersion", out JsonElement actual))
+        {
+            if (actual.ValueKind != JsonValueKind.Number || !actual.TryGetInt32(out int value) || value != Version)
+                throw new InvalidOperationException("Deployed MCP wire version differs from reviewed candidate.");
+        }
+        else if (Renamed)
+            throw new InvalidOperationException("Renamed MCP runtime did not report its wire version.");
     }
 
     internal string Permission => Renamed ? "billees" : "customers";

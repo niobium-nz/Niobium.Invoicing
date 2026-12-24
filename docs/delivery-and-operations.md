@@ -568,3 +568,40 @@ minute. Verify current rates, applicable meters, actual reads and scans,
 transfer, monitoring, export size and runner duration before budgeting
 for an account. These figures establish neither a cloud bill nor an
 approved schedule.
+
+### One-use MCP Billee protocol transition
+
+The inert files in `.github/reviewed-pipelines/` prepare the publisher and
+workflow together. Their exact Git blobs and the complete unchanged predecessor
+are pinned by the reviewed delivery policy. Merge this preparation with the
+currently active workflow unchanged. A separate activation PR moves the exact
+staged bytes into their active paths, removes the one-use exception and staged
+copies, and verifies the old runtime again. Do not combine that activation with
+the breaking runtime change.
+
+Only the renamed runtime carries `config/mcp-wire-version.json` with exactly
+`{"billeeWireVersion":2}`. A missing manifest denotes version 1; no other
+manifest is accepted. TEST fetches this as static data at the authenticated
+candidate SHA and sends the resulting version to the candidate and independent
+trusted verifier regardless of optional OAuth scopes. PROD reads it from the
+approved merged checkout. A version 2 runtime must report its version and exact
+commit in `/health`. Version 1 retains customer wire names. Version 2 uses only
+Billee wire names, including with no optional grants. The publisher rejects a
+workflow permission list inconsistent with the selected schema.
+
+Before the first version 2 deployment per tier, the publisher packages locally,
+closes only the MCP endpoint and OAuth authorization server via exact Function
+App settings, verifies the settings and public 404s, waits out the bounded
+prior access token and Functions invocation timeout (the tracked FC1 default is
+30 minutes, overridden only by an explicit finite setting), then reads the
+legacy representation tables with a count-only query using the existing
+tier-scoped deployment key. Any rows or incomplete evidence fail closed; do
+not delete old tables or records. The same fence is part of provisioning inputs,
+rechecked after provision, and retained until the new binary reports version 2
+and exact commit. Only then restore the selected policy and verify endpoint and
+discovery behavior; the existing candidate/trusted test suites still run.
+A failed cutover leaves the fence closed for operator review. Subsequent
+version 2 revisions do not recheck the old empty tables merely because they
+now contain valid new draft/operation records. The private client reconnects
+with its new grant; old customer-scope refreshes cannot authorize renamed
+billee management. No broad credential rotation is part of the transition.

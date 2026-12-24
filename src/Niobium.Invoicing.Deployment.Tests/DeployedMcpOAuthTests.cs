@@ -46,6 +46,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(HttpStatusCode.OK, health.StatusCode);
         using JsonDocument deployed = JsonDocument.Parse(await health.Content.ReadAsStreamAsync());
         Assert.AreEqual(expectedCommit, deployed.RootElement.GetProperty("commit").GetString(), "The OAuth host must report the tested deployment commit.");
+        McpBilleeWire.Selected.AssertDeployed(deployed.RootElement);
 
         if (mode == "disabled")
         {
