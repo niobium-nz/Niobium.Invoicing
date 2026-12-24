@@ -160,21 +160,31 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
         if (code == null)
             return new StatusCodeResult(StatusCodes.Status403Forbidden);
 
-        request.HttpContext.Response.Cookies.Delete(CookiePrefix + transaction, BrowserCookie());
-        return AuthorizationResponse(request.HttpContext.Response, authorization, tokens!.Issuer, "code", code);
+        HttpResponse response = request.HttpContext.Response;
+        response.Cookies.Delete(CookiePrefix + transaction, BrowserCookie());
+        response.Headers.Append("Vary", "Accept");
+        // A human submitting an HTML form needs the result of the sign-in before
+        // returning to the client. Non-HTML clients retain the existing 303.
+        if (request.GetTypedHeaders().Accept.Any(type => type.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase)
+            && type.Quality.GetValueOrDefault(1) > 0))
+            return CompletionPage(response, AuthorizationCallback(authorization, tokens!.Issuer, "code", code));
+        return AuthorizationResponse(response, authorization, tokens!.Issuer, "code", code);
     }
 
     private static IActionResult AuthorizationResponse(HttpResponse response, OAuthAuthorizationRequest authorization, string issuer,
         string name, string value)
     {
-        response.Headers.Location = QueryHelpers.AddQueryString(authorization.RedirectUri, new Dictionary<string, string?>
+        response.Headers.Location = AuthorizationCallback(authorization, issuer, name, value);
+        return new StatusCodeResult(StatusCodes.Status303SeeOther);
+    }
+
+    private static string AuthorizationCallback(OAuthAuthorizationRequest authorization, string issuer, string name, string value)
+        => QueryHelpers.AddQueryString(authorization.RedirectUri, new Dictionary<string, string?>
         {
             [name] = value,
             ["state"] = authorization.State is { Length: > 0 and <= 1024 } ? authorization.State : null,
             ["iss"] = issuer,
         });
-        return new StatusCodeResult(StatusCodes.Status303SeeOther);
-    }
 
     private static string QueryValue(IQueryCollection query, string name) => query.Keys.Contains(name, StringComparer.Ordinal)
         ? query[name].ToString() : String.Empty;
@@ -220,6 +230,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
                   <p><strong>{{HtmlEncoder.Default.Encode(email)}}</strong></p>
                   <p id="instructions">{{instruction}}</p>
                   {{message}}
+                  <p>After verification and any required registration, you can return to {{ConnectingAppName(new Uri(authorization.RedirectUri))}} to finish connecting.</p>
                   {{RequestedWorkflowPermissions(authorization.Scope)}}
                   <form action="/{{SignInRoute}}" method="post">
                     <input type="hidden" name="transaction" value="{{HtmlEncoder.Default.Encode(transaction)}}">
@@ -289,6 +300,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
               <h1>Sign in</h1>
               <p>Use your Niobium.Identity account. If this is your first visit, you can register as a biller for free after signing in.</p>
               {{message}}
+              <p>After signing in and any required registration, you can return to {{ConnectingAppName(callback)}} to finish connecting.</p>
               {{RequestedWorkflowPermissions(scopes)}}
               <form action="/{{SignInRoute}}" method="post">
                 <input type="hidden" name="transaction" value="{{HtmlEncoder.Default.Encode(transaction)}}">

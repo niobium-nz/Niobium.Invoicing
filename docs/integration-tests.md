@@ -125,6 +125,21 @@ the preparation fenced for recovery.
 [Local cases](../src/Niobium.Invoicing.Integration.Tests/BillerInvoiceItemStorageTests.cs) ·
 [Deployed case](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs)
 
+## MCP browser sign-in completion (#123)
+
+The local OAuth Table integration exercises HTML completion after password,
+returning verified email and first registration, plus invalid code, mismatched
+email, denied profile, cancellation, failed registration and expiry. It checks
+that only the HTML success path presents the signed-in result; generic HTTP
+clients and errors retain 303 where applicable. The callback link is parsed and
+its existing query, authorization code, state and issuer are verified before
+single-use redemption. An expired completion code is rejected. No credentials
+or user ID appear on that page. The feature's deployed TEST candidate exercises
+the actual HTML response for synthetic first registration and returning sign-in,
+and redeems the code from the verified link without contacting ChatGPT. The
+independent previously-reviewed harness still checks existing 303 behavior.
+Production verification stays read-only.
+
 ## Run locally
 
 Use a disposable Table-only Azurite process. The task used installed Azurite with

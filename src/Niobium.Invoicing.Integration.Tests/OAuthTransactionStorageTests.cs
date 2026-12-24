@@ -477,31 +477,49 @@ public sealed partial class OAuthTransactionStorageTests
         Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
     }
 
+    private const string BrowserAccept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+
     [TestMethod]
-    [DataRow("returning")]
-    [DataRow("workflow-email")]
-    [DataRow("signup")]
-    [DataRow("throttled")]
-    [DataRow("last-attempt")]
-    [DataRow("wrong-code")]
-    [DataRow("email-returning")]
-    [DataRow("mismatch")]
-    [DataRow("new")]
-    [DataRow("cancel")]
-    [DataRow("denied")]
-    [DataRow("save-failed")]
-    [DataRow("expired")]
-    public async Task Browser_login_binds_credentials_and_callback_to_the_validated_transaction(string scenario)
+    [DataRow("returning", "", false)]
+    [DataRow("returning", "*/*", false)]
+    [DataRow("returning", "text/html;q=0", false)]
+    [DataRow("workflow-email", "", false)]
+    [DataRow("signup", "", false)]
+    [DataRow("throttled", "", false)]
+    [DataRow("last-attempt", "", false)]
+    [DataRow("wrong-code", "", false)]
+    [DataRow("email-returning", "", false)]
+    [DataRow("mismatch", "", false)]
+    [DataRow("new", "", false)]
+    [DataRow("cancel", "", false)]
+    [DataRow("denied", "", false)]
+    [DataRow("save-failed", "", false)]
+    [DataRow("expired", "", false)]
+    [DataRow("returning", BrowserAccept, false)]
+    [DataRow("email-returning", BrowserAccept, true)]
+    [DataRow("workflow-email", BrowserAccept, true)]
+    [DataRow("signup", BrowserAccept, true)]
+    [DataRow("new", BrowserAccept, false)]
+    [DataRow("wrong-code", BrowserAccept, true)]
+    [DataRow("mismatch", BrowserAccept, true)]
+    [DataRow("cancel", BrowserAccept, true)]
+    [DataRow("denied", BrowserAccept, true)]
+    [DataRow("save-failed", BrowserAccept, true)]
+    [DataRow("expired", BrowserAccept, true)]
+    [DataRow("completion-expired", BrowserAccept, true)]
+    public async Task Browser_login_binds_credentials_and_callback_to_the_validated_transaction(string scenario, string accept, bool chatGpt)
     {
         const string issuer = "https://invoicing.example.invalid";
         const string resource = issuer + "/mcp";
-        const string callback = "https://client.example.invalid/callback?channel=synthetic";
+        string callback = (chatGpt ? "https://chatgpt.com/connector_platform_oauth_redirect" : "https://client.example.invalid/callback")
+            + "?channel=synthetic";
         const string client = "synthetic-browser";
+        bool htmlCompletion = accept == BrowserAccept;
         bool workflow = scenario == "workflow-email";
         string scope = workflow
             ? "invoicing.mcp.read invoicing.mcp.directory invoicing.mcp.customers invoicing.mcp.issue"
             : "invoicing.mcp.read";
-        const string state = "synthetic state+with&punctuation";
+        const string state = "synthetic state+with&punctuation<unsafe>";
         string verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         TableServiceClient service = LocalStore();
         string tableName = "OAuth" + Guid.NewGuid().ToString("N");
@@ -530,7 +548,7 @@ public sealed partial class OAuthTransactionStorageTests
             Mock<IBillerRegistration> registration = new(MockBehavior.Strict);
             registration.Setup(service => service.CheckAsync(account, It.IsAny<CancellationToken>())).ReturnsAsync(scenario switch
             {
-                "returning" or "email-returning" => RegistrationStatus.Active,
+                "returning" or "email-returning" or "completion-expired" => RegistrationStatus.Active,
                 "denied" => RegistrationStatus.Unavailable,
                 _ => RegistrationStatus.Missing,
             });
@@ -563,7 +581,7 @@ public sealed partial class OAuthTransactionStorageTests
             var redirectError = await AuthorizeAsync(callback, responseType: "token");
             Assert.AreEqual(303, ((StatusCodeResult)redirectError.Result).StatusCode);
             Uri errorTarget = new(redirectError.Context.Response.Headers.Location.ToString());
-            Assert.AreEqual("https://client.example.invalid/callback", errorTarget.GetLeftPart(UriPartial.Path));
+            Assert.AreEqual(new Uri(callback).GetLeftPart(UriPartial.Path), errorTarget.GetLeftPart(UriPartial.Path));
             var errorParameters = QueryHelpers.ParseQuery(errorTarget.Query);
             Assert.AreEqual("unsupported_response_type", errorParameters["error"].ToString());
             Assert.AreEqual(state, errorParameters["state"].ToString());
@@ -586,7 +604,9 @@ public sealed partial class OAuthTransactionStorageTests
             StringAssert.Contains(setCookie, "__Host-invoicing-oauth-" + transaction + "=");
             StringAssert.Contains(setCookie, "; secure");
             StringAssert.Contains(setCookie, "; httponly");
-            StringAssert.Contains(pending.Context.Response.Headers["Content-Security-Policy"].ToString(), "form-action 'self' https://client.example.invalid");
+            StringAssert.Contains(pending.Context.Response.Headers["Content-Security-Policy"].ToString(), "form-action 'self' " + new Uri(callback).GetLeftPart(UriPartial.Authority));
+            StringAssert.Contains(html, chatGpt ? "return to ChatGPT to finish connecting" : "return to the connecting app to finish connecting");
+            Assert.IsFalse(html.Contains("Signed in successfully", StringComparison.Ordinal));
             Assert.AreEqual("no-referrer", pending.Context.Response.Headers["Referrer-Policy"].ToString());
             Assert.AreEqual("no-store", pending.Context.Response.Headers.CacheControl.ToString());
             string cookie = setCookie.Split(';', 2)[0];
@@ -627,6 +647,8 @@ public sealed partial class OAuthTransactionStorageTests
                 }
                 Assert.AreEqual(200, page.StatusCode);
                 StringAssert.Contains(page.Content, "Verify your email");
+                StringAssert.Contains(page.Content, "finish connecting");
+                Assert.IsFalse(page.Content.Contains("Signed in successfully", StringComparison.Ordinal));
                 if (workflow)
                     VerifyWorkflowNotice(page.Content);
                 StringAssert.Contains(page.Content, "autocomplete=\"one-time-code\"");
@@ -644,6 +666,7 @@ public sealed partial class OAuthTransactionStorageTests
                     var retry = (ContentResult)completed.Result;
                     Assert.AreEqual(401, retry.StatusCode);
                     Assert.IsFalse(retry.Content!.Contains("01234567"));
+                    Assert.IsFalse(retry.Content.Contains("Signed in successfully", StringComparison.Ordinal));
                     registration.VerifyNoOtherCalls();
                     return;
                 }
@@ -651,13 +674,16 @@ public sealed partial class OAuthTransactionStorageTests
             if (scenario == "denied")
             {
                 Assert.AreEqual(503, ((ContentResult)completed.Result).StatusCode);
+                Assert.IsFalse(((ContentResult)completed.Result).Content!.Contains("Signed in successfully", StringComparison.Ordinal));
                 Assert.IsFalse(completed.Context.Response.Headers.ContainsKey("Location"));
                 return;
             }
-            if (scenario is not ("returning" or "email-returning"))
+            if (scenario is not ("returning" or "email-returning" or "completion-expired"))
             {
                 string page = ((ContentResult)completed.Result).Content!;
                 StringAssert.Contains(page, "Register as a biller");
+                StringAssert.Contains(page, "finish connecting");
+                Assert.IsFalse(page.Contains("Signed in successfully", StringComparison.Ordinal));
                 if (workflow)
                     VerifyWorkflowNotice(page);
                 StringAssert.Contains(page, "Billing details (required)");
@@ -703,23 +729,31 @@ public sealed partial class OAuthTransactionStorageTests
                     return;
                 }
             }
-            Assert.AreEqual(303, ((StatusCodeResult)completed.Result).StatusCode);
-            Uri target = new(completed.Context.Response.Headers.Location.ToString());
-            Assert.AreEqual("https://client.example.invalid/callback", target.GetLeftPart(UriPartial.Path));
+            Uri target = CompletedCallback(completed);
+            Assert.AreEqual(new Uri(callback).GetLeftPart(UriPartial.Path), target.GetLeftPart(UriPartial.Path));
             var parameters = QueryHelpers.ParseQuery(target.Query);
             Assert.AreEqual("synthetic", parameters["channel"].ToString());
             Assert.AreEqual(state, parameters["state"].ToString());
             Assert.AreEqual(issuer, parameters["iss"].ToString());
             Assert.HasCount(4, parameters);
-            OAuthCodeRedemptionResult redeemed = await codes.RedeemAsync(new OAuthCodeRedemption
+            OAuthCodeRedemption exchange = new()
             {
                 Code = parameters["code"].ToString(),
                 ClientId = client,
                 RedirectUri = callback,
                 Resource = resource,
                 CodeVerifier = verifier,
-            }, default);
+            };
+            if (scenario == "completion-expired")
+                clock.Advance(TimeSpan.FromMinutes(2) + TimeSpan.FromSeconds(1));
+            OAuthCodeRedemptionResult redeemed = await codes.RedeemAsync(exchange, default);
+            if (scenario == "completion-expired")
+            {
+                Assert.IsNull(redeemed.Code);
+                return;
+            }
             Assert.IsNotNull(redeemed.Code);
+            Assert.IsNull((await codes.RedeemAsync(exchange, default)).Code);
             Assert.AreEqual(grant, redeemed.Code.Grant);
             var replay = await SignInAsync(cookie, csrf);
             Assert.AreEqual(403, ((StatusCodeResult)replay.Result).StatusCode);
@@ -740,8 +774,7 @@ public sealed partial class OAuthTransactionStorageTests
                 transaction = Hidden(page, "transaction");
                 string nextCookie = next.Context.Response.Headers.SetCookie.ToString().Split(';', 2)[0];
                 var returning = await SignInAsync(nextCookie, Hidden(page, "csrf"), usePassword: true);
-                Assert.AreEqual(303, ((StatusCodeResult)returning.Result).StatusCode);
-                var fields = QueryHelpers.ParseQuery(new Uri(returning.Context.Response.Headers.Location.ToString()).Query);
+                var fields = QueryHelpers.ParseQuery(CompletedCallback(returning).Query);
                 var secondGrant = await codes.RedeemAsync(new OAuthCodeRedemption
                 {
                     Code = fields["code"].ToString(),
@@ -800,6 +833,8 @@ public sealed partial class OAuthTransactionStorageTests
                 context.Request.ContentType = request.Headers.ContentType!.ToString();
                 context.Request.Body = body;
                 context.Request.Headers.Cookie = browserCookie;
+                if (accept.Length > 0)
+                    context.Request.Headers.Accept = accept;
                 return (await browser.InvoiceMcpOAuthSignIn(context.Request, default), context);
             }
 
@@ -821,7 +856,46 @@ public sealed partial class OAuthTransactionStorageTests
                 context.Request.ContentType = request.Headers.ContentType!.ToString();
                 context.Request.Body = body;
                 context.Request.Headers.Cookie = cookie;
+                if (accept.Length > 0)
+                    context.Request.Headers.Accept = accept;
                 return (await browser.InvoiceMcpRegisterBiller(context.Request, default), context);
+            }
+
+            Uri CompletedCallback((IActionResult Result, DefaultHttpContext Context) completed)
+            {
+                HttpResponse response = completed.Context.Response;
+                Assert.AreEqual("no-store", response.Headers.CacheControl.ToString());
+                Assert.AreEqual("no-referrer", response.Headers["Referrer-Policy"].ToString());
+                StringAssert.Contains(response.Headers.Vary.ToString(), "Accept");
+                StringAssert.Contains(response.Headers.SetCookie.ToString(), "expires=Thu, 01 Jan 1970");
+                if (!htmlCompletion)
+                {
+                    Assert.AreEqual(303, ((StatusCodeResult)completed.Result).StatusCode);
+                    return new Uri(response.Headers.Location.ToString());
+                }
+                Assert.IsFalse(response.Headers.ContainsKey("Location"));
+                ContentResult page = (ContentResult)completed.Result;
+                Assert.AreEqual(200, page.StatusCode);
+                Assert.AreEqual("text/html; charset=utf-8", page.ContentType);
+                string body = page.Content!;
+                StringAssert.Contains(body, "Signed in successfully");
+                StringAssert.Contains(body, chatGpt ? "Continue to ChatGPT" : "Continue to the connecting app");
+                StringAssert.Contains(body, "finish connecting");
+                if (chatGpt)
+                    StringAssert.Contains(body, "Plugins page");
+                StringAssert.Contains(response.Headers["Content-Security-Policy"].ToString(), "default-src 'none'");
+                Assert.IsFalse(body.Contains("test-only-password", StringComparison.Ordinal)
+                    || body.Contains("01234567", StringComparison.Ordinal) || body.Contains(address, StringComparison.Ordinal)
+                    || body.Contains(grant.Subject.ToString(), StringComparison.Ordinal)
+                    || body.Contains("<unsafe>", StringComparison.Ordinal)
+                    || body.Contains("<script", StringComparison.OrdinalIgnoreCase)
+                    || body.Contains("http-equiv", StringComparison.OrdinalIgnoreCase));
+                var link = Regex.Match(body, """<a class="continue" rel="noreferrer" href="([^"]+)">""",
+                    RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+                Assert.IsTrue(link.Success);
+                Assert.HasCount(1, Regex.Matches(body, """ href="[^"]+" """.TrimEnd(), RegexOptions.CultureInvariant,
+                    TimeSpan.FromSeconds(1)));
+                return new Uri(WebUtility.HtmlDecode(link.Groups[1].Value));
             }
 
             static string Hidden(string html, string name)

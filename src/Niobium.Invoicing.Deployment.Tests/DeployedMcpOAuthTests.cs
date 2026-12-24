@@ -128,7 +128,7 @@ public sealed partial class DeployedInvoiceTests
             Assert.AreEqual(HttpStatusCode.BadRequest, unregistered.StatusCode);
             Assert.IsNull(unregistered.Headers.Location);
             query["redirect_uri"] = callback;
-            string code = await SignInAsync(query, checkMissingCookie: true);
+            string code = await SignInAsync(query, checkMissingCookie: true, browserCompletion: true);
             Guid owner = fixture.User;
             Assert.IsTrue(otherAccount?.User != owner);
 
@@ -256,14 +256,14 @@ public sealed partial class DeployedInvoiceTests
                 await VerifyMcpToolsAsync(bearer, oauth, "get_invoice_status", "preview_invoice_draft", "get_invoice_draft");
                 await VerifyReadOnlyPreviewAsync(owner, bearer, oauth);
                 string retryVerifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-                string retryCode = await SignInAsync(AuthorizeQuery(retryVerifier, InvoiceMcpReadRole), checkMissingCookie: false);
+                string retryCode = await SignInAsync(AuthorizeQuery(retryVerifier, InvoiceMcpReadRole), checkMissingCookie: false, browserCompletion: true);
                 using HttpResponseMessage retry = await RedeemAsync(retryCode, retryVerifier);
                 string retryBearer = await ExpectOAuthTokenAsync(retry, InvoiceMcpReadRole);
                 Assert.AreEqual(owner, Guid.Parse(new JsonWebToken(retryBearer).Subject));
                 TestContext.WriteLine("MCP OAuth interactive read-only sign-in verified. Draft scope was refused.");
                 return (owner, bearer, ownDirectory);
             }
-            string draftCode = await SignInAsync(AuthorizeQuery(draftVerifier, draftScope), checkMissingCookie: false);
+            string draftCode = await SignInAsync(AuthorizeQuery(draftVerifier, draftScope), checkMissingCookie: false, browserCompletion: true);
             using HttpResponseMessage draftAnswer = await RedeemAsync(draftCode, draftVerifier);
             string draftBearer = await ExpectOAuthTokenAsync(draftAnswer, draftScope);
             Assert.IsTrue(Guid.TryParse(new JsonWebToken(draftBearer).Subject, out Guid subject) && subject == owner,
@@ -285,7 +285,7 @@ public sealed partial class DeployedInvoiceTests
                 ["code_challenge_method"] = "S256",
             };
 
-            async Task<string> SignInAsync(Dictionary<string, string?> authorization, bool checkMissingCookie)
+            async Task<string> SignInAsync(Dictionary<string, string?> authorization, bool checkMissingCookie, bool browserCompletion = false)
             {
                 using HttpResponseMessage pending = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", authorization));
                 Assert.AreEqual(HttpStatusCode.OK, pending.StatusCode);
@@ -296,6 +296,7 @@ public sealed partial class DeployedInvoiceTests
                 Assert.IsTrue(cookies[0].Contains("; secure", StringComparison.OrdinalIgnoreCase)
                     && cookies[0].Contains("; httponly", StringComparison.OrdinalIgnoreCase));
                 string form = await pending.Content.ReadAsStringAsync();
+                Assert.IsTrue(form.Contains("finish connecting", StringComparison.Ordinal));
                 Dictionary<string, string> login = new()
                 {
                     ["transaction"] = OAuthFormField(form, "transaction"),
@@ -320,15 +321,40 @@ public sealed partial class DeployedInvoiceTests
                     && login["transaction"] == OAuthFormField(page, "transaction")
                     && login["csrf"] == OAuthFormField(page, "csrf"), "Email verification must preserve the browser transaction.");
                 await fixture.AddCodeAsync(login);
-                using HttpResponseMessage signedIn = await PostLoginAsync(login, cookies[0].Split(';', 2)[0]);
-                Assert.AreEqual(checkMissingCookie ? HttpStatusCode.OK : HttpStatusCode.SeeOther, signedIn.StatusCode,
+                using HttpResponseMessage signedIn = await PostLoginAsync(login, cookies[0].Split(';', 2)[0], browserCompletion);
+                Assert.AreEqual(checkMissingCookie || browserCompletion ? HttpStatusCode.OK : HttpStatusCode.SeeOther, signedIn.StatusCode,
                     "A fresh account must register once. The second sign-in must skip the form.");
                 await fixture.ConfirmRedemptionAsync();
                 using HttpResponseMessage? registered = checkMissingCookie
-                    ? await RegisterAsync(signedIn, cookies[0].Split(';', 2)[0]) : null;
+                    ? await RegisterAsync(signedIn, cookies[0].Split(';', 2)[0], browserCompletion) : null;
                 HttpResponseMessage completed = registered ?? signedIn;
-                Assert.AreEqual(HttpStatusCode.SeeOther, completed.StatusCode);
-                Uri destination = completed.Headers.Location ?? throw new InvalidOperationException("Missing authorization callback.");
+                Uri destination;
+                if (browserCompletion)
+                {
+                    Assert.AreEqual(HttpStatusCode.OK, completed.StatusCode);
+                    Assert.IsNull(completed.Headers.Location);
+                    Assert.AreEqual("text/html", completed.Content.Headers.ContentType?.MediaType);
+                    Assert.IsTrue(completed.Headers.CacheControl?.NoStore == true);
+                    Assert.IsTrue(completed.Headers.TryGetValues("Referrer-Policy", out var referrer) && referrer.Single() == "no-referrer");
+                    string completion = await completed.Content.ReadAsStringAsync();
+                    Assert.IsTrue(completion.Contains("Signed in successfully", StringComparison.Ordinal)
+                        && completion.Contains("finish connecting", StringComparison.Ordinal)
+                        && completion.Contains("Continue to ", StringComparison.Ordinal)
+                        && !completion.Contains("<script", StringComparison.OrdinalIgnoreCase)
+                        && !completion.Contains("http-equiv", StringComparison.OrdinalIgnoreCase));
+                    // Extract the actual HTML link without contacting the third-party callback
+                    // or logging any of its parameters. Redeem exactly as the existing client.
+                    Match link = Regex.Match(completion, """<a class="continue" rel="noreferrer" href="([^"]+)">""",
+                        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+                    Assert.IsTrue(link.Success, "Missing browser completion action.");
+                    destination = new Uri(WebUtility.HtmlDecode(link.Groups[1].Value));
+                    TestContext.WriteLine("Browser sign-in confirmation and exact registered callback received.");
+                }
+                else
+                {
+                    Assert.AreEqual(HttpStatusCode.SeeOther, completed.StatusCode);
+                    destination = completed.Headers.Location ?? throw new InvalidOperationException("Missing authorization callback.");
+                }
                 Uri approved = new(callback);
                 Assert.IsTrue(destination.IsAbsoluteUri && destination.GetLeftPart(UriPartial.Path) == approved.GetLeftPart(UriPartial.Path));
                 var callbackFields = QueryHelpers.ParseQuery(destination.Query);
@@ -343,12 +369,14 @@ public sealed partial class DeployedInvoiceTests
                 return authorizationCode;
             }
 
-            async Task<HttpResponseMessage> RegisterAsync(HttpResponseMessage pending, string cookie)
+            async Task<HttpResponseMessage> RegisterAsync(HttpResponseMessage pending, string cookie, bool browserCompletion)
             {
                 string form = await pending.Content.ReadAsStringAsync();
                 Assert.IsTrue(form.Contains("Register as a biller", StringComparison.Ordinal));
                 using HttpRequestMessage request = new(HttpMethod.Post, "/oauth/register");
                 request.Headers.TryAddWithoutValidation("Cookie", cookie);
+                if (browserCompletion)
+                    request.Headers.Accept.ParseAdd("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
                 request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
                 {
                     ["transaction"] = OAuthFormField(form, "transaction"), ["csrf"] = OAuthFormField(form, "csrf"),
@@ -358,11 +386,13 @@ public sealed partial class DeployedInvoiceTests
                 return await oauth.SendAsync(request);
             }
 
-            async Task<HttpResponseMessage> PostLoginAsync(Dictionary<string, string> login, string? browserCookie)
+            async Task<HttpResponseMessage> PostLoginAsync(Dictionary<string, string> login, string? browserCookie, bool browserCompletion = false)
             {
                 using HttpRequestMessage request = new(HttpMethod.Post, "/oauth/login");
                 if (browserCookie != null)
                     request.Headers.TryAddWithoutValidation("Cookie", browserCookie);
+                if (browserCompletion)
+                    request.Headers.Accept.ParseAdd("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
                 request.Content = new FormUrlEncodedContent(login);
                 return await oauth.SendAsync(request);
             }

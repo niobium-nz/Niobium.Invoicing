@@ -157,7 +157,10 @@ workload grant is independent of the ChatGPT client.
    zone, then submit. Correct any reported errors. Cancel returns to the
    client without a code. Retry the original information after an uncertain
    response. A successful registration cannot be overwritten here.
-3. Verify the callback completes and the next sign-in proceeds directly.
+3. After successful registration or returning sign-in, verify the browser
+   displays **Signed in successfully**. Select **Continue to ChatGPT** within
+   two minutes. ChatGPT may return to Plugins: check there that the connection is
+   active. A returning biller should not see the registration form again.
    Use the user's own invoice, draft and customer for follow-up checks.
    A fixture belonging to a different biller should be inaccessible.
    A new billing profile alone supplies no existing customer, invoice or
@@ -225,7 +228,10 @@ independently before treating the preview as a tax calculation test.
    user can use their existing credentials. Verified email uses a one-time
    code sent through Notification. First-time registration saves a profile. Reserve that action for intentional customer
    onboarding, outside the production smoke check. Keep the client secret in the
-   connection settings. Confirm ChatGPT reports a successful connection.
+   connection settings. Once **Signed in successfully** is displayed, choose
+   **Continue to ChatGPT** within two minutes. The sign-in result confirms
+   Invoicing authentication, not a finished ChatGPT connection. A redirect back
+   to Plugins is expected; verify the private plugin is connected there.
 5. Use `get_invoice_status` with an approved existing invoice owned by this
    biller and group. Check the known status. The other read tools are
    `preview_invoice_draft` and `get_invoice_draft`. Confirm the biller's
