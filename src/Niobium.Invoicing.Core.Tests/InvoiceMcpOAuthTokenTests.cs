@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using Niobium.Invoicing.Authentication;
 
 namespace Niobium.Invoicing.Core.Tests;
@@ -82,9 +83,11 @@ public sealed class InvoiceMcpOAuthTokenTests
             RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Application]));
 
     [TestMethod]
-    public void Superseded_customer_scope_is_not_a_billee_scope_alias()
+    public async Task Superseded_customer_scope_is_not_a_billee_scope_alias_or_a_valid_signed_access_token()
     {
-        InvoiceMcpOAuthTokenService service = new(Issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Application]);
+        byte[] key = RandomNumberGenerator.GetBytes(32);
+        FixedClock clock = new();
+        InvoiceMcpOAuthTokenService service = new(Issuer, Resource, key, 300, clock, [Application]);
         Guid user = Guid.NewGuid();
         OAuthBusinessGrant grant = new(user, user, Application, ReadScope + " invoicing.mcp.customers");
         Assert.ThrowsExactly<ArgumentException>(() => service.Issue(new OAuthRedeemedCode(Client, Resource, grant)));
@@ -92,6 +95,25 @@ public sealed class InvoiceMcpOAuthTokenTests
         {
             Scope = grant.Scope + " " + BilleeScope,
         })));
+
+        // A still-unexpired access JWT from the previous wire carries the same
+        // issuer, audience, key and claims. Only its retired scope differs.
+        string Signed(string scope) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Issuer, Audience = Resource, TokenType = "at+jwt",
+            IssuedAt = clock.Now.UtcDateTime, NotBefore = clock.Now.UtcDateTime,
+            Expires = clock.Now.AddMinutes(5).UtcDateTime,
+            SigningCredentials = new(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256),
+            Claims = new Dictionary<string, object>
+            {
+                [JwtRegisteredClaimNames.Sub] = user.ToString("D"), [JwtRegisteredClaimNames.Jti] = Guid.NewGuid().ToString("N"),
+                ["biller"] = user.ToString("D"), ["management_group"] = Application.ToString("D"),
+                ["scope"] = scope, ["client_id"] = Client,
+            },
+        });
+        Assert.IsNotNull(await service.AuthenticateAsync(Signed(ReadScope + " " + BilleeScope)));
+        Assert.IsNull(await service.AuthenticateAsync(Signed(grant.Scope)));
+        Assert.IsNull(await service.AuthenticateAsync(Signed(grant.Scope + " " + BilleeScope)));
     }
 
     [TestMethod]
