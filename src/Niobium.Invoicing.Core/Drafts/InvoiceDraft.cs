@@ -1,9 +1,11 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Niobium.Invoicing.Drafts;
 
 public sealed record InvoiceDraftItem(string Subject, string? Description, long UnitPriceCents, int Quantity);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record InvoiceDraftContent(Guid BilleeId, IReadOnlyList<InvoiceDraftItem> Lines, DateTimeOffset? DueBy);
 
 public sealed record SavedInvoiceDraft(Guid DraftId, DateTimeOffset CreatedAt, InvoiceDraftContent Content);
@@ -71,10 +73,7 @@ public sealed class InvoiceDraft
     internal static InvoiceDraft Capture(Guid biller, Guid group, Guid draftId, Guid actor,
         InvoiceDraftContent content, DateTimeOffset at)
     {
-        string data = JsonSerializer.Serialize(content with
-        {
-            DueBy = content.DueBy?.ToUniversalTime(),
-        }, Codec);
+        string data = JsonSerializer.Serialize(LegacyInvoicePersistence.Draft.From(content), Codec);
         if (data.Length > MaximumSerializedCharacters)
             throw new ApplicationException(InternalError.BadRequest, "The draft exceeds the supported content size.");
         return new InvoiceDraft
@@ -98,8 +97,13 @@ public sealed class InvoiceDraft
             throw InvalidDraft();
         try
         {
-            InvoiceDraftContent content = JsonSerializer.Deserialize<InvoiceDraftContent>(DraftData, Codec) ?? throw InvalidDraft();
-            return new SavedInvoiceDraft(DraftId, CreatedAt, content);
+            LegacyInvoicePersistence.Draft persisted = JsonSerializer.Deserialize<LegacyInvoicePersistence.Draft>(DraftData, Codec)
+                ?? throw InvalidDraft();
+            if (persisted.CustomerId == Guid.Empty || persisted.Lines == null
+                || persisted.Lines.Count is < 1 or > Niobium.Invoicing.Flows.InvoiceDraftPreviewFlow.MaximumLines
+                || persisted.Lines.Any(line => line?.Subject == null))
+                throw InvalidDraft();
+            return new SavedInvoiceDraft(DraftId, CreatedAt, persisted.ToContent());
         }
         catch (JsonException)
         {

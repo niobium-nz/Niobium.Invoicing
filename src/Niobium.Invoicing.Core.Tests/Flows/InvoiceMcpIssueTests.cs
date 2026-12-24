@@ -2,6 +2,7 @@ using System.Globalization;
 using Moq;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Core.Tests.Support;
+using Niobium.Invoicing.Core.Tests.Drafts;
 using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
@@ -147,6 +148,73 @@ public sealed class InvoiceMcpIssueTests
         ApplicationException different = await Assert.ThrowsExactlyAsync<ApplicationException>(
             () => f.IssueAsync(quote, f.Input with { Terms = "Different" }));
         Assert.AreEqual(409, different.ErrorCode);
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    public async Task Exact_old_operation_hash_and_completed_receipt_survive_canonical_rename(int version)
+    {
+        Fixture f = new(scoped: true);
+        InvoiceIssueQuote quote = await f.PreviewAsync();
+        var normalized = f.Input with { DueBy = quote.DueBy };
+        long id = Invoice.ParseID(IssuedAt);
+        var document = Invoice.BuildNew(id, f.Scenario.Biller, f.Scenario.Billee);
+        string oldReview = LegacyWireFixture.ReviewRevision(f.Biller, f.Group, LegacyWireFixture.OldInput.From(normalized),
+            LegacyWireFixture.OldQuote.From(quote with { ReviewRevision = "" }), document);
+        Assert.AreEqual(oldReview, quote.ReviewRevision);
+        string oldContent = LegacyWireFixture.ContentRevision(LegacyWireFixture.OldInput.From(normalized), oldReview);
+        Assert.AreEqual(oldContent, InvoiceIssueOperation.ContentRevision(normalized, quote.ReviewRevision));
+        f.Stored = LegacyWireFixture.OldOperation(f.Biller, f.Group, f.Biller, f.Operation, id, version, normalized, quote, complete: true);
+        // New records must retain the exact same private representation.
+        var newRecord = InvoiceIssueOperation.Begin(f.Biller,f.Group,f.Biller,f.Operation,id,oldContent,quote);
+        Assert.AreEqual(f.Stored.ReviewedQuote,newRecord.ReviewedQuote);
+        f.Scenario.MissingBillee = true;
+        f.HasHome = false;
+        Assert.AreEqual(new InvoiceIssueReceipt(id, quote), await f.IssueAsync(quote));
+        f.Operations.Verify(r => r.RetrieveAsync(f.Biller.ToString("D"),f.Operation.ToString("D"),null,It.IsAny<CancellationToken>()),Times.Once);
+        f.Operations.VerifyNoOtherCalls();
+        f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
+        f.Scenario.ItemRepo.VerifyNoOtherCalls();
+        Assert.IsEmpty(f.Scenario.Messages);
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    public async Task Old_inflight_operation_with_owned_ready_parent_completes_original_allocation(int version)
+    {
+        Fixture f = new(scoped: true);
+        InvoiceIssueQuote quote = await f.PreviewAsync();
+        long id = Invoice.ParseID(IssuedAt);
+        f.Stored = LegacyWireFixture.OldOperation(f.Biller,f.Group,f.Biller,f.Operation,id,version,
+            f.Input with{DueBy=quote.DueBy},quote,complete:false);
+        Invoice ready=Invoice.BuildNew(id,f.Scenario.Biller,f.Scenario.Billee);
+        ready.ClaimMcpOperation(f.Operation);
+        ready.StoreLifecycle(InvoiceLifecycleSnapshot.Create(InvoicePreparationStage.Preparing));
+        ready.IssuanceOperation = Guid.NewGuid().ToString("D");
+        ready.ReferenceHistory(Guid.NewGuid());
+        ready.SelectInitialBillerScopedItems();
+        ready.SetPreparationStage(InvoicePreparationStage.Ready);
+        f.Scenario.InvoiceRepo.Setup(r=>r.RetrieveAsync(Invoice.BuildPartitionKey(f.Biller),Invoice.BuildRowKey(id),
+            null,It.IsAny<CancellationToken>())).ReturnsAsync(ready);
+        f.Operations.Setup(r=>r.UpdateAsync(It.IsAny<IEnumerable<InvoiceIssueOperation>>(),true,false,It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<InvoiceIssueOperation>,bool,bool,CancellationToken>((rows,_,_,_)=>f.Stored=rows.Single())
+            .Returns<IEnumerable<InvoiceIssueOperation>,bool,bool,CancellationToken>((rows,_,_,_)=>Task.FromResult(rows));
+        Assert.AreEqual(new InvoiceIssueReceipt(id,quote),await f.IssueAsync(quote));
+        Assert.IsTrue(f.Stored.Completed);
+        Assert.AreEqual(id,f.Stored.InvoiceId);
+        Assert.AreEqual(f.Operation,f.Stored.OperationId);
+        Assert.AreEqual(version,f.Stored.Version);
+        Assert.AreEqual(new InvoiceIssueReceipt(id,quote),await f.IssueAsync(quote));
+        f.Operations.Verify(r=>r.UpdateAsync(It.IsAny<IEnumerable<InvoiceIssueOperation>>(),true,false,It.IsAny<CancellationToken>()),Times.Once);
+        f.Operations.Verify(r=>r.RetrieveAsync(f.Biller.ToString("D"),f.Operation.ToString("D"),null,It.IsAny<CancellationToken>()),Times.Exactly(3));
+        f.Operations.VerifyNoOtherCalls();
+        f.Scenario.InvoiceRepo.Verify(r=>r.RetrieveAsync(Invoice.BuildPartitionKey(f.Biller),Invoice.BuildRowKey(id),
+            null,It.IsAny<CancellationToken>()),Times.Once);
+        f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
+        f.Scenario.ItemRepo.VerifyNoOtherCalls();
+        Assert.IsEmpty(f.Scenario.Messages);
     }
 
     [TestMethod]

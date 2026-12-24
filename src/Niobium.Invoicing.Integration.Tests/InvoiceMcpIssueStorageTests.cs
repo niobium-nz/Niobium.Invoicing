@@ -1,3 +1,4 @@
+using Niobium.Invoicing.Core.Tests.Drafts;
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
@@ -184,9 +185,9 @@ public sealed partial class StorageFlowTests
         Guid operation = Guid.NewGuid();
         if (legacyOperation)
         {
-            InvoiceIssueOperation pending = InvoiceIssueOperation.Begin(fixture.BillerID, fixture.Tenant, fixture.BillerID,
-                operation, fixture.InvoiceID, InvoiceIssueOperation.ContentRevision(input, quote.ReviewRevision), quote);
-            typeof(InvoiceIssueOperation).GetProperty(nameof(InvoiceIssueOperation.Version))!.SetValue(pending, 1);
+            InvoiceIssueOperation pending = LegacyWireFixture.OldOperation(fixture.BillerID, fixture.Tenant, fixture.BillerID,
+                operation, fixture.InvoiceID, 1, input, quote, complete: false);
+            typeof(InvoiceIssueOperation).GetProperty(nameof(InvoiceIssueOperation.ETag))!.SetValue(pending, null);
             await services.GetRequiredService<IRepository<InvoiceIssueOperation>>().CreateAsync([pending], replaceIfExist: false);
         }
         await RunWithScopedPilot("test", async () =>

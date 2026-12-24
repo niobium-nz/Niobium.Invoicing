@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.History;
@@ -5,10 +6,12 @@ using Niobium.Profile;
 
 namespace Niobium.Invoicing.Flows;
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record InvoiceIssueInput(Guid BilleeId, IReadOnlyList<InvoiceDraftItem> Lines,
     DateTimeOffset? DueBy = null, int InvoiceCycle = 0, DateTimeOffset? BillingPeriodStart = null,
     DateTimeOffset? BillingPeriodEnd = null, string? Terms = null, string? PaymentInstructions = null);
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record InvoiceIssueQuote(Guid BilleeId, string BilleeName, string Currency, long SubtotalCents,
     long TaxCents, long GrandTotalCents, DateTimeOffset DueBy, string? PaymentInstructions, string ReviewRevision);
 
