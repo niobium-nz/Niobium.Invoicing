@@ -253,6 +253,71 @@ independently before treating the preview as a tax calculation test.
    recorded grant and tool discovery without creating real billees or
    invoices, payment, notification or cancellation.
 
+### ChatGPT MCP plugin updates
+
+Treat **tool metadata**, **OAuth client configuration**, and **user grants**
+as distinct. The service owns validation and can challenge a stale/insufficient
+token, but the ChatGPT client owns schema discovery and the interactive
+sign-in flow. This runbook avoids asking every customer to know when to
+manually disconnect or recreate their plugin.
+
+1. **Classify the change.** Keep OAuth scope identifiers stable when their
+   authorization semantics are unchanged, even when wording or code changes.
+   Neither a normal deployment nor an additive description/tool change should
+   intentionally revoke existing sessions. A truly new or broader permission
+   must be requested explicitly and authorized; a refresh token cannot enlarge
+   the original grant. Keep active/approved tool definitions working during
+   client metadata transitions for external customers, or prepare a separately
+   compatible staged endpoint for a breaking change. Do not infer tool metadata
+   availability from the server's deployment status.
+2. **Private custom MCP development.** Verify the exact deployed revision and
+   discovery, then open the existing connection in [ChatGPT Plugins](https://chatgpt.com/plugins).
+   Refresh its tool metadata and confirm the actual tool names, descriptions,
+   argument and result schemas in a fresh conversation. If authentication
+   configuration changes, edit the existing client/scopes when supported and
+   authorize again; otherwise prepare a supported replacement, preserve the
+   exact registered redirect/client settings, verify it, and only then remove
+   the obsolete connection if the owner approves. Do not create a different
+   account, expose a client secret in chat, or instruct users to rotate credentials
+   simply because the current access token expired.
+3. **Published plugin (future external customer distribution).** Use the
+   supported existing-plugin [staged MCP update workflow](https://developers.openai.com/plugins/deploy/submission#update-your-mcp-server)
+   for changed auth/server/scopes: stage the full configuration, verify the
+   linked provider/callback, connect and scan the staged tools, review findings,
+   and publish the verified update when authorized. Keep the live server
+   compatible with the currently approved tool definition while tools are
+   held/cached. OpenAI documents that a published staged OAuth update prompts
+   a user to reconnect in chat the next time new authorization is necessary;
+   the user need not reinstall the plugin. A compatible tool-only update may
+   be scanned without changing the grant. Do not publish publicly merely to
+   test this procedure, and do not represent the private TEST procedure as a
+   verified published customer UX.
+4. **Run and verify.** Confirm exact deployment commit, OAuth discovery and
+   scope/tool selection. A valid existing TEST connection should renew after
+   access expiry without needless sign-in. Missing/invalid tokens and valid
+   tokens with an available missing scope should drive the documented challenge
+   flow; a client without access to that scope, wrong tenant/biller, or domain
+   refusal must not be sent into a misleading consent loop. Use synthetic TEST
+   users/grants when deliberately invalidating an old refresh session or
+   testing a new permission. Verify actual ChatGPT reconnect/consent UI where
+   the client supports it; record a specific platform limitation rather than
+   claiming a successful silent or automatic reconnect. Verify grants and
+   metadata again after any user sign-in (use the intended account, then
+   **Continue to ChatGPT** from the successful Invoicing sign-in page).
+5. **Recover safely.** If metadata is stale, refresh/re-scan or correct the
+   staged configuration, not the user's saved invoice or OAuth data. If a
+   genuinely invalid grant is presented, the resource sends a discovery
+   challenge and the client can guide the user through reauthorization. A
+   refresh-family revoke is scoped to that family; existing valid access JWTs
+   otherwise retain their short expiry. Keep real session revocation, key/client
+   rotation, public publication and changes of identity within their own
+   authorized scope. Never use production invoice creation, draft modification,
+   payment or notification as an authentication smoke test.
+
+Primary references: [OpenAI MCP authentication](https://developers.openai.com/plugins/build/auth),
+[private tool metadata refresh](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata),
+and [published MCP configuration update](https://developers.openai.com/plugins/deploy/submission#update-your-mcp-server).
+
 ### OAuth maintenance
 
 If the confidential client secret is lost, generate a replacement and save

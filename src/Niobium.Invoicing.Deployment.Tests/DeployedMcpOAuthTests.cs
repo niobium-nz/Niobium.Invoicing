@@ -48,6 +48,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(expectedCommit, deployed.RootElement.GetProperty("commit").GetString(), "The OAuth host must report the tested deployment commit.");
         McpBilleeWire.Selected.AssertDeployed(deployed.RootElement);
         bool transportChallenges = McpOAuthChallengeWire.Select(deployed.RootElement);
+        Assert.IsTrue(transportChallenges, "This runtime candidate must declare MCP OAuth HTTP challenge version 1.");
 
         if (mode == "disabled")
         {

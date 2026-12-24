@@ -18,7 +18,8 @@ public sealed class DeploymentInfo
             status = "ready",
             commit,
             billeeWireVersion = 2,
-            privatePersistenceVersion = 1
+            privatePersistenceVersion = 1,
+            mcpOAuthChallengeVersion = 1
         });
     }
 }

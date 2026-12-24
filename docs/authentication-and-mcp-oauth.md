@@ -269,6 +269,50 @@ See [OAuth refresh grants](https://www.rfc-editor.org/rfc/rfc6749#section-6),
 [refresh token protection](https://www.rfc-editor.org/rfc/rfc9700#section-4.14)
 and [token revocation](https://www.rfc-editor.org/rfc/rfc7009).
 
+### Client reauthorization and transport challenges
+
+The [MCP endpoint](../src/Niobium.Invoicing.Server/InvoiceMcp.cs) reports
+`mcpOAuthChallengeVersion: 1` through exact runtime health. For an enabled
+OAuth authority, a missing bearer gets HTTP 401 with protected-resource
+metadata and default scopes. An invalid presented bearer gets the same
+challenge with `error="invalid_token"`. An authenticated OAuth client missing
+a known tool permission gets HTTP 403. If that exact verified registered
+client can request the existing scope set plus the required permission, the
+response includes a Bearer `WWW-Authenticate` challenge with
+`error="insufficient_scope"`, the necessary scope union, and the exact
+protected-resource metadata URL. If the client cannot request that union,
+return a plain 403 rather than an unsatisfiable sign-in prompt.
+
+One immutable tool-permission map serves discovery, the SDK invocation filter,
+and a bounded HTTP admission check before the SDK starts its response. The
+latter applies only to a verified scoped OAuth bearer; the canonical JSON-RPC
+request is read with an actual 2 MiB streaming limit and replayed as its original
+bytes for an allowed request. Ambiguous method/params/tool selectors and
+unsupported batches fail before any business tool runs. The SDK and domain
+still validate requests and enforce exact biller, management group, ownership,
+and operation requirements. Legacy application's role-token handling and
+conflict, ownership, disabled Billee, and equivalent domain errors are not
+converted into requests for extra OAuth scopes. A transient service failure is
+not a reason to revoke a grant. A scope challenge itself grants nothing;
+fresh authorization is required before retrying an action that needs more scope.
+
+An ordinary compatible deployment or tool-description change is not a reason
+to invalidate a healthy grant. Keep stable scope identifiers for stable
+permission semantics. Refresh may preserve or narrow original consent, never
+silently expand it. For routine release or consent transitions, existing
+refresh-family revocation and the default five-minute access JWT lifetime
+are sufficient; do not add a storage lookup to every request merely to make
+a client reconnect. If an operational requirement for immediate targeted
+revocation of unexpired access JWTs arises, design a separately verified
+per-client/user/resource grant generation or revocation record; do not globally
+rotate the signing key or client secret to prompt ordinary reauthorization.
+Use the [plugin update runbook](authentication-rollout.md#chatgpt-mcp-plugin-updates)
+for metadata refresh and supported user reauthorization. OAuth does not itself
+rediscover the tool schema or guarantee silent user consent.
+
+See [RFC 6750 bearer error challenges](https://www.rfc-editor.org/rfc/rfc6750#section-3)
+and [MCP authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#scope-challenge-handling).
+
 <a id="profile-and-customer-entra-separation"></a>
 ## Profile and interactive biller Entra separation
 
