@@ -86,6 +86,19 @@ public sealed class InvoiceMcpBrowseHttpTests
             return;
         }
 
+        foreach (object retiredArguments in new object[]
+        {
+            new { customerId = Guid.NewGuid() },
+            new { CustomerId = Guid.NewGuid() },
+            new { billeeId, customerId = Guid.NewGuid() },
+        })
+        {
+            using JsonDocument retired = await CallAsync("list_invoices", retiredArguments);
+            JsonElement error = retired.RootElement.GetProperty("result");
+            Assert.IsTrue(error.GetProperty("isError").GetBoolean(), "Retired optional filter must never become an unfiltered listing.");
+            Assert.IsFalse(error.TryGetProperty("structuredContent", out _));
+        }
+        invoices.Verify(r => r.GetAsync(partition, 25, null, null, It.IsAny<CancellationToken>()), Times.Once);
         long resultId = list.GetProperty("structuredContent").GetProperty("invoices")[0].GetProperty("invoiceId").GetInt64();
         Assert.AreEqual(id, resultId);
         using JsonDocument details = await CallAsync("get_invoice", new { invoiceId = resultId });

@@ -71,11 +71,20 @@ namespace Niobium.Invoicing.Server
                 });
                 options.Filters.Request.CallToolFilters.Add(next => (context, cancellationToken) =>
                 {
-                    string? missing = MissingPermission(context.Params?.Name, context.User);
-                    return missing == null ? next(context, cancellationToken) : ValueTask.FromResult(new CallToolResult
+                    string? error = MissingPermission(context.Params?.Name, context.User);
+                    // The SDK discards unknown top-level arguments. In particular,
+                    // a retired optional customerId would silently widen list_invoices
+                    // to an unfiltered owned listing. Do not accept either spelling as
+                    // a compatibility alias, including alongside a canonical value.
+                    if (error == null && context.Params?.Arguments?.Keys.Any(name =>
+                        name.Equals("customerId", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("customerName", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("customers", StringComparison.OrdinalIgnoreCase)) == true)
+                        error = "Use the current Billee tool schema; retired customer arguments are not supported.";
+                    return error == null ? next(context, cancellationToken) : ValueTask.FromResult(new CallToolResult
                     {
                         IsError = true,
-                        Content = [new TextContentBlock { Text = missing }],
+                        Content = [new TextContentBlock { Text = error }],
                     });
                 });
             })

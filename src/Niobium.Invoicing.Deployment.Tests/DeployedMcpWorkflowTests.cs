@@ -447,6 +447,19 @@ public sealed partial class DeployedInvoiceTests
 
         async Task CheckInvoiceDirectory(string token, Guid customerId, long invoiceId)
         {
+            if (McpBilleeWire.Selected.Renamed)
+            {
+                // The retired optional filter must not silently become an unfiltered listing.
+                foreach (object oldArguments in new object[]
+                {
+                    new { customerId }, new { billeeId = customerId, CustomerId = Guid.NewGuid() },
+                })
+                {
+                    JsonElement refused = await RequestTool(token, "list_invoices", oldArguments);
+                    Assert.IsTrue(IsError(refused));
+                    Assert.IsFalse(refused.TryGetProperty("structuredContent", out _));
+                }
+            }
             string? continuation = null;
             int count = 0;
             for (int page = 0; page < 32; page++)
