@@ -66,12 +66,12 @@ namespace Niobium.Invoicing.Server
                 options.Filters.Request.ListToolsFilters.Add(next => async (context, cancellationToken) =>
                 {
                     ListToolsResult result = await next(context, cancellationToken);
-                    result.Tools = [.. result.Tools.Where(tool => MissingPermission(tool.Name, context.User) == null)];
+                    result.Tools = [.. result.Tools.Where(tool => InvoiceMcpToolPermissions.MissingPermission(tool.Name, context.User) == null)];
                     return result;
                 });
                 options.Filters.Request.CallToolFilters.Add(next => (context, cancellationToken) =>
                 {
-                    string? error = MissingPermission(context.Params?.Name, context.User);
+                    string? error = InvoiceMcpToolPermissions.MissingPermission(context.Params?.Name, context.User);
                     // The SDK discards unknown top-level arguments. In particular,
                     // a retired optional customerId would silently widen list_invoices
                     // to an unfiltered owned listing. Do not accept either spelling as
@@ -91,21 +91,6 @@ namespace Niobium.Invoicing.Server
                 .WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless)
                 .WithTools<InvoiceMcpTools>();
             return services;
-        }
-
-        private static string? MissingPermission(string? tool, ClaimsPrincipal? principal)
-        {
-            (string? Role, string? Message) requirement = tool switch
-            {
-                InvoiceMcpTools.CreateDraftTool => (InvoiceMcpScopePolicy.Draft, "The signed-in biller needs permission to create drafts."),
-                "list_billees" or "get_billee" or "list_invoices" or "get_invoice" or "preview_invoice_issue"
-                    => (InvoiceMcpScopePolicy.Directory, "The signed-in biller needs permission to browse billee and invoice details."),
-                "create_billee" or "update_billee" or "disable_billee"
-                    => (InvoiceMcpScopePolicy.Billees, "The signed-in biller needs permission to manage billees."),
-                "issue_invoice" => (InvoiceMcpScopePolicy.Issue, "The signed-in biller needs permission to issue invoices."),
-                _ => default,
-            };
-            return requirement.Role != null && principal?.IsInRole(requirement.Role) != true ? requirement.Message : null;
         }
 
         /// <summary>

@@ -1,4 +1,6 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using Niobium.Invoicing.Authentication;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -14,9 +16,10 @@ namespace Niobium.Invoicing.Integration.Tests;
 public sealed class InvoiceMcpBrowseHttpTests
 {
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task List_then_get_checks_directory_role_and_never_returns_saved_link_credentials(bool allowDirectory)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task List_then_get_checks_directory_role_and_never_returns_saved_link_credentials(bool allowDirectory, bool oauth)
     {
         Guid tenant = Guid.NewGuid();
         Guid seller = Guid.NewGuid();
@@ -74,6 +77,13 @@ public sealed class InvoiceMcpBrowseHttpTests
         if (allowDirectory)
             claims.Add(new Claim(ClaimTypes.Role, "invoicing.mcp.directory"));
         ClaimsPrincipal principal = await HttpBoundaryTests.Parser().ParseAsync(HttpBoundaryTests.Token([.. claims]));
+        Guid unrelatedTenant = Guid.NewGuid();
+        const string resource = "https://invoices.example.invalid/mcp";
+        InvoiceMcpOAuthTokenService tokens = new("https://invoices.example.invalid", resource, RandomNumberGenerator.GetBytes(32),
+            300, TimeProvider.System, [tenant, unrelatedTenant]);
+        string Token(Guid group) => tokens.Issue(new OAuthRedeemedCode("synthetic", resource,
+            new OAuthBusinessGrant(seller, seller, group, InvoiceMcpScopePolicy.Read + " " + InvoiceMcpScopePolicy.Directory))).AccessToken;
+
 
         using JsonDocument listed = await CallAsync("list_invoices", new { billeeId });
         JsonElement list = listed.RootElement.GetProperty("result");
@@ -107,11 +117,28 @@ public sealed class InvoiceMcpBrowseHttpTests
         Assert.AreEqual("Synthetic terms", structured.GetProperty("terms").GetString());
         Assert.AreEqual("Unverified", structured.GetProperty("lineStatus").GetString());
         Assert.DoesNotContain("never-surface-this-token", details.RootElement.GetRawText());
+        if (oauth)
+        {
+            // A valid scoped token cannot turn a tenant ownership failure into an OAuth step-up.
+            (int status, string body, var headers) = await InvoiceMcpHttpTests.SendAsync(host, new ClaimsPrincipal(),
+                "POST", false, JsonSerializer.Serialize(new
+                {
+                    jsonrpc = "2.0", id = 4, method = "tools/call",
+                    @params = new { name = "get_invoice", arguments = new { invoiceId = id } },
+                }), Token(unrelatedTenant), tokens);
+            Assert.AreEqual(200, status);
+            Assert.IsFalse(headers.ContainsKey("WWW-Authenticate"));
+            using JsonDocument denial = InvoiceMcpHttpTests.ParseMessage(body);
+            Assert.IsTrue(denial.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
+            Assert.IsFalse(denial.RootElement.GetProperty("result").TryGetProperty("structuredContent", out _));
+        }
+
 
         async Task<JsonDocument> CallAsync(string name, object arguments)
         {
-            (int status, string response, _) = await InvoiceMcpHttpTests.SendAsync(host, principal, "POST", false,
-                JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 3, method = "tools/call", @params = new { name, arguments } }));
+            (int status, string response, _) = await InvoiceMcpHttpTests.SendAsync(host, oauth ? new ClaimsPrincipal() : principal, "POST", false,
+                JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 3, method = "tools/call", @params = new { name, arguments } }),
+                oauth ? Token(tenant) : null, oauth ? tokens : null);
             Assert.AreEqual(200, status);
             return InvoiceMcpHttpTests.ParseMessage(response);
         }

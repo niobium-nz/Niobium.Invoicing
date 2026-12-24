@@ -107,6 +107,11 @@ public sealed partial class OAuthAuthorizationCodeFlow
     public IReadOnlyList<string> SupportedScopes => InvoiceMcpScopePolicy.Names(
         clients.Values.Aggregate(InvoiceMcpScopes.None, (scopes, client) => scopes | client.Scopes)).ToArray();
 
+    /// <summary>Whether this registered client can request every scope in a proposed grant.</summary>
+    public bool AllowsClientScopes(string clientId, string scope)
+        => clients.TryGetValue(clientId, out RegisteredClient? client)
+            && InvoiceMcpScopePolicy.Allows(client.Scopes, InvoiceMcpScopePolicy.Parse(scope));
+
     public IReadOnlyList<string> TokenEndpointAuthenticationMethods => clients.Values
         .SelectMany(client => client.SecretDigest == null ? PublicAuthentication : ConfidentialAuthentication)
         .Distinct(StringComparer.Ordinal).ToArray();

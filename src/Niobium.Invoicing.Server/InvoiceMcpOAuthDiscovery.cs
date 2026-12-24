@@ -10,6 +10,8 @@ public sealed class InvoiceMcpOAuthMetadata
 {
     internal const string ProtectedResourceRoute = ".well-known/oauth-protected-resource/mcp";
     private readonly bool refresh;
+    private readonly OAuthAuthorizationCodeFlow codes;
+    private readonly string resourceMetadata;
     private readonly string issuer;
     private readonly Uri issuerOrigin;
     private readonly string resourceIdentifier;
@@ -20,6 +22,7 @@ public sealed class InvoiceMcpOAuthMetadata
     {
         ArgumentNullException.ThrowIfNull(codes);
         ArgumentNullException.ThrowIfNull(tokens);
+        this.codes = codes;
         refresh = codes.SupportsRefresh;
         issuer = tokens.Issuer;
         issuerOrigin = new(issuer);
@@ -30,10 +33,30 @@ public sealed class InvoiceMcpOAuthMetadata
             || tokens.Resource != codes.Resource || clientAuthentication.Count == 0)
             throw new ArgumentException("MCP OAuth discovery requires an issuer at the origin, an exact MCP resource and registered clients.", nameof(codes));
         resourceIdentifier = tokens.Resource;
-        Challenge = $"Bearer resource_metadata=\"{Url(resource, ProtectedResourceRoute)}\", scope=\"{codes.DefaultScopes}\"";
+        resourceMetadata = Url(resource, ProtectedResourceRoute);
+        Challenge = $"Bearer resource_metadata=\"{resourceMetadata}\", scope=\"{codes.DefaultScopes}\"";
     }
 
     internal string Challenge { get; }
+
+    internal string InvalidTokenChallenge => $"{Challenge}, error=\"invalid_token\"";
+
+    internal string? MissingScopeChallenge(System.Security.Claims.ClaimsPrincipal principal, string required)
+    {
+        string? client = principal.FindFirst(InvoiceMcpOAuthTokenService.ClientClaim)?.Value;
+        string? current = principal.FindFirst(InvoiceMcpOAuthTokenService.ScopeClaim)?.Value;
+        if (client == null || current == null)
+            return null;
+        // Preserve all existing grant permissions, not just the new workflow scope.
+        HashSet<string> union = new(current.Split(' ', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal)
+            { InvoiceMcpScopePolicy.Read, required };
+        string requested = String.Join(' ', scopes.Where(union.Contains));
+        // A challenge asking for disallowed scopes cannot be satisfied by this client.
+        if (union.Count != requested.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length
+            || !codes.AllowsClientScopes(client, requested))
+            return null;
+        return $"Bearer resource_metadata=\"{resourceMetadata}\", error=\"insufficient_scope\", scope=\"{requested}\"";
+    }
 
     internal object AuthorizationServer()
     {

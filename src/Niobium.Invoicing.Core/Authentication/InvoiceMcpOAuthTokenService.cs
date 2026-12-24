@@ -45,8 +45,8 @@ public sealed class InvoiceMcpOAuthTokenService
     private const string AccessTokenType = "at+jwt";
     private const string BillerClaim = "biller";
     private const string GroupClaim = "management_group";
-    private const string ScopeClaim = "scope";
-    private const string ClientClaim = "client_id";
+    public const string ScopeClaim = "scope";
+    public const string ClientClaim = "client_id";
     private readonly HashSet<Guid> applications;
     private readonly string issuer;
     private readonly string resource;
@@ -181,6 +181,7 @@ public sealed class InvoiceMcpOAuthTokenService
             new(ClaimTypes.Sid, biller.ToString("D")),
             new(ClaimTypes.GroupSid, group.ToString("D")),
             new(ScopeClaim, scope),
+            new(ClientClaim, clientId),
         ];
         claims.AddRange(InvoiceMcpScopePolicy.Names(scopes).Select(role => new Claim(ClaimTypes.Role, role)));
         return new ClaimsPrincipal(new ClaimsIdentity(claims, AuthenticationScheme));
