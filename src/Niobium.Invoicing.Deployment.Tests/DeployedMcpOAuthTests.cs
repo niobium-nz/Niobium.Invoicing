@@ -47,6 +47,7 @@ public sealed partial class DeployedInvoiceTests
         using JsonDocument deployed = JsonDocument.Parse(await health.Content.ReadAsStreamAsync());
         Assert.AreEqual(expectedCommit, deployed.RootElement.GetProperty("commit").GetString(), "The OAuth host must report the tested deployment commit.");
         McpBilleeWire.Selected.AssertDeployed(deployed.RootElement);
+        bool transportChallenges = McpOAuthChallengeWire.Select(deployed.RootElement);
 
         if (mode == "disabled")
         {
@@ -67,7 +68,10 @@ public sealed partial class DeployedInvoiceTests
         }
 
         using HttpResponseMessage challenge = await McpRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", null, transport: oauth);
-        Assert.AreEqual(HttpStatusCode.Unauthorized, challenge.StatusCode);
+        McpOAuthChallengeWire.AssertAuthentication(challenge, invalidPresentedToken: false, transportChallenges);
+        using HttpResponseMessage invalidBearer = await McpRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""",
+            "invalid-synthetic-access-token", transport: oauth);
+        McpOAuthChallengeWire.AssertAuthentication(invalidBearer, invalidPresentedToken: true, transportChallenges);
         AuthenticationHeaderValue bearerChallenge = challenge.Headers.WwwAuthenticate.Single();
         Assert.AreEqual("Bearer", bearerChallenge.Scheme);
         Assert.IsNotNull(bearerChallenge.Parameter);
@@ -227,7 +231,7 @@ public sealed partial class DeployedInvoiceTests
                     grants.Add(permission, granted);
                 }
                 grants.TryGetValue("directory", out ownDirectory);
-                await VerifyMcpWorkflowAsync(owner, application, bearer, grants, oauth);
+                await VerifyMcpWorkflowAsync(owner, application, bearer, grants, oauth, transportChallenges);
                 TestContext.WriteLine("Explicit MCP workflow grants and discovery verified; legacy credentials retain their original tools.");
             }
 
@@ -254,6 +258,13 @@ public sealed partial class DeployedInvoiceTests
                 Assert.AreEqual(HttpStatusCode.SeeOther, refusal.StatusCode);
                 Assert.IsNotNull(refusal.Headers.Location);
                 Assert.AreEqual("invalid_scope", QueryHelpers.ParseQuery(refusal.Headers.Location.Query)["error"].ToString());
+                if (transportChallenges)
+                {
+                    using HttpResponseMessage disallowed = await McpRequest(
+                        """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"create_invoice_draft","arguments":{}}}""",
+                        bearer, transport: oauth);
+                    McpOAuthChallengeWire.AssertDisallowed(disallowed);
+                }
                 await VerifyMcpToolsAsync(bearer, oauth, "get_invoice_status", "preview_invoice_draft", "get_invoice_draft");
                 await VerifyReadOnlyPreviewAsync(owner, bearer, oauth);
                 string retryVerifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
@@ -269,7 +280,7 @@ public sealed partial class DeployedInvoiceTests
             string draftBearer = await ExpectOAuthTokenAsync(draftAnswer, draftScope);
             Assert.IsTrue(Guid.TryParse(new JsonWebToken(draftBearer).Subject, out Guid subject) && subject == owner,
                 "Each grant must identify the independently authenticated Identity account.");
-            await VerifyMcpDraftAsync(owner, group, owner, bearer, draftBearer, oauth, currency, otherAccount?.ReadToken);
+            await VerifyMcpDraftAsync(owner, group, owner, bearer, draftBearer, oauth, currency, otherAccount?.ReadToken, transportChallenges);
             TestContext.WriteLine("MCP OAuth sign-in, code redemption, ownership and all four scoped tools verified with the registered TEST client.");
 
             return (owner, bearer, ownDirectory);

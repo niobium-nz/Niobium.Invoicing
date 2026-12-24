@@ -146,7 +146,7 @@ public sealed partial class DeployedInvoiceTests
 
     private static async Task VerifyMcpDraftAsync(Guid owner, Guid group, Guid actor,
         string readBearer, string draftBearer, HttpClient? transport = null, string? referenceCurrency = null,
-        string? otherReadBearer = null)
+        string? otherReadBearer = null, bool transportChallenges = false)
     {
         await VerifyMcpToolsAsync(readBearer, transport, "get_invoice_status", "preview_invoice_draft", "get_invoice_draft");
         await VerifyMcpToolsAsync(draftBearer, transport, "get_invoice_status", "preview_invoice_draft", "get_invoice_draft", "create_invoice_draft");
@@ -196,11 +196,16 @@ public sealed partial class DeployedInvoiceTests
             mayCleanUp = false;
             using (HttpResponseMessage denied = await McpRequest(create, readBearer, transport: transport))
             {
-                Assert.AreEqual(HttpStatusCode.OK, denied.StatusCode);
-                using JsonDocument response = await McpMessage(denied);
-                JsonElement error = response.RootElement.GetProperty("result");
-                Assert.IsTrue(error.GetProperty("isError").GetBoolean());
-                Assert.IsTrue(error.GetRawText().Contains("needs permission to create drafts", StringComparison.Ordinal));
+                if (transportChallenges)
+                    McpOAuthChallengeWire.AssertStepUp(denied, readBearer, InvoiceMcpDraftRole);
+                else
+                {
+                    Assert.AreEqual(HttpStatusCode.OK, denied.StatusCode);
+                    using JsonDocument response = await McpMessage(denied);
+                    JsonElement error = response.RootElement.GetProperty("result");
+                    Assert.IsTrue(error.GetProperty("isError").GetBoolean());
+                    Assert.IsTrue(error.GetRawText().Contains("needs permission to create drafts", StringComparison.Ordinal));
+                }
             }
             Assert.IsNull(await drafts.RetrieveAsync(key.PartitionKey, key.RowKey));
 
