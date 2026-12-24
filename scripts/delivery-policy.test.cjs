@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { approvedHead, eligibleRun, testedRun, mergeEligibility, readiness, PIPELINE_FILES } = require('./delivery-policy.cjs');
+const { approvedHead, eligibleRun, testedRun, mergeEligibility, readiness, PIPELINE_FILES,
+  REVIEWED_PIPELINE_BASE, REVIEWED_PIPELINE_REPLACEMENTS } = require('./delivery-policy.cjs');
 const { contractsChanged } = require('./package-policy.cjs');
 const trustedSha = 'a'.repeat(40);
 const run = { id: 42, run_attempt: 1, head_sha: 'head', event: 'push', head_branch: 'feature/test', conclusion: 'success',
@@ -387,6 +388,101 @@ test('installed publisher files require exact main equality for TEST and readine
     await assert.rejects(readiness(check), /Untrusted pipeline definition/);
     assert.deepEqual(check.state.statuses.map(status => status.state), ['failure']);
     assert.ok(check.state.contentReads.every(read => !read.path.startsWith('.github/reviewed-pipelines/')));
+  }
+});
+
+function stageActivation(input = fixture()) {
+  const { state, github } = input;
+  state.staged = Object.fromEntries(REVIEWED_PIPELINE_REPLACEMENTS.map(({ staged, sha }) =>
+    [staged, { type: 'file', sha }]));
+  state.baseline = { ...REVIEWED_PIPELINE_BASE };
+  state.candidate = { ...state.baseline, ...Object.fromEntries(REVIEWED_PIPELINE_REPLACEMENTS.map(({ path, sha }) => [path, sha])) };
+  github.rest.repos.getContent = async args => {
+    state.contentReads.push(args);
+    assert.ok(['head', trustedSha].includes(args.ref));
+    if (args.path.startsWith('.github/reviewed-pipelines/')) {
+      assert.equal(args.ref, trustedSha, 'A candidate staging copy cannot establish trust.');
+      return { data: state.staged[args.path] ?? { type: 'directory' } };
+    }
+    assert.ok(PIPELINE_FILES.includes(args.path));
+    return { data: { type: 'file', sha: (args.ref === trustedSha ? state.baseline : state.candidate)[args.path] } };
+  };
+  return input;
+}
+
+test('reviewed pipeline payloads are exact blobs outside GitHub active workflow paths', () => {
+  for (const { path: active, staged, sha } of REVIEWED_PIPELINE_REPLACEMENTS) {
+    const digest = file => execFileSync('git', ['hash-object', file], {
+      cwd: path.join(__dirname, '..'), encoding: 'utf8',
+    }).trim();
+    assert.ok(staged.startsWith('.github/reviewed-pipelines/'));
+    assert.equal(digest(staged), sha);
+    assert.equal(digest(active), REVIEWED_PIPELINE_BASE[active], 'Staging must not activate either payload.');
+  }
+});
+
+test('both unchanged files pass without consulting (or needing) the staged payloads', async () => {
+  const input = stageActivation();
+  input.state.candidate = { ...input.state.baseline };
+  input.state.staged = {};
+  await readiness(input);
+  assert.equal(input.state.statuses.at(-1).state, 'success');
+  assert.equal(input.state.contentReads.length, PIPELINE_FILES.length * 2);
+});
+
+test('the reviewed replacement pair can pass publisher and readiness checks', async () => {
+  const publication = stageActivation(publisher());
+  await authorizePublisher(publication);
+  assert.equal(publication.state.statuses.length, 0, 'The publisher cannot mint readiness.');
+
+  const check = stageActivation();
+  await readiness(check);
+  assert.equal(check.state.statuses.at(-1).state, 'success');
+  assert.deepEqual(check.state.contentReads.filter(read => read.path.startsWith('.github/reviewed-pipelines/')).sort(
+    (a, b) => a.path.localeCompare(b.path)), REVIEWED_PIPELINE_REPLACEMENTS.map(({ staged }) => ({
+      owner: 'owner', repo: 'repo', path: staged, ref: trustedSha,
+    })).sort((a, b) => a.path.localeCompare(b.path)));
+});
+
+test('both publisher and readiness reject a partial, mixed, extra, missing, or no-longer-reviewed transition', async () => {
+  const [workflow, helper] = REVIEWED_PIPELINE_REPLACEMENTS;
+  for (const change of [
+    state => state.candidate[workflow.path] = state.baseline[workflow.path],
+    state => state.candidate[helper.path] = state.baseline[helper.path],
+    state => state.candidate[workflow.path] = 'wrong-workflow-blob',
+    state => state.candidate[helper.path] = 'wrong-settings-blob',
+    state => state.candidate['azure.yaml'] = 'unreviewed-extra-file',
+    state => state.baseline['scripts/test-resources.py'] = state.candidate['scripts/test-resources.py'] = 'different-predecessor',
+    state => state.baseline[workflow.path] = 'different-workflow-predecessor',
+    state => state.baseline[helper.path] = 'different-settings-predecessor',
+    state => delete state.staged[helper.staged],
+    state => state.staged[workflow.staged].sha = 'wrong-staged-blob',
+    state => state.staged[helper.staged].type = 'symlink',
+    state => { [state.baseline[helper.path], state.candidate[helper.path]] =
+      [state.candidate[helper.path], state.baseline[helper.path]]; },
+  ]) {
+    const publication = stageActivation(publisher());
+    change(publication.state);
+    await assert.rejects(authorizePublisher(publication), /Untrusted pipeline definition/);
+    assert.equal(publication.state.statuses.length, 0);
+
+    const check = stageActivation();
+    change(check.state);
+    await assert.rejects(readiness(check), /Untrusted pipeline definition/);
+    assert.deepEqual(check.state.statuses.map(status => status.state), ['failure']);
+  }
+});
+
+test('reviewed pipeline identity cannot substitute for completed TEST evidence', async () => {
+  for (const change of [
+    state => state.runs[0].conclusion = 'failure',
+    state => state.jobs[1].steps[0].conclusion = 'skipped',
+    state => state.jobs[2].steps[0].name = 'Run trusted deployed integration tests at ' + 'b'.repeat(40),
+  ]) {
+    const input = stageActivation();
+    change(input.state);
+    await assert.rejects(readiness(input), /no successful authenticated/);
+    assert.deepEqual(input.state.statuses.map(status => status.state), ['failure']);
   }
 });
 

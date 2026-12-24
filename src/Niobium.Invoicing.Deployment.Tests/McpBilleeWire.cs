@@ -36,6 +36,10 @@ internal sealed record McpBilleeWire(bool Renamed)
         }
         else if (Renamed)
             throw new InvalidOperationException("Renamed MCP runtime did not report its wire version.");
+        if (Renamed && (!health.TryGetProperty("privatePersistenceVersion", out JsonElement persisted)
+            || persisted.ValueKind != JsonValueKind.Number || !persisted.TryGetInt32(out int privateVersion)
+            || privateVersion != 1))
+            throw new InvalidOperationException("Renamed MCP runtime did not declare the stable private persistence ABI.");
     }
 
     internal string Permission => Renamed ? "billees" : "customers";
