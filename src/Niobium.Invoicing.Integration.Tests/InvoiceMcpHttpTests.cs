@@ -169,6 +169,14 @@ public sealed class InvoiceMcpHttpTests
             // No old identifier is exposed by the new contract.
             if (name == "list_billees" || name is "get_billee" or "create_billee" or "update_billee" or "disable_billee")
                 StringAssert.Contains(tool.GetProperty("description").GetString()!, "billee");
+            if (name is "preview_invoice_issue" or "get_invoice")
+            {
+                JsonElement schema = tool.GetProperty("inputSchema");
+                Assert.IsTrue(schema.GetProperty("properties").TryGetProperty("includeHtmlLink", out JsonElement link));
+                Assert.AreEqual("boolean", link.GetProperty("type").GetString());
+                if (schema.TryGetProperty("required", out JsonElement required))
+                    Assert.IsFalse(required.EnumerateArray().Any(item => item.GetString() == "includeHtmlLink"));
+            }
             if (name is "get_billee" or "create_billee" or "update_billee" or "disable_billee" or "list_invoices" or "preview_invoice_draft")
             {
                 JsonElement arguments = tool.GetProperty("inputSchema").GetProperty("properties");

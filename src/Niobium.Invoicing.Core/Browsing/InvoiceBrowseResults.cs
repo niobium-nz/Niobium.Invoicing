@@ -24,4 +24,8 @@ public sealed record InvoiceBrowseDetails(InvoiceBrowseSummary Summary, string B
     InvoiceBrowseAddress BillerAddress, string? BilleeBusinessId, InvoiceBrowseAddress BilleeAddress,
     DateTimeOffset? DueBy, int BillingCycle, DateTimeOffset? BillingPeriodStart, DateTimeOffset? BillingPeriodEnd,
     int TaxRatePercentile, string? Reference, string? Terms, string? PaymentInstructions,
-    InvoiceBrowseLineStatus LineStatus, IReadOnlyList<InvoiceBrowseLine>? Lines);
+    InvoiceBrowseLineStatus LineStatus, IReadOnlyList<InvoiceBrowseLine>? Lines)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InvoiceHtmlLink? HtmlView { get; init; }
+}

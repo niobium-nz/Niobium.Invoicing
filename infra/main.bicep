@@ -168,7 +168,7 @@ var invoiceMcpOAuthSettings = [
 
 var dataStorageAccountName = replace('${appShortName}-${abbrs.storageStorageAccounts}d${environmentName}', '-', '')
 var configuredStorageTables = filter(split(storageTableNames, ','), tableName =>
-  !empty(tableName) && !contains(['invoicedraft', 'billeedisablement', 'invoiceissueoperation', 'billerinvoiceitem', 'billerhome'], toLower(tableName)))
+  !empty(tableName) && !contains(['invoicedraft', 'billeedisablement', 'invoiceissueoperation', 'billerinvoiceitem', 'billerhome', 'invoicevisuallink'], toLower(tableName)))
 var invoiceMcpOAuthTables = invoiceMcpOAuthCleanupEnabled && !contains(map(configuredStorageTables, tableName => toLower(tableName)), 'oauthtransaction')
   ? ['OAuthTransaction']
   : []
@@ -193,7 +193,7 @@ module dataStorageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {
       ]
     }
     tableServices: {
-      tables: [for tableName in concat(configuredStorageTables, ['InvoiceDraft', 'BilleeDisablement', 'InvoiceIssueOperation', 'BillerInvoiceItem', 'BillerHome'], invoiceMcpOAuthTables): { name: tableName }]
+      tables: [for tableName in concat(configuredStorageTables, ['InvoiceDraft', 'BilleeDisablement', 'InvoiceIssueOperation', 'BillerInvoiceItem', 'BillerHome', 'InvoiceVisualLink'], invoiceMcpOAuthTables): { name: tableName }]
       corsRules: [
         {
           allowedOrigins: ['*']

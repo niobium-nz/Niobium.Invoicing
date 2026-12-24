@@ -53,6 +53,8 @@ namespace Niobium.Invoicing.Server
         /// <summary>Registers the authenticated, stateless MCP endpoint and its tools.</summary>
         public static IServiceCollection AddInvoiceMcp(this IServiceCollection services)
         {
+            services.TryAddSingleton<IInvoiceVisualLinkStore, InvoiceVisualLinkTableStore>();
+            services.TryAddTransient<InvoiceVisualLinkService>();
             services.AddSingleton<InvoiceMcpEndpoint>();
             services.AddMcpServer(options =>
             {
