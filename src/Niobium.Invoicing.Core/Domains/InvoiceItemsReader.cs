@@ -13,15 +13,16 @@ public partial class InvoiceDomain
         RequireVisible(lifecycle);
         if (invoice.GetID() != invoiceID)
             throw new ApplicationException(InternalError.NotFound, "Invoice was not found.");
-        if (lifecycle.Preparation is InvoicePreparationStage.Preparing or InvoicePreparationStage.Retryable)
+        if (lifecycle.Preparation is not (InvoicePreparationStage.Ready or InvoicePreparationStage.Frozen))
             throw Conflict("Invoice line preparation is not complete.");
 
         if (InvoiceItemStore.GetLayout(invoice) != InvoiceItemLayout.BillerScoped)
             throw Conflict("This endpoint requires the biller-scoped invoice layout.");
 
         InvoiceItem[] lines = await historyItems.ReadAsync(invoice, cancellationToken).ToArrayAsync(cancellationToken);
-        if (lines.Any(line => line.GetInvoiceID() != invoiceID))
-            throw Conflict("The selected lines do not describe the invoice.");
+        if (lines.Length == 0 || lines.Any(line => line.GetInvoiceID() != invoiceID)
+            || !invoice.MatchesIssuanceFingerprint(InvoiceContent.Fingerprint(invoice, lines)))
+            throw Conflict("The selected lines do not match the committed invoice preparation.");
         // Preparation claims and completed line replacements change the parent ETag.
         // A concurrent transition must not produce a successful mixed-version read.
         Invoice? current = await Repository.RetrieveAsync(Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(invoiceID),

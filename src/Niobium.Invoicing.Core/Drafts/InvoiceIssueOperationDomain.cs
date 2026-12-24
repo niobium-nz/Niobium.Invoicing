@@ -1,6 +1,7 @@
 using System.Net;
 using Azure;
 using Niobium.Invoicing.Flows;
+using Niobium.Invoicing.Items;
 
 namespace Niobium.Invoicing.Drafts;
 
@@ -129,7 +130,7 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
             Invoice.BuildRowKey(operation.InvoiceId), cancellationToken: cancellationToken);
         if (parent != null && (parent.Biller != operation.Biller || parent.GetID() != operation.InvoiceId))
             throw Conflict("The invoice allocation could not be verified.");
-        if (parent != null && OwnsInvoice(parent, operation) && parent.GetItemLayout() != InvoiceItemLayout.BillerScoped)
+        if (parent != null && OwnsInvoice(parent, operation) && InvoiceItemStore.GetLayout(parent) != InvoiceItemLayout.BillerScoped)
             throw Conflict("The MCP allocation does not select biller-scoped invoice items.");
         return parent;
     }

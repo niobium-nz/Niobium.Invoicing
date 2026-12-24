@@ -44,14 +44,24 @@ the tool list for the granted token, and an attempted direct call without each
 required scope. For issuance, verify an owned synthetic invoice was committed
 without a notification. Never reuse a TEST registration or credentials in PROD.
 
-The current GitHub publisher only projects the `disabled`, `read` and
-`read-draft` access modes. These keep their existing capabilities for both
-tiers, so deploying code alone does **not** make the opt-in tools available
-through existing ChatGPT connections. Do not hand-edit a Function App's client
-scopes: its next normal deployment reconciles that configuration. Before
-enabling the opt-in workflow on a deployed tier, extend the reviewed publisher
-and test harness in a separate rollout, using a TEST-specific registered
-client and synthetic fixtures first. Keep the existing PROD defaults and
-read-only production checks. The exact-pipeline comparison requires changes
-to the trusted deployment policy and its tests to be installed through the
-[documented workflow activation process](delivery-and-operations.md#deployment-authority).
+The reviewed GitHub publisher now supports `MCP_OAUTH_WORKFLOW_PERMISSIONS`
+as the environment-specific comma-separated subset of
+`directory,customers,issue`, in addition to enabled base `read` or
+`read-draft`. Deploying code or granting new server scopes alone does not
+change existing ChatGPT tokens. Update the existing private plugin's requested
+scopes and reconnect to obtain its new grant. A metadata scope advertisement
+does not establish an authenticated grant. Do not hand-edit Function App
+settings.
+
+The owner approved the production opt-in after TEST synthetic acceptance
+([#111](https://github.com/niobium-nz/Niobium.Invoicing/issues/111),
+[#112](https://github.com/niobium-nz/Niobium.Invoicing/issues/112),
+[#113](https://github.com/niobium-nz/Niobium.Invoicing/issues/113)).
+Directory/customer permissions can be enabled independently. New MCP
+issuances always use scoped lines ([#120](https://github.com/niobium-nz/Niobium.Invoicing/issues/120));
+ordinary HTTP/queue issuance keeps the existing layout policy. Enable the
+issue scope after the matching backend and local Portal scoped-reader repair
+are verified. Existing production rows are not migrated. Use only the
+existing registered PROD client, separate from TEST, and retain the ordinary
+read-only production checks. No notifications, payment or cancellation scopes
+are included. See [production deployment](delivery-and-operations.md#production-mcp-oauth).

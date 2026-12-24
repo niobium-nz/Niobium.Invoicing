@@ -15,7 +15,7 @@ public sealed partial class InvoiceLifecycleFunctions
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    /// <summary>Returns the owner's logical invoice lines through the application API, irrespective of storage layout.</summary>
+    /// <summary>Returns the owner's logical biller-scoped invoice lines through the application API.</summary>
     [Function(nameof(GetInvoiceItems))]
     public async Task<IActionResult> GetInvoiceItems(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "{issuer}/invoices/{invoice}/items")] HttpRequest request,

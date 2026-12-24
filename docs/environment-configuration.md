@@ -189,8 +189,8 @@ The service verifies assertions in TEST even if OAuth is off.
 
 ### Opt in to biller workflow permissions
 
-Keep `MCP_OAUTH_WORKFLOW_PERMISSIONS` unset in both TEST and PROD while staging
-and activating the publisher. A blank value preserves the client's original
+During initial staging the publisher kept `MCP_OAUTH_WORKFLOW_PERMISSIONS`
+unset in both tiers. A blank value still preserves the client's original
 `read` or `read-draft` grant. Verify that main contains the compatible server
 and the reviewed publisher pair using the
 [activation and rollback procedure](delivery-and-operations.md#review-and-activate-the-mcp-workflow-publisher-pair).
@@ -216,10 +216,12 @@ It removes only version-checked synthetic rows after a settled outcome and
 reports identifiers for any fixtures left after an uncertain operation.
 Existing tokens do not gain access.
 
-Define the variable only in the private TEST GitHub environment, not at
-repository or organization level. PROD stays blank after activation and
-after TEST verification. Production opt-in is a separate release decision,
-and automated PROD tests remain read-only. To withdraw TEST authorization or
+Define the variable in the appropriate environment only, not at repository or
+organization level. The owner approved the separate PROD opt-in following
+deployed TEST acceptance: directory/customer access can be installed first;
+issue requires the compatible MCP-only scoped writer and Portal reader
+tracked in [#120](https://github.com/niobium-nz/Niobium.Invoicing/issues/120).
+Automated PROD tests remain read-only. To withdraw authorization or
 roll back to a server that does not support these scopes, first clear the
 variable (or remove the affected scope) and redeploy TEST using the approved
 publisher; existing access tokens expire on their original schedule and

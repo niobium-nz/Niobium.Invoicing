@@ -91,6 +91,13 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(line.ETag, (await items.GetEntityAsync<TableEntity>(partition, "10")).Value.ETag);
         Assert.IsEmpty(messages);
 
+        // A physically inconsistent scoped partition cannot masquerade as committed
+        // content even when the ready parent itself has not changed.
+        line["Subject"] = "Unexplained synthetic edit";
+        await items.UpdateEntityAsync(line, line.ETag, TableUpdateMode.Merge);
+        await ExpectFlowError(owner, firstOwner, numericID, 409);
+        Assert.AreEqual(parent.ETag, (await parents.GetEntityAsync<TableEntity>(firstOwner, parentKey)).Value.ETag);
+
         IRepository<Invoice> invoiceRepo = host.Services.GetRequiredService<IRepository<Invoice>>();
         Invoice saved = (await invoiceRepo.RetrieveAsync(firstOwner, parentKey))!;
         saved.SetPreparationStage(InvoicePreparationStage.Preparing);
