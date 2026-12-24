@@ -13,7 +13,11 @@ public sealed record InvoiceIssueInput(Guid BilleeId, IReadOnlyList<InvoiceDraft
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record InvoiceIssueQuote(Guid BilleeId, string BilleeName, string Currency, long SubtotalCents,
-    long TaxCents, long GrandTotalCents, DateTimeOffset DueBy, string? PaymentInstructions, string ReviewRevision);
+    long TaxCents, long GrandTotalCents, DateTimeOffset DueBy, string? PaymentInstructions, string ReviewRevision)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InvoiceHtmlLink? HtmlPreview { get; init; }
+}
 
 public sealed record InvoiceIssueReceipt(long InvoiceId, InvoiceIssueQuote Quote);
 
