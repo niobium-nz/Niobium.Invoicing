@@ -428,6 +428,16 @@ def guard_billee_cutover(env):
     print("Verified empty legacy Billee representations before cutover.")
 
 
+def require_legacy_predecessor(env):
+    """A version-1 publication cannot reopen an upgraded or interrupted wire."""
+    stage, _ = deployment_target(env)
+    observed = deployed_identity(stage)
+    require("verified existing legacy wire; no ordinary Billee downgrade",
+            observed is not None and observed[0] == 1)
+    require("no incomplete Billee cutover fence",
+            fence_settings(env).get(FENCE, "").lower() != "true")
+
+
 def publish(env):
     stage, _ = deployment_target(env)
     version = reviewed_version(env, publishing=True)
@@ -436,6 +446,8 @@ def publish(env):
         require("reviewed TEST policy", env.get("REVIEWED_OAUTH_ACCESS") == access(env)
                 and env.get("REVIEWED_OAUTH_WORKFLOW_PERMISSIONS", "") == workflow_permissions(env))
     expected_commit = env.get("SourceRevisionId", "")
+    if version == 1:
+        require_legacy_predecessor(env)
     if version == 2:
         require("exact candidate source revision", bool(re.fullmatch("[a-fA-F0-9]{40}", expected_commit)))
     if stage == "prod":
@@ -448,6 +460,8 @@ def publish(env):
     environment = {name: value for name, value in env.items() if not name.startswith(("MCP_OAUTH_", "REVIEWED_", "TEST_"))}
     subprocess.run(["azd", "package", "--no-prompt"], check=True, env=environment | settings)
     cutover = False
+    if version == 1:
+        require_legacy_predecessor(env)
     if version == 2:
         observed = deployed_identity(stage)
         require("existing deployed wire version", observed is not None)

@@ -174,6 +174,25 @@ class ApplicationSettingsTests(unittest.TestCase):
             with patch.object(policy, "public_response", return_value=(200,body)):
                 self.assertEqual(expected, policy.deployed_identity("prod"))
 
+    def test_an_ordinary_legacy_publisher_cannot_downgrade_or_reopen_an_interrupted_cutover(self):
+        for stage in ("test", "prod"):
+            for observed, fence, allowed in (
+                ((1, "a" * 40), {}, True),
+                ((2, "a" * 40), {}, False),
+                (None, {}, False),
+                ((1, "a" * 40), {policy.FENCE: "true"}, False),
+            ):
+                with self.subTest(stage=stage, observed=observed, fence=fence):
+                    with patch.object(policy, "deployed_identity", return_value=observed), \
+                            patch.object(policy, "fence_settings", return_value=fence), \
+                            patch.object(subprocess, "run") as writes:
+                        if allowed:
+                            policy.require_legacy_predecessor(self.env(stage))
+                        else:
+                            with self.assertRaises(SystemExit):
+                                policy.require_legacy_predecessor(self.env(stage))
+                        writes.assert_not_called()
+
     def test_invalid_configuration_fails_closed(self):
         for stage in ("test", "prod"):
             env = self.env(stage)
@@ -342,7 +361,8 @@ class ApplicationSettingsTests(unittest.TestCase):
 
             with patch.object(policy, "reconcile_authorization", side_effect=check_access), \
                     patch.object(policy, "signing_reference", return_value=reference) as vault, \
-                    patch.object(subprocess, "run", side_effect=run):
+                    patch.object(subprocess, "run", side_effect=run), \
+                    patch.object(policy, "require_legacy_predecessor"):
                 policy.publish(env)
             self.assertEqual(1 if stage == "prod" else 0, vault.call_count)
             self.assertEqual(["package", "provision", "reconcile", "deploy"], commands)
@@ -354,7 +374,8 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertIsNotNone(match)
         minimal = {"AZURE_ENV_NAME": "prod", "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-prod",
                    "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1]}
-        with patch.object(subprocess, "run") as run, patch.object(policy, "reconcile_authorization"):
+        with patch.object(subprocess, "run") as run, patch.object(policy, "reconcile_authorization"), \
+                patch.object(policy, "require_legacy_predecessor"):
             policy.publish(minimal)
             for call in run.call_args_list:
                 env = call.kwargs["env"]

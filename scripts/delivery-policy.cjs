@@ -23,7 +23,7 @@ const REVIEWED_PIPELINE_REPLACEMENTS = Object.freeze([
   Object.freeze({ path: '.github/workflows/azure-deploy.yml', staged: '.github/reviewed-pipelines/azure-deploy.yml',
     sha: 'bdff93d02196acafdf8a5b38a4189dd1b88dc56b' }),
   Object.freeze({ path: 'scripts/deployment_identity.py', staged: '.github/reviewed-pipelines/deployment_identity.py',
-    sha: '168ce9955437f967d2547d286b3550d53fdf766f' }),
+    sha: 'ecc60939c7ffb5a6c76e70db9c00be7ba6b24abc' }),
 ]);
 const REQUIRED_JOBS = ['Build and local tests', 'Deploy test and run integration'];
 const REQUIRED_STEP = 'Run deployed integration tests';
