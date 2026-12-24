@@ -23,7 +23,8 @@ public sealed class TransportEntryTests
         Assert.AreEqual("ready", body.RootElement.GetProperty("status").GetString());
         Assert.IsTrue(body.RootElement.TryGetProperty("commit", out _));
         Assert.AreEqual(2, body.RootElement.GetProperty("billeeWireVersion").GetInt32());
-        Assert.AreEqual(3, body.RootElement.EnumerateObject().Count());
+        Assert.AreEqual(1, body.RootElement.GetProperty("privatePersistenceVersion").GetInt32());
+        Assert.AreEqual(4, body.RootElement.EnumerateObject().Count());
     }
 
     [TestMethod]
