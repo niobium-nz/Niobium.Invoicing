@@ -11,10 +11,16 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-import deployment_identity as policy
+import importlib.util
+ROOT = Path(__file__).resolve().parents[1]
+STAGED = ROOT / ".github/reviewed-pipelines"
+HELPER = STAGED / "deployment_identity.py" if STAGED.exists() else ROOT / "scripts/deployment_identity.py"
+spec = importlib.util.spec_from_file_location("staged_billee_publisher", HELPER)
+policy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(policy)
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github/workflows/azure-deploy.yml"
+WORKFLOW = STAGED / "azure-deploy.yml" if STAGED.exists() else ROOT / ".github/workflows/azure-deploy.yml"
 OAUTH = "APPSETTING_INVOICEMCPOAUTHOPTIONS__"
 APPS = "APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__"
 CLIENT = OAUTH + "CLIENTS__0__"
@@ -40,7 +46,7 @@ class ApplicationSettingsTests(unittest.TestCase):
 
     def env(self, stage):
         return dict(self.inputs, AZURE_ENV_NAME=stage, CUSTOM_DOMAIN_NAME=policy.HOSTS[stage],
-                    AZURE_RESOURCE_GROUP="rg-niobium-invoicing-" + stage)
+                    AZURE_RESOURCE_GROUP="rg-niobium-invoicing-" + stage, REVIEWED_MCP_WIRE_VERSION="1")
 
     def reference(self, stage):
         return f"https://niobiuminvoicing-kv-{stage}.vault.azure.net/secrets/{policy.KEY_NAME}/" + "a" * 32
@@ -89,7 +95,7 @@ class ApplicationSettingsTests(unittest.TestCase):
     def test_invalid_or_unreviewed_workflow_permissions_do_not_reach_azure(self):
         for stage in ("test", "prod"):
             env = self.env(stage)
-            for invalid in ("directory,customers,", "directory, directory", "issue,issue", "unknown", "all", "issue\n"):
+            for invalid in ("directory,customers,", "customers,billees", "directory,billees,customers,issue", "directory, directory", "issue,issue", "unknown", "all", "issue\n"):
                 for action in (policy.publish, policy.prepare):
                     with patch.object(subprocess, "run") as command:
                         with self.assertRaisesRegex(SystemExit, policy.WORKFLOW_SETTING):
@@ -107,6 +113,85 @@ class ApplicationSettingsTests(unittest.TestCase):
                                "REVIEWED_OAUTH_ACCESS": "read", "REVIEWED_OAUTH_WORKFLOW_PERMISSIONS": "directory"})
             command.assert_called_once()
             self.assertEqual("openssl", command.call_args.args[0][0])
+    def test_billee_cutover_inventory_and_fence(self):
+        env = self.env("test") | {"REVIEWED_MCP_WIRE_VERSION": "2",
+             "APPSETTING_KV_STORAGETABLEOPTIONS__KEY": "fixture-key", "AZURE_STORAGE_CONNECTION_STRING": "other"}
+        with patch.object(policy, "manifest_version", return_value=2), patch.object(policy, "fence_closed", return_value=True):
+            with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout='{"count":0,"next":{}}')) as command:
+                policy.guard_billee_cutover(env)
+                self.assertEqual(4, command.call_count)
+                for call in command.call_args_list:
+                    self.assertNotIn("fixture-key", call.args[0])
+                    self.assertEqual("fixture-key", call.kwargs["env"]["AZURE_STORAGE_KEY"])
+                    self.assertNotIn("AZURE_STORAGE_CONNECTION_STRING", call.kwargs["env"])
+                self.assertIn("CreationFingerprint gt ''", command.call_args_list[-1].args[0])
+            for body in ('{"count":1,"next":{}}','{"count":0,"next":{"next":"a"}}','{"count":0}','bad'):
+                with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=body)) as command:
+                    with self.assertRaises(SystemExit):
+                        policy.guard_billee_cutover(env)
+                    command.assert_called_once()
+        with patch.object(policy, "manifest_version", return_value=2), patch.object(policy, "fence_closed", return_value=False), patch.object(subprocess, "run") as command:
+            with self.assertRaises(SystemExit):
+                policy.guard_billee_cutover(env)
+            command.assert_not_called()
+
+    def test_static_manifest_versions_and_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "wire.json"
+            self.assertEqual(1, policy.manifest_version(manifest))
+            manifest.write_text('{"billeeWireVersion":2}')
+            self.assertEqual(2, policy.manifest_version(manifest))
+            for bad in ('{"billeeWireVersion":1}','{"billeeWireVersion":"2"}','{"billeeWireVersion":true}','{"billeeWireVersion":2,"x":0}','[]'):
+                manifest.write_text(bad)
+                with self.assertRaises(SystemExit):
+                    policy.manifest_version(manifest)
+        for version in (1, 2):
+            env = self.env("test") | {"REVIEWED_MCP_WIRE_VERSION": str(version)}
+            for grants in ("", "directory", "issue"):
+                self.assertEqual(grants, policy.workflow_permissions(env | {policy.WORKFLOW_SETTING: grants}))
+            wrong = "billees" if version == 1 else "customers"
+            with self.assertRaises(SystemExit):
+                policy.workflow_permissions(env | {policy.WORKFLOW_SETTING: wrong})
+        with patch.object(policy, "manifest_version", return_value=2):
+            with self.assertRaises(SystemExit):
+                policy.reviewed_version(self.env("test"), publishing=True)
+
+    def test_drain_uses_prior_token_lifetime_and_finite_timeout(self):
+        self.assertEqual(1860, policy.fence_wait_seconds({}))
+        self.assertEqual(3660, policy.fence_wait_seconds({policy.TOKEN_TTL:"3600", policy.FENCE_TIME:"00:01:00"}))
+        for invalid in ({policy.FENCE_TIME:"-1"}, {policy.TOKEN_TTL:"3601"}, {policy.FENCE_TIME:"invalid"}):
+            with self.assertRaises(SystemExit):
+                policy.fence_wait_seconds(invalid)
+
+    def test_deployed_identity_requires_exact_version_and_commit(self):
+        for body, expected in (
+            ({"status":"ready","commit":"a"*40,"billeeWireVersion":2}, (2,"a"*40)),
+            ({"status":"ready","commit":"a"*40}, (1,"a"*40)),
+            ({"status":"ready","commit":"a"*40,"billeeWireVersion":"2"}, None),
+            ({"status":"starting","commit":"a"*40}, None),
+            ({"status":"ready","commit":"bad"}, None),
+        ):
+            with patch.object(policy, "public_response", return_value=(200,body)):
+                self.assertEqual(expected, policy.deployed_identity("prod"))
+
+    def test_an_ordinary_legacy_publisher_cannot_downgrade_or_reopen_an_interrupted_cutover(self):
+        for stage in ("test", "prod"):
+            for observed, fence, allowed in (
+                ((1, "a" * 40), {}, True),
+                ((2, "a" * 40), {}, False),
+                (None, {}, False),
+                ((1, "a" * 40), {policy.FENCE: "true"}, False),
+            ):
+                with self.subTest(stage=stage, observed=observed, fence=fence):
+                    with patch.object(policy, "deployed_identity", return_value=observed), \
+                            patch.object(policy, "fence_settings", return_value=fence), \
+                            patch.object(subprocess, "run") as writes:
+                        if allowed:
+                            policy.require_legacy_predecessor(self.env(stage))
+                        else:
+                            with self.assertRaises(SystemExit):
+                                policy.require_legacy_predecessor(self.env(stage))
+                        writes.assert_not_called()
 
     def test_invalid_configuration_fails_closed(self):
         for stage in ("test", "prod"):
@@ -276,7 +361,8 @@ class ApplicationSettingsTests(unittest.TestCase):
 
             with patch.object(policy, "reconcile_authorization", side_effect=check_access), \
                     patch.object(policy, "signing_reference", return_value=reference) as vault, \
-                    patch.object(subprocess, "run", side_effect=run):
+                    patch.object(subprocess, "run", side_effect=run), \
+                    patch.object(policy, "require_legacy_predecessor"):
                 policy.publish(env)
             self.assertEqual(1 if stage == "prod" else 0, vault.call_count)
             self.assertEqual(["package", "provision", "reconcile", "deploy"], commands)
@@ -288,7 +374,8 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertIsNotNone(match)
         minimal = {"AZURE_ENV_NAME": "prod", "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-prod",
                    "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1]}
-        with patch.object(subprocess, "run") as run, patch.object(policy, "reconcile_authorization"):
+        with patch.object(subprocess, "run") as run, patch.object(policy, "reconcile_authorization"), \
+                patch.object(policy, "require_legacy_predecessor"):
             policy.publish(minimal)
             for call in run.call_args_list:
                 env = call.kwargs["env"]

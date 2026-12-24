@@ -7,14 +7,16 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib import request, error
 from uuid import UUID
 
 HOSTS = {"test": "test.api.invoicing.niobium.co.nz", "prod": "api.invoicing.niobium.co.nz"}
 READ = "invoicing.mcp.read"
 SCOPES = {"read": READ, "read-draft": READ + " invoicing.mcp.draft"}
-WORKFLOW_PERMISSIONS = ("directory", "customers", "issue")
+WORKFLOW_PERMISSIONS = ("directory", "customers", "billees", "issue")
 WORKFLOW_SETTING = "MCP_OAUTH_WORKFLOW_PERMISSIONS"
 KEY_NAME = "INVOICEMCPOAUTHOPTIONS--SIGNINGKEY"
 
@@ -30,14 +32,41 @@ def access(env):
     return mode
 
 
+def manifest_version(path=Path("config/mcp-wire-version.json")):
+    if not path.exists():
+        return 1
+    require("MCP wire manifest", path.is_file() and not path.is_symlink() and path.stat().st_size <= 128)
+    try:
+        value = json.loads(path.read_bytes())
+    except (ValueError, OSError):
+        raise SystemExit("Invalid MCP wire manifest.") from None
+    require("MCP wire manifest", type(value) is dict and set(value) == {"billeeWireVersion"}
+            and type(value["billeeWireVersion"]) is int and value["billeeWireVersion"] == 2)
+    return 2
+
+
+def reviewed_version(env, *, publishing=False):
+    stage, _ = deployment_target(env)
+    if stage == "prod":
+        return manifest_version()
+    raw = env.get("REVIEWED_MCP_WIRE_VERSION")
+    require("reviewed MCP wire version", raw in ("1", "2"))
+    version = int(raw)
+    if publishing:
+        require("candidate MCP wire manifest", manifest_version() == version)
+    return version
+
+
 def workflow_permissions(env):
     """Canonicalize the separately opted-in scopes; never infer them from a base mode."""
     raw = env.get(WORKFLOW_SETTING, "")
     if raw == "":
         return ""
     values = raw.split(",")
+    version = reviewed_version(env)
     require(WORKFLOW_SETTING, access(env) in SCOPES and len(values) == len(set(values))
-            and all(value in WORKFLOW_PERMISSIONS for value in values))
+            and all(value in WORKFLOW_PERMISSIONS for value in values)
+            and ("billees" if version == 1 else "customers") not in values)
     return ",".join(value for value in WORKFLOW_PERMISSIONS if value in values)
 
 
@@ -171,7 +200,7 @@ def deployment_target(env):
 
 
 def prepare(env):
-    deployment_target(env)
+    reviewed_version(env)
     user_settings(env)
     if access(env) == "disabled":
         return "", ""
@@ -235,21 +264,231 @@ def reconcile_authorization(env, settings):
     print("Verified the deployed Invoicing group, exchange and OAuth client settings.")
 
 
+def public_response(stage, path):
+    """Only this tier's exact HTTPS origin; redirects cannot serve fence evidence."""
+    class NoRedirect(request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    target = "https://" + HOSTS[stage] + path
+    try:
+        opener = request.build_opener(NoRedirect())
+        with opener.open(request.Request(target, headers={"Accept": "application/json", "Cache-Control": "no-cache"}), timeout=10) as response:
+            if response.geturl() != target:
+                return None, None
+            body = response.read(4097)
+            if len(body) > 4096:
+                return None, None
+            return response.status, json.loads(body)
+    except error.HTTPError as response:
+        return (response.code, None) if response.geturl() == target else (None, None)
+    except (error.URLError, OSError, ValueError, TypeError):
+        return None, None
+
+
+def deployed_identity(stage):
+    status_code, status = public_response(stage, "/health")
+    if (status_code != 200 or not isinstance(status, dict) or status.get("status") != "ready"
+            or not isinstance(status.get("commit"), str)
+            or not re.fullmatch("[a-fA-F0-9]{40}", status["commit"])):
+        return None
+    version = status.get("billeeWireVersion", 1)
+    if type(version) is not int or version not in (1, 2):
+        return None
+    return version, status["commit"]
+
+
+FENCE = "AzureWebJobs.InvoiceMcp.Disabled"
+OAUTH_ENABLED = "INVOICEMCPOAUTHOPTIONS__ENABLED"
+FENCE_TIME = "AzureFunctionsJobHost__functionTimeout"
+TOKEN_TTL = "INVOICEMCPOAUTHOPTIONS__ACCESSTOKENLIFETIMESECONDS"
+
+
+def app_settings_command(env, operation, *args):
+    stage, group = deployment_target(env)
+    result = subprocess.run(["az", "functionapp", "config", "appsettings", operation,
+        "--resource-group", group, "--name", f"niobiuminvoicing-func-{stage}",
+        "--only-show-errors", *args], capture_output=True, text=True, timeout=90)
+    require("MCP fence app settings " + operation, result.returncode == 0)
+    return result.stdout
+
+
+def fence_settings(env):
+    names = [FENCE, OAUTH_ENABLED, TOKEN_TTL, FENCE_TIME]
+    query = "[?contains(`" + json.dumps(names) + "`, name)].{name:name,value:value}"
+    try:
+        rows = json.loads(app_settings_command(env, "list", "--query", query, "--output", "json"))
+        settings = {row["name"]: row["value"] for row in rows}
+        require("MCP fence settings", len(settings) == len(rows) and all(name in names for name in settings))
+        return settings
+    except (TypeError, ValueError, KeyError):
+        raise SystemExit("Invalid MCP fence settings.") from None
+
+
+def await_evidence(predicate, label, seconds=180):
+    deadline = time.monotonic() + seconds
+    while not predicate():
+        require(label, time.monotonic() < deadline)
+        time.sleep(5)
+
+
+def fence_closed(env):
+    stage, _ = deployment_target(env)
+    settings = fence_settings(env)
+    return (settings.get(FENCE, "").lower() == "true"
+            and settings.get(OAUTH_ENABLED, "").lower() == "false"
+            and public_response(stage, "/mcp")[0] == 404
+            and public_response(stage, "/.well-known/oauth-authorization-server")[0] == 404)
+
+
+def fence_wait_seconds(settings):
+    raw_ttl = settings.get(TOKEN_TTL, "300")
+    require("deployed MCP access token lifetime", isinstance(raw_ttl, str) and raw_ttl.isdigit()
+            and 1 <= int(raw_ttl) <= 3600)
+    # FC1 defaults to 30 minutes in the checked-in host.json (no override).
+    # Never claim a bounded drain when an unbounded or ambiguous override exists.
+    raw_timeout = settings.get(FENCE_TIME, "00:30:00")
+    match = re.fullmatch(r"(\d{2}):(\d{2}):(\d{2})", raw_timeout or "")
+    require("finite deployed Functions invocation timeout", bool(match))
+    hours, minutes, seconds = map(int, match.groups())
+    drain = hours * 3600 + minutes * 60 + seconds
+    require("finite deployed Functions invocation timeout", 0 < drain <= 3600 and minutes < 60 and seconds < 60)
+    # First prohibit new calls and refreshes, then give existing calls and access
+    # tokens their full prior lifetime. An extra minute accommodates clock skew.
+    return max(drain, int(raw_ttl)) + 60
+
+
+def establish_fence(env):
+    stage, _ = deployment_target(env)
+    wait_seconds = fence_wait_seconds(fence_settings(env))
+    app_settings_command(env, "set", "--settings", FENCE + "=true", OAUTH_ENABLED + "=false", "--output", "none")
+    await_evidence(lambda: fence_closed(env), "MCP endpoint and OAuth disabled")
+    deadline = time.monotonic() + wait_seconds
+    while time.monotonic() < deadline:
+        time.sleep(min(15, max(0, deadline - time.monotonic())))
+        require("continuous MCP endpoint and OAuth fence", fence_closed(env))
+    print("The MCP-only fence remained closed for the bounded access/invocation drain.")
+
+
+def restore_fence(env, settings, expected_commit):
+    stage, _ = deployment_target(env)
+    expected = (2, expected_commit)
+    await_evidence(lambda: deployed_identity(stage) == expected and fence_closed(env),
+                   "exact renamed binary behind the verified MCP fence", seconds=600)
+    enabled = settings.get("APPSETTING_" + OAUTH_ENABLED, "false")
+    app_settings_command(env, "set", "--settings", FENCE + "=false", OAUTH_ENABLED + "=" + enabled, "--output", "none")
+    def reopened():
+        observed = fence_settings(env)
+        return (observed.get(FENCE, "").lower() == "false" and observed.get(OAUTH_ENABLED, "").lower() == enabled
+                and deployed_identity(stage) == expected and public_response(stage, "/mcp")[0] == 401
+                and public_response(stage, "/.well-known/oauth-authorization-server")[0] == (200 if enabled == "true" else 404))
+    await_evidence(reopened, "renamed MCP endpoint restored exactly", seconds=600)
+    print("Verified the exact renamed binary and restored the selected MCP policy.")
+
+def guard_billee_cutover(env):
+    """One-time gate for replacing the old directory representation.
+
+    Run with old writers quiesced. A healthy, already-renamed deployed binary
+    establishes completed cutover, so subsequent releases may retain legitimate
+    new drafts/operations. No key is printed or passed on the command line.
+    """
+    stage, _ = deployment_target(env)
+    if reviewed_version(env, publishing=True) != 2:
+        return
+
+    require("continuous MCP endpoint and OAuth fence", fence_closed(env))
+    key = env.get("APPSETTING_KV_STORAGETABLEOPTIONS__KEY", "")
+    require("existing Invoicing Table deployment key", bool(key))
+    account = f"niobiuminvoicingstd{stage}"
+    child_env = {name: value for name, value in env.items()
+                 if not name.startswith(("AZURE_STORAGE_", "APPSETTING_", "MCP_OAUTH_", "REVIEWED_"))}
+    child_env.update(AZURE_STORAGE_ACCOUNT=account, AZURE_STORAGE_KEY=key)
+    for table, predicate in (
+        ("CustomerDisablement", None),
+        ("InvoiceDraft", None),
+        ("InvoiceIssueOperation", None),
+        ("Billee", "CreationFingerprint gt ''"),
+    ):
+        command = ["az", "storage", "entity", "query", "--account-name", account,
+                   "--auth-mode", "key", "--table-name", table,
+                   "--select", "PartitionKey", "RowKey", "--num-results", "1",
+                   "--query", "{count:length(items),next:nextMarker}", "--output", "json",
+                   "--only-show-errors"]
+        if predicate:
+            command.extend(["--filter", predicate])
+        result = subprocess.run(command, env=child_env, text=True, capture_output=True, timeout=90)
+        require("Billee cutover inventory of " + table, result.returncode == 0)
+        try:
+            evidence = json.loads(result.stdout)
+        except (ValueError, TypeError):
+            raise SystemExit("Invalid Billee cutover inventory of " + table + ".") from None
+        require("complete empty legacy representation in " + table,
+                isinstance(evidence, dict) and evidence.get("count") == 0
+                and "next" in evidence and evidence["next"] in (None, {}))
+    print("Verified empty legacy Billee representations before cutover.")
+
+
+def require_legacy_predecessor(env):
+    """A version-1 publication cannot reopen an upgraded or interrupted wire."""
+    stage, _ = deployment_target(env)
+    observed = deployed_identity(stage)
+    require("verified existing legacy wire; no ordinary Billee downgrade",
+            observed is not None and observed[0] == 1)
+    require("no incomplete Billee cutover fence",
+            fence_settings(env).get(FENCE, "").lower() != "true")
+
+
 def publish(env):
-    deployment_target(env)
+    stage, _ = deployment_target(env)
+    version = reviewed_version(env, publishing=True)
     settings = user_settings(env)
-    if env["AZURE_ENV_NAME"] == "prod":
-        hashed, reference = prepare(env)
-    else:
+    if stage == "test":
         require("reviewed TEST policy", env.get("REVIEWED_OAUTH_ACCESS") == access(env)
                 and env.get("REVIEWED_OAUTH_WORKFLOW_PERMISSIONS", "") == workflow_permissions(env))
+    expected_commit = env.get("SourceRevisionId", "")
+    if version == 1:
+        require_legacy_predecessor(env)
+    if version == 2:
+        require("exact candidate source revision", bool(re.fullmatch("[a-fA-F0-9]{40}", expected_commit)))
+    if stage == "prod":
+        # Validate credentials before touching the endpoint. No scope or key changes
+        # are inferred from the manifest.
+        hashed, reference = prepare(env)
+    else:
         hashed, reference = env.get("REVIEWED_CLIENT_DIGEST", ""), env.get("REVIEWED_KEY_REFERENCE", "")
     settings.update(oauth_settings(env, hashed, reference))
     environment = {name: value for name, value in env.items() if not name.startswith(("MCP_OAUTH_", "REVIEWED_", "TEST_"))}
-    for command in (["package"], ["provision", "--no-state"], ["deploy"]):
-        subprocess.run(["azd", *command, "--no-prompt"], check=True, env=environment | settings)
+    subprocess.run(["azd", "package", "--no-prompt"], check=True, env=environment | settings)
+    cutover = False
+    if version == 1:
+        require_legacy_predecessor(env)
+    if version == 2:
+        observed = deployed_identity(stage)
+        require("existing deployed wire version", observed is not None)
+        if observed[0] == 1:
+            establish_fence(env)
+            guard_billee_cutover(env)
+            cutover = True
+        elif fence_settings(env).get(FENCE, "").lower() == "true":
+            # A failed prior activation may leave the new binary behind its fence.
+            # Keep both gates closed until this exact revision is verified.
+            require("existing MCP fence", fence_closed(env))
+            cutover = True
+    staged = dict(settings)
+    if cutover:
+        staged["APPSETTING_" + FENCE] = "true"
+        staged["APPSETTING_" + OAUTH_ENABLED] = "false"
+    for command in (["provision", "--no-state"], ["deploy"]):
+        subprocess.run(["azd", *command, "--no-prompt"], check=True, env=environment | staged)
         if command[0] == "provision":
-            reconcile_authorization(env, settings)
+            reconcile_authorization(env, staged)
+            if cutover:
+                await_evidence(lambda: fence_closed(env), "MCP fence retained through provisioning")
+    if cutover:
+        restore_fence(env, settings, expected_commit)
+    elif version == 2:
+        await_evidence(lambda: deployed_identity(stage) == (2, expected_commit),
+                       "exact deployed wire version", seconds=600)
 
 
 if __name__ == "__main__":
