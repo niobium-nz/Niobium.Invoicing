@@ -111,7 +111,7 @@ class RegistrationReadinessTests(unittest.TestCase):
             with self.assertRaisesRegex(audit.Unverified, "template row not returned"):
                 audit.template(APP)
 
-    def test_optional_exchange_is_distinct_from_customer_oauth_and_registration(self):
+    def test_optional_exchange_is_distinct_from_billee_oauth_and_registration(self):
         settings = dict(IDENTITY_APPLICATION_ID=APP, IDENTITY_ASSERTION_ISSUER="issuer",
                         IDENTITY_ASSERTION_PUBLIC_KEY="-----BEGIN PUBLIC KEY-----\nAQ==\n-----END PUBLIC KEY-----",
                         MCP_OAUTH_ACCESS="read-draft")
@@ -127,7 +127,7 @@ class RegistrationReadinessTests(unittest.TestCase):
                                                           IDENTITY_EXCHANGE_RESOURCE="https://example.invalid/api")))
             self.assertIn("exchange inputs configured", output.getvalue())
 
-    def test_job_uses_current_main_only_and_no_customer_or_fixture_secrets(self):
+    def test_job_uses_current_main_only_and_no_billee_or_fixture_secrets(self):
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/registration-readiness.yml"
         text = workflow.read_text()
         self.assertIn("github.ref == 'refs/heads/main'", text)

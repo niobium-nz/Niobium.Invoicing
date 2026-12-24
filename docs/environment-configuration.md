@@ -200,7 +200,7 @@ Do not change required checks, approvals or trusted-runner provenance to
 install these settings.
 
 Once both parts are present, set the TEST environment variable to a
-comma-separated subset of `directory,customers,issue` on the existing private
+comma-separated subset of `directory,billees,issue` on the existing private
 TEST plugin's registration via normal deployment. Each entry is independent.
 For example, `directory` authorizes the client to request read-only discovery,
 and `directory,issue` also authorizes a separate issuance grant. The publisher
@@ -249,7 +249,7 @@ OAuth-only deployment. No integration sign-in credentials are needed in PROD.
 | `IDENTITY_EXCHANGE_CLIENT_ID` | Variable | Registered application exchange client, separate from ChatGPT |
 | `IDENTITY_EXCHANGE_RESOURCE` | Variable | Exact HTTPS application resource, separate from the MCP URL |
 | `MCP_OAUTH_ACCESS` | Variable | Blank or `disabled` for no MCP OAuth, `read` for three read tools, `read-draft` to permit draft creation too |
-| `MCP_OAUTH_WORKFLOW_PERMISSIONS` | Variable | Optional, blank by default. Comma-separated subset of `directory,customers,issue` for the configured client. Requires an enabled base access mode and a deployed server that supports these permissions. |
+| `MCP_OAUTH_WORKFLOW_PERMISSIONS` | Variable | Optional, blank by default. Comma-separated subset of `directory,billees,issue` for the configured client. Requires an enabled base access mode and a deployed server that supports these permissions. |
 | `MCP_OAUTH_CLIENT_ID` | Variable | Dedicated confidential client identifier for this ChatGPT plugin |
 | `MCP_OAUTH_CALLBACK` | Variable | Exact HTTPS ChatGPT callback copied from this plugin |
 | `MCP_OAUTH_CLIENT_SECRET` | Secret | Same random secret used by ChatGPT, 32–512 printable ASCII characters without spaces |

@@ -2,7 +2,7 @@ using System.Text.Json;
 using Moq;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Browsing;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
@@ -13,19 +13,19 @@ namespace Niobium.Invoicing.Core.Tests.Flows;
 public sealed class InvoiceBrowseTests
 {
     [TestMethod]
-    public async Task Pages_are_partitioned_filter_by_customer_and_preserve_a_continuation_for_empty_filtered_pages()
+    public async Task Pages_are_partitioned_filter_by_billee_and_preserve_a_continuation_for_empty_filtered_pages()
     {
         IssuanceScenario s = new();
         Guid biller = s.Request.BillerID;
         Guid tenant = s.Request.Tenant;
-        Guid customer = s.Request.BilleeID;
+        Guid billee = s.Request.BilleeID;
         long foreignSharedId = s.Request.InvoiceID - 4;
         Invoice foreignBiller = Invoice.BuildNew(foreignSharedId, s.Biller, s.Billee);
         foreignBiller.Biller = Guid.NewGuid();
         Invoice foreignGroup = Invoice.BuildNew(foreignSharedId, s.Biller, s.Billee);
         foreignGroup.Tenant = Guid.NewGuid();
-        Invoice otherCustomer = Invoice.BuildNew(foreignSharedId, s.Biller, s.Billee);
-        otherCustomer.Billee = Guid.NewGuid();
+        Invoice otherBillee = Invoice.BuildNew(foreignSharedId, s.Biller, s.Billee);
+        otherBillee.Billee = Guid.NewGuid();
         await s.RunAsync();
         await s.Domain().SoftDeleteAsync(tenant, biller,
             new() { Operation = Guid.NewGuid(), Reason = "synthetic archive" }, s.Clock.GetUtcNow());
@@ -36,29 +36,29 @@ public sealed class InvoiceBrowseTests
         visible.GrandTotalCents = 11500;
         const string providerCursor = "internal-table-state";
 
-        SetPage(s, 5, null, [foreignBiller, foreignGroup, otherCustomer, archived, pending], providerCursor);
+        SetPage(s, 5, null, [foreignBiller, foreignGroup, otherBillee, archived, pending], providerCursor);
         SetPage(s, 5, providerCursor, [visible], null);
         InvoiceBrowseFlow flow = CreateFlow(s);
-        InvoiceBrowsePage first = await flow.ListAsync(biller, tenant, customer, 5, null, default);
+        InvoiceBrowsePage first = await flow.ListAsync(biller, tenant, billee, 5, null, default);
         Assert.IsEmpty(first.Invoices);
         Assert.IsNotNull(first.Continuation);
         Assert.DoesNotContain(providerCursor, first.Continuation);
 
-        InvoiceBrowsePage second = await flow.ListAsync(biller, tenant, customer, 5, first.Continuation, default);
+        InvoiceBrowsePage second = await flow.ListAsync(biller, tenant, billee, 5, first.Continuation, default);
         Assert.IsNull(second.Continuation);
         Assert.HasCount(1, second.Invoices);
         Assert.AreEqual(foreignSharedId, second.Invoices[0].InvoiceId);
-        Assert.AreEqual(customer, second.Invoices[0].CustomerId);
+        Assert.AreEqual(billee, second.Invoices[0].BilleeId);
         Assert.AreEqual("NZD", second.Invoices[0].Currency);
         Assert.AreEqual(11500L, second.Invoices[0].GrandTotalCents);
 
         await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, null, 5, first.Continuation, default));
-        await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, customer, 4, first.Continuation, default));
-        await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(Guid.NewGuid(), tenant, customer, 5, first.Continuation, default));
-        await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, Guid.NewGuid(), customer, 5, first.Continuation, default));
-        await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, customer, 51, null, default));
+        await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, billee, 4, first.Continuation, default));
+        await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(Guid.NewGuid(), tenant, billee, 5, first.Continuation, default));
+        await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, Guid.NewGuid(), billee, 5, first.Continuation, default));
+        await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, billee, 51, null, default));
         await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, Guid.Empty, 5, null, default));
-        await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, customer, 5, "invalid", default));
+        await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, billee, 5, "invalid", default));
     }
 
     [TestMethod]
@@ -96,7 +96,7 @@ public sealed class InvoiceBrowseTests
     }
 
     [TestMethod]
-    public async Task Details_return_verified_snapshot_even_if_current_legacy_rows_or_customer_change()
+    public async Task Details_return_verified_snapshot_even_if_current_legacy_rows_or_billee_change()
     {
         IssuanceScenario s = new();
         await s.RunAsync();
@@ -109,7 +109,7 @@ public sealed class InvoiceBrowseTests
         InvoiceBrowseFlow flow = CreateFlow(s);
 
         InvoiceBrowseDetails result = await flow.GetAsync(s.Request.BillerID, s.Request.Tenant, s.Request.InvoiceID, default);
-        Assert.AreEqual("Synthetic customer", result.Summary.CustomerName);
+        Assert.AreEqual("Synthetic billee", result.Summary.BilleeName);
         Assert.AreEqual(10000L, result.Summary.SubtotalCents);
         Assert.AreEqual(1500L, result.Summary.TaxCents);
         Assert.AreEqual(11500L, result.Summary.GrandTotalCents);
@@ -200,27 +200,27 @@ public sealed class InvoiceBrowseTests
     }
 
     [TestMethod]
-    public void Invoice_and_customer_cursors_do_not_interchange_and_customer_filters_are_bound()
+    public void Invoice_and_billee_cursors_do_not_interchange_and_billee_filters_are_bound()
     {
         DirectoryCursor.Binding invoice = new(DirectoryCursor.Kind.Invoice, Guid.NewGuid(), Guid.NewGuid(), null, 25);
-        DirectoryCursor.Binding customer = invoice with { Kind = DirectoryCursor.Kind.Customer };
+        DirectoryCursor.Binding billee = invoice with { Kind = DirectoryCursor.Kind.Billee };
         DateTimeOffset now = DateTimeOffset.UtcNow;
         const string salt = "synthetic";
         const string position = "shared provider token example";
         string invoiceCursor = DirectoryCursor.Create(invoice, position, now, salt);
-        string customerCursor = DirectoryCursor.Create(customer, position, now, salt);
+        string billeeCursor = DirectoryCursor.Create(billee, position, now, salt);
 
-        Assert.AreEqual(position, DirectoryCursor.Read(customer, customerCursor, now, salt));
-        Assert.ThrowsExactly<ApplicationException>(() => DirectoryCursor.Read(customer, invoiceCursor, now, salt));
-        Assert.ThrowsExactly<ApplicationException>(() => DirectoryCursor.Read(invoice, customerCursor, now, salt));
+        Assert.AreEqual(position, DirectoryCursor.Read(billee, billeeCursor, now, salt));
+        Assert.ThrowsExactly<ApplicationException>(() => DirectoryCursor.Read(billee, invoiceCursor, now, salt));
+        Assert.ThrowsExactly<ApplicationException>(() => DirectoryCursor.Read(invoice, billeeCursor, now, salt));
         Assert.ThrowsExactly<ApplicationException>(() =>
-            DirectoryCursor.Read(customer with { SearchName = "" }, customerCursor, now, salt));
+            DirectoryCursor.Read(billee with { SearchName = "" }, billeeCursor, now, salt));
         Assert.ThrowsExactly<ApplicationException>(() =>
-            DirectoryCursor.Read(customer with { SearchName = "buyer" }, customerCursor, now, salt));
+            DirectoryCursor.Read(billee with { SearchName = "buyer" }, billeeCursor, now, salt));
         Assert.ThrowsExactly<ApplicationException>(() =>
-            DirectoryCursor.Read(customer with { IncludeDisabled = true }, customerCursor, now, salt));
+            DirectoryCursor.Read(billee with { IncludeDisabled = true }, billeeCursor, now, salt));
 
-        DirectoryCursor.Binding filtered = customer with { SearchName = "buyer", IncludeDisabled = true };
+        DirectoryCursor.Binding filtered = billee with { SearchName = "buyer", IncludeDisabled = true };
         string filteredCursor = DirectoryCursor.Create(filtered, position, now, salt);
         Assert.AreEqual(position, DirectoryCursor.Read(filtered, filteredCursor, now, salt));
         Assert.ThrowsExactly<ApplicationException>(() =>
@@ -228,7 +228,7 @@ public sealed class InvoiceBrowseTests
     }
 
     [TestMethod]
-    public async Task Customer_directory_continues_a_filtered_empty_page_without_exposing_storage_state()
+    public async Task Billee_directory_continues_a_filtered_empty_page_without_exposing_storage_state()
     {
         IssuanceScenario s = new();
         Guid biller = s.Request.BillerID;
@@ -238,7 +238,7 @@ public sealed class InvoiceBrowseTests
         homes.Setup(repo => repo.RetrieveAsync(home.UserPrefix, BillerHome.BuildRowKey(biller), null,
             It.IsAny<CancellationToken>())).ReturnsAsync(home);
 
-        const string provider = "customer-legacy-storage-pointer";
+        const string provider = "billee-legacy-storage-pointer";
         const string search = "Synthetic";
         string partition = Billee.BuildPartitionKey(biller);
         s.BilleeRepo.Setup(repo => repo.GetAsync(partition, 1, null, null, It.IsAny<CancellationToken>()))
@@ -246,15 +246,15 @@ public sealed class InvoiceBrowseTests
         s.BilleeRepo.Setup(repo => repo.GetAsync(partition, 1, provider, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityBag<Billee>([s.Billee], null));
 
-        CustomerDirectoryFlow flow = new(s.BilleeRepo.Object, homes.Object, s.Clock,
+        BilleeDirectoryFlow flow = new(s.BilleeRepo.Object, homes.Object, s.Clock,
             Microsoft.Extensions.Options.Options.Create(s.Options), s.Disablements);
-        CustomerPage first = await flow.ListAsync(biller, tenant, 1, null, search, false, default);
-        Assert.IsEmpty(first.Customers);
+        BilleePage first = await flow.ListAsync(biller, tenant, 1, null, search, false, default);
+        Assert.IsEmpty(first.Billees);
         Assert.IsNotNull(first.NextCursor);
         Assert.DoesNotContain(provider, first.NextCursor);
-        CustomerPage second = await flow.ListAsync(biller, tenant, 1, first.NextCursor, search, false, default);
+        BilleePage second = await flow.ListAsync(biller, tenant, 1, first.NextCursor, search, false, default);
         Assert.IsNull(second.NextCursor);
-        Assert.HasCount(1, second.Customers);
+        Assert.HasCount(1, second.Billees);
 
         await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, 1, first.NextCursor, search, true, default));
         await Assert.ThrowsExactlyAsync<ApplicationException>(() => flow.ListAsync(biller, tenant, 1, first.NextCursor, null, false, default));

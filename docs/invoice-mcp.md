@@ -40,28 +40,26 @@ and `text/event-stream` in `Accept`. Responses carry `Cache-Control: no-store`.
 ## Tools
 
 The invoice recipient belongs to the biller and is called a **billee**.
-The existing names containing `customer` or `customers` in the tool/JSON
-contract are retained for compatibility with connected clients; they refer to
-billees, not the logged-in biller. See the [terminology and compatibility map](biller-billee-terminology.md).
+The MCP contract uses `billee` and `billees` throughout. The older names are intentionally removed; reconnect after updating the requested scope. See the [terminology and cutover guide](biller-billee-terminology.md).
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `get_invoice_status` | `invoiceId`, the reverse-millisecond identifier supplied by Invoicing | Preparation, delivery, payment history and cancellation status. The owning biller and stored management group must match the signed claims. |
-| `preview_invoice_draft` | `customerId`, 1 to 100 `lines` with `unitPriceCents` and `quantity`, and optional ISO 8601 `dueBy` | Currency, subtotal, tax, grand total and due time. The calculation uses the biller's current profile, its stored billee and the existing whole-unit and tax rules. The seven-day default uses the server's draft calculation time. |
+| `preview_invoice_draft` | `billeeId`, 1 to 100 `lines` with `unitPriceCents` and `quantity`, and optional ISO 8601 `dueBy` | Currency, subtotal, tax, grand total and due time. The calculation uses the biller's current profile, its stored billee and the existing whole-unit and tax rules. The seven-day default uses the server's draft calculation time. |
 | `get_invoice_draft` | `draftId`, the UUID used to create the draft | Saved billee, lines, optional due time and creation time. The owning biller and management group must match the claims. |
-| `create_invoice_draft` | Client-generated UUID `draftId` and `draft` with `customerId`, `lines` and optional `dueBy`. Lines include `subject`, optional `description`, `unitPriceCents` and `quantity`. | Saves the draft for an existing billee of the signed-in biller. Requires draft permission. |
+| `create_invoice_draft` | Client-generated UUID `draftId` and `draft` with `billeeId`, `lines` and optional `dueBy`. Lines include `subject`, optional `description`, `unitPriceCents` and `quantity`. | Saves the draft for an existing billee of the signed-in biller. Requires draft permission. |
 
 ### Additional opt-in biller workflows
 
 | Tool | What to supply | What to expect |
 | --- | --- | --- |
-| `list_customers` | Optional `name`, `includeDisabled`, `limit` (1–100; defaults to 25), and `cursor` | Matching named billees with IDs and distinguishing business/location fields. Disabled billees are hidden by default. |
-| `get_customer` | Selected `customerId` | Full biller-owned profile, edit version and disabled state. |
-| `create_customer` | New client-generated UUID and `details` | Creates a billee of this biller, not an Identity account; retry the same ID and identical input if the response is lost. |
-| `update_customer` | `customerId`, current `version`, complete `details` | Replaces the profile. Read it first: omitted optional values are cleared. If the version changed, re-read before applying the edit. |
-| `disable_customer` | `customerId`, current `version` | Soft-disables without sending email or erasing historical invoices. Disabled billees cannot be used for new drafts/issuance. |
+| `list_billees` | Optional `name`, `includeDisabled`, `limit` (1–100; defaults to 25), and `cursor` | Matching named billees with IDs and distinguishing business/location fields. Disabled billees are hidden by default. |
+| `get_billee` | Selected `billeeId` | Full biller-owned profile, edit version and disabled state. |
+| `create_billee` | New client-generated UUID and `details` | Creates a billee of this biller, not an Identity account; retry the same ID and identical input if the response is lost. |
+| `update_billee` | `billeeId`, current `version`, complete `details` | Replaces the profile. Read it first: omitted optional values are cleared. If the version changed, re-read before applying the edit. |
+| `disable_billee` | `billeeId`, current `version` | Soft-disables without sending email or erasing historical invoices. Disabled billees cannot be used for new drafts/issuance. |
 | `preview_invoice_issue` / `issue_invoice` | Owned active billee, lines, reviewed quote and retained operation ID | [Detailed example, retry rules and environment limits](mcp-invoice-issuance.md). Issue does not send. |
-| `list_invoices` | Optional `customerId`, `pageSize` (1–50; defaults to 25), and `continuation` | Committed biller-owned invoice headers with billee, issue date, totals and preparation/cancellation state. |
+| `list_invoices` | Optional `billeeId`, `pageSize` (1–50; defaults to 25), and `continuation` | Committed biller-owned invoice headers with billee, issue date, totals and preparation/cancellation state. |
 | `get_invoice` | Selected `invoiceId` | Frozen parties/addresses, dates, terms, amounts and lines from verified committed history. Legacy rows whose lines cannot be verified return `lineStatus: Unverified` and no guessed line items. No recipient link or token is returned. |
 
 **Example:** Find billees named “Acme”. If two names match, choose by business ID or location,
@@ -71,7 +69,7 @@ and the returned invoice ID to `get_invoice`. Creating or disabling a billee doe
 already-issued invoice snapshots.
 
 Billee mutations return a receipt (billee ID, version and disabled timestamp), not the
-full current profile. Reading contact details requires `get_customer` and directory access.
+full current profile. Reading contact details requires `get_billee` and directory access.
 Edits and disables compete on the same billee-row ETag: only one transition can win a version.
 Disabling first conditionally marks the profile, remembering the input version so an interrupted
 request can finish on retry. The service only reports success after it independently verifies
@@ -99,7 +97,7 @@ and the applicable biller tax is 15%. The following is the `arguments` object fo
 ```json
 {
   "input": {
-    "customerId": "40000000-0000-4000-8000-000000000001",
+    "billeeId": "40000000-0000-4000-8000-000000000001",
     "lines": [{"subject": "Fixture consultation", "unitPriceCents": 10000, "quantity": 2}]
   }
 }

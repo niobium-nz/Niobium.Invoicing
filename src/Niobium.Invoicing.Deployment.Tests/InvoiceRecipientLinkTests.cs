@@ -65,7 +65,7 @@ public sealed partial class DeployedInvoiceTests
         long id = await SeedManagedLinkFixture(original);
         ChangeInvoiceRecipientLinkRequest replace = new()
         {
-            Operation = Guid.NewGuid(), ExpectedGeneration = original.Generation, Reason = "Synthetic customer requests a replacement"
+            Operation = Guid.NewGuid(), ExpectedGeneration = original.Generation, Reason = "Synthetic billee requests a replacement"
         };
         using HttpResponseMessage wrongGroup = await LifecycleRequest(id, "recipient-link/replace", replace, Token(biller, Guid.NewGuid()));
         Assert.AreEqual(HttpStatusCode.Forbidden, wrongGroup.StatusCode);
@@ -146,7 +146,7 @@ public sealed partial class DeployedInvoiceTests
         // Arrange a fresh owned invoice before any HTTP mutation or use of its seed token.
         long id = await SeedInvoice(recipient: string.Empty, legacyFrozen: true);
         TableEntity observed = await Read(id);
-        Assert.AreEqual(customer, observed.GetGuid(nameof(Invoice.Billee)));
+        Assert.AreEqual(billee, observed.GetGuid(nameof(Invoice.Billee)));
         Assert.IsNull(InvoiceCheckpoint.ReadHistoryReference(observed));
         Assert.AreEqual(PreparationCheckpoint.Frozen, InvoiceCheckpoint.ReadActive(observed));
         await RequireUnsharedFixtureParent(biller, id, observed.ETag);

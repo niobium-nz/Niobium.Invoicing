@@ -52,7 +52,7 @@ public sealed class InvoiceRecipientLinkTests
         await Denied(domain, token);
         clock.Now = Issued;
         string html = await domain.BuildHTMLAsync(token, default);
-        Assert.Contains("Synthetic customer", html);
+        Assert.Contains("Synthetic billee", html);
         await Denied(domain, token.ToUpperInvariant());
         await Denied(domain, Credential('b'));
 
@@ -105,7 +105,7 @@ public sealed class InvoiceRecipientLinkTests
         Assert.IsNotNull(lifecycle.Payments);
         Assert.IsNull(archived.Token);
         string rendered = await domain.BuildHTMLAsync(token, default);
-        Assert.Contains("Synthetic customer", rendered);
+        Assert.Contains("Synthetic billee", rendered);
     }
 
     [TestMethod]
@@ -169,7 +169,7 @@ public sealed class InvoiceRecipientLinkTests
         Assert.IsNotNull(replacement.Url);
         string secondToken = new Uri(replacement.Url).Query["?token=".Length..];
         await Denied(domain, firstToken);
-        Assert.Contains("Synthetic customer", await domain.BuildHTMLAsync(secondToken, default));
+        Assert.Contains("Synthetic billee", await domain.BuildHTMLAsync(secondToken, default));
         Assert.AreEqual(replacement.Link, await domain.GetRecipientLinkAsync(tenant, biller));
 
         int writes = scenario.InvoiceWrites;
@@ -218,7 +218,7 @@ public sealed class InvoiceRecipientLinkTests
         Guid biller = scenario.Request.BillerID, tenant = scenario.Request.Tenant;
         InvoiceSoftDeletion archive = await domain.SoftDeleteAsync(tenant, biller,
             new() { Operation = Guid.NewGuid(), Reason = "Archive test invoice" }, clock.Now);
-        Assert.Contains("Synthetic customer", await domain.BuildHTMLAsync(token, default));
+        Assert.Contains("Synthetic billee", await domain.BuildHTMLAsync(token, default));
 
         int writes = scenario.InvoiceWrites;
         ChangeInvoiceRecipientLinkRequest replace = new()
@@ -266,7 +266,7 @@ public sealed class InvoiceRecipientLinkTests
             domain.ChangeRecipientLinkAsync(tenant, biller, request, InvoiceRecipientLinkAction.Replace));
         Assert.AreEqual(409, conflict.ErrorCode);
         Assert.AreEqual(original, scenario.Stored!.ReadLifecycle()!.RecipientLink);
-        Assert.Contains("Synthetic customer", await domain.BuildHTMLAsync(token, default));
+        Assert.Contains("Synthetic billee", await domain.BuildHTMLAsync(token, default));
         InvoiceRecipientLinkResult retry = await domain.ChangeRecipientLinkAsync(tenant, biller, request, InvoiceRecipientLinkAction.Replace);
         Assert.AreNotEqual(original.Generation, retry.Link.Generation);
     }

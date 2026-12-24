@@ -187,7 +187,7 @@ public sealed class InvoiceIssueOperation
         try
         {
             InvoiceIssueQuote? quote = JsonSerializer.Deserialize<InvoiceIssueQuote>(ReviewedQuote, Codec);
-            return quote is { CustomerId: var customer } && customer != Guid.Empty && IsReviewRevision(quote.ReviewRevision)
+            return quote is { BilleeId: var billee } && billee != Guid.Empty && IsReviewRevision(quote.ReviewRevision)
                 ? new(InvoiceId, quote)
                 : throw Conflict("Stored issuance receipt is unavailable.");
         }

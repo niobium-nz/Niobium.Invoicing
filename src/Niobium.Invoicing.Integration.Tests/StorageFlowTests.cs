@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using Niobium.Database.StorageTable;
 using Niobium.Invoicing.Authentication;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Delivery;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Domains;
@@ -40,7 +40,7 @@ public sealed partial class StorageFlowTests
     private static readonly string prefix = "Inv" + Guid.NewGuid().ToString("N");
     private static readonly string[] IntegrationTables =
     [
-        nameof(Invoice), nameof(InvoiceItem), nameof(BillerInvoiceItem), nameof(Billee), nameof(CustomerDisablement), nameof(InvoiceDraft), nameof(InvoiceIssueOperation),
+        nameof(Invoice), nameof(InvoiceItem), nameof(BillerInvoiceItem), nameof(Billee), nameof(BilleeDisablement), nameof(InvoiceDraft), nameof(InvoiceIssueOperation),
         InvoiceHistoryFixture.RevisionsTable, InvoiceHistoryFixture.PartsTable,
         nameof(InvoicePayment), nameof(InvoicePaymentPosting), nameof(InvoicePaymentIndex), InvoiceDeliveryFixture.Table,
         nameof(OAuthTransaction), nameof(BillerHome), "Role",
@@ -152,7 +152,7 @@ public sealed partial class StorageFlowTests
         Microsoft.AspNetCore.Mvc.ContentResult response = (Microsoft.AspNetCore.Mvc.ContentResult)await new DebugInvoice(flow)
             .Run(context.Request, request.BillerID, request.InvoiceID, CancellationToken.None);
         Assert.AreEqual(200, response.StatusCode);
-        StringAssert.Contains(response.Content!, "Synthetic customer");
+        StringAssert.Contains(response.Content!, "Synthetic billee");
         StringAssert.Contains(response.Content!, "Synthetic service");
         Invoice after = (await repo.RetrieveAsync(Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID)))!;
         InvoiceItem[] itemsAfter = await itemRepo.GetAsync(InvoiceItem.BuildPartitionKey(request.InvoiceID)).ToArrayAsync();
@@ -186,7 +186,7 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(InvoicePreparationStage.Frozen, stored.GetPreparationStage());
         Assert.IsNotNull(stored.Delivered);
         string html = await host.Services.GetRequiredService<HTMLFlow>().RunAsync(request.BillerID, request.InvoiceID, stored.Token!, CancellationToken.None);
-        StringAssert.Contains(html, "Synthetic customer");
+        StringAssert.Contains(html, "Synthetic billee");
         var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         Microsoft.AspNetCore.Mvc.ContentResult response = (Microsoft.AspNetCore.Mvc.ContentResult)await new GetHTMLInvoice(
             host.Services.GetRequiredService<HTMLFlow>()).Run(context.Request,
@@ -237,7 +237,7 @@ public sealed partial class StorageFlowTests
             string token = QueryHelpers.ParseQuery(endpoint.Query)["token"].ToString();
             string html = await host.Services.GetRequiredService<HTMLFlow>().RunAsync(
                 request.BillerID, request.InvoiceID, token, CancellationToken.None);
-            StringAssert.Contains(html, "Synthetic customer");
+            StringAssert.Contains(html, "Synthetic billee");
             await issue.RunAsync(request, null, CancellationToken.None);
             Assert.HasCount(2, messages);
             Assert.IsTrue(original == JsonMarshaller.Marshall(messages[1].Value!),
@@ -263,7 +263,7 @@ public sealed partial class StorageFlowTests
 
             HTMLFlow viewer = host.Services.GetRequiredService<HTMLFlow>();
             string newToken = QueryHelpers.ParseQuery(new Uri(replacement.Url).Query)["token"].ToString();
-            StringAssert.Contains(await viewer.RunAsync(request.BillerID, request.InvoiceID, newToken, default), "Synthetic customer");
+            StringAssert.Contains(await viewer.RunAsync(request.BillerID, request.InvoiceID, newToken, default), "Synthetic billee");
             ApplicationException denied = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
                 viewer.RunAsync(request.BillerID, request.InvoiceID, token, default));
             Assert.AreEqual(403, denied.ErrorCode);
@@ -393,20 +393,20 @@ public sealed partial class StorageFlowTests
     {
         Guid tenant = account?.ApplicationId ?? Guid.NewGuid();
         Guid biller = account?.UserId ?? Guid.NewGuid();
-        Guid customer = Guid.NewGuid();
+        Guid billee = Guid.NewGuid();
         long id = Invoice.ParseID(DateTimeOffset.UtcNow);
         if (account == null)
             profiles[(tenant, biller)] = new Biller { PartitionKey = tenant, RowKey = biller, BusinessName = "Synthetic biller", Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland", TaxRatePercentile = 1500 };
         await host!.Services.GetRequiredService<IRepository<Billee>>().CreateAsync([new Billee
         {
-            Biller = biller, ID = customer, Name = "Synthetic customer", Currency = "NZD", Culture = "en-NZ",
+            Biller = biller, ID = billee, Name = "Synthetic billee", Currency = "NZD", Culture = "en-NZ",
             TimeZone = "Pacific/Auckland", Email = "recipient@example.invalid"
         }]);
         return new IssueInvoiceRequest
         {
             Tenant = tenant,
             BillerID = biller,
-            BilleeID = customer,
+            BilleeID = billee,
             InvoiceID = id,
             InvoiceItems = [new InvoiceItem { Invoice = Invoice.ParseID(id), ID = 1, Subject = "Synthetic service", UnitPriceCurrency = "NZD", LineTotalCurrency = "NZD", UnitPriceCents = 10000, Quantity = 1 }]
         };

@@ -23,7 +23,7 @@ public class UpsertFlowTests
     [TestMethod]
     [DataRow("token")]
     [DataRow("delivered")]
-    public async Task Legacy_frozen_invoice_without_preparation_checkpoint_remains_replayable_after_customer_disable(string marker)
+    public async Task Legacy_frozen_invoice_without_preparation_checkpoint_remains_replayable_after_billee_disable(string marker)
     {
         IssuanceScenario scenario = new();
         await scenario.RunAsync();
@@ -57,7 +57,7 @@ public class UpsertFlowTests
     }
 
     [TestMethod]
-    public async Task Trusted_import_accepts_an_unregistered_embedded_customer_but_consults_the_directory()
+    public async Task Trusted_import_accepts_an_unregistered_embedded_billee_but_consults_the_directory()
     {
         IssuanceScenario scenario = new()
         {
@@ -70,7 +70,7 @@ public class UpsertFlowTests
     }
 
     [TestMethod]
-    public async Task Trusted_import_cannot_override_a_disabled_directory_customer_with_an_inline_profile()
+    public async Task Trusted_import_cannot_override_a_disabled_directory_billee_with_an_inline_profile()
     {
         IssuanceScenario scenario = new();
         scenario.Billee.DisabledAt = DateTimeOffset.UtcNow;

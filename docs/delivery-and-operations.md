@@ -68,7 +68,7 @@ verification with `TEST_` even for production smoke tests. Keep
 [runner inputs](environment-configuration.md#required-environment-settings)
 out of authorization, Profile permissions and app settings.
 
-<a id="retiring-billee-entra-access"></a>
+<a id="retiring-customer-entra-access"></a>
 ### Retiring interactive biller Entra access
 
 The interactive biller flow uses Identity assertions and Invoicing-issued MCP access

@@ -2,7 +2,7 @@ using System.Globalization;
 using Moq;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Core.Tests.Support;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
 
@@ -80,7 +80,7 @@ public sealed class InvoiceMcpIssueTests
     }
 
     [TestMethod]
-    [DataRow("customer address")]
+    [DataRow("billee address")]
     [DataRow("biller tax ID")]
     [DataRow("recipient contact")]
     public async Task Material_party_changes_at_unchanged_totals_require_new_review(string field)
@@ -89,7 +89,7 @@ public sealed class InvoiceMcpIssueTests
         InvoiceIssueQuote original = await f.PreviewAsync();
         switch (field)
         {
-            case "customer address":
+            case "billee address":
                 f.Scenario.Billee.AddressLine1 = "42 Example Road";
                 break;
             case "biller tax ID":
@@ -124,7 +124,7 @@ public sealed class InvoiceMcpIssueTests
     }
 
     [TestMethod]
-    public async Task Existing_exact_receipt_can_be_returned_after_customer_and_directory_become_unavailable()
+    public async Task Existing_exact_receipt_can_be_returned_after_billee_and_directory_become_unavailable()
     {
         Fixture f = new();
         InvoiceIssueQuote quote = await f.PreviewAsync();
@@ -249,7 +249,7 @@ public sealed class InvoiceMcpIssueTests
             Scenario.Options.UseBillerScopedItemsForNewInvoices = scoped;
             flow = new(new InvoiceIssueOperationDomain(Operations.Object, Scenario.InvoiceRepo.Object, clock.Object),
                 Scenario.BilleeRepo.Object, Scenario.Profiles.Object,
-                new CustomerDirectoryFlow(Scenario.BilleeRepo.Object, homes.Object, clock.Object,
+                new BilleeDirectoryFlow(Scenario.BilleeRepo.Object, homes.Object, clock.Object,
                     Microsoft.Extensions.Options.Options.Create(Scenario.Options), Scenario.Disablements), Scenario.CreateFlow(), clock.Object);
         }
 

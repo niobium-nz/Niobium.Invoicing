@@ -22,7 +22,7 @@ public sealed partial class StorageFlowTests
             await postings.AddEntityAsync(rows.Posting);
         }
         TableEntity parent = (await invoices.GetEntityAsync<TableEntity>(owned.Owned.PartitionKey, owned.Owned.RowKey)).Value;
-        await InvoicePaymentFixture.RemoveAsync(receipts, postings, indexes, parent, owned.Biller, owned.Invoice, owned.Customer,
+        await InvoicePaymentFixture.RemoveAsync(receipts, postings, indexes, parent, owned.Biller, owned.Invoice, owned.Billee,
             async () => await invoices.DeleteEntityAsync(parent.PartitionKey, parent.RowKey, parent.ETag));
         foreach ((TableClient table, TableEntity removed, TableEntity retained) in new[]
         {

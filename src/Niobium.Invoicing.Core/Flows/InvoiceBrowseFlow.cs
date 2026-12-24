@@ -12,14 +12,14 @@ public sealed class InvoiceBrowseFlow(IRepository<Invoice> invoices, IDomainRepo
     internal const int DefaultPageSize = 25;
     internal const int MaximumPageSize = 50;
 
-    public async Task<InvoiceBrowsePage> ListAsync(Guid biller, Guid tenant, Guid? customerId, int? pageSize,
+    public async Task<InvoiceBrowsePage> ListAsync(Guid biller, Guid tenant, Guid? billeeId, int? pageSize,
         string? continuation, CancellationToken cancellationToken)
     {
         int size = pageSize ?? DefaultPageSize;
-        if (biller == Guid.Empty || tenant == Guid.Empty || customerId == Guid.Empty || size is < 1 or > MaximumPageSize)
+        if (biller == Guid.Empty || tenant == Guid.Empty || billeeId == Guid.Empty || size is < 1 or > MaximumPageSize)
             throw new ApplicationException(InternalError.BadRequest, "Use an optional billee ID and page size from 1 to 50.");
 
-        DirectoryCursor.Binding context = new(DirectoryCursor.Kind.Invoice, biller, tenant, customerId, size);
+        DirectoryCursor.Binding context = new(DirectoryCursor.Kind.Invoice, biller, tenant, billeeId, size);
         string? providerCursor = continuation == null ? null
             : DirectoryCursor.Read(context, continuation, clock.GetUtcNow(), options.Value.InvoiceTokenSecretSalt);
         EntityBag<Invoice> page = await invoices.GetAsync(Invoice.BuildPartitionKey(biller), size, providerCursor,
@@ -27,7 +27,7 @@ public sealed class InvoiceBrowseFlow(IRepository<Invoice> invoices, IDomainRepo
         List<InvoiceBrowseSummary> visible = [];
         foreach (Invoice invoice in page)
         {
-            if (invoice.Biller != biller || invoice.Tenant != tenant || (customerId.HasValue && invoice.Billee != customerId))
+            if (invoice.Biller != biller || invoice.Tenant != tenant || (billeeId.HasValue && invoice.Billee != billeeId))
                 continue;
             InvoiceBrowseSummary? summary = InvoiceDomain.ProjectVisible(invoice);
             if (summary != null)

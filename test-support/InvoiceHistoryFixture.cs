@@ -13,10 +13,10 @@ internal static class InvoiceHistoryFixture
     private static readonly string[] IdentityFields = ["PartitionKey", "RowKey", "Version", "InvoiceCreated", "Revision"];
 
     internal static async Task RemoveAsync(TableClient revisions, TableClient parts, TableEntity owned,
-        Guid biller, long invoice, Guid customer, Func<Task> deleteOwnedInvoice, CancellationToken cancellationToken = default)
+        Guid biller, long invoice, Guid billee, Func<Task> deleteOwnedInvoice, CancellationToken cancellationToken = default)
     {
-        if (biller == Guid.Empty || customer == Guid.Empty || owned.PartitionKey != Invoice.BuildPartitionKey(biller)
-            || owned.RowKey != Invoice.BuildRowKey(invoice) || owned.GetGuid(nameof(Invoice.Billee)) != customer
+        if (biller == Guid.Empty || billee == Guid.Empty || owned.PartitionKey != Invoice.BuildPartitionKey(biller)
+            || owned.RowKey != Invoice.BuildRowKey(invoice) || owned.GetGuid(nameof(Invoice.Billee)) != billee
             || !Conditional(owned))
             throw Invalid();
         ArgumentNullException.ThrowIfNull(deleteOwnedInvoice);

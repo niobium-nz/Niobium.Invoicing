@@ -43,7 +43,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
             {
                 Biller = biller,
                 ID = Guid.NewGuid(),
-                Name = "John Customer",
+                Name = "John Billee",
                 Culture = "en-NZ",
                 Currency = "USD",
                 TimeZone = "Pacific/Auckland",
