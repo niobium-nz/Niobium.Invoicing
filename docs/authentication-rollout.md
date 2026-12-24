@@ -235,6 +235,17 @@ independently before treating the preview as a tax calculation test.
    `invoicing.mcp.draft` as a second line in **Scopes**, select both base
    scopes and reconnect. Check that `create_invoice_draft` is available.
    Reserve synthetic draft writes and retry checks for TEST.
+7. For the approved production customer and invoice workflow, add the
+   separately approved scopes to this same private plugin (in both **Scopes**
+   and **Base scopes** as appropriate): `invoicing.mcp.directory`,
+   `invoicing.mcp.customers`, and `invoicing.mcp.issue`. Keep the existing
+   read/draft settings. The corresponding environment variable is
+   `MCP_OAUTH_WORKFLOW_PERMISSIONS=directory,customers,issue`.
+   Enable issue only with the compatible scoped-layout writer and Portal
+   reader. An existing access/refresh token cannot expand its grant;
+   reconnect through the existing OAuth flow with explicit scopes. Verify
+   recorded grant and tool discovery without creating real customers or
+   invoices, payment, notification or cancellation.
 
 ### OAuth maintenance
 

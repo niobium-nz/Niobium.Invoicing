@@ -54,9 +54,11 @@ fingerprints, history and previously frozen notifications are not rewritten.
 Use a compatible publisher on rollback: older MCP issue code does not resume
 version-2 operation records.
 
-**Rollout boundary:** New issue calls require the existing biller-scoped invoice-item layout
-pilot, presently enabled in TEST only. The legacy line partition contains the timestamp-based
-invoice ID but not the biller; two billers can hold invoices at the same millisecond. Do not enable
-MCP issuance on that legacy layout. To enable PROD issuance later, first extend the scoped
-layout to PROD using the existing compatibility and deployment checks. Read-only quote
-calculation does not require the write pilot.
+**Rollout boundary:** Fresh MCP-issued invoices always select biller-scoped
+line storage, in both TEST and PROD. Existing scope configuration controls
+access. Ordinary HTTP/queue issuance still follows its existing TEST-only scoped
+pilot; existing invoices keep their saved layouts. The legacy line partition
+contains only the timestamp-based invoice ID, so new MCP invoices must never
+use it. The old Portal line reader requires the compatible service-details path
+for scoped invoices. Rollback must retain a compatible layout reader and may
+withdraw the issue scope; never reset an issued invoice to the legacy layout.

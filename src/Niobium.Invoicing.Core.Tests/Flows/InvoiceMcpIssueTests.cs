@@ -1,12 +1,10 @@
 using System.Globalization;
-using Microsoft.Extensions.Configuration;
 using Moq;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.Customers;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
-using Niobium.Invoicing.Items;
 
 namespace Niobium.Invoicing.Core.Tests.Flows;
 
@@ -110,9 +108,9 @@ public sealed class InvoiceMcpIssueTests
     }
 
     [TestMethod]
-    [DataRow(false, 403)]
+    [DataRow(false, 409)]
     [DataRow(true, 409)]
-    public async Task Non_scoped_layout_or_stale_tax_quote_cannot_reserve_an_operation(bool scoped, int status)
+    public async Task Stale_tax_quote_cannot_reserve_an_operation_regardless_of_pilot(bool scoped, int status)
     {
         Fixture f = new(scoped);
         InvoiceIssueQuote quote = await f.PreviewAsync();
@@ -186,6 +184,10 @@ public sealed class InvoiceMcpIssueTests
         f.Stored = pending;
         Invoice ready = Invoice.BuildNew(id, f.Scenario.Biller, f.Scenario.Billee);
         ready.ClaimMcpOperation(f.Operation);
+        ready.StoreLifecycle(InvoiceLifecycleSnapshot.Create(InvoicePreparationStage.Preparing));
+        ready.IssuanceOperation = Guid.NewGuid().ToString("D");
+        ready.ReferenceHistory(Guid.NewGuid());
+        ready.SelectInitialBillerScopedItems();
         ready.SetPreparationStage(InvoicePreparationStage.Ready);
         f.Scenario.InvoiceRepo.Setup(r => r.RetrieveAsync(Invoice.BuildPartitionKey(f.Biller), Invoice.BuildRowKey(id),
             null, It.IsAny<CancellationToken>())).ReturnsAsync(ready);
@@ -245,13 +247,7 @@ public sealed class InvoiceMcpIssueTests
             Operations.Setup(r => r.RetrieveAsync(Biller.ToString("D"), Operation.ToString("D"), null, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => Stored);
             Scenario.Options.UseBillerScopedItemsForNewInvoices = scoped;
-            InvoiceItemStore itemStore = new(Scenario.ItemRepo.Object, Mock.Of<IRepository<BillerInvoiceItem>>(MockBehavior.Strict),
-                Microsoft.Extensions.Options.Options.Create(Scenario.Options),
-                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["AZURE_FUNCTIONS_ENVIRONMENT"] = "test",
-                }).Build());
-            flow = new(new InvoiceIssueOperationDomain(Operations.Object, Scenario.InvoiceRepo.Object, itemStore, clock.Object),
+            flow = new(new InvoiceIssueOperationDomain(Operations.Object, Scenario.InvoiceRepo.Object, clock.Object),
                 Scenario.BilleeRepo.Object, Scenario.Profiles.Object,
                 new CustomerDirectoryFlow(Scenario.BilleeRepo.Object, homes.Object, clock.Object,
                     Microsoft.Extensions.Options.Options.Create(Scenario.Options), Scenario.Disablements), Scenario.CreateFlow(), clock.Object);

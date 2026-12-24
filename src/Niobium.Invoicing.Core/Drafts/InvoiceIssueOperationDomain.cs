@@ -20,7 +20,7 @@ internal sealed record InvoiceIssueDecision(InvoiceIssueStep Step, long InvoiceI
 
 /// <summary>Owns allocation, retries and durable completion for the biller's one issue operation.</summary>
 public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperation> operations, IRepository<Invoice> invoices,
-    InvoiceItemStore items, TimeProvider clock)
+    TimeProvider clock)
 {
     private const int MaximumSlots = 64;
 
@@ -30,14 +30,12 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
         if (existing != null)
             return await ResolveAllocationAsync(intent, existing, cancellationToken);
 
-        RequireScopedItems();
         return new(InvoiceIssueStep.Review, Invoice.ParseID(clock.GetUtcNow()));
     }
 
     internal async Task<InvoiceIssueDecision> ReserveAsync(InvoiceIssueIntent intent, long candidate,
         InvoiceIssueQuote reviewed, CancellationToken cancellationToken)
     {
-        RequireScopedItems();
         RequireReviewedQuote(intent, reviewed);
         InvoiceIssueOperation proposed = InvoiceIssueOperation.Begin(intent.Biller, intent.Group, intent.Actor,
             intent.OperationId, candidate, intent.InputRevision, reviewed);
@@ -132,6 +130,8 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
             Invoice.BuildRowKey(operation.InvoiceId), cancellationToken: cancellationToken);
         if (parent != null && (parent.Biller != operation.Biller || parent.GetID() != operation.InvoiceId))
             throw Conflict("The invoice allocation could not be verified.");
+        if (parent != null && OwnsInvoice(parent, operation) && InvoiceItemStore.GetLayout(parent) != InvoiceItemLayout.BillerScoped)
+            throw Conflict("The MCP allocation does not select biller-scoped invoice items.");
         return parent;
     }
 
@@ -169,16 +169,9 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
             throw Conflict("This operation ID is already assigned to another request or is not supported.");
     }
 
-    private InvoiceIssueDecision Prepare(InvoiceIssueOperation operation)
+    private static InvoiceIssueDecision Prepare(InvoiceIssueOperation operation)
     {
-        RequireScopedItems();
         return new(InvoiceIssueStep.Prepare, operation.InvoiceId, operation);
-    }
-
-    private void RequireScopedItems()
-    {
-        if (!items.UseBillerScopedItemsForNewInvoices)
-            throw new ApplicationException(InternalError.Forbidden, "New MCP issuance is not enabled in this environment.");
     }
 
     private static InvoiceIssueDecision Receipt(InvoiceIssueOperation operation)
