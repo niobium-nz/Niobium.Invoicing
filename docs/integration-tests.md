@@ -134,11 +134,19 @@ that only the HTML success path presents the signed-in result; generic HTTP
 clients and errors retain 303 where applicable. The callback link is parsed and
 its existing query, authorization code, state and issuer are verified before
 single-use redemption. An expired completion code is rejected. No credentials
-or user ID appear on that page. The feature's deployed TEST candidate exercises
-the actual HTML response for synthetic first registration and returning sign-in,
-and redeems the code from the verified link without contacting ChatGPT. The
-independent previously-reviewed harness still checks existing 303 behavior.
-Production verification stays read-only.
+or user ID appear on that page. The deployed OAuth harness includes HTML
+completion and code redemption from the verified link for synthetic first
+registration and returning sign-in. Feature CI deliberately runs its deployed
+candidate in discovery-only mode; interactive client credentials stay in the
+separate reviewed-main verifier. During this change's rollout the pinned
+previous main independently verifies existing 303 behavior. The new HTML
+transaction and redemption are verified locally; an additional direct TEST
+check verifies the new browser response on the deployed candidate with fresh
+synthetic registration and returning email sign-in, including the exact
+registered callback, without sending its code to ChatGPT or requiring the
+client secret. See [#123](https://github.com/niobium-nz/Niobium.Invoicing/issues/123)
+for the evidence. Future trusted interactive runs on reviewed main include the
+HTML redemption checks. Production verification stays read-only.
 
 ## Run locally
 
