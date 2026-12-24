@@ -89,7 +89,7 @@ public sealed partial class DeployedInvoiceTests
             @params = new
             {
                 name = "preview_invoice_draft",
-                arguments = new { customerId = customer.ID, lines = new[] { new { unitPriceCents = 300, quantity = 2 } } },
+                arguments = McpBilleeWire.Selected.Arguments(customer.ID, ("lines", new[] { new { unitPriceCents = 300, quantity = 2 } })),
             },
         });
         using HttpResponseMessage calculated = await McpRequest(preview, readBearer, transport: transport);
@@ -100,6 +100,28 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(600L, totals.GetProperty("subtotalCents").GetInt64());
         long tax = totals.GetProperty("taxCents").GetInt64();
         Assert.AreEqual(checked(600L + tax), totals.GetProperty("grandTotalCents").GetInt64());
+
+        // Supplying only the retired/other field must not be interpreted as an alias.
+        string other = McpBilleeWire.Selected.Renamed ? "customerId" : "billeeId";
+        string alias = JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0", id = 2, method = "tools/call",
+            @params = new
+            {
+                name = "preview_invoice_draft",
+                arguments = new Dictionary<string, object>
+                {
+                    [other] = customer.ID,
+                    ["lines"] = new[] { new { unitPriceCents = 300, quantity = 2 } },
+                },
+            },
+        });
+        using HttpResponseMessage rejected = await McpRequest(alias, readBearer, transport: transport);
+        Assert.AreEqual(HttpStatusCode.OK, rejected.StatusCode);
+        using JsonDocument denied = await McpMessage(rejected);
+        JsonElement error = denied.RootElement.GetProperty("result");
+        Assert.IsTrue(error.GetProperty("isError").GetBoolean());
+        Assert.IsFalse(error.TryGetProperty("structuredContent", out _));
     }
 
     private static async Task VerifyReadOnlyPreviewAsync(Guid owner, string bearer, HttpClient transport)
@@ -165,11 +187,8 @@ public sealed partial class DeployedInvoiceTests
                     arguments = new
                     {
                         draftId = id,
-                        draft = new
-                        {
-                            customerId = ownedCustomer.ID,
-                            lines = new[] { new { subject = "Owned test draft", unitPriceCents = 300, quantity = 2 } },
-                        },
+                        draft = McpBilleeWire.Selected.Arguments(ownedCustomer.ID,
+                            ("lines", new[] { new { subject = "Owned test draft", unitPriceCents = 300, quantity = 2 } })),
                     },
                 },
             });
@@ -191,7 +210,7 @@ public sealed partial class DeployedInvoiceTests
                 using JsonDocument response = await McpMessage(first);
                 JsonElement stored = response.RootElement.GetProperty("result").GetProperty("structuredContent");
                 Assert.AreEqual(id, stored.GetProperty("draftId").GetGuid());
-                Assert.AreEqual(ownedCustomer.ID, stored.GetProperty("content").GetProperty("customerId").GetGuid());
+                Assert.AreEqual(ownedCustomer.ID, McpBilleeWire.Selected.Field(stored.GetProperty("content"), McpBilleeWire.Selected.Id).GetGuid());
             }
             InvoiceDraft? before = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
             Assert.IsNotNull(before);
@@ -200,7 +219,7 @@ public sealed partial class DeployedInvoiceTests
             Assert.IsTrue(before.CreatedBy == actor, "The draft must record the authenticated account.");
             Assert.IsTrue(!String.IsNullOrWhiteSpace(before.ETag) && before.ETag != "*");
             using JsonDocument data = JsonDocument.Parse(before.DraftData);
-            Assert.IsTrue(data.RootElement.GetProperty("customerId").GetGuid() == ownedCustomer.ID,
+            Assert.IsTrue(McpBilleeWire.Selected.Field(data.RootElement, McpBilleeWire.Selected.Id).GetGuid() == ownedCustomer.ID,
                 "The draft must reference the fixture customer.");
             using HttpResponseMessage replay = await McpRequest(create, draftBearer, transport: transport);
             Assert.AreEqual(HttpStatusCode.OK, replay.StatusCode);

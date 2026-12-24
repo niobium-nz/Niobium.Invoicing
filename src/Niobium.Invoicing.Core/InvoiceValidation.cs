@@ -12,7 +12,7 @@ internal static class InvoiceValidation
     {
         if (request is IssueInvoiceCommand { Billee: null })
         {
-            throw Invalid("Queue issuance requires an embedded customer.");
+            throw Invalid("Queue issuance requires an embedded billee.");
         }
         if (request == null || request.Tenant == Guid.Empty || request.BillerID == Guid.Empty || request.BilleeID == Guid.Empty)
         {
@@ -81,21 +81,21 @@ internal static class InvoiceValidation
         if (biller.GetTenant() != request.Tenant || biller.GetUser() != request.BillerID ||
             billee.Biller != request.BillerID || billee.ID != request.BilleeID)
         {
-            throw Invalid("Biller and customer ownership must match the request.");
+            throw Invalid("Biller and billee ownership must match the request.");
         }
 
         if (billee.DisabledAt.HasValue)
-            throw new ApplicationException(InternalError.Conflict, "This customer is disabled for new invoices.");
+            throw new ApplicationException(InternalError.Conflict, "This billee is disabled for new invoices.");
 
         if (string.IsNullOrWhiteSpace(biller.BusinessName) || string.IsNullOrWhiteSpace(billee.Name))
         {
-            throw Invalid("Biller and customer names are required.");
+            throw Invalid("Biller and billee names are required.");
         }
 
         Currency currency = SupportedCurrency(biller.Currency);
         if (SupportedCurrency(billee.Currency) != currency)
         {
-            throw Invalid("Biller and customer currencies must match.");
+            throw Invalid("Biller and billee currencies must match.");
         }
 
         ValidateCountry(biller.Country);
@@ -106,11 +106,11 @@ internal static class InvoiceValidation
     {
         if (billee.ID != request.BilleeID || billee.Biller != request.BillerID || string.IsNullOrWhiteSpace(billee.Name))
         {
-            throw Invalid("Customer identity and ownership must match the request.");
+            throw Invalid("Billee identity and ownership must match the request.");
         }
         if (SupportedCurrency(billee.Currency) != SupportedCurrency(invoiceCurrency))
         {
-            throw Invalid("Customer currency must match the invoice currency.");
+            throw Invalid("Billee currency must match the invoice currency.");
         }
         ValidateCountry(billee.Country);
     }

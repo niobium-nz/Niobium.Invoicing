@@ -20,13 +20,13 @@ public static class InvoiceMcpScopePolicy
     /// <summary>Save new drafts, without issuing an invoice.</summary>
     public const string Draft = "invoicing.mcp.draft";
 
-    /// <summary>Browse customer and invoice details and preview issuance.</summary>
+    /// <summary>Browse billee and invoice details and preview issuance.</summary>
     public const string Directory = "invoicing.mcp.directory";
 
-    /// <summary>Create, update and soft-disable customers.</summary>
+    /// <summary>Create, update and soft-disable billees.</summary>
     public const string Customers = "invoicing.mcp.customers";
 
-    /// <summary>Issue an invoice, without notifying the customer.</summary>
+    /// <summary>Issue an invoice, without notifying the billee.</summary>
     public const string Issue = "invoicing.mcp.issue";
 
     private static readonly (InvoiceMcpScopes Flag, string Name)[] Known =

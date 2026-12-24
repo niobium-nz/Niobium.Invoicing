@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace Niobium.Invoicing;
 
 /// <summary>
-/// Trusted integration request with an embedded customer and domain-event metadata.
+/// Trusted integration request with an embedded billee and domain-event metadata.
 /// </summary>
 public class IssueInvoiceCommand : IssueInvoiceRequest, IDomainEvent, IUserInput
 {
@@ -50,7 +50,7 @@ public class IssueInvoiceCommand : IssueInvoiceRequest, IDomainEvent, IUserInput
     }
 
     /// <summary>
-    /// Embedded customer snapshot used by trusted queue issuance; Sanitize fills a missing BilleeID.
+    /// Embedded billee snapshot used by trusted queue issuance; Sanitize fills a missing BilleeID.
     /// </summary>
     public required Billee Billee
     {
@@ -58,10 +58,10 @@ public class IssueInvoiceCommand : IssueInvoiceRequest, IDomainEvent, IUserInput
     }
 
     /// <summary>
-    /// Fills a missing BilleeID from the embedded customer without hiding conflicting identifiers.
+    /// Fills a missing BilleeID from the embedded billee without hiding conflicting identifiers.
     /// </summary>
     /// <remarks>
-    /// This normalization does not validate customer ownership or invoice item relationships.
+    /// This normalization does not validate billee ownership or invoice item relationships.
     /// </remarks>
     public void Sanitize()
     {

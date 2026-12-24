@@ -98,6 +98,6 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
     internal Task RequireNewUseAsync(Guid biller, Guid customerId, Billee row, CancellationToken cancellationToken)
         => disablements.RequireNewUseAsync(biller, customerId, row, cancellationToken);
 
-    private static ApplicationException Unavailable() => new(InternalError.NotFound, "The customer directory or record is unavailable to this biller.");
-    private static ApplicationException Invalid() => new(InternalError.BadRequest, "Check the customer ID, version and directory input.");
+    private static ApplicationException Unavailable() => new(InternalError.NotFound, "The billee directory or record is unavailable to this biller.");
+    private static ApplicationException Invalid() => new(InternalError.BadRequest, "Check the billee ID, version and directory input.");
 }

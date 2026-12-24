@@ -9,7 +9,7 @@ and PROD. Each group has its own Identity app. A new interactive biller
 completes registration after sign-in and before OAuth resumes. An existing
 biller proceeds directly. Private Service Bus producers never use that form.
 Keep production sign-in disabled until the environment-specific grants,
-credentials and customer account flow have been verified. Historical pilot
+credentials and interactive biller account flow have been verified. Historical pilot
 results cannot establish readiness for public registration.
 
 ## Baseline and remaining work
@@ -138,7 +138,7 @@ workload grant is independent of the ChatGPT client.
    finish the manual fields, enable the reviewed deployment and retry.
 5. Install the plugin, select it with `@` and connect. Record the commit,
    tool names and results only. Exclude credentials, callback queries,
-   bearer tokens and customer data. Keep a second eligible deployment
+   bearer tokens and biller and billee data. Keep a second eligible deployment
    enabled with the same configuration and verify the interactive result
    again. To turn it off, select `disabled` and redeploy TEST.
 
@@ -161,9 +161,9 @@ workload grant is independent of the ChatGPT client.
    displays **Signed in successfully**. Select **Continue to ChatGPT** within
    two minutes. ChatGPT may return to Plugins: check there that the connection is
    active. A returning biller should not see the registration form again.
-   Use the user's own invoice, draft and customer for follow-up checks.
+   Use the user's own invoice, draft and billee for follow-up checks.
    A fixture belonging to a different biller should be inaccessible.
-   A new billing profile alone supplies no existing customer, invoice or
+   A new billing profile alone supplies no existing billee, invoice or
    draft. Arrange authorized synthetic data for that biller before the
    [four-tool check](#check-the-four-tools-in-chatgpt).
 
@@ -171,15 +171,15 @@ workload grant is independent of the ChatGPT client.
 
 Use the synthetic invoice ID and saved draft UUID owned by this biller.
 Use this check only with the read and draft scopes. The saved draft
-supplies an owned synthetic customer ID. Keep the identifiers private.
+supplies an owned synthetic billee ID. Keep the identifiers private.
 
 > @Niobium Invoicing - TEST use get_invoice_status for `<invoice ID>` and
 > get_invoice_draft for `<saved draft UUID>`. Use the returned
-> content.customerId for preview_invoice_draft with one line, quantity 1
+> `content.customerId` for preview_invoice_draft with one line, quantity 1
 > and unitPriceCents 1000. Verify NZD, a NZ$10.00 subtotal and a total equal
 > to the subtotal plus the returned tax. Stop if any check fails.
 >
-> Generate one new draftId UUID. Call create_invoice_draft for that customer
+> Generate one new draftId UUID. Call create_invoice_draft for that billee
 > with the same quantity and unit price, subject "OAuth TEST" and description
 > "Synthetic TEST line". Repeat the identical request with the same new
 > draftId. Call get_invoice_draft with that new ID and check that the ID,
@@ -226,7 +226,7 @@ independently before treating the preview as a tax calculation test.
    `https://api.invoicing.niobium.co.nz`. Use your production
    Niobium.Identity account for the selected group. A returning password
    user can use their existing credentials. Verified email uses a one-time
-   code sent through Notification. First-time registration saves a profile. Reserve that action for intentional customer
+   code sent through Notification. First-time registration saves a profile. Reserve that action for intentional biller
    onboarding, outside the production smoke check. Keep the client secret in the
    connection settings. Once **Signed in successfully** is displayed, choose
    **Continue to ChatGPT** within two minutes. The sign-in result confirms
@@ -236,12 +236,12 @@ independently before treating the preview as a tax calculation test.
    biller and group. Check the known status. The other read tools are
    `preview_invoice_draft` and `get_invoice_draft`. Confirm the biller's
    currency and tax policy before relying on a preview. Keep invoice tokens,
-   credentials, callback parameters and customer data out of the evidence.
+   credentials, callback parameters and biller and billee data out of the evidence.
 6. To allow saving real drafts, select `read-draft` and deploy again. Add
    `invoicing.mcp.draft` as a second line in **Scopes**, select both base
    scopes and reconnect. Check that `create_invoice_draft` is available.
    Reserve synthetic draft writes and retry checks for TEST.
-7. For the approved production customer and invoice workflow, add the
+7. For the approved production billee and invoice workflow, add the
    separately approved scopes to this same private plugin (in both **Scopes**
    and **Base scopes** as appropriate): `invoicing.mcp.directory`,
    `invoicing.mcp.customers`, and `invoicing.mcp.issue`. Keep the existing
@@ -250,7 +250,7 @@ independently before treating the preview as a tax calculation test.
    Enable issue only with the compatible scoped-layout writer and Portal
    reader. An existing access/refresh token cannot expand its grant;
    reconnect through the existing OAuth flow with explicit scopes. Verify
-   recorded grant and tool discovery without creating real customers or
+   recorded grant and tool discovery without creating real billees or
    invoices, payment, notification or cancellation.
 
 ### OAuth maintenance

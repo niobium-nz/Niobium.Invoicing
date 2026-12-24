@@ -81,7 +81,7 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
             ?? throw new ApplicationException(InternalError.NotFound, "Billing profile is unavailable.");
         Billee customer = await customers.RetrieveAsync(Billee.BuildPartitionKey(biller), Billee.BuildRowKey(input.CustomerId),
             cancellationToken: cancellationToken)
-            ?? throw new ApplicationException(InternalError.NotFound, "Customer is unavailable.");
+            ?? throw new ApplicationException(InternalError.NotFound, "Billee is unavailable.");
         await directory.RequireNewUseAsync(biller, input.CustomerId, customer, cancellationToken);
         DateTimeOffset issuedAt = Invoice.ParseID(invoiceId);
         IssueInvoiceRequest request = new()
@@ -134,7 +134,7 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
             || input.Lines.Any(line => line == null || String.IsNullOrWhiteSpace(line.Subject)
                 || line.Subject.Length > 250 || line.Description?.Length > 2000 || line.Quantity < 1 || line.UnitPriceCents < 0)
             || input.Terms?.Length > 2000 || input.PaymentInstructions?.Length > 2000)
-            throw BadRequest("Provide a customer, supported billing fields and 1–100 valid lines.");
+            throw BadRequest("Provide a billee, supported billing fields and 1–100 valid lines.");
 
         return input with
         {

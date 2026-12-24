@@ -11,9 +11,9 @@ namespace Niobium.Invoicing.Flows;
 /// </summary>
 /// <param name="invoiceRepo">Repository for invoice domains.</param>
 /// <param name="itemRepo">Repository for replacing persisted invoice lines.</param>
-/// <param name="billeeRepo">Repository for biller-scoped customer records.</param>
+/// <param name="billeeRepo">Repository for biller-scoped billee records.</param>
 /// <param name="profileService">External biller profile service.</param>
-/// <param name="disablements">Server-private customer disablement evidence.</param>
+/// <param name="disablements">Server-private billee disablement evidence.</param>
 public class UpsertFlow(
     IDomainRepository<InvoiceDomain, Invoice> invoiceRepo,
     InvoiceItemStore itemRepo,
@@ -24,7 +24,7 @@ public class UpsertFlow(
     /// Loads the current invoice, recognizes replays, and prepares changed content before replacing items.
     /// </summary>
     /// <param name="request">Invoice request to apply.</param>
-    /// <param name="billee">Optional embedded customer snapshot; retrieved from storage when null.</param>
+    /// <param name="billee">Optional embedded billee snapshot; retrieved from storage when null.</param>
     /// <param name="cancellationToken">Token forwarded to supported asynchronous operations.</param>
     /// <returns>A task completing after the separate invoice and item operations.</returns>
     /// <remarks>
@@ -32,7 +32,7 @@ public class UpsertFlow(
     /// prevent overlapping writers. The parent selects the item store. Definite storage failures allow exact
     /// retries; interrupted or uncertain writes remain blocked for recovery. This is not a transaction.
     /// </remarks>
-    /// <exception cref="Niobium.ApplicationException">The biller or customer cannot be found.</exception>
+    /// <exception cref="Niobium.ApplicationException">The biller or billee cannot be found.</exception>
     public virtual Task RunAsync(IssueInvoiceRequest request, Billee? billee, CancellationToken cancellationToken)
         => RunAsync(request, billee, null, cancellationToken);
 
@@ -60,7 +60,7 @@ public class UpsertFlow(
                 throw new ApplicationException(InternalError.Conflict, "The MCP allocation does not select biller-scoped invoice items.");
             if (stored.GetPreparationStage() is InvoicePreparationStage.Ready or InvoicePreparationStage.Frozen)
                 return;
-            // An exact retry must keep the original customer snapshot and preparation fingerprint.
+            // An exact retry must keep the original billee snapshot and preparation fingerprint.
             billee = null;
         }
         Invoice parent;
@@ -71,7 +71,7 @@ public class UpsertFlow(
                 ?? throw new ApplicationException(InternalError.NotFound, "Biller does not exist.");
             Billee? directoryCustomer = await billeeRepo.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
                 Billee.BuildRowKey(request.BilleeID), cancellationToken: cancellationToken);
-            // Trusted imports can carry an unregistered customer, but cannot override a directory disable.
+            // Trusted imports can carry an unregistered billee, but cannot override a directory disable.
             await disablements.RequireNewUseAsync(request.BillerID, request.BilleeID, directoryCustomer, cancellationToken);
             billee ??= directoryCustomer ?? throw new ApplicationException(InternalError.NotFound, "Billee does not exist.");
             InvoiceValidation.ValidateParties(request, biller, billee);
@@ -90,7 +90,7 @@ public class UpsertFlow(
             bool frozen = InvoiceContent.IsFrozen(stored);
             if (frozen && stored.Billee != request.BilleeID)
             {
-                throw new ApplicationException(InternalError.Conflict, "Notification content is frozen; the customer cannot change.");
+                throw new ApplicationException(InternalError.Conflict, "Notification content is frozen; the billee cannot change.");
             }
             bool changingCustomer = stored.Billee != request.BilleeID;
             bool completingUnpreparedInvoice = !frozen && stored.GetPreparationStage() != InvoicePreparationStage.Ready;

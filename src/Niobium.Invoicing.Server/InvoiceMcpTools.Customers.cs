@@ -32,7 +32,7 @@ internal sealed partial class InvoiceMcpTools
     }
 
     [McpServerTool(Name = "list_customers", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Find customers of the signed-in biller by name. Returns a bounded directory page; follow nextCursor even if the filtered page is empty. Disabled customers are hidden by default.")]
+    [Description("Find billees of the signed-in biller by name. Returns a bounded directory page; follow nextCursor even if the filtered page is empty. Disabled billees are hidden by default.")]
     public static Task<CustomerPage> ListCustomersAsync(RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken,
         string? name = null, int limit = 25, string? cursor = null, bool includeDisabled = false)
     {
@@ -41,7 +41,7 @@ internal sealed partial class InvoiceMcpTools
     }
 
     [McpServerTool(Name = "get_customer", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Read one customer's current profile, disabled state and edit version.")]
+    [Description("Read one billee's current profile, disabled state and edit version.")]
     public static Task<CustomerRecord> GetCustomerAsync(Guid customerId, RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
     {
         var (biller, tenant) = RequireDirectoryAccess(context.User);
@@ -49,7 +49,7 @@ internal sealed partial class InvoiceMcpTools
     }
 
     [McpServerTool(Name = "create_customer", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Create a customer for the signed-in biller, not an Identity account. Choose a UUID once and retain it with the same details for retries.")]
+    [Description("Create a billee for the signed-in biller, not an Identity account. Choose a UUID once and retain it with the same details for retries.")]
     public static Task<CustomerMutationReceipt> CreateCustomerAsync(Guid customerId, CustomerDetails details,
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
     {
@@ -58,7 +58,7 @@ internal sealed partial class InvoiceMcpTools
     }
 
     [McpServerTool(Name = "update_customer", ReadOnly = false, Destructive = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Replace one active customer's profile using its current version. Include all details to keep; omitted optional fields are cleared. Existing invoice snapshots are not edited.")]
+    [Description("Replace one active billee's profile using its current version. Include all details to keep; omitted optional fields are cleared. Existing invoice snapshots are not edited.")]
     public static Task<CustomerMutationReceipt> UpdateCustomerAsync(Guid customerId, string version, CustomerDetails details,
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
     {
@@ -67,7 +67,7 @@ internal sealed partial class InvoiceMcpTools
     }
 
     [McpServerTool(Name = "disable_customer", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Soft-disable the selected customer using its current version. Retains the customer's record and prior invoices; no email is sent.")]
+    [Description("Soft-disable the selected billee using its current version. Retains the billee's record and prior invoices; no email is sent.")]
     public static Task<CustomerMutationReceipt> DisableCustomerAsync(Guid customerId, string version,
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
     {
@@ -85,9 +85,9 @@ internal sealed partial class InvoiceMcpTools
         {
             throw new McpException(error.ErrorCode switch
             {
-                400 => "Check the customer profile, ID, edit version and paging input.",
-                409 or 412 => "Customer conflict: read the current record before retrying.",
-                _ => "Customer unavailable for this signed-in biller and management group.",
+                400 => "Check the billee profile, ID, edit version and paging input.",
+                409 or 412 => "Billee conflict: read the current record before retrying.",
+                _ => "Billee unavailable for this signed-in biller and management group.",
             });
         }
     }

@@ -6,11 +6,13 @@ The [registration decisions](decisions-and-risks.md#registration-and-client-deci
 explain why the original pilot changed. Check [registration verification](implementation-progress.md#public-registration-verification)
 before using any earlier setup report.
 
+[Biller/billee terminology and the deployed compatibility map](biller-billee-terminology.md) keep business roles distinct from protocol and storage identifiers.
+
 [Rich domains and repository usage](domain-data-access.md) explains the domain/data-access boundary and current framework limitations.
 
 These documents describe implementation and owner-confirmed product direction. Planned requirements are not implementation guarantees.
 
-[Invoicing authentication and MCP OAuth](authentication-and-mcp-oauth.md) describes customer sign-in through Identity and the separate Profile workload grant. Follow the [TEST checklist](authentication-rollout.md#chatgpt-verification-before-cutover) or [production connection steps](authentication-rollout.md#production-chatgpt-connection). See the [implementation ledger](implementation-progress.md#b10-invoicing-owned-mcp-oauth) for deployed evidence.
+[Invoicing authentication and MCP OAuth](authentication-and-mcp-oauth.md) describes biller sign-in through Identity and the separate Profile workload grant. Follow the [TEST checklist](authentication-rollout.md#chatgpt-verification-before-cutover) or [production connection steps](authentication-rollout.md#production-chatgpt-connection). See the [implementation ledger](implementation-progress.md#b10-invoicing-owned-mcp-oauth) for deployed evidence.
 
 ## Baseline and evidence language
 

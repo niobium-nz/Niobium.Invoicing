@@ -24,8 +24,8 @@ public sealed partial class DeployedInvoiceTests
             .Split(',', StringSplitOptions.RemoveEmptyEntries);
         (string Permission, string[] Tools)[] supportedWorkflow =
         [
-            ("directory", ["list_customers", "get_customer", "list_invoices", "get_invoice", "preview_invoice_issue"]),
-            ("customers", ["create_customer", "update_customer", "disable_customer"]),
+            ("directory", [McpBilleeWire.Selected.List, McpBilleeWire.Selected.Get, "list_invoices", "get_invoice", "preview_invoice_issue"]),
+            (McpBilleeWire.Selected.Permission, [McpBilleeWire.Selected.Create, McpBilleeWire.Selected.Update, McpBilleeWire.Selected.Disable]),
             ("issue", ["issue_invoice"]),
         ];
         Assert.IsTrue(workflow.SequenceEqual(supportedWorkflow.Select(entry => entry.Permission).Where(workflow.Contains)));
@@ -46,6 +46,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(HttpStatusCode.OK, health.StatusCode);
         using JsonDocument deployed = JsonDocument.Parse(await health.Content.ReadAsStreamAsync());
         Assert.AreEqual(expectedCommit, deployed.RootElement.GetProperty("commit").GetString(), "The OAuth host must report the tested deployment commit.");
+        McpBilleeWire.Selected.AssertDeployed(deployed.RootElement);
 
         if (mode == "disabled")
         {
@@ -94,7 +95,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(expectedResource.RootElement.GetProperty("authorization_servers")[0].GetString() == approvedOrigin);
 
         string[] requestedWorkflowScopes = workflow.Select(permission => "invoicing.mcp." + permission).ToArray();
-        string[] knownWorkflowScopes = supportedWorkflow.Select(entry => "invoicing.mcp." + entry.Permission).ToArray();
+        string[] knownWorkflowScopes = ["invoicing.mcp.directory", "invoicing.mcp.customers", "invoicing.mcp.billees", "invoicing.mcp.issue"];
         foreach (JsonElement document in new[] { advertised.RootElement, expectedResource.RootElement })
         {
             string?[] expanded = document.GetProperty("scopes_supported").EnumerateArray().Select(value => value.GetString())

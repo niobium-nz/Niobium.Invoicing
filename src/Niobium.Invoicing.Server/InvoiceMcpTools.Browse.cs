@@ -13,9 +13,9 @@ internal sealed partial class InvoiceMcpTools
     [McpServerTool(Name = "list_invoices", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Find saved invoices for the signed-in biller. If a continuation is returned, keep paging with the same filters even if this page is empty.")]
     public static async Task<InvoiceBrowsePage> ListInvoicesAsync(RequestContext<CallToolRequestParams> context,
-        CancellationToken cancellationToken, [Description("Optional customer ID from list_customers.")] Guid? customerId = null,
+        CancellationToken cancellationToken, [Description("Optional billee ID from list_customers.")] Guid? customerId = null,
         [Description("Storage page size: 1 to 50, default 25. Filtering may return fewer results.")] int? pageSize = null,
-        [Description("Continuation from this listing. Keep the same customer filter and page size.")] string? continuation = null)
+        [Description("Continuation from this listing. Keep the same billee filter and page size.")] string? continuation = null)
     {
         (Guid biller, Guid tenant) = RequireDirectoryAccess(context.User);
         InvoiceBrowseFlow flow = context.Services!.GetRequiredService<InvoiceBrowseFlow>();
@@ -25,7 +25,7 @@ internal sealed partial class InvoiceMcpTools
         }
         catch (ApplicationException failure) when (failure.ErrorCode == 400)
         {
-            throw new McpException("Check the customer ID, page size or continuation. Restart without the continuation if it expired.");
+            throw new McpException("Check the billee ID, page size or continuation. Restart without the continuation if it expired.");
         }
     }
 

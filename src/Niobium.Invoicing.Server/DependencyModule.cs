@@ -88,9 +88,9 @@ namespace Niobium.Invoicing.Server
             {
                 InvoiceMcpTools.CreateDraftTool => (InvoiceMcpScopePolicy.Draft, "The signed-in biller needs permission to create drafts."),
                 "list_customers" or "get_customer" or "list_invoices" or "get_invoice" or "preview_invoice_issue"
-                    => (InvoiceMcpScopePolicy.Directory, "The signed-in biller needs permission to browse customer and invoice details."),
+                    => (InvoiceMcpScopePolicy.Directory, "The signed-in biller needs permission to browse billee and invoice details."),
                 "create_customer" or "update_customer" or "disable_customer"
-                    => (InvoiceMcpScopePolicy.Customers, "The signed-in biller needs permission to manage customers."),
+                    => (InvoiceMcpScopePolicy.Customers, "The signed-in biller needs permission to manage billees."),
                 "issue_invoice" => (InvoiceMcpScopePolicy.Issue, "The signed-in biller needs permission to issue invoices."),
                 _ => default,
             };

@@ -3,7 +3,7 @@ using Azure;
 
 namespace Niobium.Invoicing.Customers;
 
-/// <summary>Private durable stop for one customer ID; client access to Billee must never include this table.</summary>
+/// <summary>Private durable stop for one billee ID; client access to Billee must never include this table.</summary>
 public sealed class CustomerDisablement
 {
     [EntityKey(EntityKeyKind.PartitionKey)]
@@ -70,7 +70,7 @@ public sealed class CustomerDisablementStore(IRepository<CustomerDisablement> ma
         if (marker != null && (marker.Biller != biller || marker.CustomerId != customer || marker.ManagementGroup == Guid.Empty
             || marker.Actor == Guid.Empty || marker.DisabledAt == default || String.IsNullOrWhiteSpace(marker.CustomerVersion)
             || marker.CustomerVersion == "*"))
-            throw new ApplicationException(InternalError.Conflict, "Customer disablement state is unavailable.");
+            throw new ApplicationException(InternalError.Conflict, "Billee disablement state is unavailable.");
         return marker;
     }
 
@@ -84,7 +84,7 @@ public sealed class CustomerDisablementStore(IRepository<CustomerDisablement> ma
     {
         CustomerDisablement? marker = await ReadAsync(biller, customer, cancellationToken);
         if (marker != null || row?.DisabledAt.HasValue == true)
-            throw new ApplicationException(InternalError.Conflict, "This customer is disabled for new invoices.");
+            throw new ApplicationException(InternalError.Conflict, "This billee is disabled for new invoices.");
     }
 
     internal async Task<CustomerDisablement> DisableAsync(CustomerDisablement proposed, CancellationToken cancellationToken)
@@ -101,7 +101,7 @@ public sealed class CustomerDisablementStore(IRepository<CustomerDisablement> ma
 
         CustomerDisablement? committed = await ReadAsync(proposed.Biller, proposed.CustomerId, cancellationToken);
         if (committed == null || committed.ManagementGroup != proposed.ManagementGroup)
-            throw new ApplicationException(InternalError.Conflict, "Customer disablement could not be verified.");
+            throw new ApplicationException(InternalError.Conflict, "Billee disablement could not be verified.");
         return committed;
     }
 }

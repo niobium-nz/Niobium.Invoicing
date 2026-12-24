@@ -144,7 +144,9 @@ the trusted authority and application for every eligible user of that app.
    of the Login partition and the corresponding Profile partition. For a
    new group choose the GUID before enrollment. A single group needs no
    `IDENTITY_ADDITIONAL_APPLICATION_IDS`. Do not restore an older pilot ID
-   to satisfy an obsolete sign-in fixture.
+   to satisfy an obsolete sign-in fixture. Restore or add an existing real
+   group only after checking the intended Login, User, Profile and invoice
+   Tenant together; see [existing accounts under another app](identity-business-binding.md#existing-account-under-another-logical-application).
 2. Set `IDENTITY_ASSERTION_ISSUER` to the exact issuer used by that
    environment's Niobium.Identity signer. In [framework 5.0.0](https://github.com/niobium-nz/Niobium/blob/15f1f77b19f4880993d32459e706adbaa0ca22cc/Niobium.Platform.Identity/BearerTokenBuilder.cs#L76)
    the builder reads `AccessTokenIssuer` even for an RSA assertion.
@@ -207,9 +209,9 @@ canonicalizes it and passes the reviewed value to both TEST verification jobs. C
 a fresh sign-in with explicit scopes, and compare tool discovery and operations
 in TEST using only synthetic records. For the complete test journey set all
 three permissions in TEST. The trusted suite uses a newly registered biller
-with no recipient email, verifies customer discovery and maintenance, previews
+with no recipient email, verifies billee discovery and maintenance, previews
 and issues without notification, retries without creating a second invoice,
-and checks saved details and unchanged history after customer disablement.
+and checks saved details and unchanged history after billee disablement.
 Management-only receipts expose no directory details; a TEST-only legacy
 profile replacement of the synthetic row must not remove the disablement.
 It removes only version-checked synthetic rows after a settled outcome and
@@ -218,7 +220,7 @@ Existing tokens do not gain access.
 
 Define the variable in the appropriate environment only, not at repository or
 organization level. The owner approved the separate PROD opt-in following
-deployed TEST acceptance: directory/customer access can be installed first;
+deployed TEST acceptance: directory/billee access can be installed first;
 issue requires the compatible MCP-only scoped writer and Portal reader
 tracked in [#120](https://github.com/niobium-nz/Niobium.Invoicing/issues/120).
 Automated PROD tests remain read-only. To withdraw authorization or
@@ -232,7 +234,7 @@ environment configuration.
 ## Production MCP OAuth
 
 Use the same names in TEST and PROD with separate values. In PROD keep
-customer OAuth disabled until sign-in, user enrollment, Profile permissions
+interactive biller OAuth disabled until sign-in, user enrollment, Profile permissions
 and the client's callback have been verified. Supply both exchange inputs
 to enable application exchange independently. Leave both empty for an
 OAuth-only deployment. No integration sign-in credentials are needed in PROD.
@@ -377,7 +379,7 @@ environment. TEST pilots scoped issuance and production uses the legacy
 layout for ordinary new HTTP or queue invoices. New MCP issuance always selects
 biller-scoped storage regardless of the pilot; the separately granted MCP issue
 scope controls its availability. The deployed pilot uses the configured TEST biller
-and its existing management-group profile with a temporary customer.
+and its existing management-group profile with a temporary billee.
 [MCP configuration](invoice-mcp.md) · [Item storage pilot](invoice-item-isolation.md#staged-rollout-and-rollback)
 
 ## Notification receipt consumer

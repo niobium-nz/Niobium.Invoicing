@@ -5,9 +5,9 @@ runs before invoice or item writes; invalid data raises Niobium BadRequest (400)
 The queue path propagates the error to Functions redelivery/dead-letter handling.
 No recipient notification is queued after validation or persistence failure.
 
-- Tenant, biller and customer IDs must be nonempty. Returned profile identities and
-  embedded or retrieved customer ownership must agree with the request.
-- Stage one accepts NZD/AUD, with matching biller, customer, invoice and line
+- Tenant, biller and billee IDs must be nonempty. Returned profile identities and
+  embedded or retrieved billee ownership must agree with the request.
+- Stage one accepts NZD/AUD, with matching biller, billee, invoice and line
   currencies. Provided postal country codes must be NZ/AU; addresses remain
   optional. No country-specific tax rate or cross-border tax rule is inferred.
 - The item collection and entries must be nonnull, item subjects cannot be null,
@@ -36,7 +36,7 @@ to explicit overrides. The stored Template field still does not select an HTML
 resource; that feature remains deferred. HTML encoding remains at rendering and
 notification parameters remain unencoded for the downstream renderer.
 
-Tests: `InvoiceValidationTests` exercises failure before persistence, both customer
+Tests: `InvoiceValidationTests` exercises failure before persistence, both billee
 input paths, overflow, currency-neutral zero, unchanged rounding/quantity behavior,
 and display values through persisted invoice rendering. `UpsertFlowTests` covers
 normal persistence, replacement, lookup failures, cancellation forwarding, totals

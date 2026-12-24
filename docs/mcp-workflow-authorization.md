@@ -1,6 +1,6 @@
 # Opt-in biller workflow access
 
-The customer directory, invoice browsing and invoice issuance use the existing
+The billee directory, invoice browsing and invoice issuance use the existing
 Invoicing MCP authorization server, not the Portal token exchange. Each tool
 must check its grant and the authenticated biller and management group. List
 filtering is not a substitute for authorizing a direct call.
@@ -14,10 +14,10 @@ filtering is not a substitute for authorizing a direct call.
 | `invoicing.mcp.issue` | `issue_invoice` |
 
 The three new permissions are independent; a directory-only client cannot
-write, a customer-management client cannot issue, and issuance does not grant
-draft or customer-management permissions. Request directory and issue access
+write, a billee-management client cannot issue, and issuance does not grant
+draft or billee-management permissions. Request directory and issue access
 together for an end-to-end preview and issue flow. A client that manages
-customers may also request directory access to find or verify them. No grant
+billees may also request directory access to find or verify them. No grant
 adds sending, payment or cancellation. See [Invoice MCP](invoice-mcp.md) for
 how the operations work.
 
@@ -57,7 +57,7 @@ The owner approved the production opt-in after TEST synthetic acceptance
 ([#111](https://github.com/niobium-nz/Niobium.Invoicing/issues/111),
 [#112](https://github.com/niobium-nz/Niobium.Invoicing/issues/112),
 [#113](https://github.com/niobium-nz/Niobium.Invoicing/issues/113)).
-Directory/customer permissions can be enabled independently. New MCP
+Directory/billee permissions can be enabled independently. New MCP
 issuances always use scoped lines ([#120](https://github.com/niobium-nz/Niobium.Invoicing/issues/120));
 ordinary HTTP/queue issuance keeps the existing layout policy. Enable the
 issue scope after the matching backend and local Portal scoped-reader repair

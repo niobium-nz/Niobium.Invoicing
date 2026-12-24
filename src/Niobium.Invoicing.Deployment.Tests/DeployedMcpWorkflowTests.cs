@@ -12,7 +12,7 @@ public sealed partial class DeployedInvoiceTests
 {
     // Kept as an independent deployment-harness contract so a candidate model
     // cannot silently reinterpret the raw checkpoint that the trusted runner verifies.
-    private const string CustomerDisablementTable = "CustomerDisablement";
+    private static string CustomerDisablementTable => McpBilleeWire.Selected.DisablementTable;
     private const string WorkflowOperationsTable = "InvoiceIssueOperation";
     private const string WorkflowOperationProperty = "McpIssueOperation";
 
@@ -28,7 +28,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(owner != Guid.Empty && owner != biller && owner != referenceBiller && group == FirstApplication);
 
         grants.TryGetValue("directory", out string? directory);
-        grants.TryGetValue("customers", out string? management);
+        grants.TryGetValue(McpBilleeWire.Selected.Permission, out string? management);
         grants.TryGetValue("issue", out string? issue);
 
         Guid id = Guid.NewGuid(), operation = Guid.NewGuid();
@@ -63,32 +63,32 @@ public sealed partial class DeployedInvoiceTests
             Assert.IsFalse((await customerTable.GetEntityIfExistsAsync<TableEntity>(customerPartition, customerRow)).HasValue);
             if (management != null)
             {
-                object request = new { customerId = id, details = Details(initialName, omittedAddress) };
-                await ExpectDenied(baseline, "create_customer", request);
-                JsonElement created = await Mutate(management, "create_customer", request);
+                object request = McpBilleeWire.Selected.Arguments(id, ("details", Details(initialName, omittedAddress)));
+                await ExpectDenied(baseline, McpBilleeWire.Selected.Create, request);
+                JsonElement created = await Mutate(management, McpBilleeWire.Selected.Create, request);
                 string firstVersion = VerifyMutationReceipt(created, id, disabled: false);
                 mayRemoveCustomer = true;
 
-                JsonElement same = await Mutate(management, "create_customer", request);
+                JsonElement same = await Mutate(management, McpBilleeWire.Selected.Create, request);
                 Assert.AreEqual(firstVersion, VerifyMutationReceipt(same, id, disabled: false),
                     "An exact create retry must not write the customer again.");
-                await ExpectDenied(management, "get_customer", new { customerId = id });
+                await ExpectDenied(management, McpBilleeWire.Selected.Get, McpBilleeWire.Selected.Arguments(id));
                 await VerifyCustomerRowAsync(id, initialName, omittedAddress);
                 if (directory != null)
                 {
-                    JsonElement found = await Call(directory, "get_customer", new { customerId = id });
+                    JsonElement found = await Call(directory, McpBilleeWire.Selected.Get, McpBilleeWire.Selected.Arguments(id));
                     VerifyCustomer(found, initialName);
                     Assert.AreEqual(omittedAddress, found.GetProperty("details").GetProperty("addressLine2").GetString());
                     await CheckDirectory(directory, initialName, disabled: false, expected: true);
                 }
 
-                JsonElement updated = await Mutate(management, "update_customer",
-                    new { customerId = id, version = firstVersion, details = Details(revisedName) });
+                JsonElement updated = await Mutate(management, McpBilleeWire.Selected.Update,
+                    McpBilleeWire.Selected.Arguments(id, ("version", firstVersion), ("details", Details(revisedName))));
                 activeVersion = VerifyMutationReceipt(updated, id, disabled: false);
                 Assert.AreNotEqual(firstVersion, activeVersion);
                 await VerifyCustomerRowAsync(id, revisedName, addressLine2: null);
-                await ExpectDenied(management, "update_customer",
-                    new { customerId = id, version = firstVersion, details = Details(subsequentName) });
+                await ExpectDenied(management, McpBilleeWire.Selected.Update,
+                    McpBilleeWire.Selected.Arguments(id, ("version", firstVersion), ("details", Details(subsequentName))));
             }
             else if (directory != null)
             {
@@ -105,23 +105,20 @@ public sealed partial class DeployedInvoiceTests
                 mayRemoveCustomer = true;
             }
 
-            var input = new
-            {
-                customerId = id, dueBy, terms, paymentInstructions = payment,
-                lines = new[] { new { subject, unitPriceCents = unitPrice, quantity } },
-            };
+            var input = McpBilleeWire.Selected.Arguments(id, ("dueBy", dueBy), ("terms", terms), ("paymentInstructions", payment),
+                ("lines", new[] { new { subject, unitPriceCents = unitPrice, quantity } }));
             JsonElement ownedBefore = default;
             object? issueRequest = null;
             if (directory != null)
             {
-                JsonElement found = await Call(directory, "get_customer", new { customerId = id });
+                JsonElement found = await Call(directory, McpBilleeWire.Selected.Get, McpBilleeWire.Selected.Arguments(id));
                 VerifyCustomer(found, revisedName);
                 await CheckDirectory(directory, revisedName, disabled: false, expected: true);
-                await ExpectDenied(baseline, "list_customers", new { name = originalName });
+                await ExpectDenied(baseline, McpBilleeWire.Selected.List, new { name = originalName });
                 int initialParents = await CountOwnInvoices(parentTable, billerPartition);
                 JsonElement preview = await Call(directory, "preview_invoice_issue", new { input });
-                Assert.AreEqual(id, preview.GetProperty("customerId").GetGuid());
-                Assert.AreEqual(revisedName, preview.GetProperty("customerName").GetString());
+                Assert.AreEqual(id, McpBilleeWire.Selected.Field(preview, McpBilleeWire.Selected.Id).GetGuid());
+                Assert.AreEqual(revisedName, McpBilleeWire.Selected.Field(preview, McpBilleeWire.Selected.Name).GetString());
                 Assert.AreEqual("NZD", preview.GetProperty("currency").GetString());
                 Assert.AreEqual(unitPrice * quantity, preview.GetProperty("subtotalCents").GetInt64());
                 long tax = preview.GetProperty("taxCents").GetInt64();
@@ -171,8 +168,8 @@ public sealed partial class DeployedInvoiceTests
                     await CheckInvoiceDirectory(directory, id, issuedId.Value);
                     ownedBefore = await Call(directory, "get_invoice", new { invoiceId = issuedId });
                     JsonElement summary = ownedBefore.GetProperty("summary");
-                    Assert.AreEqual(id, summary.GetProperty("customerId").GetGuid());
-                    Assert.AreEqual(revisedName, summary.GetProperty("customerName").GetString());
+                    Assert.AreEqual(id, McpBilleeWire.Selected.Field(summary, McpBilleeWire.Selected.Id).GetGuid());
+                    Assert.AreEqual(revisedName, McpBilleeWire.Selected.Field(summary, McpBilleeWire.Selected.Name).GetString());
                     Assert.AreEqual(unitPrice * quantity + tax, summary.GetProperty("grandTotalCents").GetInt64());
                     Assert.AreEqual(terms, ownedBefore.GetProperty("terms").GetString());
                     Assert.AreEqual(payment, ownedBefore.GetProperty("paymentInstructions").GetString());
@@ -189,17 +186,17 @@ public sealed partial class DeployedInvoiceTests
 
             if (management != null)
             {
-                JsonElement updated = await Mutate(management, "update_customer",
-                    new { customerId = id, version = activeVersion, details = Details(subsequentName) });
+                JsonElement updated = await Mutate(management, McpBilleeWire.Selected.Update,
+                    McpBilleeWire.Selected.Arguments(id, ("version", activeVersion), ("details", Details(subsequentName))));
                 string updatedVersion = VerifyMutationReceipt(updated, id, disabled: false);
                 await VerifyCustomerRowAsync(id, subsequentName, addressLine2: null);
                 JsonElement finalQuote = directory != null && issue != null
                     ? await Call(directory, "preview_invoice_issue", new { input }) : default;
-                var disable = new { customerId = id, version = updatedVersion };
-                JsonElement disabled = await Mutate(management, "disable_customer", disable);
+                var disable = McpBilleeWire.Selected.Arguments(id, ("version", updatedVersion));
+                JsonElement disabled = await Mutate(management, McpBilleeWire.Selected.Disable, disable);
                 string disabledVersion = VerifyMutationReceipt(disabled, id, disabled: true);
                 Assert.AreEqual(updatedVersion, disabledVersion, "A disable receipt identifies the version on which the conditional transition won.");
-                var disabledRetry = await Mutate(management, "disable_customer", disable);
+                var disabledRetry = await Mutate(management, McpBilleeWire.Selected.Disable, disable);
                 Assert.AreEqual(disabledVersion, VerifyMutationReceipt(disabledRetry, id, disabled: true));
                 await VerifyCustomerRowAsync(id, subsequentName, addressLine2: null);
 
@@ -224,17 +221,17 @@ public sealed partial class DeployedInvoiceTests
                 Assert.AreEqual(disabledAt, marker.GetDateTimeOffset("DisabledAt"));
                 Assert.AreEqual(group, marker.GetGuid("ManagementGroup"));
                 Assert.AreEqual(owner, marker.GetGuid("Actor"));
-                Assert.AreEqual(updatedVersion, marker.GetString("CustomerVersion"));
+                Assert.AreEqual(updatedVersion, marker.GetString(McpBilleeWire.Selected.DisablementVersion));
                 var legacy = (await customerTable.GetEntityAsync<TableEntity>(customerPartition, customerRow)).Value;
-                await ExpectDenied(management, "update_customer",
-                    new { customerId = id, version = legacy.ETag.ToString(), details = Details(revisedName) });
-                JsonElement creationRetry = await Mutate(management, "create_customer",
-                    new { customerId = id, details = Details(initialName, omittedAddress) });
+                await ExpectDenied(management, McpBilleeWire.Selected.Update,
+                    McpBilleeWire.Selected.Arguments(id, ("version", legacy.ETag.ToString()), ("details", Details(revisedName))));
+                JsonElement creationRetry = await Mutate(management, McpBilleeWire.Selected.Create,
+                    McpBilleeWire.Selected.Arguments(id, ("details", Details(initialName, omittedAddress))));
                 Assert.AreEqual(disabledVersion, VerifyMutationReceipt(creationRetry, id, disabled: true));
                 await VerifyCustomerRowAsync(id, subsequentName, addressLine2: null);
                 if (directory != null)
                 {
-                    JsonElement found = await Call(directory, "get_customer", new { customerId = id });
+                    JsonElement found = await Call(directory, McpBilleeWire.Selected.Get, McpBilleeWire.Selected.Arguments(id));
                     VerifyCustomer(found, subsequentName);
                     Assert.AreEqual(disabled.GetProperty("disabledAt").GetDateTimeOffset(), found.GetProperty("disabledAt").GetDateTimeOffset());
                     await CheckDirectory(directory, subsequentName, disabled: false, expected: false);
@@ -296,7 +293,7 @@ public sealed partial class DeployedInvoiceTests
 
         void VerifyCustomer(JsonElement record, string name)
         {
-            Assert.AreEqual(id, record.GetProperty("customerId").GetGuid());
+            Assert.AreEqual(id, McpBilleeWire.Selected.Field(record, McpBilleeWire.Selected.Id).GetGuid());
             Assert.AreEqual(name, record.GetProperty("details").GetProperty("name").GetString());
             Assert.AreEqual("NZD", record.GetProperty("details").GetProperty("currency").GetString());
         }
@@ -307,10 +304,10 @@ public sealed partial class DeployedInvoiceTests
             int count = 0;
             for (int page = 0; page < 32; page++)
             {
-                JsonElement result = await Call(token, "list_customers", new { name, limit = 1, cursor, includeDisabled = disabled });
-                foreach (JsonElement entry in result.GetProperty("customers").EnumerateArray())
+                JsonElement result = await Call(token, McpBilleeWire.Selected.List, new { name, limit = 1, cursor, includeDisabled = disabled });
+                foreach (JsonElement entry in McpBilleeWire.Selected.Field(result, McpBilleeWire.Selected.Permission).EnumerateArray())
                 {
-                    Assert.AreEqual(id, entry.GetProperty("customerId").GetGuid());
+                    Assert.AreEqual(id, McpBilleeWire.Selected.Field(entry, McpBilleeWire.Selected.Id).GetGuid());
                     Assert.AreEqual(name, entry.GetProperty("name").GetString());
                     Assert.AreEqual(disabled, entry.GetProperty("disabled").GetBoolean());
                     count++;
@@ -332,11 +329,11 @@ public sealed partial class DeployedInvoiceTests
             int count = 0;
             for (int page = 0; page < 32; page++)
             {
-                JsonElement result = await Call(token, "list_invoices", new { customerId, pageSize = 1, continuation });
+                JsonElement result = await Call(token, "list_invoices", McpBilleeWire.Selected.Arguments(customerId, ("pageSize", 1), ("continuation", continuation)));
                 foreach (JsonElement entry in result.GetProperty("invoices").EnumerateArray())
                 {
                     Assert.AreEqual(invoiceId, entry.GetProperty("invoiceId").GetInt64());
-                    Assert.AreEqual(customerId, entry.GetProperty("customerId").GetGuid());
+                    Assert.AreEqual(customerId, McpBilleeWire.Selected.Field(entry, McpBilleeWire.Selected.Id).GetGuid());
                     count++;
                 }
                 if (!result.TryGetProperty("continuation", out JsonElement next) || next.ValueKind == JsonValueKind.Null)
@@ -363,7 +360,7 @@ public sealed partial class DeployedInvoiceTests
             JsonElement result = await RequestTool(token, name, arguments);
             Assert.IsFalse(IsError(result), $"The TEST tool {name} refused its owned fixture.");
             JsonElement structured = result.GetProperty("structuredContent");
-            if (name is "create_customer" or "update_customer" or "disable_customer")
+            if (McpBilleeWire.Selected.IsMutation(name))
             {
                 // The SDK also sends a JSON text block for clients without structured payload support.
                 JsonElement block = result.GetProperty("content").EnumerateArray().Single();
@@ -397,13 +394,13 @@ public sealed partial class DeployedInvoiceTests
 
     private static string VerifyMutationReceipt(JsonElement record, Guid customerId, bool disabled)
     {
-        Assert.AreEqual(customerId, record.GetProperty("customerId").GetGuid());
+        Assert.AreEqual(customerId, McpBilleeWire.Selected.Field(record, McpBilleeWire.Selected.Id).GetGuid());
         bool hasDisabledAt = record.TryGetProperty("disabledAt", out JsonElement disabledAt);
         Assert.AreEqual(disabled, hasDisabledAt && disabledAt.ValueKind != JsonValueKind.Null);
         if (disabled)
             Assert.IsTrue(disabledAt.GetDateTimeOffset() <= DateTimeOffset.UtcNow.AddMinutes(1));
         foreach (JsonProperty property in record.EnumerateObject())
-            Assert.IsTrue(property.Name is "customerId" or "version" or "disabledAt", "Management receipts must not disclose directory details.");
+            Assert.IsTrue(property.Name == McpBilleeWire.Selected.Id || property.Name is "version" or "disabledAt", "Management receipts must not disclose directory details.");
         return record.GetProperty("version").GetString() ?? throw new InvalidOperationException("No conditional customer version.");
     }
 

@@ -41,7 +41,7 @@ Evidence: [Invoice](../src/Niobium.Invoicing.Contracts/Invoice.cs), [InvoiceItem
 | --- | --- | --- | --- |
 | Invoice | `Invoice.BuildPartitionKey(biller)`: standard GUID string | `Created` mapped to reverse Unix milliseconds, padded to at least 12 characters; `BuildRowKey(id)` | Retrieve one biller+invoice; direct biller-partition query |
 | InvoiceItem | `Invoice` issue instant mapped to the same reverse invoice timestamp | `ID` converted to decimal text | Query all lines by invoice ID; replace supplied set; no biller/group column in key |
-| Billee | `Biller.ToKey()` | `ID.ToKey()` | Retrieve customer within biller; direct personalized CRUD |
+| Billee | `Biller.ToKey()` | `ID.ToKey()` | Retrieve billee within biller; direct personalized CRUD |
 | Billable | No key attributes or PartitionKey property declared | No key attribute or RowKey property declared | Direct resource entitlement exists; no app catalog flow or complete mapped schema established |
 | Biller | External IProfile PartitionKey = group = registered App ID | External IProfile RowKey = [biller](identity-business-binding.md), a user or trusted website | Retrieved via profile HTTP service, not a local Biller repository |
 | Role / Entitlement | Framework-managed schema | Framework-managed schema | Access-token role and entitlement lookup; lifecycle/administration external |
@@ -129,7 +129,7 @@ Source: [Billee.cs](../src/Niobium.Invoicing.Contracts/Billee.cs).
 | Field | C# type / modifier | Meaning and behavior |
 | --- | --- | --- |
 | `Biller` | `Guid` | Owning biller identifier, mapped to the table partition key. |
-| `ID` | `Guid` | Customer identifier within the biller partition, mapped to the row key. |
+| `ID` | `Guid` | Billee identifier within the biller partition, mapped to the row key. |
 | `Timestamp` | `DateTimeOffset?` | Storage modification timestamp, distinct from Created. |
 | `ETag` | `string?` | Optional storage ETag for precondition-aware repository operations. |
 | `Created` | `DateTimeOffset?` | Optional creation time; populated by the framework on create when absent. |
@@ -137,13 +137,13 @@ Source: [Billee.cs](../src/Niobium.Invoicing.Contracts/Billee.cs).
 | `AddressLine2` | `string?` | Optional second postal-address line. |
 | `Suburb` | `string?` | Optional postal suburb or locality. |
 | `BusinessID` | `string?` | Optional business identifier copied into invoices. |
-| `Name` | `string` required | Customer display name copied to new invoices and notification destination display name. |
+| `Name` | `string` required | Billee display name copied to new invoices and notification destination display name. |
 | `City` | `string?` | Optional postal city. |
 | `State` | `string?` | Optional postal state or region. |
 | `Country` | `string?` | Optional country code; invoice rendering parses it to a country name. |
 | `Email` | `string?` | Optional invoice recipient address; blank causes EmailFlow to skip enqueueing. |
-| `InstantMessaging` | `string?` | Optional customer messaging contact; unused by current invoice flows. |
-| `Phone` | `string?` | Optional customer telephone contact; not copied into invoice biller contact fields. |
+| `InstantMessaging` | `string?` | Optional billee messaging contact; unused by current invoice flows. |
+| `Phone` | `string?` | Optional billee telephone contact; not copied into invoice biller contact fields. |
 | `Zipcode` | `string?` | Optional postal code. |
 | `Culture` | `string` required | Culture name used for invoice date formatting, for example en-NZ. |
 | `Currency` | `string` required | Currency code copied to all invoice total-currency fields; Core requires matching supported biller/item currencies. |
@@ -185,8 +185,8 @@ Source: [Invoice.cs](../src/Niobium.Invoicing.Contracts/Invoice.cs).
 | `BillerAddressZipcode` | `string?` | Biller postal code snapshot copied when the invoice is built. |
 | `BillerBusinessID` | `string?` | Optional biller business identifier snapshot. |
 | `BillerTaxID` | `string?` | Optional biller tax registration identifier snapshot. |
-| `Billee` | `Guid` required | Customer identifier captured from the billee; no storage foreign key enforces this relationship. |
-| `BilleeName` | `string` required | Customer display name snapshot used in the invoice and notification. |
+| `Billee` | `Guid` required | Billee identifier captured from the billee; no storage foreign key enforces this relationship. |
+| `BilleeName` | `string` required | Billee display name snapshot used in the invoice and notification. |
 | `BilleeAddressLine1` | `string?` | Billee first address line snapshot copied when the invoice is built. |
 | `BilleeAddressLine2` | `string?` | Billee second address line snapshot copied when the invoice is built. |
 | `BilleeAddressSuburb` | `string?` | Billee suburb/locality snapshot copied when the invoice is built. |
@@ -194,8 +194,8 @@ Source: [Invoice.cs](../src/Niobium.Invoicing.Contracts/Invoice.cs).
 | `BilleeAddressState` | `string?` | Billee state/region snapshot copied when the invoice is built. |
 | `BilleeAddressCountry` | `string?` | Billee country code snapshot copied when the invoice is built. |
 | `BilleeAddressZipcode` | `string?` | Billee postal code snapshot copied when the invoice is built. |
-| `BilleeBusinessID` | `string?` | Optional customer business identifier snapshot. |
-| `Particulars` | `string?` | Payment particulars generated from the customer name, uppercased with LIMITED/spaces removed and truncated to 12 characters; a nonnull request overrides this default. |
+| `BilleeBusinessID` | `string?` | Optional billee business identifier snapshot. |
+| `Particulars` | `string?` | Payment particulars generated from the billee name, uppercased with LIMITED/spaces removed and truncated to 12 characters; a nonnull request overrides this default. |
 | `Reference` | `string?` | Payment reference derived from the invoice ID, retaining its last 12 characters; a nonnull request overrides this default. |
 | `InvoiceCycle` | `int` | Numeric InvoiceCycle used only for billing-period presentation; it does not schedule recurring invoices. |
 | `BillingPeriodStartDay` | `DateTimeOffset?` | Optional start instant used for daily, monthly, annual or range presentation. |
@@ -216,7 +216,7 @@ Source: [Invoice.cs](../src/Niobium.Invoicing.Contracts/Invoice.cs).
 | `PaymentInstructions` | `string?` | Optional payment text; a nonnull trimmed request overrides the profile default; empty clears it and null inherits it. |
 | `TimeZone` | `string` required | Billee IANA timezone captured for invoice date presentation. |
 | `Culture` | `string` required | Billee culture name captured for invoice date presentation. |
-| `RecipientEmail` | `string?` | Captured customer email address; a blank value skips notification enqueueing. |
+| `RecipientEmail` | `string?` | Captured billee email address; a blank value skips notification enqueueing. |
 | `SettledCents` | `long` | Reported amount already settled in cents; nonzero settlement must use the invoice currency; zero is currency-neutral and overpayment remains allowed. |
 | `Delivered` | `DateTimeOffset?` | UTC time recorded after notification enqueueing succeeds and this invoice is saved; not recipient-delivery confirmation. |
 | `Token` | `string?` | Legacy bearer token, reused on resend. Absent for a [managed link](invoice-recipient-links.md#managed-link-validation), whose digest, dates, generation and revocation live in lifecycle state. |
@@ -249,7 +249,7 @@ Source: [IssueInvoiceRequest.cs](../src/Niobium.Invoicing.Contracts/IssueInvoice
 | `InvoiceID` | `long` | Consumer-supplied reverse Unix millisecond identifier; HTTP issuance checks its decoded issue time against a 30-minute age limit. |
 | `Tenant` | `Guid` required | Invoicing management group; HTTP issuance requires equality with the GroupSid claim. |
 | `BillerID` | `Guid` required | Issuing business; HTTP issuance requires equality with the Sid claim. |
-| `BilleeID` | `Guid` required | Customer row identifier used when no embedded billee is supplied. |
+| `BilleeID` | `Guid` required | Billee row identifier used when no embedded billee is supplied. |
 | `Particulars` | `string?` | Optional requested payment particulars; nonnull trimmed values override the generated default; empty clears it. |
 | `Reference` | `string?` | Optional requested payment reference; nonnull trimmed values override the generated default; empty clears it. |
 | `InvoiceCycle` | `int` | Numeric InvoiceCycle used for billing-period display, not scheduling. |
@@ -264,7 +264,7 @@ Source: [IssueInvoiceRequest.cs](../src/Niobium.Invoicing.Contracts/IssueInvoice
 
 ### IssueInvoiceCommand
 
-Source: [IssueInvoiceCommand.cs](../src/Niobium.Invoicing.Contracts/IssueInvoiceCommand.cs). Inherits all IssueInvoiceRequest fields; its Billee is an embedded snapshot, not persisted as a customer by UpsertFlow.
+Source: [IssueInvoiceCommand.cs](../src/Niobium.Invoicing.Contracts/IssueInvoiceCommand.cs). Inherits all IssueInvoiceRequest fields; its Billee is an embedded snapshot, not persisted as a billee by UpsertFlow.
 
 | Field | C# type / modifier | Meaning and behavior |
 | --- | --- | --- |
@@ -272,4 +272,4 @@ Source: [IssueInvoiceCommand.cs](../src/Niobium.Invoicing.Contracts/IssueInvoice
 | `Occurried` | `DateTimeOffset` | Domain-event occurrence time, excluded from JSON; retains default unless assigned. |
 | `Source` | `DomainEventAudience` | Internal source audience set by the constructor and excluded from JSON. |
 | `Target` | `DomainEventAudience` | Internal target audience set by the constructor and excluded from JSON. |
-| `Billee` | `Billee` required | Embedded customer snapshot used by trusted queue issuance; Sanitize copies its ID to BilleeID. |
+| `Billee` | `Billee` required | Embedded billee snapshot used by trusted queue issuance; Sanitize copies its ID to BilleeID. |

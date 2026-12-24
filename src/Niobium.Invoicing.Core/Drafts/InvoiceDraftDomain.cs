@@ -23,7 +23,7 @@ public sealed class InvoiceDraftDomain(Lazy<IRepository<InvoiceDraft>> repositor
         if (actor == Guid.Empty || content == null || content.CustomerId == Guid.Empty || content.Lines == null
             || content.Lines.Count is < 1 or > InvoiceDraftPreviewFlow.MaximumLines
             || content.Lines.Any(item => item?.Subject == null))
-            throw new ApplicationException(InternalError.BadRequest, "A customer and between 1 and 100 draft items are required.");
+            throw new ApplicationException(InternalError.BadRequest, "A billee and between 1 and 100 draft items are required.");
 
         InvoiceDraft proposed = InvoiceDraft.Capture(biller, group, draftId, actor, content, clock.GetUtcNow());
         InvoiceDraft? existing = await TryGetEntityAsync(cancellationToken);
@@ -33,10 +33,10 @@ public sealed class InvoiceDraftDomain(Lazy<IRepository<InvoiceDraft>> repositor
         Billee? customer = await customers.Value.RetrieveAsync(Billee.BuildPartitionKey(biller),
             Billee.BuildRowKey(content.CustomerId), cancellationToken: cancellationToken);
         if (customer == null || customer.Biller != biller || customer.ID != content.CustomerId)
-            throw new ApplicationException(InternalError.NotFound, "The draft customer is unavailable.");
+            throw new ApplicationException(InternalError.NotFound, "The draft billee is unavailable.");
         DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(customer, cancellationToken);
         if (disabledAt.HasValue)
-            throw new ApplicationException(InternalError.NotFound, "The draft customer is unavailable.");
+            throw new ApplicationException(InternalError.NotFound, "The draft billee is unavailable.");
 
         try
         {

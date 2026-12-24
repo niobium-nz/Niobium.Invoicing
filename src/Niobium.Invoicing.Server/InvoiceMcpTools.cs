@@ -50,9 +50,9 @@ internal sealed partial class InvoiceMcpTools
     }
 
     [McpServerTool(Name = "preview_invoice_draft", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Calculate a new invoice draft for one of the signed-in biller's customers using current tax and currency settings.")]
+    [Description("Calculate a new invoice draft for one of the signed-in biller's billees using current tax and currency settings.")]
     public static async Task<InvoiceDraftPreview> PreviewAsync(
-        [Description("The existing customer identifier.")] Guid customerId,
+        [Description("The existing billee identifier.")] Guid customerId,
         [Description("One to 100 lines with unit price in cents and whole-unit quantity.")] IReadOnlyList<InvoiceDraftLine> lines,
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken,
         [Description("Optional ISO 8601 due time. The default is seven days from today.")] DateTimeOffset? dueBy = null)
@@ -69,7 +69,7 @@ internal sealed partial class InvoiceMcpTools
         }
         catch (ApplicationException failure) when (failure.ErrorCode == 400)
         {
-            throw new McpException("The draft does not satisfy invoice billing rules. Check the customer, due date and amounts.");
+            throw new McpException("The draft does not satisfy invoice billing rules. Check the billee, due date and amounts.");
         }
     }
 
@@ -92,7 +92,7 @@ internal sealed partial class InvoiceMcpTools
 
     [McpServerTool(Name = CreateDraftTool, ReadOnly = false, Destructive = false,
         Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Save a new invoice draft for one of the signed-in biller's customers. Retrying the same draft ID and input returns the saved draft.")]
+    [Description("Save a new invoice draft for one of the signed-in biller's billees. Retrying the same draft ID and input returns the saved draft.")]
     public static async Task<SavedInvoiceDraft> CreateDraftAsync(
         [Description("A client-generated UUID retained for exact retries.")] Guid draftId,
         InvoiceDraftContent draft, RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
@@ -112,7 +112,7 @@ internal sealed partial class InvoiceMcpTools
         }
         catch (ApplicationException failure) when (failure.ErrorCode is 400 or 403 or 404)
         {
-            throw new McpException("Check the draft ID, customer and line input.");
+            throw new McpException("Check the draft ID, billee and line input.");
         }
         catch (ApplicationException failure) when (failure.ErrorCode == 409)
         {

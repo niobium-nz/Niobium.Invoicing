@@ -1,16 +1,16 @@
-# Prepare and issue a customer invoice over MCP
+# Prepare and issue a billee invoice over MCP
 
 Tracks [#112](https://github.com/niobium-nz/Niobium.Invoicing/issues/112). This path issues
 an invoice without sending it. It does not collect payment, cancel an invoice, or create a recipient link.
 
 1. Use `list_customers` or `get_customer` with the directory permission to select
-   an active customer. The tool resolves biller and management group from the signed-in
+   an active billee. The tool resolves biller and management group from the signed-in
    account, never from model-supplied owner IDs.
 2. Call `preview_invoice_issue` with the selected `customerId`, lines (subject, description,
    unit price in integer cents, and whole-unit quantity), and any due date, billing cycle,
    billing period start/end, terms or payment instructions. The quote includes the effective due date,
    applied payment instructions, and exact tax, subtotal, total and currency. Correct the input and
-   preview again as needed. An existing saved draft can provide the starting customer, lines and due
+   preview again as needed. An existing saved draft can provide the starting billee, lines and due
    date; it is neither modified nor automatically marked issued. Omit the due date for the existing
    seven-day default. Omit instructions to keep the biller default; an empty value clears them.
 3. After the biller confirms the reviewed content and amounts, call `issue_invoice` with the
@@ -19,7 +19,7 @@ an invoice without sending it. It does not collect payment, cancel an invoice, o
    MCP permission, not merely read or draft authority. If editable input, currency, tax treatment
    or the effective due date changed, review the new quote before issuing with a new operation ID.
    The revision is a comparison value, not an access token; scope and authenticated ownership
-   are checked separately. The revision also covers the biller and customer identities,
+   are checked separately. The revision also covers the biller and billee identities,
    addresses and contact fields that appear on the final invoice, tax identity and treatment,
    logo/template, currency, culture and time zone. Changes to those fields invalidate the
    quote even when the total is unchanged; the revision does not expose the underlying
@@ -30,7 +30,7 @@ an invoice without sending it. It does not collect payment, cancel an invoice, o
    ID, reviewed values and input. Never start a replacement operation merely because the first
    response was lost. If a crashed writer leaves incomplete preparation, the existing invoice
    recovery procedure applies. A completed operation returns its original receipt even if the
-   customer is later disabled; a new issue of that customer is refused.
+   billee is later disabled; a new issue of that billee is refused.
 
 The operation ID, saved draft ID and reverse-millisecond invoice ID have separate meanings.
 The operation checkpoint is conditionally stored in the new private `InvoiceIssueOperation`
