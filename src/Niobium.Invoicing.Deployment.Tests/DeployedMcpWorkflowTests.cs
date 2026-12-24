@@ -22,7 +22,7 @@ public sealed partial class DeployedInvoiceTests
     // A subset configuration still verifies its granted tools. These business checks
     // exercise every available segment and the complete journey when all three are granted.
     private async Task VerifyMcpWorkflowAsync(Guid owner, Guid group, string baseline, IReadOnlyDictionary<string, string> grants,
-        HttpClient transport)
+        HttpClient transport, bool transportChallenges)
     {
         Assert.AreEqual("test", Required("TEST_ENVIRONMENT"));
         Assert.AreEqual("test.api.invoicing.niobium.co.nz", transport.BaseAddress?.Host);
@@ -67,7 +67,7 @@ public sealed partial class DeployedInvoiceTests
             if (management != null)
             {
                 object request = McpBilleeWire.Selected.Arguments(id, ("details", Details(initialName, omittedAddress)));
-                await ExpectDenied(baseline, McpBilleeWire.Selected.Create, request);
+                await ExpectDenied(baseline, McpBilleeWire.Selected.Create, request, "invoicing.mcp." + McpBilleeWire.Selected.Permission);
                 JsonElement created = await Mutate(management, McpBilleeWire.Selected.Create, request);
                 string firstVersion = VerifyMutationReceipt(created, id, disabled: false);
                 mayRemoveCustomer = true;
@@ -75,7 +75,7 @@ public sealed partial class DeployedInvoiceTests
                 JsonElement same = await Mutate(management, McpBilleeWire.Selected.Create, request);
                 Assert.AreEqual(firstVersion, VerifyMutationReceipt(same, id, disabled: false),
                     "An exact create retry must not write the customer again.");
-                await ExpectDenied(management, McpBilleeWire.Selected.Get, McpBilleeWire.Selected.Arguments(id));
+                await ExpectDenied(management, McpBilleeWire.Selected.Get, McpBilleeWire.Selected.Arguments(id), "invoicing.mcp.directory");
                 await VerifyCustomerRowAsync(id, initialName, omittedAddress);
                 if (directory != null)
                 {
@@ -117,7 +117,7 @@ public sealed partial class DeployedInvoiceTests
                 JsonElement found = await Call(directory, McpBilleeWire.Selected.Get, McpBilleeWire.Selected.Arguments(id));
                 VerifyCustomer(found, revisedName);
                 await CheckDirectory(directory, revisedName, disabled: false, expected: true);
-                await ExpectDenied(baseline, McpBilleeWire.Selected.List, new { name = originalName });
+                await ExpectDenied(baseline, McpBilleeWire.Selected.List, new { name = originalName }, "invoicing.mcp.directory");
                 int initialParents = await CountOwnInvoices(parentTable, billerPartition);
                 JsonElement preview = await Call(directory, "preview_invoice_issue", new { input });
                 Assert.AreEqual(id, McpBilleeWire.Selected.Field(preview, McpBilleeWire.Selected.Id).GetGuid());
@@ -144,7 +144,7 @@ public sealed partial class DeployedInvoiceTests
                     operationId = operation, input, reviewedDueBy = preview.GetProperty("dueBy").GetDateTimeOffset(),
                     reviewRevision = preview.GetProperty("reviewRevision").GetString(),
                 };
-                await ExpectDenied(directory, "issue_invoice", issueRequest);
+                await ExpectDenied(directory, "issue_invoice", issueRequest, "invoicing.mcp.issue");
 
                 if (issue != null)
                 {
@@ -219,7 +219,7 @@ public sealed partial class DeployedInvoiceTests
                     Assert.AreEqual(unitPrice, line.GetProperty("unitPriceCents").GetInt64());
                     Assert.AreEqual(quantity, line.GetProperty("quantity").GetInt32());
                     Assert.AreEqual(unitPrice * quantity, line.GetProperty("lineTotalCents").GetInt64());
-                    await ExpectDenied(baseline, "get_invoice", new { invoiceId = issuedId });
+                    await ExpectDenied(baseline, "get_invoice", new { invoiceId = issuedId }, "invoicing.mcp.directory");
                 }
             }
 
@@ -508,12 +508,26 @@ public sealed partial class DeployedInvoiceTests
             return structured;
         }
 
-        async Task ExpectDenied(string token, string name, object arguments)
+        async Task ExpectDenied(string token, string name, object arguments, string? requiredScope = null)
         {
             uncertainMutation = true;
-            JsonElement rejected = await RequestTool(token, name, arguments);
-            Assert.IsTrue(IsError(rejected), $"The TEST tool {name} unexpectedly allowed a denied operation.");
-            Assert.IsFalse(rejected.TryGetProperty("structuredContent", out _));
+            if (requiredScope != null && transportChallenges)
+            {
+                string request = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name, arguments } });
+                using HttpResponseMessage response = await McpRequest(request, token, transport: transport);
+                // Only the exact configured TEST client's grants can be stepped up.
+                // Domain refusals and stale versions deliberately retain their existing JSON-RPC errors.
+                if (grants.ContainsKey(requiredScope["invoicing.mcp.".Length..]))
+                    McpOAuthChallengeWire.AssertStepUp(response, token, requiredScope);
+                else
+                    McpOAuthChallengeWire.AssertDisallowed(response);
+            }
+            else
+            {
+                JsonElement rejected = await RequestTool(token, name, arguments);
+                Assert.IsTrue(IsError(rejected), $"The TEST tool {name} unexpectedly allowed a denied operation.");
+                Assert.IsFalse(rejected.TryGetProperty("structuredContent", out _));
+            }
             uncertainMutation = false;
         }
 
