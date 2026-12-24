@@ -1,25 +1,25 @@
 using System.Net;
 using Azure;
 
-namespace Niobium.Invoicing.Customers;
+namespace Niobium.Invoicing.Billees;
 
 /// <summary>Owns the billee lifecycle and its persistence. The caller establishes biller ownership before invoking this domain.</summary>
-internal sealed class CustomerDirectoryDomain(IRepository<Billee> customers, CustomerDisablementStore disablements, TimeProvider clock)
+internal sealed class BilleeDirectoryDomain(IRepository<Billee> billees, BilleeDisablementStore disablements, TimeProvider clock)
 {
-    internal async Task<CustomerMutationReceipt> CreateAsync(Guid biller, Guid tenant, Guid actor, Guid customerId,
-        CustomerDetails details, CancellationToken cancellationToken)
+    internal async Task<BilleeMutationReceipt> CreateAsync(Guid biller, Guid tenant, Guid actor, Guid billeeId,
+        BilleeDetails details, CancellationToken cancellationToken)
     {
-        if (actor == Guid.Empty || customerId == Guid.Empty || details == null)
+        if (actor == Guid.Empty || billeeId == Guid.Empty || details == null)
             throw Invalid();
         details.Validate();
         string fingerprint = details.CreationKey();
-        CustomerDisablement? stopped = await disablements.ReadAsync(biller, customerId, cancellationToken);
+        BilleeDisablement? stopped = await disablements.ReadAsync(biller, billeeId, cancellationToken);
         if (stopped != null)
             return ReplayDisabledCreation(stopped, tenant, fingerprint);
         Billee proposed = new()
         {
             Biller = biller,
-            ID = customerId,
+            ID = billeeId,
             Name = details.Name,
             Currency = details.Currency,
             Culture = details.Culture,
@@ -30,14 +30,14 @@ internal sealed class CustomerDirectoryDomain(IRepository<Billee> customers, Cus
         details.Apply(proposed);
         try
         {
-            await customers.CreateAsync([proposed], replaceIfExist: false, cancellationToken: cancellationToken);
+            await billees.CreateAsync([proposed], replaceIfExist: false, cancellationToken: cancellationToken);
         }
         catch (Exception error) when (error is RequestFailedException { Status: 409 } or HttpRequestException { StatusCode: HttpStatusCode.Conflict })
         {
             // Create-only, never upsert: distinguish an exact retry from an unrelated or legacy row.
         }
-        Billee saved = await ReadAsync(biller, customerId, cancellationToken);
-        CustomerDisablement? committed = await disablements.ReadAsync(biller, customerId, cancellationToken);
+        Billee saved = await ReadAsync(biller, billeeId, cancellationToken);
+        BilleeDisablement? committed = await disablements.ReadAsync(biller, billeeId, cancellationToken);
         if (committed != null)
             return ReplayDisabledCreation(committed, tenant, fingerprint);
         if (saved.CreationFingerprint != fingerprint)
@@ -45,13 +45,13 @@ internal sealed class CustomerDirectoryDomain(IRepository<Billee> customers, Cus
         return new(saved.ID, RequireVersion(saved), saved.DisabledAt);
     }
 
-    internal async Task<CustomerMutationReceipt> UpdateAsync(Guid biller, Guid actor, Guid customerId, string version,
-        CustomerDetails details, CancellationToken cancellationToken)
+    internal async Task<BilleeMutationReceipt> UpdateAsync(Guid biller, Guid actor, Guid billeeId, string version,
+        BilleeDetails details, CancellationToken cancellationToken)
     {
         if (actor == Guid.Empty || !ValidVersion(version) || details == null)
             throw Invalid();
         details.Validate();
-        Billee saved = await ReadAsync(biller, customerId, cancellationToken);
+        Billee saved = await ReadAsync(biller, billeeId, cancellationToken);
         DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(saved, cancellationToken);
         if (disabledAt.HasValue || saved.ETag != version)
             throw Conflict();
@@ -61,23 +61,23 @@ internal sealed class CustomerDirectoryDomain(IRepository<Billee> customers, Cus
         if (!won)
             throw Conflict();
         // The installed adapter may lose the new ETag. Do not return the version of unrelated newer content.
-        Billee current = await ReadAsync(biller, customerId, cancellationToken);
-        if (current.DirectoryActor != actor || CustomerDetails.From(current) != details)
+        Billee current = await ReadAsync(biller, billeeId, cancellationToken);
+        if (current.DirectoryActor != actor || BilleeDetails.From(current) != details)
             throw Conflict();
         DateTimeOffset? currentDisabled = await disablements.DisabledAtAsync(current, cancellationToken);
         return new(current.ID, RequireVersion(current), currentDisabled);
     }
 
-    internal async Task<CustomerMutationReceipt> DisableAsync(Guid biller, Guid tenant, Guid actor, Guid customerId, string version,
+    internal async Task<BilleeMutationReceipt> DisableAsync(Guid biller, Guid tenant, Guid actor, Guid billeeId, string version,
         CancellationToken cancellationToken)
     {
-        if (actor == Guid.Empty || customerId == Guid.Empty || !ValidVersion(version))
+        if (actor == Guid.Empty || billeeId == Guid.Empty || !ValidVersion(version))
             throw Invalid();
-        CustomerDisablement? existing = await disablements.ReadAsync(biller, customerId, cancellationToken);
+        BilleeDisablement? existing = await disablements.ReadAsync(biller, billeeId, cancellationToken);
         if (existing != null)
             return OwnedReceipt(existing, tenant);
 
-        Billee profile = await ReadAsync(biller, customerId, cancellationToken);
+        Billee profile = await ReadAsync(biller, billeeId, cancellationToken);
         if (!IsPendingDisable(profile, version))
         {
             if (profile.ETag != version)
@@ -90,10 +90,10 @@ internal sealed class CustomerDirectoryDomain(IRepository<Billee> customers, Cus
             bool won = await TryReplaceVersionAsync(profile, cancellationToken);
             if (!won)
             {
-                CustomerDisablement? winner = await disablements.ReadAsync(biller, customerId, cancellationToken);
+                BilleeDisablement? winner = await disablements.ReadAsync(biller, billeeId, cancellationToken);
                 if (winner != null)
                     return OwnedReceipt(winner, tenant);
-                profile = await ReadAsync(biller, customerId, cancellationToken);
+                profile = await ReadAsync(biller, billeeId, cancellationToken);
                 if (!IsPendingDisable(profile, version))
                     throw Conflict();
             }
@@ -101,8 +101,8 @@ internal sealed class CustomerDirectoryDomain(IRepository<Billee> customers, Cus
 
         // The profile fence blocks ordinary new uses immediately. The private, create-only stop blocks
         // legacy profile replacement/deletion as well. Never acknowledge until that second write is verified.
-        CustomerDisablement proposed = CustomerDisablement.For(profile, tenant, actor, version, clock.GetUtcNow());
-        CustomerDisablement committed = await disablements.DisableAsync(proposed, cancellationToken);
+        BilleeDisablement proposed = BilleeDisablement.For(profile, tenant, actor, version, clock.GetUtcNow());
+        BilleeDisablement committed = await disablements.DisableAsync(proposed, cancellationToken);
         return OwnedReceipt(committed, tenant);
     }
 
@@ -113,7 +113,7 @@ internal sealed class CustomerDirectoryDomain(IRepository<Billee> customers, Cus
     {
         try
         {
-            await customers.UpdateAsync([row], preconditionCheck: true, mergeIfExists: false, cancellationToken: cancellationToken);
+            await billees.UpdateAsync([row], preconditionCheck: true, mergeIfExists: false, cancellationToken: cancellationToken);
             return true;
         }
         catch (Exception error) when (error is RequestFailedException { Status: 404 or 409 or 412 }
@@ -123,20 +123,20 @@ internal sealed class CustomerDirectoryDomain(IRepository<Billee> customers, Cus
         }
     }
 
-    internal async Task<Billee> ReadAsync(Guid biller, Guid customerId, CancellationToken cancellationToken)
+    internal async Task<Billee> ReadAsync(Guid biller, Guid billeeId, CancellationToken cancellationToken)
     {
-        if (customerId == Guid.Empty)
+        if (billeeId == Guid.Empty)
             throw Invalid();
-        Billee? row = await customers.RetrieveAsync(Billee.BuildPartitionKey(biller), Billee.BuildRowKey(customerId), cancellationToken: cancellationToken);
-        if (row?.Biller != biller || row.ID != customerId)
+        Billee? row = await billees.RetrieveAsync(Billee.BuildPartitionKey(biller), Billee.BuildRowKey(billeeId), cancellationToken: cancellationToken);
+        if (row?.Biller != biller || row.ID != billeeId)
             throw Unavailable();
         return row;
     }
 
-    private static CustomerMutationReceipt ReplayDisabledCreation(CustomerDisablement marker, Guid tenant, string fingerprint)
+    private static BilleeMutationReceipt ReplayDisabledCreation(BilleeDisablement marker, Guid tenant, string fingerprint)
         => marker.CreationFingerprint == fingerprint ? OwnedReceipt(marker, tenant) : throw Conflict();
 
-    private static CustomerMutationReceipt OwnedReceipt(CustomerDisablement marker, Guid tenant)
+    private static BilleeMutationReceipt OwnedReceipt(BilleeDisablement marker, Guid tenant)
         => marker.ManagementGroup == tenant ? marker.Receipt() : throw Unavailable();
 
     internal static string RequireVersion(Billee row) => ValidVersion(row.ETag) ? row.ETag! : throw Conflict();

@@ -56,7 +56,7 @@ public sealed partial class DeployedInvoiceTests
         catch (Exception)
         {
             // CLI responses, exception messages and telemetry can contain credentials
-            // or customer data. Record a fixed stage only, never the raw failure.
+            // or billee data. Record a fixed stage only, never the raw failure.
             report = new { success = false, started = diagnosticsStarted, ended, instanceMemoryMB = observedMemoryMB,
                 httpPerInstanceConcurrency = observedConcurrency, failedStage = stage };
         }

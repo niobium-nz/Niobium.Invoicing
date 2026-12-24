@@ -127,7 +127,7 @@ public sealed partial class DeployedInvoiceTests
     private static async Task VerifyReadOnlyPreviewAsync(Guid owner, string bearer, HttpClient transport)
     {
         var customers = services.GetRequiredService<IRepository<Billee>>();
-        Billee target = Customer(owner);
+        Billee target = BuildFixtureBillee(owner);
         target.ID = Guid.NewGuid();
         await customers.CreateAsync([target], replaceIfExist: false);
         Billee? created = await customers.RetrieveAsync(Billee.BuildPartitionKey(owner), Billee.BuildRowKey(target.ID));
@@ -152,7 +152,7 @@ public sealed partial class DeployedInvoiceTests
         await VerifyMcpToolsAsync(draftBearer, transport, "get_invoice_status", "preview_invoice_draft", "get_invoice_draft", "create_invoice_draft");
         IRepository<Billee> customers = services.GetRequiredService<IRepository<Billee>>();
         IRepository<InvoiceDraft> drafts = services.GetRequiredService<IRepository<InvoiceDraft>>();
-        Billee ownedCustomer = Customer(owner);
+        Billee ownedCustomer = BuildFixtureBillee(owner);
         if (referenceCurrency != null)
             ownedCustomer.Currency = referenceCurrency;
         ownedCustomer.ID = Guid.NewGuid();

@@ -2,7 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.Authentication;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
 
@@ -11,32 +11,32 @@ namespace Niobium.Invoicing.Integration.Tests;
 public sealed partial class StorageFlowTests
 {
     [TestMethod]
-    public async Task Customer_tools_find_and_update_an_owned_customer_then_preserve_history_on_disable()
+    public async Task Billee_tools_find_and_update_an_owned_billee_then_preserve_history_on_disable()
     {
         IssueInvoiceRequest invoice = await NewRequest();
         Guid id = Guid.NewGuid();
         var readOnly = User(invoice.BillerID, invoice.Tenant, InvoiceMcpScopePolicy.Directory);
-        var writer = User(invoice.BillerID, invoice.Tenant, InvoiceMcpScopePolicy.Customers);
+        var writer = User(invoice.BillerID, invoice.Tenant, InvoiceMcpScopePolicy.Billees);
         await ReserveHome(invoice.BillerID, invoice.Tenant);
-        CustomerDetails details = new("Same name", "NZD", "en-NZ", "Pacific/Auckland", City: "Auckland", Email: "billing@example.invalid");
+        BilleeDetails details = new("Same name", "NZD", "en-NZ", "Pacific/Auckland", City: "Auckland", Email: "billing@example.invalid");
         var create = new
         {
-            customerId = id,
+            billeeId = id,
             details
         };
-        JsonElement denied = await CallCustomer(readOnly, "create_customer", create);
+        JsonElement denied = await CallBillee(readOnly, "create_billee", create);
         Assert.IsTrue(denied.GetProperty("isError").GetBoolean());
         Assert.IsNull(await host!.Services.GetRequiredService<IRepository<Billee>>()
             .RetrieveAsync(Billee.BuildPartitionKey(invoice.BillerID), Billee.BuildRowKey(id)));
-        JsonElement created = Success(await CallCustomer(writer, "create_customer", create));
-        Assert.AreEqual(id, created.GetProperty("customerId").GetGuid());
+        JsonElement created = Success(await CallBillee(writer, "create_billee", create));
+        Assert.AreEqual(id, created.GetProperty("billeeId").GetGuid());
         AssertMutationReceipt(created);
         string version = created.GetProperty("version").GetString()!;
         // A second registration with an identical display name must remain distinguishable by stable ID.
         Guid similar = Guid.NewGuid();
-        Success(await CallCustomer(writer, "create_customer", new
+        Success(await CallBillee(writer, "create_billee", new
         {
-            customerId = similar,
+            billeeId = similar,
             details = details with
             {
                 City = "Wellington"
@@ -46,24 +46,24 @@ public sealed partial class StorageFlowTests
         string? cursor = null;
         do
         {
-            var page = Success(await CallCustomer(readOnly, "list_customers", new
+            var page = Success(await CallBillee(readOnly, "list_billees", new
             {
                 name = "same",
                 limit = 1,
                 cursor
             }));
-            foreach (JsonElement entry in page.GetProperty("customers").EnumerateArray())
+            foreach (JsonElement entry in page.GetProperty("billees").EnumerateArray())
             {
-                observed.Add(entry.GetProperty("customerId").GetGuid());
+                observed.Add(entry.GetProperty("billeeId").GetGuid());
                 Assert.IsFalse(entry.TryGetProperty("email", out _));
             }
             cursor = page.TryGetProperty("nextCursor", out JsonElement next) ? next.GetString() : null;
         } while (cursor != null);
         CollectionAssert.AreEquivalent(new[] { id, similar }, observed.ToArray());
-        Assert.AreEqual(version, Success(await CallCustomer(writer, "create_customer", create)).GetProperty("version").GetString());
-        JsonElement conflicting = await CallCustomer(writer, "create_customer", new
+        Assert.AreEqual(version, Success(await CallBillee(writer, "create_billee", create)).GetProperty("version").GetString());
+        JsonElement conflicting = await CallBillee(writer, "create_billee", new
         {
-            customerId = id,
+            billeeId = id,
             details = details with
             {
                 Name = "Other"
@@ -78,26 +78,26 @@ public sealed partial class StorageFlowTests
             Name = "New name",
             Email = null
         };
-        var updated = Success(await CallCustomer(writer, "update_customer", new
+        var updated = Success(await CallBillee(writer, "update_billee", new
         {
-            customerId = id,
+            billeeId = id,
             version,
             details = adjusted
         }));
         string updatedVersion = updated.GetProperty("version").GetString()!;
         AssertMutationReceipt(updated);
-        var updatedDetails = Success(await CallCustomer(readOnly, "get_customer", new
+        var updatedDetails = Success(await CallBillee(readOnly, "get_billee", new
         {
-            customerId = id
+            billeeId = id
         })).GetProperty("details");
         Assert.IsTrue(!updatedDetails.TryGetProperty("email", out var removedEmail) || removedEmail.ValueKind == JsonValueKind.Null);
-        var retry = Success(await CallCustomer(writer, "create_customer", create));
-        AssertMutationReceipt(retry); // An earlier create cannot read later edits to the customer.
+        var retry = Success(await CallBillee(writer, "create_billee", create));
+        AssertMutationReceipt(retry); // An earlier create cannot read later edits to the billee.
         Assert.AreEqual(updatedVersion, retry.GetProperty("version").GetString());
         Assert.AreNotEqual(version, updatedVersion);
-        var stale = await CallCustomer(writer, "disable_customer", new
+        var stale = await CallBillee(writer, "disable_billee", new
         {
-            customerId = id,
+            billeeId = id,
             version
         });
         Assert.IsTrue(stale.GetProperty("isError").GetBoolean());
@@ -106,47 +106,47 @@ public sealed partial class StorageFlowTests
         Guid draftId = Guid.NewGuid();
         var draft = new InvoiceDraftContent(id, [new("Synthetic", null, 123, 2)], null);
         _ = await drafts.CreateAsync(invoice.BillerID, invoice.Tenant, draftId, invoice.BillerID, draft, CancellationToken.None);
-        var disabled = Success(await CallCustomer(writer, "disable_customer", new
+        var disabled = Success(await CallBillee(writer, "disable_billee", new
         {
-            customerId = id,
+            billeeId = id,
             version = updatedVersion
         }));
         AssertMutationReceipt(disabled);
         Assert.IsTrue(disabled.GetProperty("disabledAt").GetDateTimeOffset() > DateTimeOffset.UnixEpoch);
-        var exactCreateReplay = Success(await CallCustomer(writer, "create_customer", create));
+        var exactCreateReplay = Success(await CallBillee(writer, "create_billee", create));
         AssertMutationReceipt(exactCreateReplay);
         Assert.AreEqual(disabled.GetRawText(), exactCreateReplay.GetRawText());
         Assert.AreEqual(disabled.GetProperty("version").GetString(),
-            Success(await CallCustomer(writer, "disable_customer", new
+            Success(await CallBillee(writer, "disable_billee", new
             {
-                customerId = id,
+                billeeId = id,
                 version = "opaque-version-unused-on-durable-replay"
             })).GetProperty("version").GetString());
-        Assert.AreEqual("New name", Success(await CallCustomer(readOnly, "get_customer", new
+        Assert.AreEqual("New name", Success(await CallBillee(readOnly, "get_billee", new
         {
-            customerId = id
+            billeeId = id
         }))
             .GetProperty("details").GetProperty("name").GetString());
-        var hidden = Success(await CallCustomer(readOnly, "list_customers", new
+        var hidden = Success(await CallBillee(readOnly, "list_billees", new
         {
             name = "New name"
         }));
-        Assert.AreEqual(0, hidden.GetProperty("customers").GetArrayLength());
-        var explicitList = Success(await CallCustomer(readOnly, "list_customers", new
+        Assert.AreEqual(0, hidden.GetProperty("billees").GetArrayLength());
+        var explicitList = Success(await CallBillee(readOnly, "list_billees", new
         {
             name = "New name",
             includeDisabled = true
         }));
-        Assert.IsTrue(explicitList.GetProperty("customers")[0].GetProperty("disabled").GetBoolean());
-        Assert.IsTrue((await CallCustomer(writer, "update_customer", new
+        Assert.IsTrue(explicitList.GetProperty("billees")[0].GetProperty("disabled").GetBoolean());
+        Assert.IsTrue((await CallBillee(writer, "update_billee", new
         {
-            customerId = id,
+            billeeId = id,
             version = updatedVersion,
             details
         })).GetProperty("isError").GetBoolean());
-        Assert.IsTrue((await CallCustomer(readOnly, "preview_invoice_draft", new
+        Assert.IsTrue((await CallBillee(readOnly, "preview_invoice_draft", new
         {
-            customerId = id,
+            billeeId = id,
             lines = new[] { new { unitPriceCents = 123, quantity = 2 } }
         })).GetProperty("isError").GetBoolean());
 
@@ -165,15 +165,15 @@ public sealed partial class StorageFlowTests
         Guid first = Guid.NewGuid(), second = Guid.NewGuid(), group = Guid.NewGuid(), id = Guid.NewGuid();
         await ReserveHome(first, group);
         await ReserveHome(second, group);
-        var directory = host!.Services.GetRequiredService<CustomerDirectoryFlow>();
-        var customer = new CustomerDetails("One", "NZD", "en-NZ", "Pacific/Auckland");
-        var one = await directory.CreateAsync(first, group, first, id, customer, CancellationToken.None);
-        var two = await directory.CreateAsync(second, group, second, id, customer with
+        var directory = host!.Services.GetRequiredService<BilleeDirectoryFlow>();
+        var billee = new BilleeDetails("One", "NZD", "en-NZ", "Pacific/Auckland");
+        var one = await directory.CreateAsync(first, group, first, id, billee, CancellationToken.None);
+        var two = await directory.CreateAsync(second, group, second, id, billee with
         {
             Name = "Two"
         }, CancellationToken.None);
-        Assert.AreEqual(id, one.CustomerId);
-        Assert.AreEqual(id, two.CustomerId);
+        Assert.AreEqual(id, one.BilleeId);
+        Assert.AreEqual(id, two.BilleeId);
         Assert.AreEqual("Two", (await directory.GetAsync(second, group, id, CancellationToken.None)).Details.Name);
         Assert.AreEqual("One", (await directory.GetAsync(first, group, id, CancellationToken.None)).Details.Name);
         await directory.DisableAsync(first, group, first, id, one.Version, default);
@@ -185,7 +185,7 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(404, wrongBiller.ErrorCode);
         var wildcard = await Assert.ThrowsAsync<ApplicationException>(() => directory.DisableAsync(first, group, first, id, "*", CancellationToken.None));
         Assert.AreEqual(400, wildcard.ErrorCode);
-        var invalid = await Assert.ThrowsAsync<ApplicationException>(() => directory.CreateAsync(first, group, first, Guid.NewGuid(), customer with { Culture = "not-a-valid-culture-zzz" }, CancellationToken.None));
+        var invalid = await Assert.ThrowsAsync<ApplicationException>(() => directory.CreateAsync(first, group, first, Guid.NewGuid(), billee with { Culture = "not-a-valid-culture-zzz" }, CancellationToken.None));
         Assert.AreEqual(400, invalid.ErrorCode);
         var legacy = await NewRequest();
         await ReserveHome(legacy.BillerID, legacy.Tenant);
@@ -203,14 +203,14 @@ public sealed partial class StorageFlowTests
         IssueInvoiceRequest fixture = await NewRequest();
         IServiceProvider services = host!.Services;
         await ReserveHome(fixture.BillerID, fixture.Tenant);
-        var directory = services.GetRequiredService<CustomerDirectoryFlow>();
-        var customers = services.GetRequiredService<IRepository<Billee>>();
-        var markers = services.GetRequiredService<IRepository<CustomerDisablement>>();
+        var directory = services.GetRequiredService<BilleeDirectoryFlow>();
+        var billees = services.GetRequiredService<IRepository<Billee>>();
+        var markers = services.GetRequiredService<IRepository<BilleeDisablement>>();
         var issue = services.GetRequiredService<IssueFlow>();
         var draftFlow = services.GetRequiredService<InvoiceDraftFlow>();
         var previewFlow = services.GetRequiredService<InvoiceDraftPreviewFlow>();
         var reviewFlow = services.GetRequiredService<InvoiceMcpIssueFlow>();
-        var writable = User(fixture.BillerID, fixture.Tenant, InvoiceMcpScopePolicy.Customers);
+        var writable = User(fixture.BillerID, fixture.Tenant, InvoiceMcpScopePolicy.Billees);
         var readable = User(fixture.BillerID, fixture.Tenant, InvoiceMcpScopePolicy.Directory);
         Guid id = fixture.BilleeID;
         string partition = Billee.BuildPartitionKey(fixture.BillerID);
@@ -225,38 +225,38 @@ public sealed partial class StorageFlowTests
         InvoiceIssueInput issueInput = new(id, draft.Lines);
         InvoiceIssueQuote reviewed = await reviewFlow.PreviewAsync(fixture.BillerID, fixture.Tenant, issueInput, default);
 
-        CustomerMutationReceipt[] replays = await Task.WhenAll(
+        BilleeMutationReceipt[] replays = await Task.WhenAll(
             directory.DisableAsync(fixture.BillerID, fixture.Tenant, fixture.BillerID, id, version, default),
             directory.DisableAsync(fixture.BillerID, fixture.Tenant, fixture.BillerID, id, version, default));
         Assert.AreEqual(replays[0], replays[1]);
         Assert.AreEqual(version, replays[0].Version);
-        CustomerDisablement? marker = await markers.RetrieveAsync(partition, rowKey);
+        BilleeDisablement? marker = await markers.RetrieveAsync(partition, rowKey);
         Assert.IsNotNull(marker);
         Assert.AreEqual(fixture.BillerID, marker.Actor);
         Assert.AreEqual(fixture.Tenant, marker.ManagementGroup);
         Assert.AreEqual(replays[0].DisabledAt, marker.DisabledAt);
         Assert.HasCount(1, await markers.GetAsync(partition).ToArrayAsync());
-        Billee? fenced = await customers.RetrieveAsync(partition, rowKey);
+        Billee? fenced = await billees.RetrieveAsync(partition, rowKey);
         Assert.IsNotNull(fenced);
         Assert.AreNotEqual(version, fenced.ETag);
         Assert.AreEqual(version, fenced.DisableRequestVersion);
         Assert.AreEqual(marker.DisabledAt, fenced.DisabledAt);
 
-        await customers.UpdateAsync([LegacyReplacement("Synthetic replaced", fenced.ETag)], preconditionCheck: true, mergeIfExists: false);
+        await billees.UpdateAsync([LegacyReplacement("Synthetic replaced", fenced.ETag)], preconditionCheck: true, mergeIfExists: false);
         await RequireIneligibleAsync("Synthetic replaced");
-        Billee? replaced = await customers.RetrieveAsync(partition, rowKey);
+        Billee? replaced = await billees.RetrieveAsync(partition, rowKey);
         Assert.IsNotNull(replaced);
-        await customers.DeleteAsync([replaced], preconditionCheck: true);
+        await billees.DeleteAsync([replaced], preconditionCheck: true);
         Assert.AreEqual(replays[0], await directory.DisableAsync(fixture.BillerID, fixture.Tenant, fixture.BillerID,
             id, "opaque-replay-version", default));
-        await customers.CreateAsync([LegacyReplacement("Synthetic recreated")], replaceIfExist: false);
+        await billees.CreateAsync([LegacyReplacement("Synthetic recreated")], replaceIfExist: false);
         await RequireIneligibleAsync("Synthetic recreated");
 
         SavedInvoiceDraft retryDraft = await draftFlow.CreateAsync(fixture.BillerID, fixture.Tenant, draftId, fixture.BillerID, draft, default);
         Assert.AreEqual(savedDraft.CreatedAt, retryDraft.CreatedAt);
         await issue.RunAsync(fixture, null, default);
         Assert.AreEqual(initial.ETag, (await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID))!.ETag);
-        Assert.AreEqual("Synthetic customer", (await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID))!.BilleeName);
+        Assert.AreEqual("Synthetic billee", (await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID))!.BilleeName);
         Assert.IsEmpty(messages);
 
         Billee LegacyReplacement(string name, string? etag = null) => new()
@@ -273,26 +273,26 @@ public sealed partial class StorageFlowTests
 
         async Task RequireIneligibleAsync(string name)
         {
-            CustomerRecord record = await directory.GetAsync(fixture.BillerID, fixture.Tenant, id, default);
+            BilleeRecord record = await directory.GetAsync(fixture.BillerID, fixture.Tenant, id, default);
             Assert.AreEqual(name, record.Details.Name);
             Assert.AreEqual(marker!.DisabledAt, record.DisabledAt);
             var visible = await directory.ListAsync(fixture.BillerID, fixture.Tenant, 10, null, name, false, default);
-            Assert.IsEmpty(visible.Customers);
+            Assert.IsEmpty(visible.Billees);
             var explicitlyDisabled = await directory.ListAsync(fixture.BillerID, fixture.Tenant, 10, null, name, true, default);
-            Assert.IsTrue(explicitlyDisabled.Customers.Single().Disabled);
-            JsonElement denied = await CallCustomer(writable, "get_customer", new
+            Assert.IsTrue(explicitlyDisabled.Billees.Single().Disabled);
+            JsonElement denied = await CallBillee(writable, "get_billee", new
             {
-                customerId = id
+                billeeId = id
             });
             Assert.IsTrue(denied.GetProperty("isError").GetBoolean());
-            AssertMutationReceipt(Success(await CallCustomer(writable, "disable_customer", new
+            AssertMutationReceipt(Success(await CallBillee(writable, "disable_billee", new
             {
-                customerId = id,
+                billeeId = id,
                 version = "opaque-replay-version",
             })));
-            Assert.IsTrue((await CallCustomer(readable, "get_customer", new
+            Assert.IsTrue((await CallBillee(readable, "get_billee", new
             {
-                customerId = id
+                billeeId = id
             }))
                 .GetProperty("structuredContent").GetProperty("disabledAt").GetDateTimeOffset() > DateTimeOffset.UnixEpoch);
 
@@ -326,7 +326,7 @@ public sealed partial class StorageFlowTests
                 BillerID = fixture.BillerID,
                 Tenant = fixture.Tenant,
                 BilleeID = id,
-                Billee = LegacyReplacement("Embedded trusted customer"),
+                Billee = LegacyReplacement("Embedded trusted billee"),
                 InvoiceItems = [line],
             };
             IssueInvoiceRequest portal = new()
@@ -346,8 +346,8 @@ public sealed partial class StorageFlowTests
     private static void AssertMutationReceipt(JsonElement receipt)
     {
         string[] fields = receipt.EnumerateObject().Select(property => property.Name).ToArray();
-        Assert.IsTrue(fields.All(field => field is "customerId" or "version" or "disabledAt"));
-        Assert.AreNotEqual(Guid.Empty, receipt.GetProperty("customerId").GetGuid());
+        Assert.IsTrue(fields.All(field => field is "billeeId" or "version" or "disabledAt"));
+        Assert.AreNotEqual(Guid.Empty, receipt.GetProperty("billeeId").GetGuid());
         Assert.IsFalse(String.IsNullOrWhiteSpace(receipt.GetProperty("version").GetString()));
     }
 
@@ -358,7 +358,7 @@ public sealed partial class StorageFlowTests
         new(new ClaimsIdentity([new(ClaimTypes.Sid, biller.ToString()), new(ClaimTypes.GroupSid, group.ToString()),
             new(ClaimTypes.Role, InvoiceMcpScopePolicy.Read), new(ClaimTypes.Role, permission)], "component"));
 
-    private static async Task<JsonElement> CallCustomer(ClaimsPrincipal principal, string name, object arguments)
+    private static async Task<JsonElement> CallBillee(ClaimsPrincipal principal, string name, object arguments)
     {
         string rpc = JsonSerializer.Serialize(new
         {

@@ -9,13 +9,13 @@ namespace Niobium.Invoicing.Integration.Tests;
 [TestClass]
 public sealed class InvoiceHistoryFixtureTests
 {
-    private readonly Guid biller = Guid.NewGuid(), customer = Guid.NewGuid(), revision = Guid.NewGuid();
+    private readonly Guid biller = Guid.NewGuid(), billee = Guid.NewGuid(), revision = Guid.NewGuid();
     private readonly long invoice = Invoice.ParseID(DateTimeOffset.UtcNow);
 
     private TableEntity Owned() => new(Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(invoice))
     {
         ETag = new ETag("owned-invoice-version"),
-        [nameof(Invoice.Billee)] = customer
+        [nameof(Invoice.Billee)] = billee
     };
 
     private TableEntity Row(bool part) => new(biller.ToString(), part ? "opaque-model-owned-part-id" : revision.ToString())
@@ -48,7 +48,7 @@ public sealed class InvoiceHistoryFixtureTests
         root["Version"] = version;
         Mock<TableClient> roots = Table(root), parts = Table(part);
         bool parentDeleted = false;
-        await InvoiceHistoryFixture.RemoveAsync(roots.Object, parts.Object, Anchored(softDeleted: version is 3 or 5, managedLinkChange: version >= 4), biller, invoice, customer, () =>
+        await InvoiceHistoryFixture.RemoveAsync(roots.Object, parts.Object, Anchored(softDeleted: version is 3 or 5, managedLinkChange: version >= 4), biller, invoice, billee, () =>
         {
             roots.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
             parts.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -105,7 +105,7 @@ public sealed class InvoiceHistoryFixtureTests
         Mock<TableClient> roots = Table(root), parts = Table(part);
         bool parentDeleted = false;
         TableEntity owned = corruption == "root-version-mismatch" ? Anchored() : Owned();
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => InvoiceHistoryFixture.RemoveAsync(roots.Object, parts.Object, owned, biller, invoice, customer,
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => InvoiceHistoryFixture.RemoveAsync(roots.Object, parts.Object, owned, biller, invoice, billee,
             () => { parentDeleted = true; return Task.CompletedTask; }));
         Assert.IsFalse(parentDeleted);
         roots.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -118,12 +118,12 @@ public sealed class InvoiceHistoryFixtureTests
         Mock<TableClient> absent = new(MockBehavior.Strict);
         absent.Setup(t => t.QueryAsync<TableEntity>(It.IsAny<string>(), 100, It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()))
             .Throws(new RequestFailedException(404, "Synthetic table absence", "TableNotFound", null));
-        await InvoiceHistoryFixture.RemoveAsync(absent.Object, absent.Object, Owned(), biller, invoice, customer, () => Task.CompletedTask);
+        await InvoiceHistoryFixture.RemoveAsync(absent.Object, absent.Object, Owned(), biller, invoice, billee, () => Task.CompletedTask);
         TableEntity versioned = Owned();
         versioned[nameof(Invoice.IssuanceState)] = "lifecycle-v1";
         versioned["LifecycleData"] = "{\"Version\":2,\"Preparation\":3,\"WriteID\":\"" + Guid.NewGuid().ToString("N")
             + "\",\"HistoryRevision\":\"" + revision.ToString() + "\"}";
-        await Assert.ThrowsExactlyAsync<RequestFailedException>(() => InvoiceHistoryFixture.RemoveAsync(absent.Object, absent.Object, versioned, biller, invoice, customer, () => Task.CompletedTask));
+        await Assert.ThrowsExactlyAsync<RequestFailedException>(() => InvoiceHistoryFixture.RemoveAsync(absent.Object, absent.Object, versioned, biller, invoice, billee, () => Task.CompletedTask));
     }
 
     private TableEntity Anchored(bool softDeleted = false, bool managedLinkChange = false)
@@ -185,7 +185,7 @@ public sealed class InvoiceHistoryFixtureTests
         Mock<TableClient> parts = Table();
         bool deleted = false;
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => InvoiceHistoryFixture.RemoveAsync(
-            roots.Object, parts.Object, Anchored(), biller, invoice, customer, () => { deleted = true; return Task.CompletedTask; }));
+            roots.Object, parts.Object, Anchored(), biller, invoice, billee, () => { deleted = true; return Task.CompletedTask; }));
         Assert.IsFalse(deleted);
         roots.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
         parts.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -207,7 +207,7 @@ public sealed class InvoiceHistoryFixtureTests
         Mock<TableClient> untouched = new(MockBehavior.Strict);
         bool deleted = false;
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => InvoiceHistoryFixture.RemoveAsync(
-            untouched.Object, untouched.Object, owned, biller, invoice, customer, () => { deleted = true; return Task.CompletedTask; }));
+            untouched.Object, untouched.Object, owned, biller, invoice, billee, () => { deleted = true; return Task.CompletedTask; }));
         Assert.IsFalse(deleted);
         untouched.VerifyNoOtherCalls();
     }
@@ -221,7 +221,7 @@ public sealed class InvoiceHistoryFixtureTests
         Exception failure = uncertain ? new TimeoutException("Synthetic unknown parent delete")
             : new RequestFailedException(412, "Synthetic changed parent");
         Exception actual = await Assert.ThrowsAsync<Exception>(() => InvoiceHistoryFixture.RemoveAsync(
-            roots.Object, parts.Object, Anchored(), biller, invoice, customer, () => Task.FromException(failure)));
+            roots.Object, parts.Object, Anchored(), biller, invoice, billee, () => Task.FromException(failure)));
         Assert.AreSame(failure, actual);
         roots.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
         parts.Verify(t => t.DeleteEntityAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ETag>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -233,7 +233,7 @@ public sealed class InvoiceHistoryFixtureTests
         Mock<TableClient> denied = new(MockBehavior.Strict);
         denied.Setup(t => t.QueryAsync<TableEntity>(It.IsAny<string>(), 100, It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()))
             .Throws(new RequestFailedException(403, "Synthetic denial"));
-        await Assert.ThrowsExactlyAsync<RequestFailedException>(() => InvoiceHistoryFixture.RemoveAsync(denied.Object, denied.Object, Owned(), biller, invoice, customer, () => Task.CompletedTask));
+        await Assert.ThrowsExactlyAsync<RequestFailedException>(() => InvoiceHistoryFixture.RemoveAsync(denied.Object, denied.Object, Owned(), biller, invoice, billee, () => Task.CompletedTask));
         Mock<TableClient> untouched = new(MockBehavior.Strict);
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => InvoiceHistoryFixture.RemoveAsync(untouched.Object, untouched.Object, Owned(), biller, invoice, Guid.NewGuid(), () => Task.CompletedTask));
         untouched.VerifyNoOtherCalls();

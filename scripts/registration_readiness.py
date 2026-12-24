@@ -131,7 +131,7 @@ def check(label, action):
 
 def main(env):
     # Validate the same registration inputs as deployment, independently of
-    # customer OAuth activation and the production invoice verification fixture.
+    # billee OAuth activation and the production invoice verification fixture.
     config = dict(env, AZURE_ENV_NAME="prod", CUSTOM_DOMAIN_NAME=deployment_identity.HOSTS["prod"],
                   MCP_OAUTH_ACCESS="disabled")
     ready = True

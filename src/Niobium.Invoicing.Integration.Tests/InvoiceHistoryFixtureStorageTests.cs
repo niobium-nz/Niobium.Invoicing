@@ -14,7 +14,7 @@ public sealed partial class StorageFlowTests
     [DataRow("unmatched-part")]
     public async Task History_fixture_cleanup_preserves_ownership_and_rejects_missing_evidence_or_stale_parent(string mode)
     {
-        Guid biller = Guid.NewGuid(), customer = Guid.NewGuid();
+        Guid biller = Guid.NewGuid(), billee = Guid.NewGuid();
         long invoice = Invoice.ParseID(DateTimeOffset.UtcNow);
         TableClient invoices = tableService!.GetTableClient(prefix + nameof(Invoice));
         TableClient revisions = tableService.GetTableClient(prefix + InvoiceHistoryFixture.RevisionsTable);
@@ -23,7 +23,7 @@ public sealed partial class StorageFlowTests
         Guid firstPartRevision = mode == "foreign-part" ? second : mode == "unmatched-part" ? unmatched : first;
         TableEntity owned = new(Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(invoice))
         {
-            [nameof(Invoice.Billee)] = customer,
+            [nameof(Invoice.Billee)] = billee,
             [nameof(Invoice.IssuanceState)] = "lifecycle-v1",
             ["LifecycleData"] = "{\"Version\":2,\"Preparation\":3,\"WriteID\":\"" + Guid.NewGuid().ToString("N")
                 + "\",\"HistoryRevision\":\"" + first.ToString() + "\"}"
@@ -49,7 +49,7 @@ public sealed partial class StorageFlowTests
         if (mode == "stale-parent")
             await invoices.UpdateEntityAsync(new TableEntity(owned.PartitionKey, owned.RowKey) { ["SyntheticConcurrentEdit"] = true },
                 owned.ETag, TableUpdateMode.Merge);
-        Func<Task> cleanup = () => InvoiceHistoryFixture.RemoveAsync(revisions, parts, owned, biller, invoice, customer,
+        Func<Task> cleanup = () => InvoiceHistoryFixture.RemoveAsync(revisions, parts, owned, biller, invoice, billee,
             () => invoices.DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag));
         if (mode != "valid")
         {
@@ -61,7 +61,7 @@ public sealed partial class StorageFlowTests
                 Assert.AreEqual(412, conflict.Status);
             }
             TableEntity retained = (await invoices.GetEntityAsync<TableEntity>(owned.PartitionKey, owned.RowKey)).Value;
-            Assert.AreEqual(customer, retained.GetGuid(nameof(Invoice.Billee)));
+            Assert.AreEqual(billee, retained.GetGuid(nameof(Invoice.Billee)));
             Assert.AreEqual(firstPartRevision, (await parts.GetEntityAsync<TableEntity>(biller.ToString(), first.ToString("N") + ".opaque")).Value.GetGuid("Revision"));
             Assert.AreEqual(second, (await parts.GetEntityAsync<TableEntity>(biller.ToString(), second.ToString("N") + ".opaque")).Value.GetGuid("Revision"));
             return;

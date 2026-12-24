@@ -20,7 +20,7 @@ public sealed class InvoiceMcpBrowseHttpTests
     {
         Guid tenant = Guid.NewGuid();
         Guid seller = Guid.NewGuid();
-        Guid customer = Guid.NewGuid();
+        Guid billeeId = Guid.NewGuid();
         long id = Invoice.ParseID(DateTimeOffset.UtcNow);
         Biller biller = new()
         {
@@ -34,7 +34,7 @@ public sealed class InvoiceMcpBrowseHttpTests
         Billee billee = new()
         {
             Biller = seller,
-            ID = customer,
+            ID = billeeId,
             Name = "Synthetic buyer",
             Currency = "NZD",
             Culture = "en-NZ",
@@ -75,7 +75,7 @@ public sealed class InvoiceMcpBrowseHttpTests
             claims.Add(new Claim(ClaimTypes.Role, "invoicing.mcp.directory"));
         ClaimsPrincipal principal = await HttpBoundaryTests.Parser().ParseAsync(HttpBoundaryTests.Token([.. claims]));
 
-        using JsonDocument listed = await CallAsync("list_invoices", new { customerId = customer });
+        using JsonDocument listed = await CallAsync("list_invoices", new { billeeId });
         JsonElement list = listed.RootElement.GetProperty("result");
         if (!allowDirectory)
         {

@@ -282,7 +282,7 @@ public sealed partial class OAuthTransactionStorageTests
             {
                 Scope = read + " invoicing.mcp.draft",
             }, "code", "S256", default)).Error);
-            foreach (string scope in new[] { InvoiceMcpScopePolicy.Directory, InvoiceMcpScopePolicy.Customers, InvoiceMcpScopePolicy.Issue })
+            foreach (string scope in new[] { InvoiceMcpScopePolicy.Directory, InvoiceMcpScopePolicy.Billees, InvoiceMcpScopePolicy.Issue })
             {
                 Assert.AreEqual("invalid_scope", (await flow.BeginAsync(request with
                 {
@@ -517,7 +517,7 @@ public sealed partial class OAuthTransactionStorageTests
         bool htmlCompletion = accept == BrowserAccept;
         bool workflow = scenario == "workflow-email";
         string scope = workflow
-            ? "invoicing.mcp.read invoicing.mcp.directory invoicing.mcp.customers invoicing.mcp.issue"
+            ? "invoicing.mcp.read invoicing.mcp.directory invoicing.mcp.billees invoicing.mcp.issue"
             : "invoicing.mcp.read";
         const string state = "synthetic state+with&punctuation<unsafe>";
         string verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));

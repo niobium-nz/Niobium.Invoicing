@@ -188,7 +188,7 @@ public sealed partial class DeployedInvoiceTests
         TableClient postings = tables.GetTableClient(InvoicePaymentFixture.PostingsTable);
         TableClient indexes = tables.GetTableClient(InvoicePaymentIndexFixture.Table);
         var evidence = await InvoicePaymentFixture.ReadOwnedAsync(payments, postings, indexes,
-            owner, biller, id, customer, includeAllProperties: true);
+            owner, biller, id, billee, includeAllProperties: true);
         Assert.IsTrue(evidence.Receipts.Count == 2 && evidence.Postings.Count == 2 && evidence.Indexes.Count > 0
             && evidence.Receipts.Select(row => row.GetGuid("Operation")).ToHashSet().SetEquals([operations.Receipt.Operation, operations.Reversal.Operation]),
             "The capture requires the two owned payment operations, their postings and the operation index.");
@@ -411,7 +411,7 @@ public sealed partial class DeployedInvoiceTests
         InvoiceItemLayout layout = InvoiceItemLayout.Legacy)
     {
         Assert.IsTrue(invoice.PartitionKey == Invoice.BuildPartitionKey(biller) && invoice.RowKey == Invoice.BuildRowKey(id)
-            && invoice.GetGuid(nameof(Invoice.Billee)) == customer && invoice.GetGuid(nameof(Invoice.Tenant)) == tenant
+            && invoice.GetGuid(nameof(Invoice.Billee)) == billee && invoice.GetGuid(nameof(Invoice.Tenant)) == tenant
             && InvoiceCheckpoint.HasBillerScopedItems(invoice) == (layout == InvoiceItemLayout.BillerScoped)
             && !invoice.ContainsKey(nameof(Invoice.Token)) && !invoice.ContainsKey(nameof(Invoice.Delivered)),
             "The drill requires this test's own unsent invoice and the expected item layout.");

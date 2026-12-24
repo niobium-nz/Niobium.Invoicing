@@ -25,7 +25,7 @@ public sealed class InvoicePaymentFixtureTests
         Mock<TableClient> receipts = Table(rows.Receipt), postings = Table(rows.Posting), indexes = Table(rows.Index);
         bool parentDeleted = false;
         await InvoicePaymentFixture.RemoveAsync(receipts.Object, postings.Object, indexes.Object, rows.Owned,
-            rows.Biller, rows.Invoice, rows.Customer, () =>
+            rows.Biller, rows.Invoice, rows.Billee, () =>
             {
                 foreach (Mock<TableClient> table in new[] { receipts, postings, indexes })
                     VerifyNoDeletes(table);
@@ -104,7 +104,7 @@ public sealed class InvoicePaymentFixtureTests
         Mock<TableClient> indexes = Table(corruption == "missing-index" ? [] : [rows.Index]);
         bool parentDeleted = false;
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => InvoicePaymentFixture.RemoveAsync(
-            receipts.Object, postings.Object, indexes.Object, rows.Owned, rows.Biller, rows.Invoice, rows.Customer,
+            receipts.Object, postings.Object, indexes.Object, rows.Owned, rows.Biller, rows.Invoice, rows.Billee,
             () => { parentDeleted = true; return Task.CompletedTask; }));
         Assert.IsFalse(parentDeleted);
         foreach (Mock<TableClient> table in new[] { receipts, postings, indexes })
@@ -120,7 +120,7 @@ public sealed class InvoicePaymentFixtureTests
         Mock<TableClient> receipts = Table(rows.Receipt), postings = Table(rows.Posting), indexes = Table(rows.Index);
         Exception failure = unknown ? new TimeoutException("Synthetic unknown parent delete") : new RequestFailedException(412, "Synthetic stale parent");
         Exception actual = await Assert.ThrowsAsync<Exception>(() => InvoicePaymentFixture.RemoveAsync(
-            receipts.Object, postings.Object, indexes.Object, rows.Owned, rows.Biller, rows.Invoice, rows.Customer,
+            receipts.Object, postings.Object, indexes.Object, rows.Owned, rows.Biller, rows.Invoice, rows.Billee,
             () => Task.FromException(failure)));
         Assert.AreSame(failure, actual);
         foreach (Mock<TableClient> table in new[] { receipts, postings, indexes })
@@ -135,11 +135,11 @@ public sealed class InvoicePaymentFixtureTests
         absent.Setup(t => t.QueryAsync<TableEntity>(It.IsAny<string>(), 100, It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()))
             .Throws(new RequestFailedException(404, "Synthetic missing table", "TableNotFound", null));
         await Assert.ThrowsExactlyAsync<RequestFailedException>(() => InvoicePaymentFixture.RemoveAsync(absent.Object, absent.Object,
-            absent.Object, rows.Owned, rows.Biller, rows.Invoice, rows.Customer, () => Task.CompletedTask));
+            absent.Object, rows.Owned, rows.Biller, rows.Invoice, rows.Billee, () => Task.CompletedTask));
         rows.Owned.Remove("LifecycleData");
         rows.Owned.Remove(nameof(Invoice.IssuanceState));
         await InvoicePaymentFixture.RemoveAsync(absent.Object, absent.Object, absent.Object, rows.Owned,
-            rows.Biller, rows.Invoice, rows.Customer, () => Task.CompletedTask);
+            rows.Biller, rows.Invoice, rows.Billee, () => Task.CompletedTask);
     }
 
     private static void VerifyNoDeletes(Mock<TableClient> table)

@@ -6,7 +6,7 @@ The [registration decisions](decisions-and-risks.md#registration-and-client-deci
 explain why the original pilot changed. Check [registration verification](implementation-progress.md#public-registration-verification)
 before using any earlier setup report.
 
-[Biller/billee terminology and the deployed compatibility map](biller-billee-terminology.md) keep business roles distinct from protocol and storage identifiers.
+[Biller/billee terminology and the naming cutover guide](biller-billee-terminology.md) keep business roles distinct from protocol and storage identifiers.
 
 [Rich domains and repository usage](domain-data-access.md) explains the domain/data-access boundary and current framework limitations.
 

@@ -26,10 +26,10 @@ internal static class InvoicePaymentFixture
         string Index, string Currency, long OpeningSettledCents, long SettledCents);
 
     internal static async Task RemoveAsync(TableClient payments, TableClient postings, TableClient indexes, TableEntity owned,
-        Guid biller, long invoice, Guid customer, Func<Task> deleteOwnedInvoice, CancellationToken cancellationToken = default)
+        Guid biller, long invoice, Guid billee, Func<Task> deleteOwnedInvoice, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(deleteOwnedInvoice);
-        var rows = await ReadOwnedAsync(payments, postings, indexes, owned, biller, invoice, customer, cancellationToken: cancellationToken);
+        var rows = await ReadOwnedAsync(payments, postings, indexes, owned, biller, invoice, billee, cancellationToken: cancellationToken);
 
         // The callback validates history before conditionally deleting the observed
         // parent. Failed or unknown parent writes must leave all payment evidence intact.
@@ -43,11 +43,11 @@ internal static class InvoicePaymentFixture
     }
 
     internal static async Task<(List<TableEntity> Receipts, List<TableEntity> Postings, List<TableEntity> Indexes)> ReadOwnedAsync(
-        TableClient payments, TableClient postings, TableClient indexes, TableEntity owned, Guid biller, long invoice, Guid customer,
+        TableClient payments, TableClient postings, TableClient indexes, TableEntity owned, Guid biller, long invoice, Guid billee,
         bool includeAllProperties = false, CancellationToken cancellationToken = default)
     {
-        if (biller == Guid.Empty || customer == Guid.Empty || owned.PartitionKey != Invoice.BuildPartitionKey(biller)
-            || owned.RowKey != Invoice.BuildRowKey(invoice) || owned.GetGuid(nameof(Invoice.Billee)) != customer
+        if (biller == Guid.Empty || billee == Guid.Empty || owned.PartitionKey != Invoice.BuildPartitionKey(biller)
+            || owned.RowKey != Invoice.BuildRowKey(invoice) || owned.GetGuid(nameof(Invoice.Billee)) != billee
             || owned.GetGuid(nameof(Invoice.Tenant)) is not Guid tenant || tenant == Guid.Empty || !Conditional(owned))
             throw Invalid();
         InvoiceCheckpoint.PaymentPosition? position = InvoiceCheckpoint.ReadPaymentPosition(owned);

@@ -4,29 +4,29 @@ using Microsoft.Extensions.Options;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Options;
 
-namespace Niobium.Invoicing.Customers;
+namespace Niobium.Invoicing.Billees;
 
 /// <summary>Directories use the existing biller partition. The single-group reservation is checked before every directory operation.</summary>
-public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IRepository<BillerHome> homes,
-    TimeProvider clock, IOptions<BillingOptions> options, CustomerDisablementStore disablements) : IFlow
+public sealed class BilleeDirectoryFlow(IRepository<Billee> billees, IRepository<BillerHome> homes,
+    TimeProvider clock, IOptions<BillingOptions> options, BilleeDisablementStore disablements) : IFlow
 {
-    private readonly CustomerDirectoryDomain domain = new(customers, disablements, clock);
+    private readonly BilleeDirectoryDomain domain = new(billees, disablements, clock);
 
-    public async Task<CustomerPage> ListAsync(Guid biller, Guid tenant, int limit, string? cursor, string? name,
+    public async Task<BilleePage> ListAsync(Guid biller, Guid tenant, int limit, string? cursor, string? name,
         bool includeDisabled, CancellationToken cancellationToken)
     {
         if (limit is < 1 or > 100 || name is { Length: > 256 } || name?.Any(Char.IsControl) == true)
             throw Invalid();
         await RequireHomeAsync(biller, tenant, cancellationToken);
-        DirectoryCursor.Binding binding = new(DirectoryCursor.Kind.Customer, biller, tenant,
-            Customer: null, limit, includeDisabled, name);
+        DirectoryCursor.Binding binding = new(DirectoryCursor.Kind.Billee, biller, tenant,
+            Billee: null, limit, includeDisabled, name);
         string? providerCursor = cursor == null ? null
             : DirectoryCursor.Read(binding, cursor, clock.GetUtcNow(), options.Value.InvoiceTokenSecretSalt);
         // One storage page per request, even when there are no matches. Follow nextCursor until it is null.
         EntityBag<Billee> page;
         try
         {
-            page = await customers.GetAsync(Billee.BuildPartitionKey(biller), limit, providerCursor,
+            page = await billees.GetAsync(Billee.BuildPartitionKey(biller), limit, providerCursor,
                 cancellationToken: cancellationToken);
         }
         catch (Exception error) when (cursor != null && (error is FormatException or ArgumentException
@@ -35,7 +35,7 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
             throw Invalid();
         }
 
-        List<CustomerSummary> matches = [];
+        List<BilleeSummary> matches = [];
         IEnumerable<Billee> selected = page.Where(row => row.Biller == biller && row.ID != Guid.Empty
             && (String.IsNullOrWhiteSpace(name) || row.Name.Contains(name, StringComparison.OrdinalIgnoreCase)));
         // At most the validated storage page size, with bounded concurrency and stable provider order.
@@ -56,33 +56,33 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
         return new(matches, next);
     }
 
-    public async Task<CustomerRecord> GetAsync(Guid biller, Guid tenant, Guid customerId, CancellationToken cancellationToken)
+    public async Task<BilleeRecord> GetAsync(Guid biller, Guid tenant, Guid billeeId, CancellationToken cancellationToken)
     {
         await RequireHomeAsync(biller, tenant, cancellationToken);
-        Billee row = await domain.ReadAsync(biller, customerId, cancellationToken);
+        Billee row = await domain.ReadAsync(biller, billeeId, cancellationToken);
         DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(row, cancellationToken);
-        return new(row.ID, CustomerDetails.From(row), CustomerDirectoryDomain.RequireVersion(row), disabledAt);
+        return new(row.ID, BilleeDetails.From(row), BilleeDirectoryDomain.RequireVersion(row), disabledAt);
     }
 
-    public async Task<CustomerMutationReceipt> CreateAsync(Guid biller, Guid tenant, Guid actor, Guid customerId,
-        CustomerDetails details, CancellationToken cancellationToken)
+    public async Task<BilleeMutationReceipt> CreateAsync(Guid biller, Guid tenant, Guid actor, Guid billeeId,
+        BilleeDetails details, CancellationToken cancellationToken)
     {
         await RequireHomeAsync(biller, tenant, cancellationToken);
-        return await domain.CreateAsync(biller, tenant, actor, customerId, details, cancellationToken);
+        return await domain.CreateAsync(biller, tenant, actor, billeeId, details, cancellationToken);
     }
 
-    public async Task<CustomerMutationReceipt> UpdateAsync(Guid biller, Guid tenant, Guid actor, Guid customerId, string version,
-        CustomerDetails details, CancellationToken cancellationToken)
+    public async Task<BilleeMutationReceipt> UpdateAsync(Guid biller, Guid tenant, Guid actor, Guid billeeId, string version,
+        BilleeDetails details, CancellationToken cancellationToken)
     {
         await RequireHomeAsync(biller, tenant, cancellationToken);
-        return await domain.UpdateAsync(biller, actor, customerId, version, details, cancellationToken);
+        return await domain.UpdateAsync(biller, actor, billeeId, version, details, cancellationToken);
     }
 
-    public async Task<CustomerMutationReceipt> DisableAsync(Guid biller, Guid tenant, Guid actor, Guid customerId, string version,
+    public async Task<BilleeMutationReceipt> DisableAsync(Guid biller, Guid tenant, Guid actor, Guid billeeId, string version,
         CancellationToken cancellationToken)
     {
         await RequireHomeAsync(biller, tenant, cancellationToken);
-        return await domain.DisableAsync(biller, tenant, actor, customerId, version, cancellationToken);
+        return await domain.DisableAsync(biller, tenant, actor, billeeId, version, cancellationToken);
     }
 
     internal async Task RequireHomeAsync(Guid biller, Guid tenant, CancellationToken cancellationToken)
@@ -95,8 +95,8 @@ public sealed class CustomerDirectoryFlow(IRepository<Billee> customers, IReposi
             throw Unavailable();
     }
 
-    internal Task RequireNewUseAsync(Guid biller, Guid customerId, Billee row, CancellationToken cancellationToken)
-        => disablements.RequireNewUseAsync(biller, customerId, row, cancellationToken);
+    internal Task RequireNewUseAsync(Guid biller, Guid billeeId, Billee row, CancellationToken cancellationToken)
+        => disablements.RequireNewUseAsync(biller, billeeId, row, cancellationToken);
 
     private static ApplicationException Unavailable() => new(InternalError.NotFound, "The billee directory or record is unavailable to this biller.");
     private static ApplicationException Invalid() => new(InternalError.BadRequest, "Check the billee ID, version and directory input.");

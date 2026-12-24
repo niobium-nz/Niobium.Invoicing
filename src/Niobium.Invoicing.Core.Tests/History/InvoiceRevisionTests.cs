@@ -80,11 +80,11 @@ public sealed class InvoiceRevisionTests
         InvoiceRevision.Prepared prepared = InvoiceRevision.Capture(invoice, scenario.Request.InvoiceItems,
             InvoiceLineEvidence.Proposed, new(InvoiceChangeKind.PreparationStarted,
                 InvoiceChangeAuthority.TrustedQueue, "IssueInvoiceCommandConsumer", "Invoice preparation requested", Now), previous);
-        invoice.BilleeName = "later customer";
+        invoice.BilleeName = "later billee";
         scenario.Request.InvoiceItems[0].Quantity = 999;
         Assert.AreEqual("synthetic-original-token", invoice.Token);
         InvoiceRevisionSnapshot captured = prepared.Revision.ReadSnapshot(prepared.Parts);
-        Assert.AreEqual("Synthetic customer", captured.Invoice.BilleeName);
+        Assert.AreEqual("Synthetic billee", captured.Invoice.BilleeName);
         Assert.AreEqual(1, captured.Lines[0].Quantity);
         Assert.IsNull(captured.Lifecycle);
         Assert.AreEqual(previous, prepared.Revision.Previous);
