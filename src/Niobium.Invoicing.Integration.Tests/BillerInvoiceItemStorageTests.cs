@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Moq;
 using Niobium.Database.StorageTable;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.History;
@@ -28,7 +28,7 @@ public sealed partial class StorageFlowTests
         IssueInvoiceRequest second = await NewRequest();
         long id = first.InvoiceID;
         IServiceProvider services = host!.Services;
-        IRepository<Billee> customers = services.GetRequiredService<IRepository<Billee>>();
+        IRepository<Billee> billees = services.GetRequiredService<IRepository<Billee>>();
         Invoice firstInvoice = await InvoiceFor(first);
         Invoice secondInvoice = await InvoiceFor(second);
 
@@ -89,9 +89,9 @@ public sealed partial class StorageFlowTests
         async Task<Invoice> InvoiceFor(IssueInvoiceRequest request)
         {
             Biller owner = profiles[(request.Tenant, request.BillerID)];
-            Billee customer = (await customers.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
+            Billee billee = (await billees.RetrieveAsync(Billee.BuildPartitionKey(request.BillerID),
                 Billee.BuildRowKey(request.BilleeID)))!;
-            return Invoice.BuildNew(id, owner, customer);
+            return Invoice.BuildNew(id, owner, billee);
         }
     }
 
@@ -194,9 +194,9 @@ public sealed partial class StorageFlowTests
         IssueInvoiceRequest request = await NewRequest();
         IServiceProvider services = host!.Services;
         Biller owner = profiles[(request.Tenant, request.BillerID)];
-        Billee customer = (await services.GetRequiredService<IRepository<Billee>>().RetrieveAsync(
+        Billee billee = (await services.GetRequiredService<IRepository<Billee>>().RetrieveAsync(
             Billee.BuildPartitionKey(request.BillerID), Billee.BuildRowKey(request.BilleeID)))!;
-        Invoice unpublished = Invoice.BuildNew(request.InvoiceID, owner, customer);
+        Invoice unpublished = Invoice.BuildNew(request.InvoiceID, owner, billee);
         IRepository<BillerInvoiceItem> items = services.GetRequiredService<IRepository<BillerInvoiceItem>>();
         await items.CreateAsync([BillerInvoiceItem.ForInvoice(unpublished, request.InvoiceItems.Single())]);
         string partition = BillerInvoiceItem.BuildPartitionKey(request.BillerID, request.InvoiceID);
@@ -227,10 +227,10 @@ public sealed partial class StorageFlowTests
         if (seededDraft)
             await CreateScopedInvoice(request);
         IServiceProvider services = host!.Services;
-        IRepository<Billee> customers = services.GetRequiredService<IRepository<Billee>>();
-        Billee customer = (await customers.RetrieveAsync(
+        IRepository<Billee> billees = services.GetRequiredService<IRepository<Billee>>();
+        Billee billee = (await billees.RetrieveAsync(
             Billee.BuildPartitionKey(request.BillerID), Billee.BuildRowKey(request.BilleeID)))!;
-        Invoice unpublished = Invoice.BuildNew(request.InvoiceID, profiles[(request.Tenant, request.BillerID)], customer);
+        Invoice unpublished = Invoice.BuildNew(request.InvoiceID, profiles[(request.Tenant, request.BillerID)], billee);
         InvoiceItem unrelated = request.InvoiceItems.Single();
         string expectedSubject = unrelated.Subject;
         unrelated.Subject = "Unclaimed scoped line";
@@ -251,7 +251,7 @@ public sealed partial class StorageFlowTests
         InvoiceItemStore itemStore = new(services.GetRequiredService<IRepository<InvoiceItem>>(), items.Object,
             services.GetRequiredService<IOptions<BillingOptions>>(), services.GetRequiredService<IConfiguration>());
         UpsertFlow upsert = new(services.GetRequiredService<IDomainRepository<InvoiceDomain, Invoice>>(),
-            itemStore, customers, services.GetRequiredService<IProfileService<Biller>>(), services.GetRequiredService<CustomerDisablementStore>());
+            itemStore, billees, services.GetRequiredService<IProfileService<Biller>>(), services.GetRequiredService<BilleeDisablementStore>());
 
         await RunWithScopedPilot("test", async () =>
         {
@@ -317,9 +317,9 @@ public sealed partial class StorageFlowTests
     {
         IServiceProvider services = host!.Services;
         Biller owner = profiles[(request.Tenant, request.BillerID)];
-        Billee customer = (await services.GetRequiredService<IRepository<Billee>>().RetrieveAsync(
+        Billee billee = (await services.GetRequiredService<IRepository<Billee>>().RetrieveAsync(
             Billee.BuildPartitionKey(request.BillerID), Billee.BuildRowKey(request.BilleeID)))!;
-        Invoice parent = Invoice.BuildNew(request.InvoiceID, owner, customer);
+        Invoice parent = Invoice.BuildNew(request.InvoiceID, owner, billee);
         parent.StoreLifecycle(InvoiceLifecycleSnapshot.Create(InvoicePreparationStage.Draft));
         string? initialCheckpoint = parent.IssuanceState;
         parent.IssuanceState = InvoiceCheckpoint.BillerScopedCheckpoint;

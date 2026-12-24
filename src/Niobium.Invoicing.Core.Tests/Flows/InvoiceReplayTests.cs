@@ -93,14 +93,14 @@ public class InvoiceReplayTests
     [DataRow("item")]
     [DataRow("terms")]
     [DataRow("due")]
-    [DataRow("customer")]
+    [DataRow("billee")]
     public async Task Changed_request_after_freeze_conflicts_before_writes_or_enqueue(string change)
     {
         IssuanceScenario scenario = new();
         scenario.Request.NotifyBillee = true;
         await scenario.RunAsync();
         int writes = scenario.InvoiceWrites;
-        Billee? customer = null;
+        Billee? billee = null;
         switch (change)
         {
             case "item":
@@ -112,12 +112,12 @@ public class InvoiceReplayTests
             case "due":
                 scenario.Request.DueBy = scenario.Stored!.DueBy!.Value.AddDays(1);
                 break;
-            case "customer":
-                customer = IssuanceScenario.Copy(scenario.Billee);
-                customer.Email = "changed@example.invalid";
+            case "billee":
+                billee = IssuanceScenario.Copy(scenario.Billee);
+                billee.Email = "changed@example.invalid";
                 break;
         }
-        Func<Task> action = () => scenario.RunAsync(customer);
+        Func<Task> action = () => scenario.RunAsync(billee);
         (await action.Should().ThrowAsync<ApplicationException>()).Which.ErrorCode.Should().Be(409);
         scenario.InvoiceWrites.Should().Be(writes);
         scenario.Messages.Should().HaveCount(1);

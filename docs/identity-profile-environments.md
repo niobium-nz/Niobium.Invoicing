@@ -78,7 +78,7 @@ sequenceDiagram
   P-->>I: Profile, 404 if missing, or 403 before table access if denied
 ```
 
-The route is `/profile/{tenant}/{user}`. In [new-invoice issuance](../src/Niobium.Invoicing.Core/Flows/UpsertFlow.cs), `tenant` is `request.Tenant` (the biller's management group) and `user` is `request.BillerID`. Identity uses the canonical GUID strings directly as Azure Table partition and row keys. The first GUID is not necessarily the Entra directory. The second is not the invoice customer. These are logical keys **inside a particular environment's storage**. No customer rows or production permission changes are needed to fix the destination.
+The route is `/profile/{tenant}/{user}`. In [new-invoice issuance](../src/Niobium.Invoicing.Core/Flows/UpsertFlow.cs), `tenant` is `request.Tenant` (the biller's management group) and `user` is `request.BillerID`. Identity uses the canonical GUID strings directly as Azure Table partition and row keys. The first GUID is not necessarily the Entra directory. The second is not the invoice billee. These are logical keys **inside a particular environment's storage**. No billee rows or production permission changes are needed to fix the destination.
 
 ## How a wrong destination is stopped
 

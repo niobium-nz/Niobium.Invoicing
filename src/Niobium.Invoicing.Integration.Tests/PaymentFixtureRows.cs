@@ -12,7 +12,7 @@ internal sealed class PaymentFixtureRows
 {
     internal Guid Biller { get; } = Guid.NewGuid();
     internal Guid Tenant { get; } = Guid.NewGuid();
-    internal Guid Customer { get; } = Guid.NewGuid();
+    internal Guid Billee { get; } = Guid.NewGuid();
     internal Guid Operation { get; } = Guid.NewGuid();
     internal Guid Revision { get; } = Guid.NewGuid();
     internal DateTimeOffset Created { get; } = new(2026, 11, 14, 12, 0, 0, TimeSpan.Zero);
@@ -124,7 +124,7 @@ internal sealed class PaymentFixtureRows
         Owned = new(Biller.ToString(), Invoicing.Invoice.BuildRowKey(Invoice))
         {
             ETag = new ETag("owned-invoice-version"),
-            [nameof(Invoicing.Invoice.Billee)] = Customer,
+            [nameof(Invoicing.Invoice.Billee)] = Billee,
             [nameof(Invoicing.Invoice.Tenant)] = Tenant,
             [nameof(Invoicing.Invoice.GrandTotalCurrency)] = "NZD",
             [nameof(Invoicing.Invoice.SettledCents)] = 0L,

@@ -25,7 +25,7 @@ class ProductionMcpTests(unittest.TestCase):
         self.assertIn("--require-fixture", self.other_steps)
         self.assertIn("READONLY_API_URL: https://api.invoicing.niobium.co.nz", self.other_steps)
 
-    def test_rollback_keeps_transaction_expiry_independent_of_customer_login(self):
+    def test_rollback_keeps_transaction_expiry_independent_of_billee_login(self):
         # The deployment reserves these settings and replaces caller overrides.
         # OAuthRetentionStorageTests exercises the corresponding worker with login off.
         infra = GITHUB.parent / "infra"

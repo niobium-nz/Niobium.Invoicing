@@ -175,7 +175,7 @@ supplies an owned synthetic billee ID. Keep the identifiers private.
 
 > @Niobium Invoicing - TEST use get_invoice_status for `<invoice ID>` and
 > get_invoice_draft for `<saved draft UUID>`. Use the returned
-> `content.customerId` for preview_invoice_draft with one line, quantity 1
+> `content.billeeId` for preview_invoice_draft with one line, quantity 1
 > and unitPriceCents 1000. Verify NZD, a NZ$10.00 subtotal and a total equal
 > to the subtotal plus the returned tax. Stop if any check fails.
 >
@@ -244,9 +244,9 @@ independently before treating the preview as a tax calculation test.
 7. For the approved production billee and invoice workflow, add the
    separately approved scopes to this same private plugin (in both **Scopes**
    and **Base scopes** as appropriate): `invoicing.mcp.directory`,
-   `invoicing.mcp.customers`, and `invoicing.mcp.issue`. Keep the existing
+   `invoicing.mcp.billees`, and `invoicing.mcp.issue`. Keep the existing
    read/draft settings. The corresponding environment variable is
-   `MCP_OAUTH_WORKFLOW_PERMISSIONS=directory,customers,issue`.
+   `MCP_OAUTH_WORKFLOW_PERMISSIONS=directory,billees,issue`.
    Enable issue only with the compatible scoped-layout writer and Portal
    reader. An existing access/refresh token cannot expand its grant;
    reconnect through the existing OAuth flow with explicit scopes. Verify

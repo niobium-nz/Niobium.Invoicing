@@ -6,7 +6,7 @@ internal enum InvoiceMcpScopes
     None = 0,
     Read = 1,
     Draft = 2,
-    Customers = 4,
+    Billees = 4,
     Issue = 8,
     Directory = 16,
 }
@@ -24,7 +24,7 @@ public static class InvoiceMcpScopePolicy
     public const string Directory = "invoicing.mcp.directory";
 
     /// <summary>Create, update and soft-disable billees.</summary>
-    public const string Customers = "invoicing.mcp.customers";
+    public const string Billees = "invoicing.mcp.billees";
 
     /// <summary>Issue an invoice, without notifying the billee.</summary>
     public const string Issue = "invoicing.mcp.issue";
@@ -34,7 +34,7 @@ public static class InvoiceMcpScopePolicy
         (InvoiceMcpScopes.Read, Read),
         (InvoiceMcpScopes.Draft, Draft),
         (InvoiceMcpScopes.Directory, Directory),
-        (InvoiceMcpScopes.Customers, Customers),
+        (InvoiceMcpScopes.Billees, Billees),
         (InvoiceMcpScopes.Issue, Issue),
     ];
 

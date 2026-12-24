@@ -16,7 +16,8 @@ public sealed class DeploymentInfo
         return new OkObjectResult(new
         {
             status = "ready",
-            commit
+            commit,
+            billeeWireVersion = 2
         });
     }
 }

@@ -1,6 +1,6 @@
 using System.Security.Claims;
 using Microsoft.Extensions.DependencyInjection;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.History;
 using Niobium.Invoicing.Items;
@@ -13,7 +13,7 @@ public sealed partial class StorageFlowTests
     [TestMethod]
     [DataRow(nameof(InvoiceRevision))]
     [DataRow(nameof(InvoiceRevisionPart))]
-    [DataRow(nameof(CustomerDisablement))]
+    [DataRow(nameof(BilleeDisablement))]
     public async Task Private_evidence_models_do_not_gain_a_direct_client_table_grant(string table)
     {
         Guid biller = Guid.NewGuid();

@@ -102,7 +102,7 @@ internal static class InvoiceValidation
         ValidateCountry(billee.Country);
     }
 
-    internal static void ValidateCustomer(IssueInvoiceRequest request, Billee billee, string invoiceCurrency)
+    internal static void ValidateBillee(IssueInvoiceRequest request, Billee billee, string invoiceCurrency)
     {
         if (billee.ID != request.BilleeID || billee.Biller != request.BillerID || string.IsNullOrWhiteSpace(billee.Name))
         {

@@ -128,12 +128,12 @@ public sealed partial class StorageFlowTests
         var homes = host!.Services.GetRequiredService<IRepository<BillerHome>>();
         Assert.IsNull(await homes.RetrieveAsync(prefix, id.ToString("D")));
         profiles[(website.Tenant, id)].BusinessName = "Synthetic website";
-        var customer = await host.Services.GetRequiredService<IRepository<Billee>>().RetrieveAsync(
+        var billee = await host.Services.GetRequiredService<IRepository<Billee>>().RetrieveAsync(
             Billee.BuildPartitionKey(id), Billee.BuildRowKey(website.BilleeID));
-        Assert.IsNotNull(customer);
+        Assert.IsNotNull(billee);
         IssueInvoiceCommand command = new()
         {
-            BillerID = id, Tenant = website.Tenant, Billee = customer, BilleeID = website.BilleeID,
+            BillerID = id, Tenant = website.Tenant, Billee = billee, BilleeID = website.BilleeID,
             InvoiceID = website.InvoiceID, InvoiceItems = website.InvoiceItems,
         };
         using ServiceProvider services = new ServiceCollection().AddInvoiceQueueTelemetry(new ConfigurationBuilder().Build()).BuildServiceProvider();

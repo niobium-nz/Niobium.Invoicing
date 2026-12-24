@@ -4,7 +4,7 @@ namespace Niobium.Invoicing.Drafts;
 
 public sealed record InvoiceDraftItem(string Subject, string? Description, long UnitPriceCents, int Quantity);
 
-public sealed record InvoiceDraftContent(Guid CustomerId, IReadOnlyList<InvoiceDraftItem> Lines, DateTimeOffset? DueBy);
+public sealed record InvoiceDraftContent(Guid BilleeId, IReadOnlyList<InvoiceDraftItem> Lines, DateTimeOffset? DueBy);
 
 public sealed record SavedInvoiceDraft(Guid DraftId, DateTimeOffset CreatedAt, InvoiceDraftContent Content);
 

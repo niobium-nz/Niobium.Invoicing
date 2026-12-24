@@ -9,8 +9,8 @@ filtering is not a substitute for authorizing a direct call.
 | --- | --- |
 | None | Existing `get_invoice_status`, `preview_invoice_draft`, `get_invoice_draft` |
 | `invoicing.mcp.draft` | `create_invoice_draft` |
-| `invoicing.mcp.directory` | `list_customers`, `get_customer`, `list_invoices`, `get_invoice`, `preview_invoice_issue` |
-| `invoicing.mcp.customers` | `create_customer`, `update_customer`, `disable_customer` |
+| `invoicing.mcp.directory` | `list_billees`, `get_billee`, `list_invoices`, `get_invoice`, `preview_invoice_issue` |
+| `invoicing.mcp.billees` | `create_billee`, `update_billee`, `disable_billee` |
 | `invoicing.mcp.issue` | `issue_invoice` |
 
 The three new permissions are independent; a directory-only client cannot
@@ -46,7 +46,7 @@ without a notification. Never reuse a TEST registration or credentials in PROD.
 
 The reviewed GitHub publisher now supports `MCP_OAUTH_WORKFLOW_PERMISSIONS`
 as the environment-specific comma-separated subset of
-`directory,customers,issue`, in addition to enabled base `read` or
+`directory,billees,issue`, in addition to enabled base `read` or
 `read-draft`. Deploying code or granting new server scopes alone does not
 change existing ChatGPT tokens. Update the existing private plugin's requested
 scopes and reconnect to obtain its new grant. A metadata scope advertisement

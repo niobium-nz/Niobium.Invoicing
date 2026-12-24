@@ -3,11 +3,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Niobium.Invoicing.Authentication;
 
-namespace Niobium.Invoicing.Customers;
+namespace Niobium.Invoicing.Billees;
 
 /// <summary>Full billee profile. Update replaces these fields; an omitted optional field is cleared.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record CustomerDetails(string Name, string Currency, string Culture, string TimeZone,
+public sealed record BilleeDetails(string Name, string Currency, string Culture, string TimeZone,
     string? BusinessID = null, string? Email = null, string? Phone = null, string? InstantMessaging = null,
     string? AddressLine1 = null, string? AddressLine2 = null, string? Suburb = null, string? City = null,
     string? State = null, string? Zipcode = null, string? Country = null)
@@ -42,7 +42,7 @@ public sealed record CustomerDetails(string Name, string Currency, string Cultur
         JsonSerializer.SerializeToUtf8Bytes(new[] { Name, Currency, Culture, TimeZone, BusinessID, Email, Phone,
             InstantMessaging, AddressLine1, AddressLine2, Suburb, City, State, Zipcode, Country })));
 
-    internal static CustomerDetails From(Billee row) => new(row.Name, row.Currency, row.Culture, row.TimeZone,
+    internal static BilleeDetails From(Billee row) => new(row.Name, row.Currency, row.Culture, row.TimeZone,
         row.BusinessID, row.Email, row.Phone, row.InstantMessaging, row.AddressLine1, row.AddressLine2, row.Suburb,
         row.City, row.State, row.Zipcode, row.Country);
 
@@ -66,7 +66,7 @@ public sealed record CustomerDetails(string Name, string Currency, string Cultur
     }
 }
 
-public sealed record CustomerSummary(Guid CustomerId, string Name, string? BusinessID, string? City, string Currency, bool Disabled);
-public sealed record CustomerPage(IReadOnlyList<CustomerSummary> Customers, string? NextCursor);
-public sealed record CustomerRecord(Guid CustomerId, CustomerDetails Details, string Version, DateTimeOffset? DisabledAt);
-public sealed record CustomerMutationReceipt(Guid CustomerId, string Version, DateTimeOffset? DisabledAt);
+public sealed record BilleeSummary(Guid BilleeId, string Name, string? BusinessID, string? City, string Currency, bool Disabled);
+public sealed record BilleePage(IReadOnlyList<BilleeSummary> Billees, string? NextCursor);
+public sealed record BilleeRecord(Guid BilleeId, BilleeDetails Details, string Version, DateTimeOffset? DisabledAt);
+public sealed record BilleeMutationReceipt(Guid BilleeId, string Version, DateTimeOffset? DisabledAt);
