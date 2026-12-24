@@ -44,6 +44,16 @@ class ApplicationSettingsTests(unittest.TestCase):
             "MCP_OAUTH_SIGNING_KEY": base64.b64encode(b"k" * 32).decode(),
         }
 
+    def setUp(self):
+        # Each synthetic policy case supplies its wire version independently of the
+        # current checkout's activated manifest. Explicit temporary manifest paths
+        # still exercise the actual parser; version-2 cases override this fixture.
+        actual_manifest_version = policy.manifest_version
+        fixture = patch.object(policy, "manifest_version",
+                               side_effect=lambda path=None: actual_manifest_version(path) if path is not None else 1)
+        fixture.start()
+        self.addCleanup(fixture.stop)
+
     def env(self, stage):
         return dict(self.inputs, AZURE_ENV_NAME=stage, CUSTOM_DOMAIN_NAME=policy.HOSTS[stage],
                     AZURE_RESOURCE_GROUP="rg-niobium-invoicing-" + stage, REVIEWED_MCP_WIRE_VERSION="1")
