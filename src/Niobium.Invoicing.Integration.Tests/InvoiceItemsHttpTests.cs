@@ -116,6 +116,28 @@ public sealed partial class StorageFlowTests
         }
     }
 
+    [TestMethod]
+    public async Task Application_items_accept_committed_empty_scoped_legacy_channel_invoice()
+    {
+        IssueInvoiceRequest empty = await NewRequest();
+        empty.InvoiceItems = [];
+        IssueFlow issuing = host!.Services.GetRequiredService<IssueFlow>();
+        await RunWithScopedPilot("test", () => issuing.RunAsync(empty, null, default));
+
+        var repo = host.Services.GetRequiredService<IRepository<Invoice>>();
+        string owner = Invoice.BuildPartitionKey(empty.BillerID);
+        Invoice stored = (await repo.RetrieveAsync(owner, Invoice.BuildRowKey(empty.InvoiceID)))!;
+        Assert.AreEqual(InvoicePreparationStage.Ready, stored.GetPreparationStage());
+        Assert.AreEqual(InvoiceItemLayout.BillerScoped, InvoiceItemStore.GetLayout(stored));
+        InvoiceLifecycleFunctions handler = new(host.Services.GetRequiredService<InvoiceLifecycleFlow>());
+        HttpRequest request = await ItemRequestAsync(empty.BillerID, empty.Tenant);
+        JsonResult result = (JsonResult)await handler.GetInvoiceItems(request, owner,
+            empty.InvoiceID.ToString(CultureInfo.InvariantCulture), default);
+        Assert.IsEmpty((InvoiceItem[])result.Value!);
+        Assert.AreEqual("no-store", request.HttpContext.Response.Headers.CacheControl.ToString());
+        Assert.IsEmpty(messages);
+    }
+
     private static async Task<HttpRequest> ItemRequestAsync(Guid owner, Guid group)
     {
         Claim[] claims = [new(ClaimTypes.Sid, owner.ToString("D")), new(ClaimTypes.GroupSid, group.ToString("D"))];

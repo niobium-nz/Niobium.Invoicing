@@ -20,7 +20,7 @@ public partial class InvoiceDomain
             throw Conflict("This endpoint requires the biller-scoped invoice layout.");
 
         InvoiceItem[] lines = await historyItems.ReadAsync(invoice, cancellationToken).ToArrayAsync(cancellationToken);
-        if (lines.Length == 0 || lines.Any(line => line.GetInvoiceID() != invoiceID)
+        if (lines.Any(line => line.GetInvoiceID() != invoiceID)
             || !invoice.MatchesIssuanceFingerprint(InvoiceContent.Fingerprint(invoice, lines)))
             throw Conflict("The selected lines do not match the committed invoice preparation.");
         // Preparation claims and completed line replacements change the parent ETag.
