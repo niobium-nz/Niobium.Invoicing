@@ -219,8 +219,9 @@ public sealed partial class DeployedInvoiceTests
             Assert.IsTrue(before.CreatedBy == actor, "The draft must record the authenticated account.");
             Assert.IsTrue(!String.IsNullOrWhiteSpace(before.ETag) && before.ETag != "*");
             using JsonDocument data = JsonDocument.Parse(before.DraftData);
-            Assert.IsTrue(McpBilleeWire.Selected.Field(data.RootElement, McpBilleeWire.Selected.Id).GetGuid() == ownedCustomer.ID,
-                "The draft must reference the fixture customer.");
+            Assert.AreEqual(ownedCustomer.ID, data.RootElement.GetProperty("customerId").GetGuid(),
+                "The private draft ABI must remain unchanged across the public wire rename.");
+            Assert.IsFalse(data.RootElement.TryGetProperty("billeeId", out _), "The public name must not change persisted draft JSON.");
             using HttpResponseMessage replay = await McpRequest(create, draftBearer, transport: transport);
             Assert.AreEqual(HttpStatusCode.OK, replay.StatusCode);
             using JsonDocument replayResponse = await McpMessage(replay);
@@ -238,8 +239,9 @@ public sealed partial class DeployedInvoiceTests
             using HttpResponseMessage saved = await McpRequest(retrieve, readBearer, transport: transport);
             Assert.AreEqual(HttpStatusCode.OK, saved.StatusCode);
             using JsonDocument savedResponse = await McpMessage(saved);
-            Assert.AreEqual(id, savedResponse.RootElement.GetProperty("result").GetProperty("structuredContent")
-                .GetProperty("draftId").GetGuid());
+            JsonElement savedContent = savedResponse.RootElement.GetProperty("result").GetProperty("structuredContent");
+            Assert.AreEqual(id, savedContent.GetProperty("draftId").GetGuid());
+            Assert.AreEqual(ownedCustomer.ID, McpBilleeWire.Selected.Field(savedContent.GetProperty("content"), McpBilleeWire.Selected.Id).GetGuid());
 
             if (otherReadBearer != null)
             {

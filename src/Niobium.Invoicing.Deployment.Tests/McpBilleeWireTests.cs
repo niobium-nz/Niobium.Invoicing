@@ -47,11 +47,20 @@ public sealed class McpBilleeWireTests
     {
         McpBilleeWire wire = McpBilleeWire.FromPolicy(version, grants);
         Assert.AreEqual(renamed, wire.Renamed);
-        wire.AssertDeployed(JsonSerializer.SerializeToElement(new { billeeWireVersion = wire.Version }));
+        wire.AssertDeployed(JsonSerializer.SerializeToElement(new { billeeWireVersion = wire.Version, privatePersistenceVersion = 1 }));
         Assert.ThrowsExactly<InvalidOperationException>(() => wire.AssertDeployed(
             JsonSerializer.SerializeToElement(new { billeeWireVersion = renamed ? 1 : 2 })));
         if (renamed)
+        {
             Assert.ThrowsExactly<InvalidOperationException>(() => wire.AssertDeployed(JsonSerializer.SerializeToElement(new {})));
+            foreach (JsonElement invalid in new[] {
+                JsonSerializer.SerializeToElement(new { billeeWireVersion = 2 }),
+                JsonSerializer.SerializeToElement(new { billeeWireVersion = 2, privatePersistenceVersion = 2 }),
+                JsonSerializer.SerializeToElement(new { billeeWireVersion = 2, privatePersistenceVersion = "1" }),
+                JsonSerializer.SerializeToElement(new { billeeWireVersion = 2, privatePersistenceVersion = true }),
+            })
+                Assert.ThrowsExactly<InvalidOperationException>(() => wire.AssertDeployed(invalid));
+        }
         else
             wire.AssertDeployed(JsonSerializer.SerializeToElement(new {}));
     }

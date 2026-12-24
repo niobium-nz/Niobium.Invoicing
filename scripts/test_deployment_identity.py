@@ -14,13 +14,13 @@ from uuid import uuid4
 import importlib.util
 ROOT = Path(__file__).resolve().parents[1]
 STAGED = ROOT / ".github/reviewed-pipelines"
-HELPER = STAGED / "deployment_identity.py" if STAGED.exists() else ROOT / "scripts/deployment_identity.py"
+HELPER = ROOT / "scripts/deployment_identity.py"
 spec = importlib.util.spec_from_file_location("staged_billee_publisher", HELPER)
 policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = STAGED / "azure-deploy.yml" if STAGED.exists() else ROOT / ".github/workflows/azure-deploy.yml"
+WORKFLOW = ROOT / ".github/workflows/azure-deploy.yml"
 OAUTH = "APPSETTING_INVOICEMCPOAUTHOPTIONS__"
 APPS = "APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__"
 CLIENT = OAUTH + "CLIENTS__0__"
