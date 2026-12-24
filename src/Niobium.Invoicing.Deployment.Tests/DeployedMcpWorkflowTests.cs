@@ -199,7 +199,10 @@ public sealed partial class DeployedInvoiceTests
                     string actualDocument = await ReadVisualLink(visualInvoice.GetProperty("htmlView"), issuedId.Value);
                     StringAssert.Contains(actualDocument, subject);
                     StringAssert.Contains(actualDocument, payment);
-                    Assert.IsFalse(actualDocument.Contains("Preview — not issued", StringComparison.Ordinal));
+                    StringAssert.Contains(actualDocument, "Tax Invoice");
+                    Assert.IsFalse(actualDocument.Contains("Invoice preview", StringComparison.Ordinal));
+                    Assert.IsFalse(actualDocument.Contains("Assigned when issued", StringComparison.Ordinal));
+                    StringAssert.Contains(actualDocument, parent.GetString(nameof(Invoice.Reference))!);
                     Assert.AreEqual(parent.ETag, (await Read(issuedId.Value, owner)).ETag,
                         "Biller view must not change the saved invoice or create a recipient token.");
                     await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table), parent.PartitionKey, parent.RowKey);
@@ -328,11 +331,11 @@ public sealed partial class DeployedInvoiceTests
             Uri url = new(link.GetProperty("url").GetString()!);
             Assert.AreEqual("https", url.Scheme);
             Assert.AreEqual("test.api.invoicing.niobium.co.nz", url.Host);
-            Assert.IsTrue(String.IsNullOrEmpty(url.Query) && String.IsNullOrEmpty(url.Fragment));
-            string[] segments = url.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            Assert.AreEqual(2, segments.Length);
-            Assert.AreEqual("invoice-views", segments[0]);
-            string handle = segments[1];
+            Assert.IsTrue(String.IsNullOrEmpty(url.Query));
+            Assert.AreEqual("/invoice-views", url.AbsolutePath);
+            Assert.AreEqual(44, url.Fragment.Length);
+            string handle = url.Fragment[1..];
+            Uri endpoint = new UriBuilder(url) { Fragment = String.Empty }.Uri;
             Assert.IsTrue(handle.Length == 43 && handle.All(c => Char.IsAsciiLetterOrDigit(c) || c is '-' or '_'));
             DateTimeOffset expires = link.GetProperty("expiresAt").GetDateTimeOffset();
             Assert.IsTrue(expires > DateTimeOffset.UtcNow && expires <= DateTimeOffset.UtcNow.AddMinutes(31));
@@ -347,14 +350,22 @@ public sealed partial class DeployedInvoiceTests
             Assert.AreEqual(invoiceId == null ? "preview" : "invoice", header.GetString("Kind"));
             Assert.IsTrue(ValidETag(header));
             using HttpClient browser = new(new HttpClientHandler { AllowAutoRedirect = false });
-            using HttpResponseMessage response = await browser.GetAsync(url);
+            using HttpResponseMessage opening = await browser.GetAsync(endpoint);
+            Assert.AreEqual(HttpStatusCode.OK, opening.StatusCode);
+            string bootstrap = await opening.Content.ReadAsStringAsync();
+            StringAssert.Contains(bootstrap, "location.hash");
+            StringAssert.Contains(bootstrap, "form.method = 'post'");
+            Assert.IsFalse(bootstrap.Contains(handle, StringComparison.Ordinal));
+            using HttpResponseMessage response = await browser.PostAsync(endpoint,
+                new FormUrlEncodedContent(new Dictionary<string, string> { ["handle"] = handle }));
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
             Assert.AreEqual("text/html", response.Content.Headers.ContentType?.MediaType);
             Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
             Assert.AreEqual("no-referrer", response.Headers.GetValues("Referrer-Policy").Single());
             string document = await response.Content.ReadAsStringAsync();
             string tampered = (handle[0] == 'A' ? "B" : "A") + handle[1..];
-            using HttpResponseMessage rejected = await browser.GetAsync(new Uri(url, tampered));
+            using HttpResponseMessage rejected = await browser.PostAsync(endpoint,
+                new FormUrlEncodedContent(new Dictionary<string, string> { ["handle"] = tampered }));
             Assert.AreEqual(HttpStatusCode.NotFound, rejected.StatusCode);
             Assert.AreEqual(header.ETag, (await cache.GetEntityAsync<TableEntity>(shard, digest + ".h")).Value.ETag);
             return document;

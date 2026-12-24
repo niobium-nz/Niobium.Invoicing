@@ -78,7 +78,9 @@ internal sealed class InvoiceVisualLinkService(IInvoiceVisualLinkStore store, HT
             throw new InvalidOperationException("The invoice-view public base URL is not configured.");
         UriBuilder url = new(endpoint)
         {
-            Path = endpoint.AbsolutePath.TrimEnd('/') + "/invoice-views/" + handle
+            Path = endpoint.AbsolutePath.TrimEnd('/') + "/invoice-views",
+            // Browser fragments never enter the HTTP request URL or referrer.
+            Fragment = handle
         };
         return url.Uri.AbsoluteUri;
     }
