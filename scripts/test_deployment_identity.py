@@ -14,13 +14,13 @@ from uuid import uuid4
 import importlib.util
 ROOT = Path(__file__).resolve().parents[1]
 STAGED = ROOT / ".github/reviewed-pipelines"
-HELPER = ROOT / "scripts/deployment_identity.py"
+HELPER = STAGED / "deployment_identity.py" if STAGED.exists() else ROOT / "scripts/deployment_identity.py"
 spec = importlib.util.spec_from_file_location("staged_billee_publisher", HELPER)
 policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github/workflows/azure-deploy.yml"
+WORKFLOW = STAGED / "azure-deploy.yml" if STAGED.exists() else ROOT / ".github/workflows/azure-deploy.yml"
 OAUTH = "APPSETTING_INVOICEMCPOAUTHOPTIONS__"
 APPS = "APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__"
 CLIENT = OAUTH + "CLIENTS__0__"
@@ -129,12 +129,17 @@ class ApplicationSettingsTests(unittest.TestCase):
         with patch.object(policy, "manifest_version", return_value=2), patch.object(policy, "fence_closed", return_value=True):
             with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout='{"count":0,"next":{}}')) as command:
                 policy.guard_billee_cutover(env)
-                self.assertEqual(4, command.call_count)
+                self.assertEqual(1, command.call_count)
                 for call in command.call_args_list:
                     self.assertNotIn("fixture-key", call.args[0])
                     self.assertEqual("fixture-key", call.kwargs["env"]["AZURE_STORAGE_KEY"])
                     self.assertNotIn("AZURE_STORAGE_CONNECTION_STRING", call.kwargs["env"])
-                self.assertIn("CreationFingerprint gt ''", command.call_args_list[-1].args[0])
+                argv = command.call_args.args[0]
+                self.assertEqual("CustomerDisablement", argv[argv.index("--table-name") + 1])
+                self.assertNotIn("--filter", argv)
+                self.assertEqual("query", argv[3])
+                for valid_table in ("InvoiceDraft", "InvoiceIssueOperation", "Billee"):
+                    self.assertNotIn(valid_table, argv)
             for body in ('{"count":1,"next":{}}','{"count":0,"next":{"next":"a"}}','{"count":0}','bad'):
                 with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=body)) as command:
                     with self.assertRaises(SystemExit):
@@ -149,9 +154,13 @@ class ApplicationSettingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             manifest = Path(directory) / "wire.json"
             self.assertEqual(1, policy.manifest_version(manifest))
-            manifest.write_text('{"billeeWireVersion":2}')
+            manifest.write_text('{"billeeWireVersion":2,"privatePersistenceVersion":1}')
             self.assertEqual(2, policy.manifest_version(manifest))
-            for bad in ('{"billeeWireVersion":1}','{"billeeWireVersion":"2"}','{"billeeWireVersion":true}','{"billeeWireVersion":2,"x":0}','[]'):
+            for bad in ('{"billeeWireVersion":1}','{"billeeWireVersion":"2"}','{"billeeWireVersion":true}',
+                        '{"billeeWireVersion":2}', '{"billeeWireVersion":2,"privatePersistenceVersion":2}',
+                        '{"billeeWireVersion":2,"privatePersistenceVersion":true}',
+                        '{"billeeWireVersion":2,"privatePersistenceVersion":"1"}',
+                        '{"billeeWireVersion":2,"privatePersistenceVersion":1,"x":0}','[]'):
                 manifest.write_text(bad)
                 with self.assertRaises(SystemExit):
                     policy.manifest_version(manifest)
@@ -175,7 +184,10 @@ class ApplicationSettingsTests(unittest.TestCase):
 
     def test_deployed_identity_requires_exact_version_and_commit(self):
         for body, expected in (
-            ({"status":"ready","commit":"a"*40,"billeeWireVersion":2}, (2,"a"*40)),
+            ({"status":"ready","commit":"a"*40,"billeeWireVersion":2,"privatePersistenceVersion":1}, (2,"a"*40)),
+            ({"status":"ready","commit":"a"*40,"billeeWireVersion":2}, None),
+            ({"status":"ready","commit":"a"*40,"billeeWireVersion":2,"privatePersistenceVersion":2}, None),
+            ({"status":"ready","commit":"a"*40,"billeeWireVersion":2,"privatePersistenceVersion":True}, None),
             ({"status":"ready","commit":"a"*40}, (1,"a"*40)),
             ({"status":"ready","commit":"a"*40,"billeeWireVersion":"2"}, None),
             ({"status":"starting","commit":"a"*40}, None),

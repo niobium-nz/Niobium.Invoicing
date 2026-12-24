@@ -100,8 +100,8 @@ jobs:
             } catch (error) {
               if (error.status !== 404) throw error;
             }
-            if (manifest !== undefined && (!manifest || Object.keys(manifest).length !== 1 ||
-                manifest.billeeWireVersion !== 2))
+            if (manifest !== undefined && (!manifest || Object.keys(manifest).length !== 2 ||
+                manifest.billeeWireVersion !== 2 || manifest.privatePersistenceVersion !== 1))
               throw new Error('Invalid MCP wire manifest.');
             core.setOutput('wire-version', manifest === undefined ? '1' : '2');
             core.setOutput('sha', trustedSha);
