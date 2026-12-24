@@ -263,7 +263,7 @@ For a one-off legacy-table transfer:
 
 This is an operator runbook boundary; normal MCP and Portal requests must never
 perform cross-biller ownership changes. There is no runtime account-merge
-endpoint. Keep operation-specific customer data and backup keys out of Git.
+endpoint. Keep operation-specific business data and backup keys out of Git.
 
 ## Register a biller
 
