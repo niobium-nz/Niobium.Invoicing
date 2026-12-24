@@ -45,7 +45,10 @@ A published plugin can deliver a staged OAuth configuration update through the
 [client's in-chat reconnect prompt](https://developers.openai.com/plugins/deploy/submission#update-your-mcp-server)
 when a user next needs authorization; it does not require reinstalling the plugin.
 The resource's 401 discovery challenge lets the client initiate sign-in, but does
-not itself replace cached schemas or guarantee silent consent.
+not itself replace cached schemas or guarantee silent consent. This was a
+one-time owner-approved breaking terminology correction before customer-facing
+release, not the default upgrade model. Keep the new permission identifier
+stable for unchanged semantics; see the [plugin update runbook](authentication-rollout.md#chatgpt-mcp-plugin-updates).
 
 ## One-time transition
 
