@@ -14,7 +14,7 @@ internal sealed partial class InvoiceMcpTools
     internal const string IssueTool = "issue_invoice";
 
     [McpServerTool(Name = "preview_invoice_issue", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Review editable billing details and exact totals for a selected customer before issuing. Nothing is saved.")]
+    [Description("Review editable billing details and exact totals for a selected billee before issuing. Nothing is saved.")]
     public static async Task<InvoiceIssueQuote> PreviewIssueAsync(InvoiceIssueInput input,
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
     {
@@ -26,7 +26,7 @@ internal sealed partial class InvoiceMcpTools
         }
         catch (ApplicationException failure) when (failure.ErrorCode is 400 or 403 or 404 or 409)
         {
-            throw new McpException("The selected customer or billing details are unavailable or invalid.");
+            throw new McpException("The selected billee or billing details are unavailable or invalid.");
         }
     }
 
@@ -48,7 +48,7 @@ internal sealed partial class InvoiceMcpTools
         }
         catch (ApplicationException failure) when (failure.ErrorCode is 400 or 403 or 404)
         {
-            throw new McpException("MCP issuance is unavailable here, or the invoice or customer is invalid.");
+            throw new McpException("MCP issuance is unavailable here, or the invoice or billee is invalid.");
         }
         catch (ApplicationException failure) when (failure.ErrorCode == 409)
         {

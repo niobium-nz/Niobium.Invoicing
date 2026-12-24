@@ -51,7 +51,7 @@ verification for biller-managed links requires a TEST signing key.
 The owner approved a 90-day lifetime for new and replacement links on
 4 December 2026 (Pacific/Auckland), measured from their committed issue
 time. The owning biller can revoke or replace a managed link and share
-the replacement through their usual customer channel. An explicit
+the replacement through their usual billee channel. An explicit
 stored version selects managed validation. Existing saved tokens
 continue through the legacy matcher.
 For managed links, validation requires the committed generation, a matching

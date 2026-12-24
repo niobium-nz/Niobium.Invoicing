@@ -56,9 +56,9 @@ public sealed partial class InvoiceMcpOAuthBrowser
         string[] granted = scopes.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         List<string> actions = [];
         if (granted.Contains(InvoiceMcpScopePolicy.Directory, StringComparer.Ordinal))
-            actions.Add("<li>Browse your customers and saved invoices, and preview issuance.</li>");
+            actions.Add("<li>Browse your billees and saved invoices, and preview issuance.</li>");
         if (granted.Contains(InvoiceMcpScopePolicy.Customers, StringComparer.Ordinal))
-            actions.Add("<li>Create, update and disable your customers.</li>");
+            actions.Add("<li>Create, update and disable your billees.</li>");
         if (granted.Contains(InvoiceMcpScopePolicy.Issue, StringComparer.Ordinal))
             actions.Add("<li>Issue invoices. This does not send them or collect payments.</li>");
         return actions.Count == 0 ? String.Empty

@@ -93,7 +93,7 @@ from the invoice. The separate projection protects those facts during receipt
 redelivery and lets existing invoice writers retain their current schema.
 
 The authenticated status may include a `notification` object with `submittedAt`,
-`lastDelayedAt`, `lastFailureAt` and `lastFailure`. The existing saved customer
+`lastDelayedAt`, `lastFailureAt` and `lastFailure`. The existing saved billee
 link and public HTML continue to use the invoice's cancellation and token rules.
 
 Definitive submission failure evidence adds `TemplateMissing` and

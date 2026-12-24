@@ -2,13 +2,13 @@
 
 Niobium.Invoicing calculates and issues invoices, renders them as HTML, and queues email notifications through the separate Niobium.Notification service. It is a .NET 10 Azure Functions application with shared C# contracts.
 
-Small businesses can issue invoices over HTTP or through a trusted Service Bus producer. [Four MCP tools](docs/invoice-mcp.md) support status, previews and saved drafts. Invoicing records delivery receipts and manual payments. The owner deferred payment processor integration. Accounting is outside the service boundary. See the [product and capability map](docs/product.md).
+Small businesses can issue invoices over HTTP or through a trusted Service Bus producer. [MCP tools](docs/invoice-mcp.md) support status, previews, saved drafts, billee management and invoice issuance/browsing. Invoicing records delivery receipts and manual payments. The owner deferred payment processor integration. Accounting is outside the service boundary. See the [product and capability map](docs/product.md).
 
 [Register a biller](docs/identity-business-binding.md) · [Configure a deployment](docs/environment-configuration.md) · [Connect ChatGPT](docs/authentication-rollout.md) · [Check what actually ran](docs/implementation-progress.md#public-registration-verification)
 
 Each management group uses one logical Niobium.Identity application. Anyone authenticated for that application can register their own biller for free. The same rule applies in TEST and PROD. A deployment can have registration available with ChatGPT sign-in disabled.
 
-An invoicing **tenant** is a management group containing biller businesses. Each biller belongs to exactly one group and invoices its own customers, called **billees**. In Notification, the sender tenant corresponds to the invoicing biller, not the management group.
+An invoicing **tenant** is a management group containing biller businesses. Each biller belongs to exactly one group and invoices its own **billees** (the recipients of its invoices). In Notification, the sender tenant corresponds to the invoicing biller, not the management group.
 
 ## Repository map
 

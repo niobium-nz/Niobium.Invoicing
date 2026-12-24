@@ -165,6 +165,16 @@ public sealed class InvoiceMcpHttpTests
             string name = tool.GetProperty("name").GetString()!;
             bool readOnly = BaselineTools.Contains(name) || DirectoryTools.Contains(name);
             Assert.AreEqual(readOnly, tool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
+            // The domain language is Billee; existing connected clients still
+            // use the same tool and input schema names.
+            if (name == "list_customers" || name is "get_customer" or "create_customer" or "update_customer" or "disable_customer")
+                StringAssert.Contains(tool.GetProperty("description").GetString()!, "billee");
+            if (name is "get_customer" or "create_customer" or "update_customer" or "disable_customer" or "list_invoices" or "preview_invoice_draft")
+            {
+                JsonElement arguments = tool.GetProperty("inputSchema").GetProperty("properties");
+                Assert.IsTrue(arguments.TryGetProperty("customerId", out _));
+                Assert.IsFalse(arguments.TryGetProperty("billeeId", out _));
+            }
         }
     }
 
@@ -174,9 +184,9 @@ public sealed class InvoiceMcpHttpTests
     [DataRow("list_invoices", CustomerRole, "permission to browse")]
     [DataRow("get_invoice", IssueRole, "permission to browse")]
     [DataRow("preview_invoice_issue", IssueRole, "permission to browse")]
-    [DataRow("create_customer", DirectoryRole, "permission to manage customers")]
-    [DataRow("update_customer", DraftRole, "permission to manage customers")]
-    [DataRow("disable_customer", IssueRole, "permission to manage customers")]
+    [DataRow("create_customer", DirectoryRole, "permission to manage billees")]
+    [DataRow("update_customer", DraftRole, "permission to manage billees")]
+    [DataRow("disable_customer", IssueRole, "permission to manage billees")]
     [DataRow("issue_invoice", CustomerRole + " " + DirectoryRole, "permission to issue invoices")]
     public async Task A_direct_MCP_call_is_denied_before_argument_binding_without_its_own_permission(
         string name, string additionalScopes, string permission)

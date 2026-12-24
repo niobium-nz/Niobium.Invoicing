@@ -16,7 +16,7 @@ The package/source mapping remains in [framework provenance](niobium-integration
 form a rich `GenericDomain<Invoice>`. They own validation, preparation, frozen
 content and conditional transitions. Invoice and line contracts are stored snapshots;
 the presence of POCOs does not mean the design is anemic. Keep meaningful mutations
-on the domain, and let flows coordinate the biller/customer domains and messaging.
+on the domain, and let flows coordinate the biller/billee domains and messaging.
 
 [InvoiceItemDomain](../src/Niobium.Invoicing.Core/Domains/InvoiceItemDomain.cs)
 keeps line persistence behind `IRepository`. Application business logic should not

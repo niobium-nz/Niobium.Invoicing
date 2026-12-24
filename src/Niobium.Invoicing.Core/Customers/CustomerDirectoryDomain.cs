@@ -3,7 +3,7 @@ using Azure;
 
 namespace Niobium.Invoicing.Customers;
 
-/// <summary>Owns the customer lifecycle and its persistence. The caller establishes biller ownership before invoking this domain.</summary>
+/// <summary>Owns the billee lifecycle and its persistence. The caller establishes biller ownership before invoking this domain.</summary>
 internal sealed class CustomerDirectoryDomain(IRepository<Billee> customers, CustomerDisablementStore disablements, TimeProvider clock)
 {
     internal async Task<CustomerMutationReceipt> CreateAsync(Guid biller, Guid tenant, Guid actor, Guid customerId,
@@ -141,7 +141,7 @@ internal sealed class CustomerDirectoryDomain(IRepository<Billee> customers, Cus
 
     internal static string RequireVersion(Billee row) => ValidVersion(row.ETag) ? row.ETag! : throw Conflict();
     private static bool ValidVersion(string? value) => !String.IsNullOrWhiteSpace(value) && value.Length <= 256 && value != "*";
-    private static ApplicationException Conflict() => new(InternalError.Conflict, "Customer ID or version conflict. Read the customer before retrying.");
-    private static ApplicationException Unavailable() => new(InternalError.NotFound, "The customer directory or record is unavailable to this biller.");
-    private static ApplicationException Invalid() => new(InternalError.BadRequest, "Check the customer ID, version and directory input.");
+    private static ApplicationException Conflict() => new(InternalError.Conflict, "Billee ID or version conflict. Read the billee before retrying.");
+    private static ApplicationException Unavailable() => new(InternalError.NotFound, "The billee directory or record is unavailable to this biller.");
+    private static ApplicationException Invalid() => new(InternalError.BadRequest, "Check the billee ID, version and directory input.");
 }

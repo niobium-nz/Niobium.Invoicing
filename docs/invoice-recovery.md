@@ -10,8 +10,8 @@ share an item partition; this change does not resolve B05.
 ## Preparation and freeze
 
 `UpsertFlow` loads the stored invoice and items before mutation. New invoices
-snapshot profile/customer data once. Existing invoices preserve the biller and
-customer snapshot unless an explicit customer update is supplied before freeze.
+snapshot profile/billee data once. Existing invoices preserve the biller and
+billee snapshot unless an explicit billee update is supplied before freeze.
 Null display overrides use the original stored defaults, not a new live profile.
 
 | Persisted state | Meaning | Allowed next action |

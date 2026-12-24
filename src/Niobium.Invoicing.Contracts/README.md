@@ -4,9 +4,9 @@ Shared .NET 10 invoice models, requests, commands, key helpers and arithmetic in
 
 ## Contents and use
 
-- `Biller`, `Billee`, `Billable`: issuer profile, customer and catalog contracts.
+- `Biller`, `Billee`, `Billable`: issuer profile, billee and catalog contracts.
 - `Invoice`, `InvoiceItem`, `InvoiceCycle`: snapshots, line items and billing-period presentation.
-- `IssueInvoiceRequest`, `IssueInvoiceCommand`: HTTP flow input and private queue input with embedded customer data.
+- `IssueInvoiceRequest`, `IssueInvoiceCommand`: HTTP flow input and private queue input with embedded billee data.
 - `InvoiceExtensions`: subtotal, tax and tax-inclusive final-total calculations.
 
 Consumers should select a compatible published version of `Niobium.Invoicing.Contracts` explicitly. Its declared framework dependencies are Niobium.Abstractions/Helper 4.0.61 and Niobium.Profile/Finance 4.0.60 at the [analyzed baseline](../../docs/README.md). Package availability and consumer compatibility were not tested by this documentation task.

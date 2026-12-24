@@ -17,7 +17,7 @@ namespace Niobium.Invoicing.Server;
 public class IssueInvoiceCommandConsumer(IssueFlow flow, ILogger<IssueInvoiceCommandConsumer> logger, InvoiceQueueTelemetry telemetry)
 {
     /// <summary>
-    /// Parses and normalizes a trusted invoice command, then runs issuance with its embedded customer.
+    /// Parses and normalizes a trusted invoice command, then runs issuance with its embedded billee.
     /// </summary>
     /// <param name="message">Received Service Bus message containing direct command JSON.</param>
     /// <param name="cancellationToken">Token forwarded to supported asynchronous operations.</param>

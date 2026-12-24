@@ -72,7 +72,7 @@ A synthetic generic framework error shape is `{"code":404,"message":"Biller does
 
 ## Safe contract construction example
 
-This is an offline construction example, not a live request or proof of valid service configuration. Replace the synthetic identities only in an approved isolated environment; biller profile, customer record and matching principal must exist. Generating IDs at execution time avoids teaching callers to replay an expired timestamp example.
+This is an offline construction example, not a live request or proof of valid service configuration. Replace the synthetic identities only in an approved isolated environment; biller profile, billee record and matching principal must exist. Generating IDs at execution time avoids teaching callers to replay an expired timestamp example.
 
 ```csharp
 using Niobium.Finance;
@@ -119,7 +119,7 @@ This historical GET has side effects. Invoke it deliberately for authorized debu
 
 ## Read-only debug invoice view
 
-Q27 adds `DebugInvoice`, `GET /debug/<BILLER_GUID>/invoices/<INVOICE_ID>`, with the existing Functions authorization model. Supply a valid key for this function (or an existing host key) in `x-functions-key`; no `/api` prefix, body, bearer token or invoice-link token is required. Use the reverse-timestamp invoice ID. A bearer token alone does not grant access. Keys are privileged operational credentials across billers, not customer-facing links; keep them out of URLs and logs.
+Q27 adds `DebugInvoice`, `GET /debug/<BILLER_GUID>/invoices/<INVOICE_ID>`, with the existing Functions authorization model. Supply a valid key for this function (or an existing host key) in `x-functions-key`; no `/api` prefix, body, bearer token or invoice-link token is required. Use the reverse-timestamp invoice ID. A bearer token alone does not grant access. Keys are privileged operational credentials across billers, not invoice-recipient links; keep them out of URLs and logs.
 
 The endpoint renders saved draft or frozen invoice data using the same HTML encoding and template as public viewing. It returns 200 `text/html` with `Cache-Control: no-store`. Empty biller/nonpositive ID and missing invoices return 404; other domain/rendering errors propagate through the existing middleware. It never generates or exposes a saved link token, freezes an invoice, changes storage, or sends a notification. A draft remains editable after debug viewing.
 

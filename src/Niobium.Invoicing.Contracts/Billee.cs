@@ -1,7 +1,7 @@
 namespace Niobium.Invoicing;
 
 /// <summary>
-/// Customer data scoped to a biller and copied into invoice snapshots.
+/// Billee data scoped to a biller and copied into invoice snapshots.
 /// </summary>
 public class Billee : ITrackable
 {
@@ -15,7 +15,7 @@ public class Billee : ITrackable
     }
 
     /// <summary>
-    /// Customer identifier within the biller partition, mapped to the row key.
+    /// Billee identifier within the biller partition, mapped to the row key.
     /// </summary>
     [EntityKey(EntityKeyKind.RowKey)]
     public Guid ID
@@ -110,7 +110,7 @@ public class Billee : ITrackable
     }
 
     /// <summary>
-    /// Customer display name copied to new invoices and notification destination display name.
+    /// Billee display name copied to new invoices and notification destination display name.
     /// </summary>
     public required string Name
     {
@@ -150,7 +150,7 @@ public class Billee : ITrackable
     }
 
     /// <summary>
-    /// Optional customer messaging contact; unused by current invoice flows.
+    /// Optional billee messaging contact; unused by current invoice flows.
     /// </summary>
     public string? InstantMessaging
     {
@@ -158,7 +158,7 @@ public class Billee : ITrackable
     }
 
     /// <summary>
-    /// Optional customer telephone contact; not copied into invoice biller contact fields.
+    /// Optional billee telephone contact; not copied into invoice biller contact fields.
     /// </summary>
     public string? Phone
     {
@@ -199,7 +199,7 @@ public class Billee : ITrackable
     }
 
     /// <summary>
-    /// Formats the owning biller as the customer-table partition key.
+    /// Formats the owning biller as the billee-table partition key.
     /// </summary>
     /// <param name="biller">Issuing biller identifier.</param>
     /// <returns>The GUID key using the active Niobium GUID-format convention.</returns>
@@ -209,9 +209,9 @@ public class Billee : ITrackable
     }
 
     /// <summary>
-    /// Formats a customer identifier as its table row key.
+    /// Formats a billee identifier as its table row key.
     /// </summary>
-    /// <param name="billee">Customer identifier within the owning biller partition.</param>
+    /// <param name="billee">Billee identifier within the owning biller partition.</param>
     /// <returns>The GUID key using the active Niobium GUID-format convention.</returns>
     public static string BuildRowKey(Guid billee)
     {

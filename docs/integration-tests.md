@@ -16,7 +16,7 @@ HTTP loopback emulator endpoint is allowed. It uses the published Azurite accoun
 key and creates three tables with a random `InvTest` prefix. Cleanup deletes only
 those tables. Real Server/Core registration and Niobium Table adapters are used;
 profile lookup and outgoing notification transport are controlled test boundaries.
-No shared Azure account, live customer data, queue or email provider is accessed.
+No shared Azure account, live biller or billee data, queue or email provider is accessed.
 
 The storage cases cover create/edit/read ETags, stale rejection, competing
 preparation claims, repair of a known partial item set, frozen exact replay,
@@ -114,7 +114,7 @@ restore receipts. The separately scheduled aged-copy rehearsal uses the legacy
 layout.
 
 The TEST issuance pilot case starts with a fresh invoice ID and a temporary
-customer for the configured TEST biller. It issues through the regular HTTP
+billee for the configured TEST biller. It issues through the regular HTTP
 endpoint and checks the scoped row, committed history and empty legacy
 partition. When both reference settings are absent, the same test verifies
 the first physical line write from a preselected scoped synthetic draft.
@@ -264,11 +264,11 @@ Q26 restores the historical key-guarded debug endpoint. The separately reviewed 
 
 Q27 adds six deployed debug-view cases: missing/invalid keys and bearer-only requests return 401; a valid existing test key renders tokenless drafts and frozen invoices without changing invoice/item ETags, token, issuance state or enqueue acknowledgement; missing invoices return 404. Responses must be HTML with `Cache-Control: no-store` and preserve HTML encoding. Tests verify that public token checks remain mandatory even with a function key, saved links still work, drafts stay editable and frozen updates remain rejected. These cases reuse the test-only key reader and existing resources; they do not send additional notifications. Local component tests also execute the handler results and exercise reads through the pinned Table adapter against disposable Azurite.
 
-Cleanup tracks an invoice only after its creation succeeds, checks its run-specific customer identity before deletion, and uses its current ETag. A rejected or uncertain creation never schedules an existing row for deletion. The collision case verifies HTTP 409 from real Table storage, an unchanged invoice ETag and no additional cleanup claim.
+Cleanup tracks an invoice only after its creation succeeds, checks its run-specific billee identity before deletion, and uses its current ETag. A rejected or uncertain creation never schedules an existing row for deletion. The collision case verifies HTTP 409 from real Table storage, an unchanged invoice ETag and no additional cleanup claim.
 
 A newly seeded reference is tracked as temporary until HTTP issuance returns success. Failed issuance immediately cleans that owned seed even if class initialization fails before framework cleanup. Only a successfully issued reference is removed from temporary tracking. Two deployed cases verify the retained/removed records through real Table storage, then remove their own temporary reference-case data. The outer deployed-test step permits 30 minutes: the health, two queue-processing, notification and read-only waits alone can consume about 15 minutes, so the former 10-minute timeout could terminate the process before cleanup. Abrupt runner termination can still prevent cleanup; this is not an atomic fixture lifecycle.
 
-Store the approved mailbox in the test environment secret `TEST_NOTIFICATION_RECIPIENT`. Supply `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` together. Only test runners receive these values. The Identity exchange tests use each authenticated user’s own synthetic data. A working downstream Invoice template for that biller is still necessary for actual email delivery; this suite does not invent a Notification template. Tests use synthetic recipient/customer data and snapshot fixtures; provider receipt handling is verified separately.
+Store the approved mailbox in the test environment secret `TEST_NOTIFICATION_RECIPIENT`. Supply `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` together. Only test runners receive these values. The Identity exchange tests use each authenticated user’s own synthetic data. A working downstream Invoice template for that biller is still necessary for actual email delivery; this suite does not invent a Notification template. Tests use synthetic recipient/billee data and snapshot fixtures; provider receipt handling is verified separately.
 
 The suite checks the generated invoice key for existing delivery evidence before
 claiming the test fixture. It records the two cases that attempt an approved
@@ -594,7 +594,7 @@ Production environment configuration is **required**: variables `TEST_INVOICE_BI
 python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json
 ```
 
-The route allowlist permits only GET health and invoice HTML reads on the configured service origin. Redirects, all other routes and all non-GET methods are rejected before network access. Five checks require the exact deployed merge SHA, missing-invoice behavior, missing-token behavior, successful existing test-invoice HTML and wrong-token rejection. Reports omit tokens, response content and customer fields. All five checks from the same client run inside the feature HTTP integration case, while its valid temporary test invoice still exists; local tests exercise write/route/redirect rejection and missing required fixture configuration.
+The route allowlist permits only GET health and invoice HTML reads on the configured service origin. Redirects, all other routes and all non-GET methods are rejected before network access. Five checks require the exact deployed merge SHA, missing-invoice behavior, missing-token behavior, successful existing test-invoice HTML and wrong-token rejection. Reports omit tokens, response content and billee fields. All five checks from the same client run inside the feature HTTP integration case, while its valid temporary test invoice still exists; local tests exercise write/route/redirect rejection and missing required fixture configuration.
 
 ## Remaining coverage and evidence
 
@@ -611,6 +611,6 @@ records the limits of each result.
 
 ### Synthetic sign-in budget for scoped MCP acceptance
 
-The private TEST email-code provider [permits five challenges per mailbox in an hour](https://github.com/niobium-nz/Niobium.Identity/blob/7afabbc384c4aa7b05f20d99b7f5d46d4ca338bd/src/Niobium.Identity.API.Core/Login.Email.cs#L62-L75). The fully opted-in first biller spends one code on initial read-only sign-in, three on independent directory/customer/issue grants, and one on the legacy draft sign-in (or read-only sign-in when drafts are disabled). It verifies first issuance through MCP rather than spending a sixth code to repeat a backend-only exchange. Normal baseline and dedicated exchange tests still exercise application-token issuance. The second equally authorized biller's grant is used to verify its own independently labeled records at matching IDs, not to work around a code limit.
+The private TEST email-code provider [permits five challenges per mailbox in an hour](https://github.com/niobium-nz/Niobium.Identity/blob/7afabbc384c4aa7b05f20d99b7f5d46d4ca338bd/src/Niobium.Identity.API.Core/Login.Email.cs#L62-L75). The fully opted-in first biller spends one code on initial read-only sign-in, three on independent directory/billee/issue grants, and one on the legacy draft sign-in (or read-only sign-in when drafts are disabled). It verifies first issuance through MCP rather than spending a sixth code to repeat a backend-only exchange. Normal baseline and dedicated exchange tests still exercise application-token issuance. The second equally authorized biller's grant is used to verify its own independently labeled records at matching IDs, not to work around a code limit.
 
-An earlier TEST run completed the actual customer-to-invoice journey and then failed during legacy sign-in; its Invoicing 503 correlated with Identity 429 responses. Do not rotate accounts just to evade limits, increase Identity settings, or mistake that partial run for a full pass.
+An earlier TEST run completed the actual billee-to-invoice journey and then failed during legacy sign-in; its Invoicing 503 correlated with Identity 429 responses. Do not rotate accounts just to evade limits, increase Identity settings, or mistake that partial run for a full pass.

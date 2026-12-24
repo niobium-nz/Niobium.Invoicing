@@ -12,9 +12,9 @@ Niobium.Identity owns the shared authentication, assertion and Profile contracts
 
 ## Fixed design decisions
 
-Invoicing is the OAuth authorization server for its MCP resource. Identity is the headless central authentication/profile service, not an Entra account-mapping layer for customers. Invoicing owns any interactive login surface and uses Identity APIs to authenticate and complete challenges. It statically registers MCP clients, validates exact callbacks, supports Authorization Code with S256 PKCE, and issues its own resource-restricted access tokens. It also owns its RFC 8693 service exchange endpoint.
+Invoicing is the OAuth authorization server for its MCP resource. Identity is the headless central authentication/profile service, not an Entra account-mapping layer for interactive billers. Invoicing owns any interactive login surface and uses Identity APIs to authenticate and complete challenges. It statically registers MCP clients, validates exact callbacks, supports Authorization Code with S256 PKCE, and issues its own resource-restricted access tokens. It also owns its RFC 8693 service exchange endpoint.
 
-There is no separate interactive scope-consent page. Requested permissions are bounded automatically by client, resource and user policy. Unknown clients are rejected; neither dynamic client registration nor client-metadata-document registration is added. Entra remains in the **workload** path for Identity Profile and Azure infrastructure, not as an end-customer login requirement.
+There is no separate interactive scope-consent page. Requested permissions are bounded automatically by client, resource and user policy. Unknown clients are rejected; neither dynamic client registration nor client-metadata-document registration is added. Entra remains in the **workload** path for Identity Profile and Azure infrastructure, not as an interactive biller login requirement.
 
 ## Browser authorization sequence
 
@@ -154,15 +154,15 @@ flowchart TD
 For OAuth, the principal receives only the permissions from the scoped token.
 A draft-capable user signing in with the read scope alone cannot save drafts.
 The [optional biller workflow scopes](mcp-workflow-authorization.md) separately
-grant directory access, customer management, and issuance. Historical grants
+grant directory access, billee management, and issuance. Historical grants
 are unchanged.
 
 | Tool | Minimum grant and business restriction |
 | --- | --- |
 | `get_invoice_status` | Read; stored invoice belongs to the authorized biller and management group |
-| `preview_invoice_draft` | Read; calculation uses an authorized biller profile and customer, without issuing or sending an invoice |
+| `preview_invoice_draft` | Read; calculation uses an authorized biller profile and billee, without issuing or sending an invoice |
 | `get_invoice_draft` | Read; draft ownership matches the authorized service identity |
-| `create_invoice_draft` | Read and draft; preserve owned customer validation and existing idempotency/conflict behavior |
+| `create_invoice_draft` | Read and draft; preserve owned billee validation and existing idempotency/conflict behavior |
 
 Do not automatically add an unrequested read or draft scope. Reject an unusable/empty grant or require a new valid request. Listing fewer tools is not sufficient authorization; calls must independently enforce the granted permission and business ownership. Sending, cancellation and payment remain outside these tools' approved authority. Do not broaden them through the authentication migration.
 
@@ -269,11 +269,12 @@ See [OAuth refresh grants](https://www.rfc-editor.org/rfc/rfc6749#section-6),
 [refresh token protection](https://www.rfc-editor.org/rfc/rfc9700#section-4.14)
 and [token revocation](https://www.rfc-editor.org/rfc/rfc7009).
 
-## Profile and customer Entra separation
+<a id="profile-and-customer-entra-separation"></a>
+## Profile and interactive biller Entra separation
 
 [DependencyModule.AddInvoicing](../src/Niobium.Invoicing.Server/DependencyModule.cs) already selects `AddProfile(useServicePrincipalAuthentication: true)`. Preserve that workload path and follow the [canonical Profile trust guide](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/profile-workload-trust.md). Validate the Invoicing user locally, then make an independently authorized server-to-server call. Never forward the incoming Invoicing bearer token to Identity.
 
-The MCP endpoint no longer loads customer Entra mappings or registers a
-customer Entra bearer handler. Keep managed identities, workload Entra
+The MCP endpoint no longer loads interactive biller Entra mappings or registers a
+interactive biller Entra bearer handler. Keep managed identities, workload Entra
 authentication and Azure deployment credentials. The [migration checklist](authentication-rollout.md)
 covers verification before deploying this change.

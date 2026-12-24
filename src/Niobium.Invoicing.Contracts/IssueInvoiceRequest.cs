@@ -42,7 +42,7 @@ public class IssueInvoiceRequest
     }
 
     /// <summary>
-    /// Customer row identifier used when no embedded billee is supplied.
+    /// Billee row identifier used when no embedded billee is supplied.
     /// </summary>
     public required Guid BilleeID
     {

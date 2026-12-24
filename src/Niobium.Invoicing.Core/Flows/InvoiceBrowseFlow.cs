@@ -17,7 +17,7 @@ public sealed class InvoiceBrowseFlow(IRepository<Invoice> invoices, IDomainRepo
     {
         int size = pageSize ?? DefaultPageSize;
         if (biller == Guid.Empty || tenant == Guid.Empty || customerId == Guid.Empty || size is < 1 or > MaximumPageSize)
-            throw new ApplicationException(InternalError.BadRequest, "Use an optional customer ID and page size from 1 to 50.");
+            throw new ApplicationException(InternalError.BadRequest, "Use an optional billee ID and page size from 1 to 50.");
 
         DirectoryCursor.Binding context = new(DirectoryCursor.Kind.Invoice, biller, tenant, customerId, size);
         string? providerCursor = continuation == null ? null

@@ -5,7 +5,7 @@ using Niobium.Invoicing.Authentication;
 
 namespace Niobium.Invoicing.Customers;
 
-/// <summary>Full customer profile. Update replaces these fields; an omitted optional field is cleared.</summary>
+/// <summary>Full billee profile. Update replaces these fields; an omitted optional field is cleared.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CustomerDetails(string Name, string Currency, string Culture, string TimeZone,
     string? BusinessID = null, string? Email = null, string? Phone = null, string? InstantMessaging = null,
@@ -34,7 +34,7 @@ public sealed record CustomerDetails(string Name, string Currency, string Cultur
         };
         var errors = common.Validate();
         if (errors.Count != 0 || InstantMessaging is { Length: > 256 } || InstantMessaging?.Any(Char.IsControl) == true)
-            throw new ApplicationException(InternalError.BadRequest, "Check the customer name, currency, regional format, time zone and contact details.");
+            throw new ApplicationException(InternalError.BadRequest, "Check the billee name, currency, regional format, time zone and contact details.");
     }
 
     // Fixed order and version: future optional fields must not change retries made under this representation.

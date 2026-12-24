@@ -28,9 +28,9 @@ pipeline. Production data mutations and migrations remain outside this authority
 | Direct push to main | Prohibited. It is not a deployment trigger; branch protection must prevent it. |
 
 The owner authorized normal production deployment after reviewed merges
-while the service has no live customers. **Revisit the production approval
-policy before the first customer launch.** This decision covers deployment
-and read-only verification. It does not authorize changing customer data,
+while the service has no live service users. **Revisit the production approval
+policy before the first public biller launch.** This decision covers deployment
+and read-only verification. It does not authorize changing biller and billee data,
 turning on public OAuth or bypassing repository protections. An external
 tool may still require explicit authorization for a specific action. A tool
 permission check is separate from GitHub's formal PR review.
@@ -68,9 +68,10 @@ verification with `TEST_` even for production smoke tests. Keep
 [runner inputs](environment-configuration.md#required-environment-settings)
 out of authorization, Profile permissions and app settings.
 
-### Retiring customer Entra access
+<a id="retiring-billee-entra-access"></a>
+### Retiring interactive biller Entra access
 
-The customer flow uses Identity assertions and Invoicing-issued MCP access
+The interactive biller flow uses Identity assertions and Invoicing-issued MCP access
 tokens. Preserve the separate Profile workload grant, Function App managed
 identity and Azure deployment credentials. Removing a workflow reference
 does not delete stored secrets or app registrations.
@@ -85,8 +86,8 @@ actual client configuration to identify them, since display names can change.
 | **Niobium Invoicing TEST** | Earlier plugin configured for Entra. Disconnect or replace a connection still configured with that issuer. |
 | **Niobium Invoicing - TEST** | Name used for the later Invoicing OAuth check. Reuse it if the [current settings](authentication-rollout.md#chatgpt-verification-before-cutover) match, then reconnect. |
 
-The owner required no period of parallel customer access for this pre-launch
-change. Neither customer Entra registration is required for the new flow.
+The owner required no period of parallel interactive biller access for this pre-launch
+change. Neither interactive biller Entra registration is required for the new flow.
 Before deleting any Azure registration, check for unrelated dependencies.
 Keep the Profile API resource, managed identities and Actions OIDC setup.
 The historical `INVOICING-EXCHANGE-TEST-SIGN-INS` vault entry no longer
@@ -164,7 +165,7 @@ reverted, stage the last known-good pair under a new reviewed transition from
 the exact currently active pipeline, then take a separately tested and approved
 activation PR. A direct revert of protected file bytes fails exact-main
 authentication. Do not hand-write readiness or change branch/environment rules.
-Keep customer disablement and issued invoice data intact in either rollback.
+Keep billee disablement and issued invoice data intact in either rollback.
 
 This route authorizes only the pair of pre-reviewed bytes against the full
 predecessor. Half a pair, an additional protected-file change, or a staged file
@@ -260,7 +261,7 @@ read the entire TEST Login table. It grants no write access or rights to
 the User or Profile tables. The fixture records synthetic app and user
 GUIDs and the creation time in `synthetic-registration-ids.jsonl`. Keep
 addresses, verification codes and assertions out of artifacts. Cleanup
-covers temporary invoices and customers. Identity accounts, Profiles and
+covers temporary invoices and billees. Identity accounts, Profiles and
 their group reservations remain until the service owners retire them.
 Never reuse or reset an existing account for these tests.
 
@@ -286,7 +287,7 @@ separately. Scope changes and rotation require deployment and reconnection.
 
 The [production publish step](../.github/workflows/azure-deploy.yml) reads
 the [production settings](environment-configuration.md#production-mcp-oauth).
-Customer sign-in defaults to disabled. An unrecognized access setting or
+Interactive biller sign-in defaults to disabled. An unrecognized access setting or
 incomplete enabled configuration fails before packaging. The approved origin
 is `https://api.invoicing.niobium.co.nz`. The workflow registers one
 confidential client with an exact callback and a limit of 16 authorization

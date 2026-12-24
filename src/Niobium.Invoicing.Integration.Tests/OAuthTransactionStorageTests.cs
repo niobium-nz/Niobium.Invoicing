@@ -924,8 +924,8 @@ public sealed partial class OAuthTransactionStorageTests
 
     private static void VerifyWorkflowNotice(string html)
     {
-        StringAssert.Contains(html, "Browse your customers and saved invoices");
-        StringAssert.Contains(html, "Create, update and disable your customers");
+        StringAssert.Contains(html, "Browse your billees and saved invoices");
+        StringAssert.Contains(html, "Create, update and disable your billees");
         StringAssert.Contains(html, "Issue invoices. This does not send them or collect payments.");
     }
 

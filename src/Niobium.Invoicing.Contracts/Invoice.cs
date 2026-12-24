@@ -4,7 +4,7 @@ using Niobium.Profile;
 namespace Niobium.Invoicing;
 
 /// <summary>
-/// Persisted invoice snapshot with biller/customer details, amounts and enqueue-related delivery
+/// Persisted invoice snapshot with biller/billee details, amounts and enqueue-related delivery
 /// metadata.
 /// </summary>
 public partial class Invoice
@@ -154,7 +154,7 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Customer identifier captured from the billee; no storage foreign key enforces this relationship.
+    /// Billee identifier captured from the billee; no storage foreign key enforces this relationship.
     /// </summary>
     public required Guid Billee
     {
@@ -162,7 +162,7 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Customer display name snapshot used in the invoice and notification.
+    /// Billee display name snapshot used in the invoice and notification.
     /// </summary>
     public required string BilleeName
     {
@@ -226,7 +226,7 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Optional customer business identifier snapshot.
+    /// Optional billee business identifier snapshot.
     /// </summary>
     public string? BilleeBusinessID
     {
@@ -234,7 +234,7 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Payment particulars generated from the customer name, uppercased with LIMITED/spaces removed and
+    /// Payment particulars generated from the billee name, uppercased with LIMITED/spaces removed and
     /// truncated to 12 characters; request override is not applied.
     /// </summary>
     public string? Particulars
@@ -407,7 +407,7 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Captured customer email address; a blank value skips notification enqueueing.
+    /// Captured billee email address; a blank value skips notification enqueueing.
     /// </summary>
     public string? RecipientEmail
     {
@@ -674,11 +674,11 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Builds an invoice snapshot from the supplied issuer and customer profiles.
+    /// Builds an invoice snapshot from the supplied issuer and billee profiles.
     /// </summary>
     /// <param name="id">Invoice identifier in reverse Unix milliseconds.</param>
     /// <param name="biller">Issuer profile whose identity, contact and tax fields are copied.</param>
-    /// <param name="billee">Customer snapshot whose identity and presentation settings are copied.</param>
+    /// <param name="billee">Billee snapshot whose identity and presentation settings are copied.</param>
     /// <returns>An unsaved invoice with generated payment references and a seven-day due-date default.</returns>
     /// <remarks>
     /// Copies tax/contact data from the biller and currency/culture/timezone from the billee. Totals and

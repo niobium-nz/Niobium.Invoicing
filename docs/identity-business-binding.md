@@ -56,7 +56,7 @@ methods. An account can exist without any Profile.
 
 The central [Profile service](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/profile-applications.md)
 stores an application-defined GUID per profile in the application's partition.
-For example, customer C1 can have `(A1, C1)` without Login or User.
+For example, billee C1 can have `(A1, C1)` without Login or User.
 `(A2, C1)` is independent. Apps can store tenant or business profiles too.
 Keep IDs unique across profile kinds in a partition. These examples leave
 the local [Billee and invoice keys](domain-and-data.md#identifiers-tables-and-mapping)
@@ -164,6 +164,59 @@ registration or an existing valid billing profile can complete the OAuth
 flow. An email address matching a username never establishes a link between
 two accounts. Login methods already linked by Identity to the same user
 resolve to the same biller.
+
+## Existing account under another logical application
+
+The same email address can legitimately identify separate Login rows under
+different applications. In Identity the key includes both authentication kind
+and application; the email flow does not search other application partitions or
+automatically merge accounts. A fresh sign-up in a new app can therefore create
+a second User and billing Profile even for the same mailbox. For interactive
+Invoicing the selected application and User GUID are **both** part of the
+authorization result.
+
+For an operator correcting an unintended duplicate, first establish that the
+same person owns both logins and that the intended old User exists and is not
+disabled. A completed Login's `User` reference is the account link, not an
+invoice-data key migration. Identity signs the referenced User GUID as subject
+and still signs the Login's application as the assertion audience and group.
+The signed application does not change when the User reference changes.
+An app-local Login can refer to an existing global User, but matching email
+alone is not authority for a consumer to create that linkage.
+
+Before an operator changes a link, verify:
+
+- The exact completed email Login in the intended environment and application,
+  its current User reference, registration completion and version. Preserve its
+  original metadata and keep pending or in-flight login challenges out of
+  the maintenance operation.
+- The intended User's existing active row under its GUID prefix.
+- The intended biller's valid billing Profile at `(selected app, intended User)`,
+  and its existing BillerHome association if present. A home reserved to
+  another management group is a conflict, not a reason to overwrite it.
+- The intended Invoice partition has the expected biller GUID and stored
+  `Tenant` equals the selected application; a Billee belongs to that biller
+  only. A different old Login application does not establish the old invoices'
+  Tenant. Check these separately before treating the link as sufficient.
+
+Use the supported conditional update of the exact Login row if doing an
+authorized repair; record the original pointer/ETag privately for rollback
+and do not recreate the User or overwrite Profile, home, invoices, or billees.
+Pending registration has additional RegistrationID consistency requirements;
+do not repoint an incomplete registration. This document does not grant a
+consumer direct Identity storage authority or authorize a production repair.
+
+Existing Invoicing MCP access and refresh grants are tied to the subject and
+group that were authorized. Refresh rechecks that grant's biller registration,
+not the email Login pointer. It cannot change the subject of an existing
+connection. After a confirmed operator correction, disconnect/revoke the old
+connection and start a new browser authorization with the intended app/account.
+Verify the new signed subject/group and existing biller Profile before reading
+invoice/billee lists. Do not delete the unintended User, Profile or home until
+its references and old refresh sessions are checked. If the intended biller is
+actually owned by another group, a separate approved migration or registration
+of that group is needed; merely repointing the Login will not make its invoices
+visible under the new group.
 
 ## Register a biller
 

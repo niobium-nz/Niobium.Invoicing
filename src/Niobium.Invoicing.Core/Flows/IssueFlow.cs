@@ -13,7 +13,7 @@ public class IssueFlow(UpsertFlow upsert, EmailFlow email) : IFlow
     /// Persists the invoice first, then queues a notification when requested.
     /// </summary>
     /// <param name="request">Invoice request to apply.</param>
-    /// <param name="billee">Optional embedded customer snapshot; retrieved from storage when null.</param>
+    /// <param name="billee">Optional embedded billee snapshot; retrieved from storage when null.</param>
     /// <param name="cancellationToken">Token forwarded to supported asynchronous operations.</param>
     /// <returns>A task completing after the selected child flows.</returns>
     /// <remarks>

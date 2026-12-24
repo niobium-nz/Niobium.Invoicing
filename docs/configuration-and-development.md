@@ -171,6 +171,6 @@ for the worker, HTTP bindings and authorization. The smoke test starts only
 the selected HTTP Functions with synthetic settings and deletes its temporary
 data when it exits normally. End-to-end local issuance and delivery still
 need isolated Identity, Profile, application Table and Service Bus settings
-with owned biller and customer records.
+with owned biller and billee records.
 
 Debug pure flows through the unit tests first. Missing profile audience/host can fail retrieval; invalid culture/IANA timezone or unsupported display currency can fail rendering; missing template resource fails domain rendering; absent restore assets fail `--no-restore` builds. Microsoft.Testing.Platform uses `--project`/`--solution`, not arbitrary legacy VSTest switches. An empty recipient intentionally skips notification. A successful development broker call does not prove a message was sent. Record concrete failures before proposing setup or runtime changes.

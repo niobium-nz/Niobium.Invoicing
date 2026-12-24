@@ -25,7 +25,7 @@ Redelivery samples age again from the message's original enqueue time and counts
 another attempt. Counters do not count unique invoices, provider submissions or
 recipient deliveries. A successful attempt may have notification disabled.
 
-There are no invoice, biller, tenant, customer, message-ID, recipient, payload or
+There are no invoice, biller, tenant, billee, message-ID, recipient, payload or
 exception-text metric attributes. The fixed outcome set bounds cardinality.
 The platform's existing service/version/environment resource attributes remain
 separate from these application measurements.
@@ -81,7 +81,7 @@ and a successful processing outcome/count. It filters by the workflow's exact
 service version, test service name and a timestamp after this case started, so
 historical deployment measurements cannot satisfy it. Export/ingestion has a
 six-minute deadline; missing configuration, query access or measurements fail.
-Only the number of verified instruments is returned; configuration, customer data
+Only the number of verified instruments is returned; configuration, billee data
 and raw telemetry are not logged. The case uses existing runner settings and
 resources, performs no provisioning and sends no notification. It never runs in
 production. Local tests verify the instrument units; Azure Monitor's metric

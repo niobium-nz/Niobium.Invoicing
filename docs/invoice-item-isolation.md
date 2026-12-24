@@ -103,7 +103,7 @@ for an owned TEST invoice.
    Verify backup and recovery at the proposed rollout scope.
 2. Use the TEST deployment's scoped-issuance pilot to verify key isolation
    from the first line write. The case issues an invoice for the configured
-   TEST biller with a synthetic customer and verifies the committed checkpoint,
+   TEST biller with a synthetic billee and verifies the committed checkpoint,
    scoped line, and initial history.
    [Pilot case](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs)
 3. Before moving existing invoices, enumerate candidate parents by legacy
