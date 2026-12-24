@@ -24,10 +24,10 @@ public class InvoiceValidationTests
     [DataRow("parent")]
     [DataRow("profile-owner")]
     [DataRow("profile-group")]
-    [DataRow("customer-owner")]
-    [DataRow("customer-id")]
+    [DataRow("billee-owner")]
+    [DataRow("billee-id")]
     [DataRow("biller-currency")]
-    [DataRow("customer-currency")]
+    [DataRow("billee-currency")]
     [DataRow("unit-currency")]
     [DataRow("line-currency")]
     [DataRow("country")]
@@ -88,16 +88,16 @@ public class InvoiceValidationTests
             case "profile-group":
                 scenario.Biller.PartitionKey = Guid.NewGuid();
                 break;
-            case "customer-owner":
+            case "billee-owner":
                 scenario.Billee.Biller = Guid.NewGuid();
                 break;
-            case "customer-id":
+            case "billee-id":
                 scenario.Billee.ID = Guid.NewGuid();
                 break;
             case "biller-currency":
                 scenario.Biller.Currency = "USD";
                 break;
-            case "customer-currency":
+            case "billee-currency":
                 scenario.Billee.Currency = "AUD";
                 break;
             case "unit-currency":
@@ -146,7 +146,7 @@ public class InvoiceValidationTests
     }
 
     [TestMethod]
-    public async Task Embedded_queue_customer_cannot_bypass_ownership_validation()
+    public async Task Embedded_queue_billee_cannot_bypass_ownership_validation()
     {
         IssuanceScenario scenario = new();
         Billee embedded = IssuanceScenario.Copy(scenario.Billee);
@@ -157,7 +157,7 @@ public class InvoiceValidationTests
     }
 
     [TestMethod]
-    public void Command_sanitation_preserves_conflicting_customer_id_for_validation()
+    public void Command_sanitation_preserves_conflicting_billee_id_for_validation()
     {
         IssuanceScenario scenario = new();
         IssueInvoiceCommand command = new()

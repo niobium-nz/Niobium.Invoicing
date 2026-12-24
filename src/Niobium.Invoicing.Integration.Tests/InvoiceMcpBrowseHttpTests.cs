@@ -20,7 +20,7 @@ public sealed class InvoiceMcpBrowseHttpTests
     {
         Guid tenant = Guid.NewGuid();
         Guid seller = Guid.NewGuid();
-        Guid customer = Guid.NewGuid();
+        Guid billeeId = Guid.NewGuid();
         long id = Invoice.ParseID(DateTimeOffset.UtcNow);
         Biller biller = new()
         {
@@ -34,7 +34,7 @@ public sealed class InvoiceMcpBrowseHttpTests
         Billee billee = new()
         {
             Biller = seller,
-            ID = customer,
+            ID = billeeId,
             Name = "Synthetic buyer",
             Currency = "NZD",
             Culture = "en-NZ",
@@ -75,7 +75,7 @@ public sealed class InvoiceMcpBrowseHttpTests
             claims.Add(new Claim(ClaimTypes.Role, "invoicing.mcp.directory"));
         ClaimsPrincipal principal = await HttpBoundaryTests.Parser().ParseAsync(HttpBoundaryTests.Token([.. claims]));
 
-        using JsonDocument listed = await CallAsync("list_invoices", new { customerId = customer });
+        using JsonDocument listed = await CallAsync("list_invoices", new { billeeId });
         JsonElement list = listed.RootElement.GetProperty("result");
         if (!allowDirectory)
         {
@@ -86,6 +86,19 @@ public sealed class InvoiceMcpBrowseHttpTests
             return;
         }
 
+        foreach (object retiredArguments in new object[]
+        {
+            new { customerId = Guid.NewGuid() },
+            new { CustomerId = Guid.NewGuid() },
+            new { billeeId, customerId = Guid.NewGuid() },
+        })
+        {
+            using JsonDocument retired = await CallAsync("list_invoices", retiredArguments);
+            JsonElement error = retired.RootElement.GetProperty("result");
+            Assert.IsTrue(error.GetProperty("isError").GetBoolean(), "Retired optional filter must never become an unfiltered listing.");
+            Assert.IsFalse(error.TryGetProperty("structuredContent", out _));
+        }
+        invoices.Verify(r => r.GetAsync(partition, 25, null, null, It.IsAny<CancellationToken>()), Times.Once);
         long resultId = list.GetProperty("structuredContent").GetProperty("invoices")[0].GetProperty("invoiceId").GetInt64();
         Assert.AreEqual(id, resultId);
         using JsonDocument details = await CallAsync("get_invoice", new { invoiceId = resultId });

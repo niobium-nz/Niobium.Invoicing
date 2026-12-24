@@ -53,6 +53,8 @@ namespace Niobium.Invoicing.Server
         /// <summary>Registers the authenticated, stateless MCP endpoint and its tools.</summary>
         public static IServiceCollection AddInvoiceMcp(this IServiceCollection services)
         {
+            services.TryAddSingleton<IInvoiceVisualLinkStore, InvoiceVisualLinkTableStore>();
+            services.TryAddTransient<InvoiceVisualLinkService>();
             services.AddSingleton<InvoiceMcpEndpoint>();
             services.AddMcpServer(options =>
             {
@@ -69,11 +71,20 @@ namespace Niobium.Invoicing.Server
                 });
                 options.Filters.Request.CallToolFilters.Add(next => (context, cancellationToken) =>
                 {
-                    string? missing = MissingPermission(context.Params?.Name, context.User);
-                    return missing == null ? next(context, cancellationToken) : ValueTask.FromResult(new CallToolResult
+                    string? error = MissingPermission(context.Params?.Name, context.User);
+                    // The SDK discards unknown top-level arguments. In particular,
+                    // a retired optional customerId would silently widen list_invoices
+                    // to an unfiltered owned listing. Do not accept either spelling as
+                    // a compatibility alias, including alongside a canonical value.
+                    if (error == null && context.Params?.Arguments?.Keys.Any(name =>
+                        name.Equals("customerId", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("customerName", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("customers", StringComparison.OrdinalIgnoreCase)) == true)
+                        error = "Use the current Billee tool schema; retired customer arguments are not supported.";
+                    return error == null ? next(context, cancellationToken) : ValueTask.FromResult(new CallToolResult
                     {
                         IsError = true,
-                        Content = [new TextContentBlock { Text = missing }],
+                        Content = [new TextContentBlock { Text = error }],
                     });
                 });
             })
@@ -87,10 +98,10 @@ namespace Niobium.Invoicing.Server
             (string? Role, string? Message) requirement = tool switch
             {
                 InvoiceMcpTools.CreateDraftTool => (InvoiceMcpScopePolicy.Draft, "The signed-in biller needs permission to create drafts."),
-                "list_customers" or "get_customer" or "list_invoices" or "get_invoice" or "preview_invoice_issue"
+                "list_billees" or "get_billee" or "list_invoices" or "get_invoice" or "preview_invoice_issue"
                     => (InvoiceMcpScopePolicy.Directory, "The signed-in biller needs permission to browse billee and invoice details."),
-                "create_customer" or "update_customer" or "disable_customer"
-                    => (InvoiceMcpScopePolicy.Customers, "The signed-in biller needs permission to manage billees."),
+                "create_billee" or "update_billee" or "disable_billee"
+                    => (InvoiceMcpScopePolicy.Billees, "The signed-in biller needs permission to manage billees."),
                 "issue_invoice" => (InvoiceMcpScopePolicy.Issue, "The signed-in biller needs permission to issue invoices."),
                 _ => default,
             };

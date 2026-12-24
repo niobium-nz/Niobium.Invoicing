@@ -171,9 +171,9 @@ def verify_registration(port, root, private_key, applications):
 
 
 def verify_http(port, signing_key):
-    biller, group, customer = uuid4(), uuid4(), uuid4()
+    biller, group, billee = uuid4(), uuid4(), uuid4()
     invoice = {
-        "tenant": str(group), "billerID": str(biller), "billeeID": str(customer),
+        "tenant": str(group), "billerID": str(biller), "billeeID": str(billee),
         "invoiceID": 1, "invoiceItems": [],
     }
     invoice_path = f"/{biller}/invoices/1"

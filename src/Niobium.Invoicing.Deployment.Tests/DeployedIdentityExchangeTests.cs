@@ -184,11 +184,11 @@ public sealed partial class DeployedInvoiceTests
         await AssertEmptyItemPartition(nameof(BillerInvoiceItem), BillerInvoiceItem.BuildPartitionKey(owner, id));
         await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table), seller, key);
 
-        Billee target = Customer(owner, String.Empty);
+        Billee target = BuildFixtureBillee(owner, String.Empty);
         target.Name = marker;
-        var customers = services.GetRequiredService<IRepository<Billee>>();
-        await customers.CreateAsync([target], replaceIfExist: false);
-        Billee? created = await customers.RetrieveAsync(Billee.BuildPartitionKey(owner), Billee.BuildRowKey(target.ID));
+        var billees = services.GetRequiredService<IRepository<Billee>>();
+        await billees.CreateAsync([target], replaceIfExist: false);
+        Billee? created = await billees.RetrieveAsync(Billee.BuildPartitionKey(owner), Billee.BuildRowKey(target.ID));
         Assert.IsNotNull(created);
         Assert.IsTrue(created.Biller == owner && created.ID == target.ID && created.Name == marker
             && !String.IsNullOrWhiteSpace(created.ETag) && created.ETag != "*");
@@ -212,9 +212,9 @@ public sealed partial class DeployedInvoiceTests
         finally
         {
             // An interrupted POST can commit before the response is lost. Keep the
-            // customer when ownership or completion cannot be established.
+            // billee when ownership or completion cannot be established.
             var row = await tables.GetTableClient(nameof(Invoice)).GetEntityIfExistsAsync<TableEntity>(seller, key);
-            bool removeCustomer = !row.HasValue && outcome is HttpStatusCode.BadRequest or HttpStatusCode.NotFound
+            bool removeBillee = !row.HasValue && outcome is HttpStatusCode.BadRequest or HttpStatusCode.NotFound
                 or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
             if (row.HasValue && row.Value is TableEntity observed)
             {
@@ -229,13 +229,13 @@ public sealed partial class DeployedInvoiceTests
                     await DeleteOwnedInvoice(owner, id);
                     if (scoped)
                         Assert.IsTrue(scopedItemFixtures.Remove((owner, id)));
-                    removeCustomer = true;
+                    removeBillee = true;
                 }
             }
-            if (removeCustomer)
-                await customers.DeleteAsync([created], preconditionCheck: true, successIfNotExist: false);
+            if (removeBillee)
+                await billees.DeleteAsync([created], preconditionCheck: true, successIfNotExist: false);
             else
-                Assert.Fail($"Retained uncertain TEST issuance {id} and its synthetic customer for reconciliation.");
+                Assert.Fail($"Retained uncertain TEST issuance {id} and its synthetic billee for reconciliation.");
         }
     }
 

@@ -1,8 +1,11 @@
 using System.Globalization;
+using System.Text.Encodings.Web;
+using Niobium.Invoicing.Domains;
 using Moq;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Core.Tests.Support;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Core.Tests.Drafts;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
 
@@ -43,6 +46,78 @@ public sealed class InvoiceMcpIssueTests
     }
 
     [TestMethod]
+    public async Task Rendered_preview_reuses_review_quote_line_order_real_fields_and_exact_cent_totals_without_writes()
+    {
+        Fixture f = new();
+        const string unsafeText = "Synthetic <script>alert('preview')</script> & details";
+        f.Scenario.Biller.BusinessName = unsafeText;
+        f.Scenario.Billee.Name = "Synthetic bill recipient";
+        f.Scenario.Biller.AddressLine1 = "Issuer commercial address";
+        f.Scenario.Billee.AddressLine1 = "Recipient commercial address";
+        f.Scenario.Biller.Logo = "javascript:alert(1)";
+        string[] subjects = "LKJIHGFEDCBA".Select(c => "Line " + c).ToArray();
+        InvoiceIssueInput input = f.Input with
+        {
+            Lines = subjects.Select((name, index) => new InvoiceDraftItem(name,
+                index == 0 ? unsafeText : "Details", 101, 2)).ToArray(),
+            DueBy = IssuedAt.AddDays(14),
+            Terms = "Preview terms <encoded>",
+            PaymentInstructions = "Bank account shown here",
+            InvoiceCycle = (int)InvoiceCycle.Range,
+            BillingPeriodStart = IssuedAt.AddDays(-10),
+            BillingPeriodEnd = IssuedAt,
+        };
+        InvoiceIssueQuote quote = await f.PreviewAsync(input);
+        InvoiceRenderedPreview rendered = await f.RenderAsync(input);
+        Assert.AreEqual(quote, rendered.Quote);
+        Assert.AreEqual(2424L, quote.SubtotalCents);
+        string html = rendered.Html;
+        StringAssert.Contains(html, "Invoice preview");
+        StringAssert.Contains(html, "Preview &#x2014; not issued. Do not pay.");
+        StringAssert.Contains(html, "Reference: Assigned when issued");
+        Assert.DoesNotContain(Invoice.ParseID(IssuedAt).ToString(CultureInfo.InvariantCulture), html);
+        Assert.DoesNotContain("Tax Invoice", html);
+        StringAssert.Contains(html, HtmlEncoder.Default.Encode(unsafeText));
+        Assert.DoesNotContain(unsafeText, html);
+        StringAssert.Contains(html, "Issuer commercial address");
+        StringAssert.Contains(html, "Recipient commercial address");
+        StringAssert.Contains(html, "Preview terms &lt;encoded&gt;");
+        StringAssert.Contains(html, "Bank account shown here");
+        StringAssert.Contains(html, "Billing Period:");
+        StringAssert.Contains(html, "Payment is due by:");
+        StringAssert.Contains(html, HtmlEncoder.Default.Encode(InvoiceContent.DisplayAmount(quote.SubtotalCents, quote.Currency, true)));
+        StringAssert.Contains(html, HtmlEncoder.Default.Encode(InvoiceContent.DisplayAmount(quote.TaxCents, quote.Currency, true)));
+        StringAssert.Contains(html, HtmlEncoder.Default.Encode(InvoiceContent.DisplayAmount(quote.GrandTotalCents, quote.Currency, true)));
+        StringAssert.Contains(html, HtmlEncoder.Default.Encode(InvoiceContent.DisplayAmount(202L, quote.Currency, true)));
+        Assert.DoesNotContain("javascript:alert(1)", html);
+        int prior = -1;
+        foreach (string subject in subjects)
+        {
+            int next = html.IndexOf(subject, StringComparison.Ordinal);
+            Assert.IsTrue(next > prior);
+            prior = next;
+        }
+        f.Operations.VerifyNoOtherCalls();
+        f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
+        f.Scenario.ItemRepo.VerifyNoOtherCalls();
+        Assert.IsEmpty(f.Scenario.History.Revisions);
+        Assert.IsEmpty(f.Scenario.Messages);
+    }
+
+    [TestMethod]
+    public async Task Rendered_preview_rejects_invalid_ownership_without_persisting()
+    {
+        Fixture f = new();
+        f.HasHome = false;
+        ApplicationException rejected = await Assert.ThrowsExactlyAsync<ApplicationException>(() => f.RenderAsync(f.Input));
+        Assert.AreEqual(404, rejected.ErrorCode);
+        f.Operations.VerifyNoOtherCalls();
+        f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
+        f.Scenario.ItemRepo.VerifyNoOtherCalls();
+        Assert.IsEmpty(f.Scenario.Messages);
+    }
+
+    [TestMethod]
     [DataRow("disabled", 409)]
     [DataRow("unreserved", 404)]
     [DataRow("overflow", 400)]
@@ -80,7 +155,7 @@ public sealed class InvoiceMcpIssueTests
     }
 
     [TestMethod]
-    [DataRow("customer address")]
+    [DataRow("billee address")]
     [DataRow("biller tax ID")]
     [DataRow("recipient contact")]
     public async Task Material_party_changes_at_unchanged_totals_require_new_review(string field)
@@ -89,7 +164,7 @@ public sealed class InvoiceMcpIssueTests
         InvoiceIssueQuote original = await f.PreviewAsync();
         switch (field)
         {
-            case "customer address":
+            case "billee address":
                 f.Scenario.Billee.AddressLine1 = "42 Example Road";
                 break;
             case "biller tax ID":
@@ -124,7 +199,7 @@ public sealed class InvoiceMcpIssueTests
     }
 
     [TestMethod]
-    public async Task Existing_exact_receipt_can_be_returned_after_customer_and_directory_become_unavailable()
+    public async Task Existing_exact_receipt_can_be_returned_after_billee_and_directory_become_unavailable()
     {
         Fixture f = new();
         InvoiceIssueQuote quote = await f.PreviewAsync();
@@ -147,6 +222,73 @@ public sealed class InvoiceMcpIssueTests
         ApplicationException different = await Assert.ThrowsExactlyAsync<ApplicationException>(
             () => f.IssueAsync(quote, f.Input with { Terms = "Different" }));
         Assert.AreEqual(409, different.ErrorCode);
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    public async Task Exact_old_operation_hash_and_completed_receipt_survive_canonical_rename(int version)
+    {
+        Fixture f = new(scoped: true);
+        InvoiceIssueQuote quote = await f.PreviewAsync();
+        var normalized = f.Input with { DueBy = quote.DueBy };
+        long id = Invoice.ParseID(IssuedAt);
+        var document = Invoice.BuildNew(id, f.Scenario.Biller, f.Scenario.Billee);
+        string oldReview = LegacyWireFixture.ReviewRevision(f.Biller, f.Group, LegacyWireFixture.OldInput.From(normalized),
+            LegacyWireFixture.OldQuote.From(quote with { ReviewRevision = "" }), document);
+        Assert.AreEqual(oldReview, quote.ReviewRevision);
+        string oldContent = LegacyWireFixture.ContentRevision(LegacyWireFixture.OldInput.From(normalized), oldReview);
+        Assert.AreEqual(oldContent, InvoiceIssueOperation.ContentRevision(normalized, quote.ReviewRevision));
+        f.Stored = LegacyWireFixture.OldOperation(f.Biller, f.Group, f.Biller, f.Operation, id, version, normalized, quote, complete: true);
+        // New records must retain the exact same private representation.
+        var newRecord = InvoiceIssueOperation.Begin(f.Biller,f.Group,f.Biller,f.Operation,id,oldContent,quote);
+        Assert.AreEqual(f.Stored.ReviewedQuote,newRecord.ReviewedQuote);
+        f.Scenario.MissingBillee = true;
+        f.HasHome = false;
+        Assert.AreEqual(new InvoiceIssueReceipt(id, quote), await f.IssueAsync(quote));
+        f.Operations.Verify(r => r.RetrieveAsync(f.Biller.ToString("D"),f.Operation.ToString("D"),null,It.IsAny<CancellationToken>()),Times.Once);
+        f.Operations.VerifyNoOtherCalls();
+        f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
+        f.Scenario.ItemRepo.VerifyNoOtherCalls();
+        Assert.IsEmpty(f.Scenario.Messages);
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    public async Task Old_inflight_operation_with_owned_ready_parent_completes_original_allocation(int version)
+    {
+        Fixture f = new(scoped: true);
+        InvoiceIssueQuote quote = await f.PreviewAsync();
+        long id = Invoice.ParseID(IssuedAt);
+        f.Stored = LegacyWireFixture.OldOperation(f.Biller,f.Group,f.Biller,f.Operation,id,version,
+            f.Input with{DueBy=quote.DueBy},quote,complete:false);
+        Invoice ready=Invoice.BuildNew(id,f.Scenario.Biller,f.Scenario.Billee);
+        ready.ClaimMcpOperation(f.Operation);
+        ready.StoreLifecycle(InvoiceLifecycleSnapshot.Create(InvoicePreparationStage.Preparing));
+        ready.IssuanceOperation = Guid.NewGuid().ToString("D");
+        ready.ReferenceHistory(Guid.NewGuid());
+        ready.SelectInitialBillerScopedItems();
+        ready.SetPreparationStage(InvoicePreparationStage.Ready);
+        f.Scenario.InvoiceRepo.Setup(r=>r.RetrieveAsync(Invoice.BuildPartitionKey(f.Biller),Invoice.BuildRowKey(id),
+            null,It.IsAny<CancellationToken>())).ReturnsAsync(ready);
+        f.Operations.Setup(r=>r.UpdateAsync(It.IsAny<IEnumerable<InvoiceIssueOperation>>(),true,false,It.IsAny<CancellationToken>()))
+            .Callback<IEnumerable<InvoiceIssueOperation>,bool,bool,CancellationToken>((rows,_,_,_)=>f.Stored=rows.Single())
+            .Returns<IEnumerable<InvoiceIssueOperation>,bool,bool,CancellationToken>((rows,_,_,_)=>Task.FromResult(rows));
+        Assert.AreEqual(new InvoiceIssueReceipt(id,quote),await f.IssueAsync(quote));
+        Assert.IsTrue(f.Stored.Completed);
+        Assert.AreEqual(id,f.Stored.InvoiceId);
+        Assert.AreEqual(f.Operation,f.Stored.OperationId);
+        Assert.AreEqual(version,f.Stored.Version);
+        Assert.AreEqual(new InvoiceIssueReceipt(id,quote),await f.IssueAsync(quote));
+        f.Operations.Verify(r=>r.UpdateAsync(It.IsAny<IEnumerable<InvoiceIssueOperation>>(),true,false,It.IsAny<CancellationToken>()),Times.Once);
+        f.Operations.Verify(r=>r.RetrieveAsync(f.Biller.ToString("D"),f.Operation.ToString("D"),null,It.IsAny<CancellationToken>()),Times.Exactly(3));
+        f.Operations.VerifyNoOtherCalls();
+        f.Scenario.InvoiceRepo.Verify(r=>r.RetrieveAsync(Invoice.BuildPartitionKey(f.Biller),Invoice.BuildRowKey(id),
+            null,It.IsAny<CancellationToken>()),Times.Once);
+        f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
+        f.Scenario.ItemRepo.VerifyNoOtherCalls();
+        Assert.IsEmpty(f.Scenario.Messages);
     }
 
     [TestMethod]
@@ -249,12 +391,15 @@ public sealed class InvoiceMcpIssueTests
             Scenario.Options.UseBillerScopedItemsForNewInvoices = scoped;
             flow = new(new InvoiceIssueOperationDomain(Operations.Object, Scenario.InvoiceRepo.Object, clock.Object),
                 Scenario.BilleeRepo.Object, Scenario.Profiles.Object,
-                new CustomerDirectoryFlow(Scenario.BilleeRepo.Object, homes.Object, clock.Object,
+                new BilleeDirectoryFlow(Scenario.BilleeRepo.Object, homes.Object, clock.Object,
                     Microsoft.Extensions.Options.Options.Create(Scenario.Options), Scenario.Disablements), Scenario.CreateFlow(), clock.Object);
         }
 
         internal Task<InvoiceIssueQuote> PreviewAsync(InvoiceIssueInput? input = null)
             => flow.PreviewAsync(Biller, Group, input ?? Input, default);
+
+        internal Task<InvoiceRenderedPreview> RenderAsync(InvoiceIssueInput? input = null)
+            => flow.RenderPreviewAsync(Biller, Group, input ?? Input, default);
 
         internal Task<InvoiceIssueReceipt> IssueAsync(InvoiceIssueQuote quote, InvoiceIssueInput? input = null, Guid? group = null)
             => flow.IssueAsync(Biller, group ?? Group, Biller, Operation, input ?? Input, quote.DueBy, quote.ReviewRevision, default);

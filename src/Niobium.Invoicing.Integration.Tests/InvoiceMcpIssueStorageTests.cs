@@ -1,10 +1,12 @@
+using Niobium.Invoicing.Core.Tests.Drafts;
 using System.Globalization;
+using System.Text.Encodings.Web;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Browsing;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.History;
@@ -67,12 +69,12 @@ public sealed partial class StorageFlowTests
             Assert.AreEqual(9600L, line.LineTotalCents);
 
             IServiceProvider services = host!.Services;
-            IRepository<Billee> customers = services.GetRequiredService<IRepository<Billee>>();
-            Billee? customer = await customers.RetrieveAsync(Billee.BuildPartitionKey(fixture.BillerID), Billee.BuildRowKey(fixture.BilleeID));
-            Assert.IsNotNull(customer);
-            CustomerDirectoryFlow directory = services.GetRequiredService<CustomerDirectoryFlow>();
+            IRepository<Billee> billees = services.GetRequiredService<IRepository<Billee>>();
+            Billee? billee = await billees.RetrieveAsync(Billee.BuildPartitionKey(fixture.BillerID), Billee.BuildRowKey(fixture.BilleeID));
+            Assert.IsNotNull(billee);
+            BilleeDirectoryFlow directory = services.GetRequiredService<BilleeDirectoryFlow>();
             await directory.DisableAsync(fixture.BillerID, fixture.Tenant, fixture.BillerID,
-                fixture.BilleeID, customer.ETag!, default);
+                fixture.BilleeID, billee.ETag!, default);
             JsonElement retry = await InvokeAsync("issue_invoice", arguments);
             Assert.AreEqual(first.GetRawText(), retry.GetRawText());
             Assert.AreEqual(invoice.ETag, (await ReadMcpInvoiceAsync(fixture.BillerID, id))!.ETag);
@@ -99,6 +101,49 @@ public sealed partial class StorageFlowTests
             Assert.IsFalse(result.TryGetProperty("isError", out JsonElement error) && error.GetBoolean(), result.GetRawText());
             return result.GetProperty("structuredContent").Clone();
         }
+    }
+
+    [TestMethod]
+    public async Task Rendered_preview_matches_issued_owned_html_except_unallocated_heading_and_reference()
+    {
+        IssueInvoiceRequest fixture = await IssueFixtureAsync();
+        IServiceProvider services = host!.Services;
+        DateTimeOffset now = Invoice.ParseID(fixture.InvoiceID);
+        InvoiceMcpIssueFlow flow = NewMcpIssueFlow(services, new IssueTestClock(now));
+        InvoiceIssueInput input = new(fixture.BilleeID,
+            "LKJIHGFEDCBA".Select(c => new InvoiceDraftItem("Synthetic " + c, "Commercial <description>", 101, 2)).ToArray(),
+            DueBy: now.AddDays(14), InvoiceCycle: (int)InvoiceCycle.Range,
+            BillingPeriodStart: now.AddDays(-7), BillingPeriodEnd: now,
+            Terms: "Exact invoice terms", PaymentInstructions: "Synthetic payment instructions");
+        string partition = Invoice.BuildPartitionKey(fixture.BillerID);
+        Guid operation = Guid.NewGuid();
+        var parents = services.GetRequiredService<IRepository<Invoice>>();
+        var operations = services.GetRequiredService<IRepository<InvoiceIssueOperation>>();
+        var drafts = services.GetRequiredService<IRepository<InvoiceDraft>>();
+        InvoiceRenderedPreview preview = await flow.RenderPreviewAsync(fixture.BillerID, fixture.Tenant, input, default);
+        Assert.AreEqual(await flow.PreviewAsync(fixture.BillerID, fixture.Tenant, input, default), preview.Quote);
+        Assert.IsEmpty(await parents.GetAsync(partition).ToArrayAsync());
+        Assert.IsEmpty(await operations.GetAsync(partition).ToArrayAsync());
+        Assert.IsEmpty(await drafts.GetAsync(partition).ToArrayAsync());
+        Assert.IsEmpty(messages);
+        InvoiceIssueReceipt receipt = await flow.IssueAsync(fixture.BillerID, fixture.Tenant, fixture.BillerID,
+            operation, input, preview.Quote.DueBy, preview.Quote.ReviewRevision, default);
+        Assert.AreEqual(preview.Quote, receipt.Quote);
+        Assert.AreEqual(fixture.InvoiceID, receipt.InvoiceId);
+        Invoice parent = (await ReadMcpInvoiceAsync(fixture.BillerID, receipt.InvoiceId))!;
+        Assert.IsNotNull(parent);
+        Assert.IsNull(parent.Token);
+        string beforeVersion = parent.ETag!;
+        string actual = await services.GetRequiredService<HTMLFlow>().RunForBillerAsync(
+            fixture.BillerID, fixture.Tenant, receipt.InvoiceId, default);
+        string expected = preview.Html.Replace("Invoice preview", "Tax Invoice", StringComparison.Ordinal)
+            .Replace("Preview &#x2014; not issued. Do not pay.", String.Empty, StringComparison.Ordinal)
+            .Replace("Reference: Assigned when issued", "Reference: " + HtmlEncoder.Default.Encode(parent.Reference ?? ""), StringComparison.Ordinal)
+            .Replace("PREVIEW TOTAL AMOUNT DUE", "TOTAL AMOUNT DUE", StringComparison.Ordinal);
+        Assert.AreEqual(expected, actual, "Only the unallocated preview labels may differ from actual issued HTML.");
+        Assert.AreEqual(beforeVersion, (await ReadMcpInvoiceAsync(fixture.BillerID, receipt.InvoiceId))!.ETag);
+        Assert.IsNull((await ReadMcpInvoiceAsync(fixture.BillerID, receipt.InvoiceId))!.Token);
+        Assert.IsEmpty(messages);
     }
 
     [TestMethod]
@@ -184,9 +229,9 @@ public sealed partial class StorageFlowTests
         Guid operation = Guid.NewGuid();
         if (legacyOperation)
         {
-            InvoiceIssueOperation pending = InvoiceIssueOperation.Begin(fixture.BillerID, fixture.Tenant, fixture.BillerID,
-                operation, fixture.InvoiceID, InvoiceIssueOperation.ContentRevision(input, quote.ReviewRevision), quote);
-            typeof(InvoiceIssueOperation).GetProperty(nameof(InvoiceIssueOperation.Version))!.SetValue(pending, 1);
+            InvoiceIssueOperation pending = LegacyWireFixture.OldOperation(fixture.BillerID, fixture.Tenant, fixture.BillerID,
+                operation, fixture.InvoiceID, 1, input, quote, complete: false);
+            typeof(InvoiceIssueOperation).GetProperty(nameof(InvoiceIssueOperation.ETag))!.SetValue(pending, null);
             await services.GetRequiredService<IRepository<InvoiceIssueOperation>>().CreateAsync([pending], replaceIfExist: false);
         }
         await RunWithScopedPilot("test", async () =>
@@ -316,7 +361,7 @@ public sealed partial class StorageFlowTests
         new InvoiceIssueOperationDomain(services.GetRequiredService<IRepository<InvoiceIssueOperation>>(),
             services.GetRequiredService<IRepository<Invoice>>(), clock),
         services.GetRequiredService<IRepository<Billee>>(), services.GetRequiredService<IProfileService<Biller>>(),
-        services.GetRequiredService<CustomerDirectoryFlow>(),
+        services.GetRequiredService<BilleeDirectoryFlow>(),
         services.GetRequiredService<IssueFlow>(), clock);
 
     private static async Task<IssueInvoiceRequest> IssueFixtureAsync()

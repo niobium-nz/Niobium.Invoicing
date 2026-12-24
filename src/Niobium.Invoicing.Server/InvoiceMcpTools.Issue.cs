@@ -14,15 +14,21 @@ internal sealed partial class InvoiceMcpTools
     internal const string IssueTool = "issue_invoice";
 
     [McpServerTool(Name = "preview_invoice_issue", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Review editable billing details and exact totals for a selected billee before issuing. Nothing is saved.")]
+    [Description("Review editable billing details and exact totals for a selected billee before issuing. Set includeHtmlLink for a temporary, clickable document preview. No invoice or draft is saved, and nothing is sent.")]
     public static async Task<InvoiceIssueQuote> PreviewIssueAsync(InvoiceIssueInput input,
-        RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
+        RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken,
+        [Description("Return a 30-minute HTML preview link instead of only the numeric quote.")] bool includeHtmlLink = false)
     {
         (Guid biller, Guid tenant) = RequireDirectoryAccess(context.User);
         InvoiceMcpIssueFlow flow = context.Services!.GetRequiredService<InvoiceMcpIssueFlow>();
         try
         {
-            return await flow.PreviewAsync(biller, tenant, input, cancellationToken);
+            if (!includeHtmlLink)
+                return await flow.PreviewAsync(biller, tenant, input, cancellationToken);
+            InvoiceRenderedPreview rendered = await flow.RenderPreviewAsync(biller, tenant, input, cancellationToken);
+            InvoiceVisualLinkService links = context.Services!.GetRequiredService<InvoiceVisualLinkService>();
+            InvoiceHtmlLink link = await links.CreatePreviewAsync(biller, tenant, rendered.Html, cancellationToken);
+            return rendered.Quote with { HtmlPreview = link };
         }
         catch (ApplicationException failure) when (failure.ErrorCode is 400 or 403 or 404 or 409)
         {

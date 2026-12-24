@@ -2,17 +2,17 @@ using System.Reflection;
 using Azure;
 using Moq;
 using Niobium.Invoicing.Authentication;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Options;
 
-namespace Niobium.Invoicing.Core.Tests.Customers;
+namespace Niobium.Invoicing.Core.Tests.Billees;
 
 [TestClass]
-public sealed class CustomerMutationRaceTests
+public sealed class BilleeMutationRaceTests
 {
     private const string OriginalVersion = "profile-etag-0";
-    private const string OriginalName = "Synthetic customer";
-    private const string RevisedName = "Revised synthetic customer";
+    private const string OriginalName = "Synthetic billee";
+    private const string RevisedName = "Revised synthetic billee";
     private static readonly DateTimeOffset Now = new(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
@@ -25,8 +25,8 @@ public sealed class CustomerMutationRaceTests
         MutationGate updateGate = new();
         MutationGate disableGate = new();
 
-        Task<CustomerMutationReceipt> edit = fixture.WithGateAsync(updateGate, () => fixture.UpdateAsync(OriginalVersion, deadline.Token));
-        Task<CustomerMutationReceipt> disable = fixture.WithGateAsync(disableGate, () => fixture.DisableAsync(deadline.Token));
+        Task<BilleeMutationReceipt> edit = fixture.WithGateAsync(updateGate, () => fixture.UpdateAsync(OriginalVersion, deadline.Token));
+        Task<BilleeMutationReceipt> disable = fixture.WithGateAsync(disableGate, () => fixture.DisableAsync(deadline.Token));
         try
         {
             // Both have already selected the original profile version. Neither can reach storage first by timing alone.
@@ -36,14 +36,14 @@ public sealed class CustomerMutationRaceTests
 
             MutationGate first = disableWins ? disableGate : updateGate;
             MutationGate second = disableWins ? updateGate : disableGate;
-            Task<CustomerMutationReceipt> winner = disableWins ? disable : edit;
-            Task<CustomerMutationReceipt> loser = disableWins ? edit : disable;
+            Task<BilleeMutationReceipt> winner = disableWins ? disable : edit;
+            Task<BilleeMutationReceipt> loser = disableWins ? edit : disable;
             first.Release.TrySetResult();
-            CustomerMutationReceipt receipt = await winner.WaitAsync(deadline.Token);
+            BilleeMutationReceipt receipt = await winner.WaitAsync(deadline.Token);
             second.Release.TrySetResult();
             ApplicationException stale = await Assert.ThrowsExactlyAsync<ApplicationException>(() => loser.WaitAsync(deadline.Token));
             Assert.AreEqual(409, stale.ErrorCode);
-            Assert.AreEqual(fixture.CustomerId, receipt.CustomerId);
+            Assert.AreEqual(fixture.BilleeId, receipt.BilleeId);
             Assert.AreEqual(1, fixture.ProfileWrites, "Only one operation may commit against the observed profile version.");
             Assert.AreNotEqual(OriginalVersion, fixture.Profile.ETag);
 
@@ -54,7 +54,7 @@ public sealed class CustomerMutationRaceTests
                 Assert.AreEqual(Now, fixture.Profile.DisabledAt);
                 Assert.IsNotNull(fixture.Marker);
                 Assert.AreEqual(Now, fixture.Marker.DisabledAt);
-                Assert.AreEqual(OriginalVersion, fixture.Marker.CustomerVersion);
+                Assert.AreEqual(OriginalVersion, fixture.Marker.BilleeVersion);
                 Assert.AreEqual(1, fixture.MarkerWrites);
             }
             else
@@ -102,15 +102,15 @@ public sealed class CustomerMutationRaceTests
             Assert.IsNull(fixture.Marker, "A guessed version must not complete an interrupted disablement.");
         }
 
-        CustomerMutationReceipt recovered = await fixture.DisableAsync();
+        BilleeMutationReceipt recovered = await fixture.DisableAsync();
         Assert.IsNotNull(fixture.Marker);
         Assert.AreEqual(fixture.Biller, fixture.Marker.Biller);
-        Assert.AreEqual(fixture.CustomerId, fixture.Marker.CustomerId);
+        Assert.AreEqual(fixture.BilleeId, fixture.Marker.BilleeId);
         Assert.AreEqual(fixture.Tenant, fixture.Marker.ManagementGroup);
         Assert.AreEqual(fixture.Biller, fixture.Marker.Actor);
-        Assert.AreEqual(OriginalVersion, fixture.Marker.CustomerVersion);
+        Assert.AreEqual(OriginalVersion, fixture.Marker.BilleeVersion);
         Assert.AreEqual(Now, fixture.Marker.DisabledAt);
-        Assert.AreEqual(fixture.CustomerId, recovered.CustomerId);
+        Assert.AreEqual(fixture.BilleeId, recovered.BilleeId);
         Assert.AreEqual(Now, recovered.DisabledAt);
         Assert.AreEqual(recovered, await fixture.DisableAsync());
         Assert.AreEqual(1, fixture.ProfileWrites, "Recovery must resume the marker step, not overwrite the profile.");
@@ -130,13 +130,13 @@ public sealed class CustomerMutationRaceTests
         fixture.Profile.DisableRequestVersion = null;
         fixture.Profile.DirectoryActor = null;
         fixture.Profile.ETag = "legacy-replacement-etag";
-        CustomerRecord replacement = await fixture.ReadAsync();
+        BilleeRecord replacement = await fixture.ReadAsync();
         Assert.IsNull(replacement.DisabledAt);
         ApplicationException old = await Assert.ThrowsExactlyAsync<ApplicationException>(() => fixture.DisableAsync());
         Assert.AreEqual(409, old.ErrorCode);
         Assert.IsNull(fixture.Marker);
 
-        CustomerMutationReceipt verified = await fixture.DisableWithVersionAsync(replacement.Version);
+        BilleeMutationReceipt verified = await fixture.DisableWithVersionAsync(replacement.Version);
         Assert.AreEqual(replacement.Version, verified.Version);
         Assert.AreEqual(verified.DisabledAt, fixture.Marker?.DisabledAt);
         Assert.AreEqual(1, fixture.MarkerWrites);
@@ -169,15 +169,15 @@ public sealed class CustomerMutationRaceTests
         private static readonly MethodInfo ShallowClone = typeof(Billee).GetMethod("MemberwiseClone", BindingFlags.Instance | BindingFlags.NonPublic)!;
         private readonly object gate = new();
         private readonly AsyncLocal<MutationGate?> firstWriteGate = new();
-        private readonly CustomerDirectoryFlow flow;
+        private readonly BilleeDirectoryFlow flow;
         private readonly FixedClock clock = new();
         private Interruption nextInterruption;
 
         internal Guid Biller { get; } = Guid.NewGuid();
         internal Guid Tenant { get; } = Guid.NewGuid();
-        internal Guid CustomerId { get; } = Guid.NewGuid();
+        internal Guid BilleeId { get; } = Guid.NewGuid();
         internal Billee Profile { get; private set; }
-        internal CustomerDisablement? Marker { get; private set; }
+        internal BilleeDisablement? Marker { get; private set; }
         internal int ProfileWrites { get; private set; }
         internal int MarkerWrites { get; private set; }
 
@@ -187,7 +187,7 @@ public sealed class CustomerMutationRaceTests
             Profile = new()
             {
                 Biller = Biller,
-                ID = CustomerId,
+                ID = BilleeId,
                 ETag = OriginalVersion,
                 Name = OriginalName,
                 Culture = "en-NZ",
@@ -195,7 +195,7 @@ public sealed class CustomerMutationRaceTests
                 Currency = "NZD",
                 Country = "NZ",
             };
-            string partition = Billee.BuildPartitionKey(Biller), row = Billee.BuildRowKey(CustomerId);
+            string partition = Billee.BuildPartitionKey(Biller), row = Billee.BuildRowKey(BilleeId);
             Mock<IRepository<Billee>> profiles = new(MockBehavior.Strict);
             profiles.Setup(repository => repository.RetrieveAsync(partition, row, null, It.IsAny<CancellationToken>()))
                 .Returns(() =>
@@ -211,25 +211,25 @@ public sealed class CustomerMutationRaceTests
             homes.Setup(repository => repository.RetrieveAsync(home.UserPrefix, BillerHome.BuildRowKey(Biller), null,
                 It.IsAny<CancellationToken>())).ReturnsAsync(home);
 
-            Mock<IRepository<CustomerDisablement>> markers = new(MockBehavior.Strict);
+            Mock<IRepository<BilleeDisablement>> markers = new(MockBehavior.Strict);
             markers.Setup(repository => repository.RetrieveAsync(partition, row, null, It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
                     lock (gate)
                         return Task.FromResult(Marker);
                 });
-            markers.Setup(repository => repository.CreateAsync(It.IsAny<IEnumerable<CustomerDisablement>>(), false, null, It.IsAny<CancellationToken>()))
-                .Returns<IEnumerable<CustomerDisablement>, bool, DateTimeOffset?, CancellationToken>(InsertMarkerAsync);
+            markers.Setup(repository => repository.CreateAsync(It.IsAny<IEnumerable<BilleeDisablement>>(), false, null, It.IsAny<CancellationToken>()))
+                .Returns<IEnumerable<BilleeDisablement>, bool, DateTimeOffset?, CancellationToken>(InsertMarkerAsync);
 
             BillingOptions settings = new()
             {
                 InvoiceTokenSecretSalt = "synthetic-test-only-salt",
                 GetInvoiceEndpoint = "https://invoices.example.invalid",
             };
-            flow = new(profiles.Object, homes.Object, clock, Microsoft.Extensions.Options.Options.Create(settings), new CustomerDisablementStore(markers.Object));
+            flow = new(profiles.Object, homes.Object, clock, Microsoft.Extensions.Options.Options.Create(settings), new BilleeDisablementStore(markers.Object));
         }
 
-        internal async Task<CustomerMutationReceipt> WithGateAsync(MutationGate mutation, Func<Task<CustomerMutationReceipt>> action)
+        internal async Task<BilleeMutationReceipt> WithGateAsync(MutationGate mutation, Func<Task<BilleeMutationReceipt>> action)
         {
             firstWriteGate.Value = mutation;
             try
@@ -242,18 +242,18 @@ public sealed class CustomerMutationRaceTests
             }
         }
 
-        internal Task<CustomerMutationReceipt> UpdateAsync(string version, CancellationToken cancellationToken = default)
-            => flow.UpdateAsync(Biller, Tenant, Biller, CustomerId, version, new(RevisedName, "NZD", "en-NZ", "Pacific/Auckland"), cancellationToken);
+        internal Task<BilleeMutationReceipt> UpdateAsync(string version, CancellationToken cancellationToken = default)
+            => flow.UpdateAsync(Biller, Tenant, Biller, BilleeId, version, new(RevisedName, "NZD", "en-NZ", "Pacific/Auckland"), cancellationToken);
 
-        internal Task<CustomerMutationReceipt> DisableAsync(CancellationToken cancellationToken = default)
+        internal Task<BilleeMutationReceipt> DisableAsync(CancellationToken cancellationToken = default)
             => DisableWithVersionAsync(OriginalVersion, cancellationToken);
 
-        internal Task<CustomerMutationReceipt> DisableWithVersionAsync(string version, CancellationToken cancellationToken = default)
-            => flow.DisableAsync(Biller, Tenant, Biller, CustomerId, version, cancellationToken);
+        internal Task<BilleeMutationReceipt> DisableWithVersionAsync(string version, CancellationToken cancellationToken = default)
+            => flow.DisableAsync(Biller, Tenant, Biller, BilleeId, version, cancellationToken);
 
         internal void AdvanceClock(TimeSpan elapsed) => clock.UtcNow += elapsed;
 
-        internal Task<CustomerRecord> ReadAsync() => flow.GetAsync(Biller, Tenant, CustomerId, default);
+        internal Task<BilleeRecord> ReadAsync() => flow.GetAsync(Biller, Tenant, BilleeId, default);
 
         private async Task<IEnumerable<Billee>> WriteProfileAsync(IEnumerable<Billee> rows, bool precondition,
             bool merge, CancellationToken cancellationToken)
@@ -264,7 +264,7 @@ public sealed class CustomerMutationRaceTests
                 Billee candidate = rows.Single();
                 Assert.IsTrue(precondition);
                 Assert.AreEqual(Biller, candidate.Biller);
-                Assert.AreEqual(CustomerId, candidate.ID);
+                Assert.AreEqual(BilleeId, candidate.ID);
                 if (candidate.ETag != Profile.ETag)
                     throw new RequestFailedException(412, "Synthetic stale row ETag");
                 Profile = Clone(candidate);
@@ -275,7 +275,7 @@ public sealed class CustomerMutationRaceTests
             }
         }
 
-        private async Task<IEnumerable<CustomerDisablement>> InsertMarkerAsync(IEnumerable<CustomerDisablement> rows, bool replace,
+        private async Task<IEnumerable<BilleeDisablement>> InsertMarkerAsync(IEnumerable<BilleeDisablement> rows, bool replace,
             DateTimeOffset? expiry, CancellationToken cancellationToken)
         {
             await WaitForReleaseAsync(cancellationToken);

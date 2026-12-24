@@ -216,7 +216,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
                 Created = Invoice.ParseID(20250101010101),
                 BillerName = "Acme Ltd",
                 Billee = billee,
-                BilleeName = "John Customer",
+                BilleeName = "John Billee",
                 GrandTotalCurrency = currency,
                 SubtotalCurrency = currency,
                 TaxCurrency = currency,
@@ -244,7 +244,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
         }
 
         [TestMethod]
-        public async Task Customer_without_email_is_not_contacted()
+        public async Task Billee_without_email_is_not_contacted()
         {
             // Given an invoice without recipient email
             Guid issuer = Guid.NewGuid();
@@ -285,7 +285,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
         }
 
         [TestMethod]
-        public async Task Customer_receives_secure_invoice_link_and_invoice_marked_delivered()
+        public async Task Billee_receives_secure_invoice_link_and_invoice_marked_delivered()
         {
             // Given a normal invoice with a contact email and items
             Guid issuer = Guid.NewGuid();
@@ -435,7 +435,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
         public async Task Legacy_token_is_reused_and_resends_publish_the_same_message()
         {
             Guid issuer = Guid.NewGuid();
-            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "customer@example.invalid");
+            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "billee@example.invalid");
             entity.Token = "0123456789ABCDEF";
             entity.Delivered = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
             var arranged = ArrangeEmailFlow(entity, [], new BillingOptions
@@ -473,7 +473,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
         public async Task New_token_is_saved_before_enqueue_and_delivery_status_afterwards()
         {
             Guid issuer = Guid.NewGuid();
-            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "customer@example.invalid");
+            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "billee@example.invalid");
             var arranged = ArrangeEmailFlow(entity, []);
             List<string> steps = [];
             string? savedToken = null;
@@ -506,7 +506,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
         public async Task Token_save_failure_prevents_enqueue_and_same_domain_can_retry()
         {
             Guid issuer = Guid.NewGuid();
-            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "customer@example.invalid");
+            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "billee@example.invalid");
             var arranged = ArrangeEmailFlow(entity, []);
             arranged.invoiceRepo
                 .Setup(r => r.UpdateAsync(It.IsAny<IEnumerable<Invoice>>(), true, false, It.IsAny<CancellationToken>()))
@@ -531,7 +531,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
         public async Task Status_save_uses_the_entity_returned_after_token_persistence()
         {
             Guid issuer = Guid.NewGuid();
-            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "customer@example.invalid");
+            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "billee@example.invalid");
             entity.ETag = "initial-version";
             var arranged = ArrangeEmailFlow(entity, []);
             List<string?> versions = [];
@@ -560,7 +560,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
         public async Task Enqueue_failure_keeps_saved_token_for_retry_after_secret_change()
         {
             Guid issuer = Guid.NewGuid();
-            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "customer@example.invalid");
+            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "billee@example.invalid");
             BillingOptions options = new()
             {
                 InvoiceTokenSecretSalt = "synthetic-secret-before-retry",
@@ -644,7 +644,7 @@ namespace Niobium.Invoicing.Core.Tests.Flows
         public async Task New_notification_requires_a_nonblank_secret(string secret)
         {
             Guid issuer = Guid.NewGuid();
-            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "customer@example.invalid");
+            Invoice entity = MakeInvoice(issuer, Guid.NewGuid(), "billee@example.invalid");
             var arranged = ArrangeEmailFlow(entity, [], new BillingOptions
             {
                 InvoiceTokenSecretSalt = secret,

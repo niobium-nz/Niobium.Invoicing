@@ -44,7 +44,7 @@ public sealed class InvoiceHistoryTransitionTests
     public async Task Creation_and_edit_retain_earlier_lines_amounts_and_actor_while_exact_replay_adds_nothing()
     {
         IssuanceScenario scenario = new();
-        scenario.Request.ChangeReason = "  Customer corrected the quantity  ";
+        scenario.Request.ChangeReason = "  Billee corrected the quantity  ";
         InvoiceChangeOrigin origin = new(InvoiceChangeAuthority.AuthenticatedBiller, scenario.Request.BillerID.ToString());
         await scenario.CreateFlow().RunAsync(scenario.Request, null, origin, default);
         Guid first = scenario.Stored!.ReadLifecycle()!.HistoryRevision!.Value;
@@ -55,7 +55,7 @@ public sealed class InvoiceHistoryTransitionTests
         IReadOnlyList<InvoiceRevision> entries = scenario.History.Committed(scenario.Stored!);
         Assert.AreEqual(4, entries.Count);
         Assert.IsTrue(entries.All(entry => entry.ReadChange().Authority == origin.Authority && entry.Actor == origin.Actor));
-        Assert.IsTrue(entries.All(entry => entry.Reason == "Customer corrected the quantity"));
+        Assert.IsTrue(entries.All(entry => entry.Reason == "Billee corrected the quantity"));
         InvoiceRevisionSnapshot earlier = scenario.History.Snapshot(entries.Single(entry => entry.ID == first));
         Assert.AreEqual(1, earlier.Lines.Single().Quantity);
         Assert.AreEqual(11500, earlier.Invoice.GrandTotalCents);

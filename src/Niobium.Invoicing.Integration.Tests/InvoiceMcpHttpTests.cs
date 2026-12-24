@@ -11,7 +11,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Moq;
 using Niobium.Invoicing.Authentication;
-using Niobium.Invoicing.Customers;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Server;
 using Niobium.Platform.Identity;
@@ -25,14 +25,14 @@ public sealed class InvoiceMcpHttpTests
     private const string ReadRole = "invoicing.mcp.read";
     private const string DraftRole = "invoicing.mcp.draft";
     private const string DirectoryRole = "invoicing.mcp.directory";
-    private const string CustomerRole = "invoicing.mcp.customers";
+    private const string BilleeRole = "invoicing.mcp.billees";
     private const string IssueRole = "invoicing.mcp.issue";
     private static readonly string[] BaselineTools = ["get_invoice_status", "preview_invoice_draft", "get_invoice_draft"];
-    private static readonly string[] DirectoryTools = ["list_customers", "get_customer", "list_invoices", "get_invoice", "preview_invoice_issue"];
-    private static readonly string[] CustomerTools = ["create_customer", "update_customer", "disable_customer"];
+    private static readonly string[] DirectoryTools = ["list_billees", "get_billee", "list_invoices", "get_invoice", "preview_invoice_issue"];
+    private static readonly string[] BilleeTools = ["create_billee", "update_billee", "disable_billee"];
     private static readonly Guid BillerID = Guid.NewGuid();
     private static readonly Guid Tenant = Guid.NewGuid();
-    private static readonly Guid CustomerID = Guid.NewGuid();
+    private static readonly Guid BilleeID = Guid.NewGuid();
     private const string Resource = "https://invoices.example.invalid/mcp";
     private const string Metadata = "https://invoices.example.invalid/.well-known/oauth-protected-resource/mcp";
     private static readonly Guid FormerDirectory = Guid.NewGuid();
@@ -121,7 +121,7 @@ public sealed class InvoiceMcpHttpTests
         (int status, string body, _) = await SendAsync(host, await PrincipalAsync("role"), "POST", false, """
             {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
                 "name":"create_invoice_draft","arguments":{"draftId":"f4b059a9-eb94-4154-9d4f-089f085d088a",
-                "draft":{"customerId":"745c0856-b953-4d51-8b71-e07a05721e7f","lines":[]}}}}
+                "draft":{"billeeId":"745c0856-b953-4d51-8b71-e07a05721e7f","lines":[]}}}}
             """);
         Assert.AreEqual(200, status);
         using JsonDocument message = ParseMessage(body);
@@ -132,9 +132,9 @@ public sealed class InvoiceMcpHttpTests
     [DataRow("")]
     [DataRow(DraftRole)]
     [DataRow(DirectoryRole)]
-    [DataRow(CustomerRole)]
+    [DataRow(BilleeRole)]
     [DataRow(IssueRole)]
-    [DataRow(DraftRole + " " + DirectoryRole + " " + CustomerRole + " " + IssueRole)]
+    [DataRow(DraftRole + " " + DirectoryRole + " " + BilleeRole + " " + IssueRole)]
     public async Task Scoped_OAuth_discovery_lists_only_tools_granted_to_this_token(string additionalScopes)
     {
         using IHost host = CreateHost();
@@ -153,8 +153,8 @@ public sealed class InvoiceMcpHttpTests
             tools.Add("create_invoice_draft");
         if (granted.Contains(DirectoryRole))
             tools.AddRange(DirectoryTools);
-        if (granted.Contains(CustomerRole))
-            tools.AddRange(CustomerTools);
+        if (granted.Contains(BilleeRole))
+            tools.AddRange(BilleeTools);
         if (granted.Contains(IssueRole))
             tools.Add("issue_invoice");
 
@@ -165,29 +165,37 @@ public sealed class InvoiceMcpHttpTests
             string name = tool.GetProperty("name").GetString()!;
             bool readOnly = BaselineTools.Contains(name) || DirectoryTools.Contains(name);
             Assert.AreEqual(readOnly, tool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
-            // The domain language is Billee; existing connected clients still
-            // use the same tool and input schema names.
-            if (name == "list_customers" || name is "get_customer" or "create_customer" or "update_customer" or "disable_customer")
+            // The domain language is Billee and the public tool schemas use it.
+            // No old identifier is exposed by the new contract.
+            if (name == "list_billees" || name is "get_billee" or "create_billee" or "update_billee" or "disable_billee")
                 StringAssert.Contains(tool.GetProperty("description").GetString()!, "billee");
-            if (name is "get_customer" or "create_customer" or "update_customer" or "disable_customer" or "list_invoices" or "preview_invoice_draft")
+            if (name is "preview_invoice_issue" or "get_invoice")
+            {
+                JsonElement schema = tool.GetProperty("inputSchema");
+                Assert.IsTrue(schema.GetProperty("properties").TryGetProperty("includeHtmlLink", out JsonElement link));
+                Assert.AreEqual("boolean", link.GetProperty("type").GetString());
+                if (schema.TryGetProperty("required", out JsonElement required))
+                    Assert.IsFalse(required.EnumerateArray().Any(item => item.GetString() == "includeHtmlLink"));
+            }
+            if (name is "get_billee" or "create_billee" or "update_billee" or "disable_billee" or "list_invoices" or "preview_invoice_draft")
             {
                 JsonElement arguments = tool.GetProperty("inputSchema").GetProperty("properties");
-                Assert.IsTrue(arguments.TryGetProperty("customerId", out _));
-                Assert.IsFalse(arguments.TryGetProperty("billeeId", out _));
+                Assert.IsTrue(arguments.TryGetProperty("billeeId", out _));
+                Assert.IsFalse(arguments.TryGetProperty("customerId", out _));
             }
         }
     }
 
     [TestMethod]
-    [DataRow("list_customers", DraftRole, "permission to browse")]
-    [DataRow("get_customer", DraftRole, "permission to browse")]
-    [DataRow("list_invoices", CustomerRole, "permission to browse")]
+    [DataRow("list_billees", DraftRole, "permission to browse")]
+    [DataRow("get_billee", DraftRole, "permission to browse")]
+    [DataRow("list_invoices", BilleeRole, "permission to browse")]
     [DataRow("get_invoice", IssueRole, "permission to browse")]
     [DataRow("preview_invoice_issue", IssueRole, "permission to browse")]
-    [DataRow("create_customer", DirectoryRole, "permission to manage billees")]
-    [DataRow("update_customer", DraftRole, "permission to manage billees")]
-    [DataRow("disable_customer", IssueRole, "permission to manage billees")]
-    [DataRow("issue_invoice", CustomerRole + " " + DirectoryRole, "permission to issue invoices")]
+    [DataRow("create_billee", DirectoryRole, "permission to manage billees")]
+    [DataRow("update_billee", DraftRole, "permission to manage billees")]
+    [DataRow("disable_billee", IssueRole, "permission to manage billees")]
+    [DataRow("issue_invoice", BilleeRole + " " + DirectoryRole, "permission to issue invoices")]
     public async Task A_direct_MCP_call_is_denied_before_argument_binding_without_its_own_permission(
         string name, string additionalScopes, string permission)
     {
@@ -218,7 +226,7 @@ public sealed class InvoiceMcpHttpTests
     public async Task Draft_tool_applies_the_authenticated_biller_and_shared_calculation(int quantity, bool emptyLines)
     {
         Mock<IProfileService<Biller>> profiles = new(MockBehavior.Strict);
-        Mock<IRepository<Billee>> customers = new(MockBehavior.Strict);
+        Mock<IRepository<Billee>> billees = new(MockBehavior.Strict);
         profiles.Setup(r => r.RetrieveAsync(Tenant, BillerID, It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Biller
             {
@@ -226,15 +234,15 @@ public sealed class InvoiceMcpHttpTests
                 Currency = "NZD", TaxRatePercentile = 1500, Country = "NZ",
                 Culture = "en-NZ", TimeZone = "Pacific/Auckland"
             });
-        customers.Setup(r => r.RetrieveAsync(Billee.BuildPartitionKey(BillerID), Billee.BuildRowKey(CustomerID),
+        billees.Setup(r => r.RetrieveAsync(Billee.BuildPartitionKey(BillerID), Billee.BuildRowKey(BilleeID),
             It.IsAny<IList<string>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Billee
             {
-                Biller = BillerID, ID = CustomerID, Name = "Test customer", Currency = "NZD", Country = "NZ",
+                Biller = BillerID, ID = BilleeID, Name = "Test billee", Currency = "NZD", Country = "NZ",
                 Culture = "en-NZ", TimeZone = "Pacific/Auckland"
             });
         using IHost host = CreateHost(services => services.AddSingleton(new InvoiceDraftPreviewFlow(
-            profiles.Object, customers.Object, TimeProvider.System, new CustomerDisablementStore(Mock.Of<IRepository<CustomerDisablement>>()))));
+            profiles.Object, billees.Object, TimeProvider.System, new BilleeDisablementStore(Mock.Of<IRepository<BilleeDisablement>>()))));
         ClaimsPrincipal principal = await PrincipalAsync("role");
         object[] lines = emptyLines ? [] : [new { unitPriceCents = 10000, quantity }];
         string json = JsonSerializer.Serialize(new
@@ -242,7 +250,7 @@ public sealed class InvoiceMcpHttpTests
             jsonrpc = "2.0",
             id = 3,
             method = "tools/call",
-            @params = new { name = "preview_invoice_draft", arguments = new { customerId = CustomerID, lines } },
+            @params = new { name = "preview_invoice_draft", arguments = new { billeeId = BilleeID, lines } },
         });
 
         (int status, string body, _) = await SendAsync(host, principal, "POST", false, json);
@@ -253,7 +261,7 @@ public sealed class InvoiceMcpHttpTests
         {
             Assert.IsTrue(result.GetProperty("isError").GetBoolean());
             profiles.VerifyNoOtherCalls();
-            customers.VerifyNoOtherCalls();
+            billees.VerifyNoOtherCalls();
             return;
         }
         JsonElement summary = result.GetProperty("structuredContent");
@@ -279,7 +287,7 @@ public sealed class InvoiceMcpHttpTests
     }
 
     [TestMethod]
-    public async Task Retired_customer_settings_cannot_enable_a_bearer_handler_or_discovery()
+    public async Task Retired_billee_settings_cannot_enable_a_bearer_handler_or_discovery()
     {
         using IHost host = CreateHostWithRetiredSettings();
         IAuthenticationSchemeProvider schemes = host.Services.GetRequiredService<IAuthenticationSchemeProvider>();
@@ -363,7 +371,7 @@ public sealed class InvoiceMcpHttpTests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
-    public async Task Former_customer_token_is_rejected_even_with_matching_retired_settings(bool enableOAuth)
+    public async Task Former_billee_token_is_rejected_even_with_matching_retired_settings(bool enableOAuth)
     {
         using IHost host = CreateHostWithRetiredSettings();
         using RSA signing = RSA.Create(2048);

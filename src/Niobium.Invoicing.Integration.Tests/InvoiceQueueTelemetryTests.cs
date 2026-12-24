@@ -222,11 +222,11 @@ public sealed class InvoiceQueueTelemetryTests
         public ServiceBusReceivedMessage Message(DateTimeOffset? enqueuedAt = null)
         {
             Guid biller = Guid.NewGuid();
-            Billee customer = new() { Biller = biller, ID = Guid.NewGuid(), Name = "Synthetic", Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland" };
+            Billee billee = new() { Biller = biller, ID = Guid.NewGuid(), Name = "Synthetic", Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland" };
             IssueInvoiceCommand command = new()
             {
-                BillerID = biller, BilleeID = customer.ID, Tenant = Guid.NewGuid(),
-                InvoiceID = Invoice.ParseID(Clock.UtcNow), Billee = customer, InvoiceItems = [], NotifyBillee = false
+                BillerID = biller, BilleeID = billee.ID, Tenant = Guid.NewGuid(),
+                InvoiceID = Invoice.ParseID(Clock.UtcNow), Billee = billee, InvoiceItems = [], NotifyBillee = false
             };
             return ServiceBusModelFactory.ServiceBusReceivedMessage(body: new BinaryData(JsonMarshaller.Marshall(command)),
                 contentType: "application/json", messageId: "private-operation-identity", enqueuedTime: enqueuedAt ?? Clock.UtcNow.AddSeconds(-20));

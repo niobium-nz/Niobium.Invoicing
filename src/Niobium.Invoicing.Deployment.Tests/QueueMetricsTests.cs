@@ -36,9 +36,9 @@ public sealed partial class DeployedInvoiceTests
         {
             Tenant = tenant,
             BillerID = biller,
-            BilleeID = customer,
+            BilleeID = billee,
             InvoiceID = id,
-            Billee = Customer(),
+            Billee = BuildFixtureBillee(),
             InvoiceItems = request.InvoiceItems,
             Terms = request.Terms,
             NotifyBillee = false
@@ -55,7 +55,7 @@ public sealed partial class DeployedInvoiceTests
 
         // Azure Monitor exports aggregated metrics at the end of each collection interval.
         // Match the run-specific service version and this test window, never an older deployment.
-        // Return only a count of verified instruments, not resource/customer/telemetry dimensions.
+        // Return only a count of verified instruments, not resource/billee/telemetry dimensions.
         string query = $$"""
             customMetrics
             | where timestamp >= datetime({{started:O}})

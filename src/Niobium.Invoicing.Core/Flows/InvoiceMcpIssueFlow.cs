@@ -1,22 +1,36 @@
-using Niobium.Invoicing.Customers;
+using System.Text.Json.Serialization;
+using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Drafts;
+using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.History;
 using Niobium.Profile;
 
 namespace Niobium.Invoicing.Flows;
 
-public sealed record InvoiceIssueInput(Guid CustomerId, IReadOnlyList<InvoiceDraftItem> Lines,
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record InvoiceIssueInput(Guid BilleeId, IReadOnlyList<InvoiceDraftItem> Lines,
     DateTimeOffset? DueBy = null, int InvoiceCycle = 0, DateTimeOffset? BillingPeriodStart = null,
     DateTimeOffset? BillingPeriodEnd = null, string? Terms = null, string? PaymentInstructions = null);
 
-public sealed record InvoiceIssueQuote(Guid CustomerId, string CustomerName, string Currency, long SubtotalCents,
-    long TaxCents, long GrandTotalCents, DateTimeOffset DueBy, string? PaymentInstructions, string ReviewRevision);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record InvoiceIssueQuote(Guid BilleeId, string BilleeName, string Currency, long SubtotalCents,
+    long TaxCents, long GrandTotalCents, DateTimeOffset DueBy, string? PaymentInstructions, string ReviewRevision)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public InvoiceHtmlLink? HtmlPreview
+    {
+        get;
+        init;
+    }
+}
 
 public sealed record InvoiceIssueReceipt(long InvoiceId, InvoiceIssueQuote Quote);
 
+public sealed record InvoiceRenderedPreview(InvoiceIssueQuote Quote, string Html);
+
 /// <summary>Prepare or issue a new standalone invoice without notification, using a durable operation identity.</summary>
 public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
-    IRepository<Billee> customers, IProfileService<Biller> profiles, CustomerDirectoryFlow directory,
+    IRepository<Billee> billees, IProfileService<Biller> profiles, BilleeDirectoryFlow directory,
     IssueFlow issuer,
     TimeProvider clock) : IFlow
 {
@@ -27,6 +41,22 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
         long candidate = Invoice.ParseID(clock.GetUtcNow());
         InvoiceIssuePlan plan = await PlanAsync(biller, group, candidate, normalized, cancellationToken);
         return plan.Quote;
+    }
+
+    /// <summary>Render the exact validated preview plan without allocating or persisting an invoice.</summary>
+    public async Task<InvoiceRenderedPreview> RenderPreviewAsync(Guid biller, Guid group, InvoiceIssueInput input,
+        CancellationToken cancellationToken)
+    {
+        InvoiceIssueInput normalized = Normalize(biller, group, input);
+        long candidate = Invoice.ParseID(clock.GetUtcNow());
+        InvoiceIssuePlan plan = await PlanAsync(biller, group, candidate, normalized, cancellationToken);
+        InvoiceDomain.InitializeDraftDefaults(plan.Snapshot);
+        InvoiceItem[] items = plan.Request.InvoiceItems.ToArray();
+        InvoiceDomain.ApplyPreparedCommercialContent(plan.Snapshot, plan.Request, plan.Totals, items);
+        string parent = await InvoiceDomain.RenderHTMLAsync(plan.Snapshot,
+            InvoiceLifecycleSnapshot.Create(InvoicePreparationStage.Draft), cancellationToken, preview: true);
+        string html = await HTMLFlow.RenderItemsAsync(parent, items.ToAsyncEnumerable(), cancellationToken);
+        return new(plan.Quote, html);
     }
 
     public async Task<InvoiceIssueReceipt> IssueAsync(Guid biller, Guid group, Guid actor, Guid operationId,
@@ -61,7 +91,7 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
             ApplicationException? conflict = null;
             try
             {
-                await issuer.RunMcpAsync(plan.Request, plan.Customer, plan.Biller, operationId, origin, cancellationToken);
+                await issuer.RunMcpAsync(plan.Request, plan.Billee, plan.Biller, operationId, origin, cancellationToken);
             }
             catch (ApplicationException failure) when (failure.ErrorCode == 409)
             {
@@ -79,17 +109,17 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
         await directory.RequireHomeAsync(biller, group, cancellationToken);
         Biller profile = await profiles.RetrieveAsync(group, biller, cancellationToken: cancellationToken)
             ?? throw new ApplicationException(InternalError.NotFound, "Billing profile is unavailable.");
-        Billee customer = await customers.RetrieveAsync(Billee.BuildPartitionKey(biller), Billee.BuildRowKey(input.CustomerId),
+        Billee billee = await billees.RetrieveAsync(Billee.BuildPartitionKey(biller), Billee.BuildRowKey(input.BilleeId),
             cancellationToken: cancellationToken)
             ?? throw new ApplicationException(InternalError.NotFound, "Billee is unavailable.");
-        await directory.RequireNewUseAsync(biller, input.CustomerId, customer, cancellationToken);
+        await directory.RequireNewUseAsync(biller, input.BilleeId, billee, cancellationToken);
         DateTimeOffset issuedAt = Invoice.ParseID(invoiceId);
         IssueInvoiceRequest request = new()
         {
             InvoiceID = invoiceId,
             BillerID = biller,
             Tenant = group,
-            BilleeID = input.CustomerId,
+            BilleeID = input.BilleeId,
             DueBy = input.DueBy ?? issuedAt.AddDays(7),
             Terms = input.Terms,
             PaymentInstructions = input.PaymentInstructions,
@@ -105,23 +135,23 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
                 Description = line.Description,
                 UnitPriceCents = line.UnitPriceCents,
                 Quantity = line.Quantity,
-                UnitPriceCurrency = customer.Currency,
-                LineTotalCurrency = customer.Currency,
+                UnitPriceCurrency = billee.Currency,
+                LineTotalCurrency = billee.Currency,
             })],
             NotifyBillee = false,
         };
-        InvoiceValidation.ValidateParties(request, profile, customer);
-        Invoice snapshot = Invoice.BuildNew(invoiceId, profile, customer);
+        InvoiceValidation.ValidateParties(request, profile, billee);
+        Invoice snapshot = Invoice.BuildNew(invoiceId, profile, billee);
         InvoiceValidation.Totals totals = InvoiceValidation.ValidateAndCalculate(request, snapshot, request.InvoiceItems);
         string? instructions = input.PaymentInstructions ?? snapshot.PaymentInstructions;
-        InvoiceIssueQuote quote = new(input.CustomerId, customer.Name, snapshot.GrandTotalCurrency,
+        InvoiceIssueQuote quote = new(input.BilleeId, billee.Name, snapshot.GrandTotalCurrency,
             totals.Subtotal, totals.Tax, totals.GrandTotal, totals.DueBy.ToUniversalTime(), instructions, "");
         string revision = InvoiceIssueOperation.ReviewRevision(biller, group, input with
         {
             DueBy = quote.DueBy
         },
             quote, snapshot);
-        return new(request, profile, customer, quote with
+        return new(request, profile, billee, snapshot, totals, quote with
         {
             ReviewRevision = revision
         });
@@ -129,7 +159,7 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
 
     private static InvoiceIssueInput Normalize(Guid biller, Guid group, InvoiceIssueInput input)
     {
-        if (biller == Guid.Empty || group == Guid.Empty || input == null || input.CustomerId == Guid.Empty
+        if (biller == Guid.Empty || group == Guid.Empty || input == null || input.BilleeId == Guid.Empty
             || input.Lines == null || input.Lines.Count is < 1 or > InvoiceDraftPreviewFlow.MaximumLines
             || input.Lines.Any(line => line == null || String.IsNullOrWhiteSpace(line.Subject)
                 || line.Subject.Length > 250 || line.Description?.Length > 2000 || line.Quantity < 1 || line.UnitPriceCents < 0)
@@ -148,5 +178,6 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
     }
 
     private static ApplicationException BadRequest(string message) => new(InternalError.BadRequest, message);
-    private sealed record InvoiceIssuePlan(IssueInvoiceRequest Request, Biller Biller, Billee Customer, InvoiceIssueQuote Quote);
+    private sealed record InvoiceIssuePlan(IssueInvoiceRequest Request, Biller Biller, Billee Billee, Invoice Snapshot,
+        InvoiceValidation.Totals Totals, InvoiceIssueQuote Quote);
 }

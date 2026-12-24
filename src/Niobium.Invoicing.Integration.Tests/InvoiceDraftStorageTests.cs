@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Drafts;
+using Niobium.Invoicing.Core.Tests.Drafts;
 using Niobium.Invoicing.Flows;
 
 namespace Niobium.Invoicing.Integration.Tests;
@@ -49,14 +50,14 @@ public sealed partial class StorageFlowTests
             draftId,
             draft = new
             {
-                customerId = fixture.BilleeID,
+                billeeId = fixture.BilleeID,
                 lines = new[] { new { subject = "Synthetic draft", unitPriceCents = 1200, quantity = 2 } },
             },
         };
 
         var previewArguments = new
         {
-            customerId = fixture.BilleeID,
+            billeeId = fixture.BilleeID,
             lines = new[] { new { unitPriceCents = 300, quantity = 2 } },
         };
         JsonElement preview = await InvokeAsync(read, "preview_invoice_draft", previewArguments);
@@ -65,16 +66,16 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(600L, totals.GetProperty("subtotalCents").GetInt64());
         Assert.AreEqual(90L, totals.GetProperty("taxCents").GetInt64());
         Assert.AreEqual(690L, totals.GetProperty("grandTotalCents").GetInt64());
-        JsonElement unrelatedCustomer = await InvokeAsync(read, "preview_invoice_draft", new
+        JsonElement unrelatedBillee = await InvokeAsync(read, "preview_invoice_draft", new
         {
-            customerId = unrelated.BilleeID,
+            billeeId = unrelated.BilleeID,
             previewArguments.lines,
         });
         JsonElement unrelatedProfile = await InvokeAsync(read with
         {
             ManagementGroup = unrelated.Tenant,
         }, "preview_invoice_draft", previewArguments);
-        foreach (JsonElement unavailable in new[] { unrelatedCustomer, unrelatedProfile })
+        foreach (JsonElement unavailable in new[] { unrelatedBillee, unrelatedProfile })
         {
             Assert.IsTrue(unavailable.GetProperty("isError").GetBoolean());
             Assert.IsFalse(unavailable.TryGetProperty("structuredContent", out _));
@@ -172,7 +173,7 @@ public sealed partial class StorageFlowTests
 
         SavedInvoiceDraft saved = await flow.GetAsync(fixture.BillerID, fixture.Tenant, id, default);
         Assert.AreEqual(id, saved.DraftId);
-        Assert.AreEqual(content.CustomerId, saved.Content.CustomerId);
+        Assert.AreEqual(content.BilleeId, saved.Content.BilleeId);
         CollectionAssert.AreEqual(content.Lines.ToArray(), saved.Content.Lines.ToArray());
         IRepository<InvoiceDraft> drafts = host.Services.GetRequiredService<IRepository<InvoiceDraft>>();
         StorageKey key = InvoiceDraft.Key(fixture.BillerID, id);
@@ -184,6 +185,40 @@ public sealed partial class StorageFlowTests
         Invoice? invoice = await host.Services.GetRequiredService<IRepository<Invoice>>().RetrieveAsync(
             Invoice.BuildPartitionKey(fixture.BillerID), Invoice.BuildRowKey(fixture.InvoiceID));
         Assert.IsNull(invoice);
+        Assert.IsEmpty(messages);
+    }
+
+    [TestMethod]
+    public async Task Old_wire_draft_storage_reopens_and_exact_retry_does_not_change_original_ETag()
+    {
+        IssueInvoiceRequest fixture = await NewRequest();
+        var drafts=host!.Services.GetRequiredService<IRepository<InvoiceDraft>>();
+        var flow=host.Services.GetRequiredService<InvoiceDraftFlow>();
+        Guid id=Guid.NewGuid();
+        DateTimeOffset now=DateTimeOffset.UtcNow;
+        InvoiceDraftContent canonical=new(fixture.BilleeID,[new("Synthetic old draft","Fixture",1200,2)],now.AddDays(3));
+        string legacyJson=JsonSerializer.Serialize(new LegacyWireFixture.OldDraft(canonical.BilleeId,canonical.Lines,canonical.DueBy),LegacyWireFixture.Codec);
+        InvoiceDraft stored=new();
+        void Field(string name,object value)=>typeof(InvoiceDraft).GetProperty(name)!.SetValue(stored,value);
+        Field(nameof(InvoiceDraft.Biller),fixture.BillerID);Field(nameof(InvoiceDraft.ManagementGroup),fixture.Tenant);
+        Field(nameof(InvoiceDraft.DraftId),id);Field(nameof(InvoiceDraft.CreatedBy),fixture.BillerID);
+        Field(nameof(InvoiceDraft.CreatedAt),now);Field(nameof(InvoiceDraft.Version),1);
+        Field(nameof(InvoiceDraft.DraftData),legacyJson);
+        await drafts.CreateAsync([stored],replaceIfExist:false);
+        var key=InvoiceDraft.Key(fixture.BillerID,id);
+        var before=await drafts.RetrieveAsync(key.PartitionKey,key.RowKey);
+        Assert.IsNotNull(before);
+        var read=await flow.GetAsync(fixture.BillerID,fixture.Tenant,id,default);
+        Assert.AreEqual(id,read.DraftId);
+        Assert.AreEqual(canonical.BilleeId,read.Content.BilleeId);
+        CollectionAssert.AreEqual(canonical.Lines.ToArray(),read.Content.Lines.ToArray());
+        Assert.AreEqual(canonical.DueBy,read.Content.DueBy);
+        var retry=await flow.CreateAsync(fixture.BillerID,fixture.Tenant,id,fixture.BillerID,canonical,default);
+        Assert.AreEqual(read.CreatedAt,retry.CreatedAt);
+        var after=await drafts.RetrieveAsync(key.PartitionKey,key.RowKey);
+        Assert.IsNotNull(after);
+        Assert.AreEqual(before.ETag,after.ETag);
+        Assert.AreEqual(legacyJson,after.DraftData);
         Assert.IsEmpty(messages);
     }
 
@@ -206,9 +241,9 @@ public sealed partial class StorageFlowTests
             flow.CreateAsync(fixture.BillerID, fixture.Tenant, id, fixture.BillerID,
                 content with { Lines = [new("Changed draft", null, 100, 1)] }, default));
         Assert.AreEqual(409, changed.ErrorCode);
-        ApplicationException customer = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+        ApplicationException billee = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
             flow.CreateAsync(fixture.BillerID, fixture.Tenant, Guid.NewGuid(), fixture.BillerID,
-                content with { CustomerId = Guid.NewGuid() }, default));
-        Assert.AreEqual(404, customer.ErrorCode);
+                content with { BilleeId = Guid.NewGuid() }, default));
+        Assert.AreEqual(404, billee.ErrorCode);
     }
 }

@@ -47,7 +47,7 @@ public sealed class ManagedRecipientNotificationTests
         Assert.AreEqual(frozen, replacedState.FrozenRecipientLink);
         await scenario.RunAsync();
         Assert.HasCount(2, scenario.Messages);
-        Assert.Contains("Synthetic customer", await owner.BuildHTMLAsync(new Uri(replacement.Url).Query["?token=".Length..], default));
+        Assert.Contains("Synthetic billee", await owner.BuildHTMLAsync(new Uri(replacement.Url).Query["?token=".Length..], default));
         ApplicationException error = await Assert.ThrowsExactlyAsync<ApplicationException>(() => owner.BuildHTMLAsync(originalToken, default));
         Assert.AreEqual(403, error.ErrorCode);
     }

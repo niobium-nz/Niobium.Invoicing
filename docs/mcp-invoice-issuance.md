@@ -3,14 +3,17 @@
 Tracks [#112](https://github.com/niobium-nz/Niobium.Invoicing/issues/112). This path issues
 an invoice without sending it. It does not collect payment, cancel an invoice, or create a recipient link.
 
-1. Use `list_customers` or `get_customer` with the directory permission to select
+1. Use `list_billees` or `get_billee` with the directory permission to select
    an active billee. The tool resolves biller and management group from the signed-in
    account, never from model-supplied owner IDs.
-2. Call `preview_invoice_issue` with the selected `customerId`, lines (subject, description,
+2. Call `preview_invoice_issue` with the selected `billeeId`, lines (subject, description,
    unit price in integer cents, and whole-unit quantity), and any due date, billing cycle,
    billing period start/end, terms or payment instructions. The quote includes the effective due date,
-   applied payment instructions, and exact tax, subtotal, total and currency. Correct the input and
-   preview again as needed. An existing saved draft can provide the starting billee, lines and due
+   applied payment instructions, and exact tax, subtotal, total and currency. Set
+   `includeHtmlLink: true` on that call to return `htmlPreview.url` and `expiresAt`.
+   Open the link to see the actual invoice and line template with a deliberate
+   “Preview — not issued” label and reference assigned only upon issue. It is optional
+   and requires no saved server draft. Correct the input and preview again as needed. An existing saved draft can provide the starting billee, lines and due
    date; it is neither modified nor automatically marked issued. Omit the due date for the existing
    seven-day default. Omit instructions to keep the biller default; an empty value clears them.
 3. After the biller confirms the reviewed content and amounts, call `issue_invoice` with the
@@ -25,12 +28,41 @@ an invoice without sending it. It does not collect payment, cancel an invoice, o
    quote even when the total is unchanged; the revision does not expose the underlying
    private values. The saved invoice ID, issue time and derived reference are allocated
    when issuing and do not invalidate an otherwise identical quote.
-4. Save the invoice ID returned in the receipt. Use `get_invoice_status` with it. If an issue
+4. Save the invoice ID returned in the receipt. Use `get_invoice_status` with it.
+   Call `get_invoice` with `invoiceId` and `includeHtmlLink: true` to get
+   `htmlView.url` for the actual owned saved invoice; it renders current authoritative
+   invoice data and verified committed lines without creating a recipient link or
+   notifying the billee. If an issue
    call times out or returns a concurrent preparation conflict, retry with the **same** operation
    ID, reviewed values and input. Never start a replacement operation merely because the first
    response was lost. If a crashed writer leaves incomplete preparation, the existing invoice
    recovery procedure applies. A completed operation returns its original receipt even if the
    billee is later disabled; a new issue of that billee is refused.
+
+### Visual links
+
+The links are optional 30-minute opaque browser capabilities minted only for a
+biller/management group with the directory permission. They do not contain
+invoice IDs, business data, an OAuth credential or a recipient-link token. Treat
+each link as private: whoever possesses it may view that document until expiry.
+No additional public MCP tool or OAuth scope is introduced. Preview links cache
+bounded, exact rendered HTML in the private `InvoiceVisualLink` table; an
+actual invoice link stores only the owned invoice identity and rechecks ownership,
+visibility and verified committed lines whenever opened. Unavailable or unverified
+historical line evidence does not expose other billers' legacy rows.
+
+The browser link uses an opaque URL fragment (`/invoice-views#…`). Its
+same-origin opening page submits only the random capability in a bounded form
+POST and displays the server-rendered HTML. The fragment is never in an HTTP
+request path/query/referrer or request-URL telemetry. The route returns
+no-store HTML, does not redirect to a recipient credential, and never issues
+or sends anything. The private cache stores only digest keys, never the raw
+handle. Expired links return 404 immediately;
+a bounded rotating cleanup frees expired preview/header/part rows with exact
+ETags. The original recipient and key-protected debug routes are unchanged.
+Existing biller data and invoice history are not changed by either link. If a
+business detail or quote changes, request a fresh visual preview and confirm the
+new reviewed quote before creating the actual invoice.
 
 The operation ID, saved draft ID and reverse-millisecond invoice ID have separate meanings.
 The operation checkpoint is conditionally stored in the new private `InvoiceIssueOperation`

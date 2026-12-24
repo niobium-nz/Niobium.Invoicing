@@ -50,9 +50,9 @@ public sealed partial class DeployedInvoiceTests
         {
             Tenant = failureGroup,
             BillerID = failureBiller,
-            BilleeID = customer,
+            BilleeID = billee,
             InvoiceID = id,
-            Billee = Customer(failureBiller, recipient),
+            Billee = BuildFixtureBillee(failureBiller, recipient),
             InvoiceItems = Request(id).InvoiceItems,
             NotifyBillee = true
         };

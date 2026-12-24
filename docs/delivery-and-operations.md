@@ -68,7 +68,7 @@ verification with `TEST_` even for production smoke tests. Keep
 [runner inputs](environment-configuration.md#required-environment-settings)
 out of authorization, Profile permissions and app settings.
 
-<a id="retiring-billee-entra-access"></a>
+<a id="retiring-customer-entra-access"></a>
 ### Retiring interactive biller Entra access
 
 The interactive biller flow uses Identity assertions and Invoicing-issued MCP access
@@ -604,8 +604,8 @@ A populated `InvoiceDraft` or `InvoiceIssueOperation` table and Billee creation
 fingerprints are legitimate records. The reviewed private ABI keeps their exact
 stored representations and allocation/retry semantics unchanged; neither inspect
 nor rewrite them to pass the wire naming transition. The same fence is part of provisioning inputs,
-rechecked after provision, and retained until the new binary reports version 2
-and exact commit. Only then restore the selected policy and verify endpoint and
+rechecked after provision, and retained until the new binary reports wire version 2,
+private persistence ABI 1 and exact commit. Only then restore the selected policy and verify endpoint and
 discovery behavior; the existing candidate/trusted test suites still run.
 A failed cutover leaves the fence closed for operator review. Subsequent
 version 2 revisions do not recheck the original marker table after a verified

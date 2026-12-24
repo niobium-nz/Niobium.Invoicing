@@ -19,7 +19,7 @@ public sealed partial class OAuthTransactionStorageTests
         const string clientId = "synthetic-client";
         const string read = "invoicing.mcp.read";
         const string both = read + " invoicing.mcp.draft";
-        const string workflow = both + " invoicing.mcp.directory invoicing.mcp.customers invoicing.mcp.issue";
+        const string workflow = both + " invoicing.mcp.directory invoicing.mcp.billees invoicing.mcp.issue";
         string secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         byte[] key = RandomNumberGenerator.GetBytes(32);
         var clock = new TestClock();
@@ -82,10 +82,29 @@ public sealed partial class OAuthTransactionStorageTests
             Assert.AreEqual("invalid_grant", (await Renew("not-a-token")).Error);
             Assert.AreEqual("invalid_scope", (await Renew(first, both)).Error);
             OAuthAuthorizationCodeFlow expandedClient = Worker(scopes: workflow);
-            foreach (string added in new[] { InvoiceMcpScopePolicy.Directory, InvoiceMcpScopePolicy.Customers, InvoiceMcpScopePolicy.Issue })
+            foreach (string added in new[] { InvoiceMcpScopePolicy.Directory, InvoiceMcpScopePolicy.Billees, InvoiceMcpScopePolicy.Issue })
                 Assert.AreEqual("invalid_scope", (await Renew(first, read + " " + added, worker: expandedClient)).Error);
             Assert.AreEqual("invalid_scope", (await Renew(first, "offline_access")).Error);
             Assert.AreEqual("invalid_client", await Worker().RevokeAsync(clientId, "wrong", first, Authority(), default));
+
+            // Recreate a previously authorized wire-1 refresh family using the
+            // unchanged private version-3 storage codec and signing algorithm.
+            // The replacement server must invalidate the old grant, not silently
+            // rename it into the new public permission or need an operator purge.
+            byte[] clientDigest = SHA256.HashData(Encoding.UTF8.GetBytes(secret));
+            string legacy = await Domain().StartRefreshAsync(new OAuthRedeemedCode(clientId, resource,
+                new OAuthBusinessGrant(user, user, app, both + " invoicing.mcp.directory invoicing.mcp.customers invoicing.mcp.issue")),
+                callback, Authority(), clientDigest, default);
+            var legacyKey = OAuthTransaction.FindRefreshKey(legacy, clientId, clientDigest, Authority(), out _)!.Value;
+            TableClient raw = service.GetTableClient(table);
+            TableEntity before = (await raw.GetEntityAsync<TableEntity>(legacyKey.PartitionKey, legacyKey.RowKey)).Value;
+            Assert.IsTrue(before.GetString(nameof(OAuthTransaction.TransactionData))!.Contains("invoicing.mcp.customers", StringComparison.Ordinal));
+            Assert.AreEqual("invalid_grant", (await Renew(legacy, worker: expandedClient)).Error);
+            Assert.AreEqual("invalid_grant", (await Renew(legacy, worker: expandedClient)).Error);
+            TableEntity revoked = (await raw.GetEntityAsync<TableEntity>(legacyKey.PartitionKey, legacyKey.RowKey)).Value;
+            Assert.AreNotEqual(before.ETag, revoked.ETag);
+            Assert.AreEqual(DateTimeOffset.UnixEpoch, revoked.GetDateTimeOffset(nameof(OAuthTransaction.ExpiresAt)));
+            Assert.AreEqual("{}", revoked.GetString(nameof(OAuthTransaction.TransactionData)));
             registration.VerifyNoOtherCalls();
 
             profile = RegistrationStatus.Unavailable;

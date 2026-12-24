@@ -72,7 +72,7 @@ internal static class DirectoryCursor
         byte[] buffer = new byte[54 + name.Length];
         context.Biller.TryWriteBytes(buffer.AsSpan(0, 16));
         context.Tenant.TryWriteBytes(buffer.AsSpan(16, 16));
-        (context.Customer ?? Guid.Empty).TryWriteBytes(buffer.AsSpan(32, 16));
+        (context.Billee ?? Guid.Empty).TryWriteBytes(buffer.AsSpan(32, 16));
         BinaryPrimitives.WriteInt32BigEndian(buffer.AsSpan(48, 4), context.Size);
         buffer[52] = context.IncludeDisabled ? (byte)1 : (byte)0;
         buffer[53] = context.SearchName == null ? (byte)0 : (byte)1;
@@ -88,9 +88,9 @@ internal static class DirectoryCursor
     internal enum Kind : byte
     {
         Invoice = 1,
-        Customer = 2,
+        Billee = 2,
     }
 
-    internal readonly record struct Binding(Kind Kind, Guid Biller, Guid Tenant, Guid? Customer, int Size,
+    internal readonly record struct Binding(Kind Kind, Guid Biller, Guid Tenant, Guid? Billee, int Size,
         bool IncludeDisabled = false, string? SearchName = null);
 }

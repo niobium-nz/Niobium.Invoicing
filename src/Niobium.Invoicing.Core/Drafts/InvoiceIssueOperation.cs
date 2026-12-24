@@ -70,7 +70,7 @@ public sealed class InvoiceIssueOperation
     internal static InvoiceIssueOperation Begin(Guid biller, Guid group, Guid actor, Guid id, long candidate,
         string inputRevision, InvoiceIssueQuote quote)
     {
-        string data = JsonSerializer.Serialize(quote, Codec);
+        string data = JsonSerializer.Serialize(LegacyInvoicePersistence.IssueQuote.From(quote), Codec);
         if (data.Length > MaximumQuoteCharacters)
             throw new ApplicationException(InternalError.BadRequest, "The reviewed quote exceeds the supported size.");
 
@@ -90,7 +90,7 @@ public sealed class InvoiceIssueOperation
     internal static string ContentRevision(InvoiceIssueInput input, string quoteRevision)
         => Revision(new
         {
-            input,
+            input = LegacyInvoicePersistence.IssueInput.From(input),
             quoteRevision
         });
 
@@ -100,8 +100,8 @@ public sealed class InvoiceIssueOperation
         {
             biller,
             group,
-            input,
-            quote,
+            input = LegacyInvoicePersistence.IssueInput.From(input),
+            quote = LegacyInvoicePersistence.IssueQuote.From(quote),
             // Only fields copied onto the final commercial document. Never include the new
             // invoice ID/reference, server-generated issue time or an unreviewed default due date.
             document.BillerName,
@@ -186,9 +186,10 @@ public sealed class InvoiceIssueOperation
             throw Conflict("A valid completed issuance receipt is required.");
         try
         {
-            InvoiceIssueQuote? quote = JsonSerializer.Deserialize<InvoiceIssueQuote>(ReviewedQuote, Codec);
-            return quote is { CustomerId: var customer } && customer != Guid.Empty && IsReviewRevision(quote.ReviewRevision)
-                ? new(InvoiceId, quote)
+            LegacyInvoicePersistence.IssueQuote? quote = JsonSerializer.Deserialize<LegacyInvoicePersistence.IssueQuote>(ReviewedQuote, Codec);
+            return quote is { CustomerId: var billee } && billee != Guid.Empty && quote.CustomerName != null
+                && IsReviewRevision(quote.ReviewRevision)
+                ? new(InvoiceId, quote.ToQuote())
                 : throw Conflict("Stored issuance receipt is unavailable.");
         }
         catch (JsonException)

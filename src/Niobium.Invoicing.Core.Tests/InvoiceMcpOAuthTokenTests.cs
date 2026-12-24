@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using Niobium.Invoicing.Authentication;
 
 namespace Niobium.Invoicing.Core.Tests;
@@ -14,7 +15,7 @@ public sealed class InvoiceMcpOAuthTokenTests
     private const string ReadScope = "invoicing.mcp.read";
     private const string DraftScope = "invoicing.mcp.draft";
     private const string DirectoryScope = "invoicing.mcp.directory";
-    private const string CustomerScope = "invoicing.mcp.customers";
+    private const string BilleeScope = "invoicing.mcp.billees";
     private const string IssueScope = "invoicing.mcp.issue";
     private const string Client = "registered-synthetic-client";
 
@@ -45,9 +46,9 @@ public sealed class InvoiceMcpOAuthTokenTests
     [DataRow(ReadScope)]
     [DataRow(ReadScope + " " + DraftScope)]
     [DataRow(ReadScope + " " + DirectoryScope)]
-    [DataRow(ReadScope + " " + CustomerScope)]
+    [DataRow(ReadScope + " " + BilleeScope)]
     [DataRow(ReadScope + " " + IssueScope)]
-    [DataRow(ReadScope + " " + DraftScope + " " + DirectoryScope + " " + CustomerScope + " " + IssueScope)]
+    [DataRow(ReadScope + " " + DraftScope + " " + DirectoryScope + " " + BilleeScope + " " + IssueScope)]
     public async Task Workflow_token_never_projects_permissions_beyond_the_exact_grant(string grant)
     {
         InvoiceMcpOAuthTokenService service = new(Issuer, Resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Application]);
@@ -63,7 +64,7 @@ public sealed class InvoiceMcpOAuthTokenTests
 
     [TestMethod]
     [DataRow(DirectoryScope)]
-    [DataRow(CustomerScope)]
+    [DataRow(BilleeScope)]
     [DataRow(IssueScope)]
     [DataRow(ReadScope + " invoicing.mcp.unknown")]
     public void Workflow_grant_must_explicitly_include_read_and_no_unknown_scopes(string scope)
@@ -80,6 +81,40 @@ public sealed class InvoiceMcpOAuthTokenTests
     public void OAuth_issuer_rejects_a_query_or_fragment(string suffix)
         => Assert.ThrowsExactly<ArgumentException>(() => new InvoiceMcpOAuthTokenService(Issuer + suffix, Resource,
             RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [Application]));
+
+    [TestMethod]
+    public async Task Superseded_customer_scope_is_not_a_billee_scope_alias_or_a_valid_signed_access_token()
+    {
+        byte[] key = RandomNumberGenerator.GetBytes(32);
+        FixedClock clock = new();
+        InvoiceMcpOAuthTokenService service = new(Issuer, Resource, key, 300, clock, [Application]);
+        Guid user = Guid.NewGuid();
+        OAuthBusinessGrant grant = new(user, user, Application, ReadScope + " invoicing.mcp.customers");
+        Assert.ThrowsExactly<ArgumentException>(() => service.Issue(new OAuthRedeemedCode(Client, Resource, grant)));
+        Assert.ThrowsExactly<ArgumentException>(() => service.Issue(new OAuthRedeemedCode(Client, Resource, grant with
+        {
+            Scope = grant.Scope + " " + BilleeScope,
+        })));
+
+        // A still-unexpired access JWT from the previous wire carries the same
+        // issuer, audience, key and claims. Only its retired scope differs.
+        string Signed(string scope) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = Issuer, Audience = Resource, TokenType = "at+jwt",
+            IssuedAt = clock.Now.UtcDateTime, NotBefore = clock.Now.UtcDateTime,
+            Expires = clock.Now.AddMinutes(5).UtcDateTime,
+            SigningCredentials = new(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256),
+            Claims = new Dictionary<string, object>
+            {
+                [JwtRegisteredClaimNames.Sub] = user.ToString("D"), [JwtRegisteredClaimNames.Jti] = Guid.NewGuid().ToString("N"),
+                ["biller"] = user.ToString("D"), ["management_group"] = Application.ToString("D"),
+                ["scope"] = scope, ["client_id"] = Client,
+            },
+        });
+        Assert.IsNotNull(await service.AuthenticateAsync(Signed(ReadScope + " " + BilleeScope)));
+        Assert.IsNull(await service.AuthenticateAsync(Signed(grant.Scope)));
+        Assert.IsNull(await service.AuthenticateAsync(Signed(grant.Scope + " " + BilleeScope)));
+    }
 
     [TestMethod]
     public async Task Resource_issuer_signing_key_and_lifetime_are_checked_by_the_scoped_validator()

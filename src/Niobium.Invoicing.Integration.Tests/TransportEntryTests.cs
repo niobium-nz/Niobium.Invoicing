@@ -22,7 +22,9 @@ public sealed class TransportEntryTests
         using JsonDocument body = JsonDocument.Parse(JsonSerializer.Serialize(result.Value));
         Assert.AreEqual("ready", body.RootElement.GetProperty("status").GetString());
         Assert.IsTrue(body.RootElement.TryGetProperty("commit", out _));
-        Assert.AreEqual(2, body.RootElement.EnumerateObject().Count());
+        Assert.AreEqual(2, body.RootElement.GetProperty("billeeWireVersion").GetInt32());
+        Assert.AreEqual(1, body.RootElement.GetProperty("privatePersistenceVersion").GetInt32());
+        Assert.AreEqual(4, body.RootElement.EnumerateObject().Count());
     }
 
     [TestMethod]
@@ -62,7 +64,7 @@ public sealed class TransportEntryTests
     public async Task Queue_consumer_parses_and_sanitizes_the_command_before_calling_shared_flows()
     {
         Guid biller = Guid.NewGuid();
-        Billee customer = new()
+        Billee billee = new()
         {
             Biller = biller,
             ID = Guid.NewGuid(),
@@ -77,11 +79,11 @@ public sealed class TransportEntryTests
             BilleeID = Guid.Empty,
             Tenant = Guid.NewGuid(),
             InvoiceID = Invoice.ParseID(DateTimeOffset.UtcNow),
-            Billee = customer,
+            Billee = billee,
             InvoiceItems = []
         };
         Mock<UpsertFlow> upsert = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
-        upsert.Setup(x => x.RunAsync(It.Is<IssueInvoiceRequest>(r => r.BilleeID == customer.ID), It.Is<Billee?>(b => b!.ID == customer.ID), It.Is<InvoiceChangeOrigin?>(origin => origin != null && origin.Authority == InvoiceChangeAuthority.TrustedQueue && origin.Actor == nameof(IssueInvoiceCommandConsumer)), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        upsert.Setup(x => x.RunAsync(It.Is<IssueInvoiceRequest>(r => r.BilleeID == billee.ID), It.Is<Billee?>(b => b!.ID == billee.ID), It.Is<InvoiceChangeOrigin?>(origin => origin != null && origin.Authority == InvoiceChangeAuthority.TrustedQueue && origin.Actor == nameof(IssueInvoiceCommandConsumer)), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         Mock<EmailFlow> email = new(MockBehavior.Strict, null!, null!, null!, null!, null!);
         using ServiceProvider services = new ServiceCollection().AddInvoiceQueueTelemetry(new ConfigurationBuilder().Build()).BuildServiceProvider();
         IssueInvoiceCommandConsumer consumer = new(new IssueFlow(upsert.Object, email.Object), NullLogger<IssueInvoiceCommandConsumer>.Instance, services.GetRequiredService<InvoiceQueueTelemetry>());

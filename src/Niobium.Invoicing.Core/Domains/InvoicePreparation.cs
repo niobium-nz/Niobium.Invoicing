@@ -10,11 +10,11 @@ public partial class InvoiceDomain
 {
     /// <summary>Claims preparation, or recognizes an exact replay without rewriting the aggregate.</summary>
     public Task<bool> UpdateAsync(IssueInvoiceRequest update, IEnumerable<InvoiceItem> existingItems,
-        CancellationToken cancellationToken, Billee? customer = null, bool newInvoice = false)
-        => UpdateAsync(update, existingItems, customer, newInvoice, initializeScopedItems: false, cancellationToken);
+        CancellationToken cancellationToken, Billee? billee = null, bool newInvoice = false)
+        => UpdateAsync(update, existingItems, billee, newInvoice, initializeScopedItems: false, cancellationToken);
 
     internal async Task<bool> UpdateAsync(IssueInvoiceRequest update, IEnumerable<InvoiceItem> existingItems,
-        Billee? customer, bool newInvoice, bool initializeScopedItems, CancellationToken cancellationToken)
+        Billee? billee, bool newInvoice, bool initializeScopedItems, CancellationToken cancellationToken)
     {
         Invoice current = await GetEntityAsync(cancellationToken);
         CheckState(current);
@@ -29,35 +29,14 @@ public partial class InvoiceDomain
         InvoiceItem[] existing = existingItems.ToArray();
         RequireHistoryCapacity(current, existing);
         Invoice candidate = InvoiceContent.Copy(current);
-        if (candidate.GetPreparationStage() == InvoicePreparationStage.Draft)
+        InitializeDraftDefaults(candidate);
+        if (billee != null)
         {
-            // Legacy stored values are the only available historical defaults; do not fetch new profile values.
-            candidate.IssuanceDefaultParticulars = current.Particulars;
-            candidate.IssuanceDefaultReference = current.Reference;
-            candidate.IssuanceDefaultPaymentInstructions = current.PaymentInstructions;
-        }
-        if (customer != null)
-        {
-            ApplyCustomer(candidate, customer);
+            ApplyBillee(candidate, billee);
         }
         InvoiceItem[] items = update.InvoiceItems.ToArray();
         InvoiceValidation.Totals totals = InvoiceValidation.ValidateAndCalculate(update, candidate, items);
-        foreach (InvoiceItem item in items)
-        {
-            item.LineTotalCents = item.FigureLineTotalCents();
-        }
-        candidate.Terms = update.Terms?.Trim();
-        candidate.Particulars = update.Particulars?.Trim() ?? candidate.IssuanceDefaultParticulars;
-        candidate.Reference = update.Reference?.Trim() ?? candidate.IssuanceDefaultReference;
-        candidate.PaymentInstructions = update.PaymentInstructions?.Trim() ?? candidate.IssuanceDefaultPaymentInstructions;
-        candidate.InvoiceCycle = update.InvoiceCycle;
-        candidate.BillingPeriodStartDay = update.BillingPeriodStartDay;
-        candidate.BillingPeriodEndDay = update.BillingPeriodEndDay;
-        candidate.DueBy = totals.DueBy;
-        candidate.SubtotalCents = totals.Subtotal;
-        candidate.TaxCents = totals.Tax;
-        candidate.GrandTotalCents = totals.GrandTotal;
-        candidate.SettledCents = update.Settled.Cents;
+        ApplyPreparedCommercialContent(candidate, update, totals, items);
         InvoicePaymentPosition? payments = Lifecycle(current).Payments;
         if (payments != null && (candidate.SettledCents != current.SettledCents
             || candidate.GrandTotalCurrency != payments.Currency))
@@ -114,6 +93,40 @@ public partial class InvoiceDomain
         await PersistWithHistoryAsync(candidate, InvoiceChangeKind.PreparationStarted, "Invoice preparation requested",
             items, InvoiceLineEvidence.Proposed, initializeScopedItems: initializeScopedItems, cancellationToken: cancellationToken);
         return true;
+    }
+
+    // Shared pure commercial snapshot construction. It changes only the supplied
+    // detached invoice and line values, never a repository or lifecycle.
+    internal static void InitializeDraftDefaults(Invoice candidate)
+    {
+        if (candidate.GetPreparationStage() == InvoicePreparationStage.Draft)
+        {
+            // Legacy stored values are the only available historical defaults; do not fetch new profile values.
+            candidate.IssuanceDefaultParticulars = candidate.Particulars;
+            candidate.IssuanceDefaultReference = candidate.Reference;
+            candidate.IssuanceDefaultPaymentInstructions = candidate.PaymentInstructions;
+        }
+    }
+
+    internal static void ApplyPreparedCommercialContent(Invoice candidate, IssueInvoiceRequest update,
+        InvoiceValidation.Totals totals, IReadOnlyList<InvoiceItem> items)
+    {
+        foreach (InvoiceItem item in items)
+        {
+            item.LineTotalCents = item.FigureLineTotalCents();
+        }
+        candidate.Terms = update.Terms?.Trim();
+        candidate.Particulars = update.Particulars?.Trim() ?? candidate.IssuanceDefaultParticulars;
+        candidate.Reference = update.Reference?.Trim() ?? candidate.IssuanceDefaultReference;
+        candidate.PaymentInstructions = update.PaymentInstructions?.Trim() ?? candidate.IssuanceDefaultPaymentInstructions;
+        candidate.InvoiceCycle = update.InvoiceCycle;
+        candidate.BillingPeriodStartDay = update.BillingPeriodStartDay;
+        candidate.BillingPeriodEndDay = update.BillingPeriodEndDay;
+        candidate.DueBy = totals.DueBy;
+        candidate.SubtotalCents = totals.Subtotal;
+        candidate.TaxCents = totals.Tax;
+        candidate.GrandTotalCents = totals.GrandTotal;
+        candidate.SettledCents = update.Settled.Cents;
     }
 
     /// <summary>Marks successful item replacement ready, retaining its content fingerprint.</summary>
@@ -287,25 +300,25 @@ public partial class InvoiceDomain
         _ = Lifecycle(invoice);
     }
 
-    private static void ApplyCustomer(Invoice invoice, Billee customer)
+    private static void ApplyBillee(Invoice invoice, Billee billee)
     {
-        bool changedIdentity = invoice.Billee != customer.ID;
-        invoice.Billee = customer.ID;
-        invoice.BilleeName = customer.Name;
-        invoice.BilleeBusinessID = customer.BusinessID;
-        invoice.BilleeAddressLine1 = customer.AddressLine1;
-        invoice.BilleeAddressLine2 = customer.AddressLine2;
-        invoice.BilleeAddressSuburb = customer.Suburb;
-        invoice.BilleeAddressCity = customer.City;
-        invoice.BilleeAddressState = customer.State;
-        invoice.BilleeAddressCountry = customer.Country;
-        invoice.BilleeAddressZipcode = customer.Zipcode;
-        invoice.RecipientEmail = customer.Email;
-        invoice.Culture = customer.Culture;
-        invoice.TimeZone = customer.TimeZone;
+        bool changedIdentity = invoice.Billee != billee.ID;
+        invoice.Billee = billee.ID;
+        invoice.BilleeName = billee.Name;
+        invoice.BilleeBusinessID = billee.BusinessID;
+        invoice.BilleeAddressLine1 = billee.AddressLine1;
+        invoice.BilleeAddressLine2 = billee.AddressLine2;
+        invoice.BilleeAddressSuburb = billee.Suburb;
+        invoice.BilleeAddressCity = billee.City;
+        invoice.BilleeAddressState = billee.State;
+        invoice.BilleeAddressCountry = billee.Country;
+        invoice.BilleeAddressZipcode = billee.Zipcode;
+        invoice.RecipientEmail = billee.Email;
+        invoice.Culture = billee.Culture;
+        invoice.TimeZone = billee.TimeZone;
         if (changedIdentity)
         {
-            string particulars = customer.Name.ToUpperInvariant().Replace("LIMITED", string.Empty).Replace(" ", string.Empty);
+            string particulars = billee.Name.ToUpperInvariant().Replace("LIMITED", string.Empty).Replace(" ", string.Empty);
             invoice.IssuanceDefaultParticulars = particulars[..Math.Min(12, particulars.Length)];
         }
     }

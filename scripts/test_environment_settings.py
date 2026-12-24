@@ -18,7 +18,7 @@ class EnvironmentSettingTests(unittest.TestCase):
         cls.test_job, cls.trusted = test.split("\n  trusted-test:")
         cls.prod = prod
 
-    def test_customer_entra_bundle_is_not_projected(self):
+    def test_billee_entra_bundle_is_not_projected(self):
         self.assertNotIn("INVOICEMCPENTRACONFIGURATION", self.workflow.upper())
         self.assertIn("secrets.AZURE_CLIENT_ID", self.test_job)
         self.assertIn("secrets.AZURE_CLIENT_ID", self.prod)
