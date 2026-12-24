@@ -17,7 +17,8 @@ public sealed class DeploymentInfo
         {
             status = "ready",
             commit,
-            billeeWireVersion = 2
+            billeeWireVersion = 2,
+            privatePersistenceVersion = 1
         });
     }
 }
