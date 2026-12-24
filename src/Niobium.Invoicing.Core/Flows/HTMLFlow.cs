@@ -31,7 +31,7 @@ public class HTMLFlow(
             Invoice.BuildPartitionKey(issuer),
             Invoice.BuildRowKey(invoice), cancellationToken: cancellationToken);
         var (parent, invoiceHTML) = await domain.BuildRecipientHTMLAsync(token, cancellationToken);
-        return await RenderItemsAsync(parent, invoiceHTML, cancellationToken);
+        return await RenderItemsAsync(invoiceHTML, itemRepo.ReadAsync(parent, cancellationToken), cancellationToken);
     }
 
     /// <summary>Renders persisted invoice data for a caller already authorized with a Functions key.</summary>
@@ -49,13 +49,25 @@ public class HTMLFlow(
             Invoice.BuildPartitionKey(issuer),
             Invoice.BuildRowKey(invoice), cancellationToken: cancellationToken);
         var (parent, invoiceHTML) = await domain.BuildDebugHTMLAsync(cancellationToken);
-        return await RenderItemsAsync(parent, invoiceHTML, cancellationToken);
+        return await RenderItemsAsync(invoiceHTML, itemRepo.ReadAsync(parent, cancellationToken), cancellationToken);
     }
 
-    private async Task<string> RenderItemsAsync(Invoice invoice, string invoiceHTML, CancellationToken cancellationToken)
+    /// <summary>Renders a visible invoice owned by this biller and its stored tenant, without a recipient credential.</summary>
+    /// <remarks>The only line source is the invoice's verified committed history; no token, persistence or notification is performed.</remarks>
+    public virtual async Task<string> RunForBillerAsync(Guid biller, Guid group, long invoice, CancellationToken cancellationToken)
+    {
+        if (biller == Guid.Empty || group == Guid.Empty || invoice <= 0)
+            throw new ApplicationException(InternalError.BadRequest, "A valid invoice identity is required.");
+        InvoiceDomain domain = await invoiceRepo.GetAsync(Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(invoice),
+            forceLoad: true, cancellationToken: cancellationToken);
+        var (html, items) = await domain.BuildBillerHTMLAsync(biller, group, invoice, cancellationToken);
+        return await RenderItemsAsync(html, items.ToAsyncEnumerable(), cancellationToken);
+    }
+
+    internal static async Task<string> RenderItemsAsync(string invoiceHTML, IAsyncEnumerable<InvoiceItem> items,
+        CancellationToken cancellationToken)
     {
         string template = await InvoiceItemDomain.GetInvoiceLineTemplateAsync(cancellationToken);
-        IAsyncEnumerable<InvoiceItem> items = itemRepo.ReadAsync(invoice, cancellationToken);
         StringBuilder itemsHtml = new();
         await foreach (InvoiceItem item in items.WithCancellation(cancellationToken))
         {

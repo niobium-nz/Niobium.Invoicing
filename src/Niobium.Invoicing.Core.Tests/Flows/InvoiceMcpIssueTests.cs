@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Encodings.Web;
+using Niobium.Invoicing.Domains;
 using Moq;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Core.Tests.Support;
@@ -41,6 +43,78 @@ public sealed class InvoiceMcpIssueTests
         f.Operations.VerifyNoOtherCalls();
         f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
         f.Scenario.ItemRepo.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
+    public async Task Rendered_preview_reuses_review_quote_line_order_real_fields_and_exact_cent_totals_without_writes()
+    {
+        Fixture f = new();
+        const string unsafeText = "Synthetic <script>alert('preview')</script> & details";
+        f.Scenario.Biller.BusinessName = unsafeText;
+        f.Scenario.Billee.Name = "Synthetic bill recipient";
+        f.Scenario.Biller.AddressLine1 = "Issuer commercial address";
+        f.Scenario.Billee.AddressLine1 = "Recipient commercial address";
+        f.Scenario.Biller.Logo = "javascript:alert(1)";
+        string[] subjects = "LKJIHGFEDCBA".Select(c => "Line " + c).ToArray();
+        InvoiceIssueInput input = f.Input with
+        {
+            Lines = subjects.Select((name, index) => new InvoiceDraftItem(name,
+                index == 0 ? unsafeText : "Details", 101, 2)).ToArray(),
+            DueBy = IssuedAt.AddDays(14),
+            Terms = "Preview terms <encoded>",
+            PaymentInstructions = "Bank account shown here",
+            InvoiceCycle = (int)InvoiceCycle.Range,
+            BillingPeriodStart = IssuedAt.AddDays(-10),
+            BillingPeriodEnd = IssuedAt,
+        };
+        InvoiceIssueQuote quote = await f.PreviewAsync(input);
+        InvoiceRenderedPreview rendered = await f.RenderAsync(input);
+        Assert.AreEqual(quote, rendered.Quote);
+        Assert.AreEqual(2424L, quote.SubtotalCents);
+        string html = rendered.Html;
+        StringAssert.Contains(html, "Invoice preview");
+        StringAssert.Contains(html, "Preview &#x2014; not issued. Do not pay.");
+        StringAssert.Contains(html, "Reference: Assigned when issued");
+        Assert.DoesNotContain(Invoice.ParseID(IssuedAt).ToString(CultureInfo.InvariantCulture), html);
+        Assert.DoesNotContain("Tax Invoice", html);
+        StringAssert.Contains(html, HtmlEncoder.Default.Encode(unsafeText));
+        Assert.DoesNotContain(unsafeText, html);
+        StringAssert.Contains(html, "Issuer commercial address");
+        StringAssert.Contains(html, "Recipient commercial address");
+        StringAssert.Contains(html, "Preview terms &lt;encoded&gt;");
+        StringAssert.Contains(html, "Bank account shown here");
+        StringAssert.Contains(html, "Billing Period:");
+        StringAssert.Contains(html, "Payment is due by:");
+        StringAssert.Contains(html, HtmlEncoder.Default.Encode(InvoiceContent.DisplayAmount(quote.SubtotalCents, quote.Currency, true)));
+        StringAssert.Contains(html, HtmlEncoder.Default.Encode(InvoiceContent.DisplayAmount(quote.TaxCents, quote.Currency, true)));
+        StringAssert.Contains(html, HtmlEncoder.Default.Encode(InvoiceContent.DisplayAmount(quote.GrandTotalCents, quote.Currency, true)));
+        StringAssert.Contains(html, HtmlEncoder.Default.Encode(InvoiceContent.DisplayAmount(202L, quote.Currency, true)));
+        Assert.DoesNotContain("javascript:alert(1)", html);
+        int prior = -1;
+        foreach (string subject in subjects)
+        {
+            int next = html.IndexOf(subject, StringComparison.Ordinal);
+            Assert.IsTrue(next > prior);
+            prior = next;
+        }
+        f.Operations.VerifyNoOtherCalls();
+        f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
+        f.Scenario.ItemRepo.VerifyNoOtherCalls();
+        Assert.IsEmpty(f.Scenario.History.Revisions);
+        Assert.IsEmpty(f.Scenario.Messages);
+    }
+
+    [TestMethod]
+    public async Task Rendered_preview_rejects_invalid_ownership_without_persisting()
+    {
+        Fixture f = new();
+        f.HasHome = false;
+        ApplicationException rejected = await Assert.ThrowsExactlyAsync<ApplicationException>(() => f.RenderAsync(f.Input));
+        Assert.AreEqual(404, rejected.ErrorCode);
+        f.Operations.VerifyNoOtherCalls();
+        f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
+        f.Scenario.ItemRepo.VerifyNoOtherCalls();
+        Assert.IsEmpty(f.Scenario.Messages);
     }
 
     [TestMethod]
@@ -323,6 +397,9 @@ public sealed class InvoiceMcpIssueTests
 
         internal Task<InvoiceIssueQuote> PreviewAsync(InvoiceIssueInput? input = null)
             => flow.PreviewAsync(Biller, Group, input ?? Input, default);
+
+        internal Task<InvoiceRenderedPreview> RenderAsync(InvoiceIssueInput? input = null)
+            => flow.RenderPreviewAsync(Biller, Group, input ?? Input, default);
 
         internal Task<InvoiceIssueReceipt> IssueAsync(InvoiceIssueQuote quote, InvoiceIssueInput? input = null, Guid? group = null)
             => flow.IssueAsync(Biller, group ?? Group, Biller, Operation, input ?? Input, quote.DueBy, quote.ReviewRevision, default);

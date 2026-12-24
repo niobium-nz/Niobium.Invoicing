@@ -98,8 +98,38 @@ public partial class InvoiceDomain(
         return (entity, html);
     }
 
-    private static async Task<string> RenderHTMLAsync(Invoice entity, InvoiceLifecycleSnapshot lifecycle,
+    /// <summary>
+    /// Read the exact owned visible parent and its verified immutable commercial lines.
+    /// Unlike the recipient/debug routes, do not render a mutable shared legacy partition.
+    /// </summary>
+    internal async Task<(string Html, InvoiceItem[] Items)> BuildBillerHTMLAsync(Guid biller, Guid tenant, long invoiceId,
         CancellationToken cancellationToken)
+    {
+        Invoice entity = await GetEntityAsync(cancellationToken);
+        VerifyOwner(entity, tenant, biller);
+        var summary = ProjectVisible(entity);
+        if (summary == null || summary.InvoiceId != invoiceId)
+            throw new ApplicationException(InternalError.NotFound, "Invoice was not found.");
+        InvoiceLifecycleSnapshot lifecycle = Lifecycle(entity);
+        InvoiceItem[] items = await ReadVerifiedBrowseLinesAsync(entity, cancellationToken)
+            ?? throw Conflict("Invoice lines are not verified for this invoice.");
+        string html = await RenderHTMLAsync(entity, lifecycle, cancellationToken);
+        // The immutable history matches the loaded parent, but no successful view
+        // may combine different parent versions or bypass a concurrent deletion.
+        Invoice? latest = await Repository.RetrieveAsync(Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(invoiceId),
+            cancellationToken: cancellationToken);
+        if (latest == null)
+            throw new ApplicationException(InternalError.NotFound, "Invoice was not found.");
+        VerifyOwner(latest, tenant, biller);
+        if (ProjectVisible(latest)?.InvoiceId != invoiceId)
+            throw new ApplicationException(InternalError.NotFound, "Invoice was not found.");
+        if (String.IsNullOrWhiteSpace(entity.ETag) || entity.ETag == "*" || latest.ETag != entity.ETag)
+            throw Conflict("The invoice changed while rendering. Read it again.");
+        return (html, items);
+    }
+
+    internal static async Task<string> RenderHTMLAsync(Invoice entity, InvoiceLifecycleSnapshot lifecycle,
+        CancellationToken cancellationToken, bool preview = false)
     {
         TimeZoneInfo timezone = TimeZoneInfoHelper.ParseTimeZoneFromIANA(entity.TimeZone);
         CultureInfo culture = CultureInfo.GetCultureInfo(entity.Culture, true);
@@ -113,6 +143,7 @@ public partial class InvoiceDomain(
             parameters["DUE"] = new Niobium.Finance.Amount(balance.OutstandingCents, balance.Currency).ToString();
         }
         bool cancelled = lifecycle.Cancellation != null;
+        parameters["INVOICE_TITLE"] = preview ? "Invoice preview" : "Tax Invoice";
         parameters["INVOICE_STATUS"] = cancelled ? "Cancelled" : String.Empty;
         parameters["DUE_LABEL"] = cancelled ? "CANCELLED INVOICE" : "TOTAL AMOUNT DUE";
         if (cancelled)
@@ -120,6 +151,13 @@ public partial class InvoiceDomain(
             parameters["DUE"] = "Not payable";
             parameters["PAYMENT_INSTRUCTIONS"] = "This invoice is cancelled. No payment is requested.";
             parameters["DUE_BY"] = String.Empty;
+        }
+        if (preview)
+        {
+            parameters["INVOICE_STATUS"] = "Preview — not issued. Do not pay.";
+            parameters["REFERENCE"] = "Assigned when issued";
+            parameters["INVOICE_ID"] = "Not allocated";
+            parameters["DUE_LABEL"] = "PREVIEW TOTAL AMOUNT DUE";
         }
         parameters["BILLER_LOGO"] = HtmlTemplate.ImageUrl(entity.BillerLogo);
         parameters["CONTACT_EMAIL_HREF"] = HtmlTemplate.ContactUrl("mailto", entity.ContactEmailAddress);

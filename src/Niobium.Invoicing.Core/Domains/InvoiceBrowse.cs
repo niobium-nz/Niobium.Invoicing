@@ -13,19 +13,9 @@ public partial class InvoiceDomain
         if (summary == null || summary.InvoiceId != invoiceId)
             throw new ApplicationException(InternalError.NotFound, "Invoice was not found.");
 
-        InvoiceBrowseLine[]? lines = null;
-        Guid? revision = invoice.ReadLifecycle()?.HistoryRevision;
-        if (revision is { } committed)
-        {
-            InvoiceHistoryDomain history = await LoadRevisionAsync(invoice, committed, cancellationToken);
-            InvoiceRevisionSnapshot snapshot = await history.ReadSnapshotAsync(cancellationToken);
-            if (snapshot.LineEvidence == InvoiceLineEvidence.Verified
-                && InvoiceRevision.MatchesInvoice(snapshot, invoice))
-            {
-                lines = snapshot.Lines.Select(line => new InvoiceBrowseLine(line.ID, line.Subject, line.Description,
-                    line.Quantity, line.UnitPriceCurrency, line.UnitPriceCents, line.LineTotalCurrency, line.LineTotalCents)).ToArray();
-            }
-        }
+        InvoiceItem[]? verified = await ReadVerifiedBrowseLinesAsync(invoice, cancellationToken);
+        InvoiceBrowseLine[]? lines = verified?.Select(line => new InvoiceBrowseLine(line.ID, line.Subject, line.Description,
+            line.Quantity, line.UnitPriceCurrency, line.UnitPriceCents, line.LineTotalCurrency, line.LineTotalCents)).ToArray();
 
         // A shared legacy item partition can contain another biller's lines under
         // the same invoice ID. A read never treats those mutable rows as evidence.
@@ -38,6 +28,18 @@ public partial class InvoiceDomain
             invoice.DueBy, invoice.InvoiceCycle, invoice.BillingPeriodStartDay, invoice.BillingPeriodEndDay, invoice.TaxRatePercentile,
             invoice.Reference, invoice.Terms, invoice.PaymentInstructions,
             lines == null ? InvoiceBrowseLineStatus.Unverified : InvoiceBrowseLineStatus.Verified, lines);
+    }
+
+    private async Task<InvoiceItem[]?> ReadVerifiedBrowseLinesAsync(Invoice invoice, CancellationToken cancellationToken)
+    {
+        Guid? revision = invoice.ReadLifecycle()?.HistoryRevision;
+        if (revision is not { } committed)
+            return null;
+        InvoiceHistoryDomain history = await LoadRevisionAsync(invoice, committed, cancellationToken);
+        InvoiceRevisionSnapshot snapshot = await history.ReadSnapshotAsync(cancellationToken);
+        return snapshot.LineEvidence == InvoiceLineEvidence.Verified && InvoiceRevision.MatchesInvoice(snapshot, invoice)
+            ? snapshot.Lines.ToArray()
+            : null;
     }
 
     internal static InvoiceBrowseSummary? ProjectVisible(Invoice invoice)

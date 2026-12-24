@@ -29,35 +29,14 @@ public partial class InvoiceDomain
         InvoiceItem[] existing = existingItems.ToArray();
         RequireHistoryCapacity(current, existing);
         Invoice candidate = InvoiceContent.Copy(current);
-        if (candidate.GetPreparationStage() == InvoicePreparationStage.Draft)
-        {
-            // Legacy stored values are the only available historical defaults; do not fetch new profile values.
-            candidate.IssuanceDefaultParticulars = current.Particulars;
-            candidate.IssuanceDefaultReference = current.Reference;
-            candidate.IssuanceDefaultPaymentInstructions = current.PaymentInstructions;
-        }
+        InitializeDraftDefaults(candidate);
         if (billee != null)
         {
             ApplyBillee(candidate, billee);
         }
         InvoiceItem[] items = update.InvoiceItems.ToArray();
         InvoiceValidation.Totals totals = InvoiceValidation.ValidateAndCalculate(update, candidate, items);
-        foreach (InvoiceItem item in items)
-        {
-            item.LineTotalCents = item.FigureLineTotalCents();
-        }
-        candidate.Terms = update.Terms?.Trim();
-        candidate.Particulars = update.Particulars?.Trim() ?? candidate.IssuanceDefaultParticulars;
-        candidate.Reference = update.Reference?.Trim() ?? candidate.IssuanceDefaultReference;
-        candidate.PaymentInstructions = update.PaymentInstructions?.Trim() ?? candidate.IssuanceDefaultPaymentInstructions;
-        candidate.InvoiceCycle = update.InvoiceCycle;
-        candidate.BillingPeriodStartDay = update.BillingPeriodStartDay;
-        candidate.BillingPeriodEndDay = update.BillingPeriodEndDay;
-        candidate.DueBy = totals.DueBy;
-        candidate.SubtotalCents = totals.Subtotal;
-        candidate.TaxCents = totals.Tax;
-        candidate.GrandTotalCents = totals.GrandTotal;
-        candidate.SettledCents = update.Settled.Cents;
+        ApplyPreparedCommercialContent(candidate, update, totals, items);
         InvoicePaymentPosition? payments = Lifecycle(current).Payments;
         if (payments != null && (candidate.SettledCents != current.SettledCents
             || candidate.GrandTotalCurrency != payments.Currency))
@@ -114,6 +93,40 @@ public partial class InvoiceDomain
         await PersistWithHistoryAsync(candidate, InvoiceChangeKind.PreparationStarted, "Invoice preparation requested",
             items, InvoiceLineEvidence.Proposed, initializeScopedItems: initializeScopedItems, cancellationToken: cancellationToken);
         return true;
+    }
+
+    // Shared pure commercial snapshot construction. It changes only the supplied
+    // detached invoice and line values, never a repository or lifecycle.
+    internal static void InitializeDraftDefaults(Invoice candidate)
+    {
+        if (candidate.GetPreparationStage() == InvoicePreparationStage.Draft)
+        {
+            // Legacy stored values are the only available historical defaults; do not fetch new profile values.
+            candidate.IssuanceDefaultParticulars = candidate.Particulars;
+            candidate.IssuanceDefaultReference = candidate.Reference;
+            candidate.IssuanceDefaultPaymentInstructions = candidate.PaymentInstructions;
+        }
+    }
+
+    internal static void ApplyPreparedCommercialContent(Invoice candidate, IssueInvoiceRequest update,
+        InvoiceValidation.Totals totals, IReadOnlyList<InvoiceItem> items)
+    {
+        foreach (InvoiceItem item in items)
+        {
+            item.LineTotalCents = item.FigureLineTotalCents();
+        }
+        candidate.Terms = update.Terms?.Trim();
+        candidate.Particulars = update.Particulars?.Trim() ?? candidate.IssuanceDefaultParticulars;
+        candidate.Reference = update.Reference?.Trim() ?? candidate.IssuanceDefaultReference;
+        candidate.PaymentInstructions = update.PaymentInstructions?.Trim() ?? candidate.IssuanceDefaultPaymentInstructions;
+        candidate.InvoiceCycle = update.InvoiceCycle;
+        candidate.BillingPeriodStartDay = update.BillingPeriodStartDay;
+        candidate.BillingPeriodEndDay = update.BillingPeriodEndDay;
+        candidate.DueBy = totals.DueBy;
+        candidate.SubtotalCents = totals.Subtotal;
+        candidate.TaxCents = totals.Tax;
+        candidate.GrandTotalCents = totals.GrandTotal;
+        candidate.SettledCents = update.Settled.Cents;
     }
 
     /// <summary>Marks successful item replacement ready, retaining its content fingerprint.</summary>
