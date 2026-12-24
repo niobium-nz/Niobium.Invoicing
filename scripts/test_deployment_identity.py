@@ -78,9 +78,10 @@ class ApplicationSettingsTests(unittest.TestCase):
                 ref = self.reference(stage)
                 for configured, expected in (
                     ("", ""), ("directory", " invoicing.mcp.directory"),
-                    ("customers", " invoicing.mcp.customers"), ("issue", " invoicing.mcp.issue"),
+                    ("customers", " invoicing.mcp.customers"), ("billees", " invoicing.mcp.billees"), ("issue", " invoicing.mcp.issue"),
                     ("issue,directory", " invoicing.mcp.directory invoicing.mcp.issue"),
                     ("issue,customers,directory", " invoicing.mcp.directory invoicing.mcp.customers invoicing.mcp.issue"),
+                    ("issue,billees,directory", " invoicing.mcp.directory invoicing.mcp.billees invoicing.mcp.issue"),
                 ):
                     with self.subTest(stage=stage, base=base, configured=configured):
                         scopes = policy.oauth_settings(env | {policy.WORKFLOW_SETTING: configured}, hashed, ref)
@@ -89,7 +90,7 @@ class ApplicationSettingsTests(unittest.TestCase):
     def test_invalid_or_unreviewed_workflow_permissions_do_not_reach_azure(self):
         for stage in ("test", "prod"):
             env = self.env(stage)
-            for invalid in ("directory,customers,", "directory, directory", "issue,issue", "unknown", "all", "issue\n"):
+            for invalid in ("directory,customers,", "customers,billees", "directory,billees,customers,issue", "directory, directory", "issue,issue", "unknown", "all", "issue\n"):
                 for action in (policy.publish, policy.prepare):
                     with patch.object(subprocess, "run") as command:
                         with self.assertRaisesRegex(SystemExit, policy.WORKFLOW_SETTING):
@@ -107,6 +108,77 @@ class ApplicationSettingsTests(unittest.TestCase):
                                "REVIEWED_OAUTH_ACCESS": "read", "REVIEWED_OAUTH_WORKFLOW_PERMISSIONS": "directory"})
             command.assert_called_once()
             self.assertEqual("openssl", command.call_args.args[0][0])
+        with patch.object(subprocess, "run") as command, patch.object(policy, "guard_billee_cutover") as guard:
+            command.return_value = subprocess.CompletedProcess([], 0)
+            with self.assertRaisesRegex(SystemExit, "reviewed TEST policy"):
+                policy.publish(self.env("test") | {policy.WORKFLOW_SETTING: "directory,billees,issue",
+                               "REVIEWED_OAUTH_ACCESS": "read", "REVIEWED_OAUTH_WORKFLOW_PERMISSIONS": "directory,customers,issue"})
+            guard.assert_not_called()
+            command.assert_called_once()
+
+    @patch.object(policy, "deployed_billee_contract", return_value=False)
+    def test_billee_cutover_uses_existing_tier_key_and_requires_complete_empty_inventory(self, deployed):
+        for stage in ("test", "prod"):
+            env = self.env(stage) | {policy.WORKFLOW_SETTING: "directory,billees,issue",
+                                     "APPSETTING_KV_STORAGETABLEOPTIONS__KEY": "fixture-key",
+                                     "AZURE_STORAGE_CONNECTION_STRING": "other-account"}
+            account = f"niobiuminvoicingstd{stage}"
+            with patch.object(subprocess, "run") as command:
+                command.return_value = subprocess.CompletedProcess([], 0, stdout='{"count": 0, "next": {}}')
+                policy.guard_billee_cutover(env)
+                self.assertEqual(4, command.call_count)
+                for index, call in enumerate(command.call_args_list):
+                    args = call.args[0]
+                    self.assertEqual(account, args[args.index("--account-name") + 1])
+                    self.assertEqual(("CustomerDisablement", "InvoiceDraft", "InvoiceIssueOperation", "Billee")[index],
+                                     args[args.index("--table-name") + 1])
+                    self.assertIn("PartitionKey", args)
+                    self.assertIn("length(items)", args[args.index("--query") + 1])
+                    self.assertNotIn("fixture-key", args)
+                    self.assertEqual("fixture-key", call.kwargs["env"]["AZURE_STORAGE_KEY"])
+                    self.assertNotIn("AZURE_STORAGE_CONNECTION_STRING", call.kwargs["env"])
+                    if index == 3:
+                        self.assertEqual("CreationFingerprint gt ''", args[args.index("--filter") + 1])
+            for outcome in (
+                subprocess.CompletedProcess([], 1),
+                subprocess.CompletedProcess([], 0, stdout='{"count": 1, "next": {}}'),
+                subprocess.CompletedProcess([], 0, stdout='{"count": 0, "next": {"nextPartitionKey": "opaque"}}'),
+                subprocess.CompletedProcess([], 0, stdout='{"count": 0}'),
+                subprocess.CompletedProcess([], 0, stdout='invalid JSON'),
+            ):
+                with patch.object(subprocess, "run", return_value=outcome) as command:
+                    with self.assertRaises(SystemExit):
+                        policy.guard_billee_cutover(env)
+                    command.assert_called_once()
+            with patch.object(subprocess, "run") as command:
+                policy.guard_billee_cutover(env | {policy.WORKFLOW_SETTING: "directory,customers,issue"})
+                command.assert_not_called()
+
+    def test_billee_cutover_does_not_recheck_healthy_new_runtime(self):
+        env = self.env("prod") | {policy.WORKFLOW_SETTING: "billees"}
+        with patch.object(policy, "deployed_billee_contract", return_value=True) as deployed, patch.object(subprocess, "run") as command:
+            policy.guard_billee_cutover(env)
+            deployed.assert_called_once_with("prod")
+            command.assert_not_called()
+
+    def test_deployed_billee_contract_requires_exact_pinned_ready_version(self):
+        for body, expected in (
+            ({"status": "ready", "commit": "a" * 40, "billeeWireVersion": 2}, True),
+            ({"status": "ready", "commit": "a" * 40}, False),
+            ({"status": "ready", "commit": "a" * 40, "billeeWireVersion": "2"}, False),
+            ({"status": "starting", "commit": "a" * 40, "billeeWireVersion": 2}, False),
+            ({"status": "ready", "commit": "bad", "billeeWireVersion": 2}, False),
+        ):
+            with patch.object(policy.request, "build_opener") as build:
+                opened = build.return_value.open
+                response = opened.return_value.__enter__.return_value
+                response.status = 200
+                response.geturl.return_value = "https://api.invoicing.niobium.co.nz/health"
+                response.read.return_value = json.dumps(body).encode()
+                self.assertEqual(expected, policy.deployed_billee_contract("prod"))
+                self.assertEqual("https://api.invoicing.niobium.co.nz/health", opened.call_args.args[0].full_url)
+                response.geturl.return_value = "https://test.api.invoicing.niobium.co.nz/health"
+                self.assertFalse(policy.deployed_billee_contract("prod"))
 
     def test_invalid_configuration_fails_closed(self):
         for stage in ("test", "prod"):

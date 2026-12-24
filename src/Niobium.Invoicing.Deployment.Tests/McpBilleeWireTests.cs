@@ -1,0 +1,40 @@
+using System.Text.Json;
+
+namespace Niobium.Invoicing.Deployment.Tests;
+
+[TestClass]
+public sealed class McpBilleeWireTests
+{
+    [TestMethod]
+    [DataRow("directory,customers,issue", "customers", "customerId", "customerName", "list_customers", "CustomerDisablement", "CustomerVersion")]
+    [DataRow("directory,billees,issue", "billees", "billeeId", "billeeName", "list_billees", "BilleeDisablement", "BilleeVersion")]
+    public void Exact_reviewed_workflow_selects_one_schema(string policy, string permission, string id, string name, string list, string marker, string version)
+    {
+        McpBilleeWire schema = McpBilleeWire.FromPermissions(policy);
+        Assert.AreEqual(permission, schema.Permission);
+        Assert.AreEqual(id, schema.Id);
+        Assert.AreEqual(name, schema.Name);
+        Assert.AreEqual(list, schema.List);
+        Assert.AreEqual(marker, schema.DisablementTable);
+        Assert.AreEqual(version, schema.DisablementVersion);
+
+        Guid owner = Guid.NewGuid();
+        JsonElement serialized = JsonSerializer.SerializeToElement(schema.Arguments(owner, ("details", new { name = "Synthetic" })));
+        Assert.HasCount(2, serialized.EnumerateObject().ToArray());
+        Assert.AreEqual(owner, schema.Field(serialized, schema.Id).GetGuid());
+        Assert.AreEqual("Synthetic", serialized.GetProperty("details").GetProperty("name").GetString());
+
+        string alternate = schema.Renamed ? "customerId" : "billeeId";
+        JsonElement both = JsonSerializer.SerializeToElement(new Dictionary<string, Guid> { [id] = owner, [alternate] = owner });
+        Assert.ThrowsExactly<InvalidOperationException>(() => schema.Field(both, schema.Id));
+    }
+
+    [TestMethod]
+    [DataRow("customers,billees")]
+    [DataRow("billees,customers")]
+    [DataRow("directory,customers,customers")]
+    [DataRow("issue,billees,directory")]
+    [DataRow("billee")]
+    public void Ambiguous_or_invalid_workflow_does_not_select_a_schema(string policy)
+        => Assert.ThrowsExactly<InvalidOperationException>(() => McpBilleeWire.FromPermissions(policy));
+}

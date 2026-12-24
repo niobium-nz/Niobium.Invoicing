@@ -111,14 +111,14 @@ public sealed partial class DeployedInvoiceTests
         async Task VerifyOwnedAsync(string token, string owner, long amount)
         {
             List<JsonElement> customers = await CollectAsync(token, customerList: true);
-            CollectionAssert.AreEquivalent(customerIds, customers.Select(row => row.GetProperty("customerId").GetGuid()).ToArray());
+            CollectionAssert.AreEquivalent(customerIds, customers.Select(row => McpBilleeWire.Selected.Field(row, McpBilleeWire.Selected.Id).GetGuid()).ToArray());
             for (int index = 0; index < customerIds.Length; index++)
             {
                 Guid id = customerIds[index];
-                JsonElement listed = customers.Single(row => row.GetProperty("customerId").GetGuid() == id);
+                JsonElement listed = customers.Single(row => McpBilleeWire.Selected.Field(row, McpBilleeWire.Selected.Id).GetGuid() == id);
                 Assert.AreEqual(CustomerName(owner, index), listed.GetProperty("name").GetString());
-                JsonElement detail = await CallAsync(token, "get_customer", new { customerId = id });
-                Assert.AreEqual(id, detail.GetProperty("customerId").GetGuid());
+                JsonElement detail = await CallAsync(token, McpBilleeWire.Selected.Get, McpBilleeWire.Selected.Arguments(id));
+                Assert.AreEqual(id, McpBilleeWire.Selected.Field(detail, McpBilleeWire.Selected.Id).GetGuid());
                 Assert.AreEqual(CustomerName(owner, index), detail.GetProperty("details").GetProperty("name").GetString());
             }
             List<JsonElement> invoices = await CollectAsync(token, customerList: false);
@@ -129,12 +129,12 @@ public sealed partial class DeployedInvoiceTests
                 int index = position * 2;
                 long id = expected[position];
                 JsonElement listed = invoices[position];
-                Assert.AreEqual(customerIds[0], listed.GetProperty("customerId").GetGuid());
-                Assert.AreEqual(CustomerName(owner, 0), listed.GetProperty("customerName").GetString());
+                Assert.AreEqual(customerIds[0], McpBilleeWire.Selected.Field(listed, McpBilleeWire.Selected.Id).GetGuid());
+                Assert.AreEqual(CustomerName(owner, 0), McpBilleeWire.Selected.Field(listed, McpBilleeWire.Selected.Name).GetString());
                 Assert.AreEqual(amount + index, listed.GetProperty("grandTotalCents").GetInt64());
                 JsonElement detail = await CallAsync(token, "get_invoice", new { invoiceId = id });
                 Assert.AreEqual(id, detail.GetProperty("summary").GetProperty("invoiceId").GetInt64());
-                Assert.AreEqual(CustomerName(owner, 0), detail.GetProperty("summary").GetProperty("customerName").GetString());
+                Assert.AreEqual(CustomerName(owner, 0), McpBilleeWire.Selected.Field(detail.GetProperty("summary"), McpBilleeWire.Selected.Name).GetString());
                 Assert.AreEqual(InvoiceTerms(owner, index), detail.GetProperty("terms").GetString());
                 Assert.AreEqual("Unverified", detail.GetProperty("lineStatus").GetString());
             }
@@ -148,9 +148,9 @@ public sealed partial class DeployedInvoiceTests
             for (int page = 0; page < 48; page++)
             {
                 JsonElement results = customerList
-                    ? await CallAsync(token, "list_customers", new { name = label, limit = 1, cursor = next })
-                    : await CallAsync(token, "list_invoices", new { customerId = customerIds[0], pageSize = 1, continuation = next });
-                JsonElement list = results.GetProperty(customerList ? "customers" : "invoices");
+                    ? await CallAsync(token, McpBilleeWire.Selected.List, new { name = label, limit = 1, cursor = next })
+                    : await CallAsync(token, "list_invoices", McpBilleeWire.Selected.Arguments(customerIds[0], ("pageSize", 1), ("continuation", next)));
+                JsonElement list = (customerList ? McpBilleeWire.Selected.Field(results, McpBilleeWire.Selected.Permission) : results.GetProperty("invoices"));
                 Assert.IsTrue(list.GetArrayLength() <= 1);
                 records.AddRange(list.EnumerateArray());
                 if (!results.TryGetProperty(customerList ? "nextCursor" : "continuation", out JsonElement cursor)
