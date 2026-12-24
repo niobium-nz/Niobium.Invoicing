@@ -38,7 +38,8 @@ requires fresh browser authorization, rather than silently expanding or mapping 
 The old protocol used `list_customers`, `get_customer`, `create_customer`,
 `update_customer`, `disable_customer`, `customerId`, `customerName`,
 `customers` and `invoicing.mcp.customers`. These are migration identifiers
-only and must not appear in the new application contract. The old `CustomerDisablement` table is relocated; prove it empty or migrate
+only and must not appear in the new application contract. The old
+`CustomerDisablement` table is relocated; prove it empty or migrate
 exact durable markers before cutover. `InvoiceDraft`, `InvoiceIssueOperation`
 and Billee creation fingerprints keep their existing private JSON/hash
 representation (private persistence ABI 1). Do not rewrite or discard saved
