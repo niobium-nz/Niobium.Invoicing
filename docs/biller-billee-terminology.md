@@ -29,9 +29,23 @@ The owner explicitly selected a coordinated breaking naming correction.
 There are no legacy MCP aliases, legacy JSON fields, legacy scope aliases or
 obsolete Portal directory route. The application exchange, Identity sign-in,
 billers, Invoice and Billee tables, business ownership and all commercial
-data remain unchanged. The old client must be reconnected using the new scope.
+data remain unchanged. The old client must authorize again using the new scope.
 OAuth refresh grants keep their original scope; removal of the old scope
 requires fresh browser authorization, rather than silently expanding or mapping a grant.
+The wire-2 access-token validator rejects even a still-unexpired signed grant
+containing the retired scope, and a refresh of that family returns `invalid_grant`
+and conditionally revokes the family. No blanket signing-key or client-secret
+rotation or operator deletion is required. Both conditions are exercised in
+isolated token and storage tests.
+
+OAuth reauthorization and client tool-definition refresh are separate. For the
+private development MCP, update its configured scope set and [refresh its metadata](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata)
+so its tool names and request/response definitions match the running server.
+A published plugin can deliver a staged OAuth configuration update through the
+[client's in-chat reconnect prompt](https://developers.openai.com/plugins/deploy/submission#update-your-mcp-server)
+when a user next needs authorization; it does not require reinstalling the plugin.
+The resource's 401 discovery challenge lets the client initiate sign-in, but does
+not itself replace cached schemas or guarantee silent consent.
 
 ## One-time transition
 
