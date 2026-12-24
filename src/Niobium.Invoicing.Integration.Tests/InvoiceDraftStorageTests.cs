@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Drafts;
+using Niobium.Invoicing.Core.Tests.Drafts;
 using Niobium.Invoicing.Flows;
 
 namespace Niobium.Invoicing.Integration.Tests;
@@ -184,6 +185,40 @@ public sealed partial class StorageFlowTests
         Invoice? invoice = await host.Services.GetRequiredService<IRepository<Invoice>>().RetrieveAsync(
             Invoice.BuildPartitionKey(fixture.BillerID), Invoice.BuildRowKey(fixture.InvoiceID));
         Assert.IsNull(invoice);
+        Assert.IsEmpty(messages);
+    }
+
+    [TestMethod]
+    public async Task Old_wire_draft_storage_reopens_and_exact_retry_does_not_change_original_ETag()
+    {
+        IssueInvoiceRequest fixture = await NewRequest();
+        var drafts=host!.Services.GetRequiredService<IRepository<InvoiceDraft>>();
+        var flow=host.Services.GetRequiredService<InvoiceDraftFlow>();
+        Guid id=Guid.NewGuid();
+        DateTimeOffset now=DateTimeOffset.UtcNow;
+        InvoiceDraftContent canonical=new(fixture.BilleeID,[new("Synthetic old draft","Fixture",1200,2)],now.AddDays(3));
+        string legacyJson=JsonSerializer.Serialize(new LegacyWireFixture.OldDraft(canonical.BilleeId,canonical.Lines,canonical.DueBy),LegacyWireFixture.Codec);
+        InvoiceDraft stored=new();
+        void Field(string name,object value)=>typeof(InvoiceDraft).GetProperty(name)!.SetValue(stored,value);
+        Field(nameof(InvoiceDraft.Biller),fixture.BillerID);Field(nameof(InvoiceDraft.ManagementGroup),fixture.Tenant);
+        Field(nameof(InvoiceDraft.DraftId),id);Field(nameof(InvoiceDraft.CreatedBy),fixture.BillerID);
+        Field(nameof(InvoiceDraft.CreatedAt),now);Field(nameof(InvoiceDraft.Version),1);
+        Field(nameof(InvoiceDraft.DraftData),legacyJson);
+        await drafts.CreateAsync([stored],replaceIfExist:false);
+        var key=InvoiceDraft.Key(fixture.BillerID,id);
+        var before=await drafts.RetrieveAsync(key.PartitionKey,key.RowKey);
+        Assert.IsNotNull(before);
+        var read=await flow.GetAsync(fixture.BillerID,fixture.Tenant,id,default);
+        Assert.AreEqual(id,read.DraftId);
+        Assert.AreEqual(canonical.BilleeId,read.Content.BilleeId);
+        CollectionAssert.AreEqual(canonical.Lines.ToArray(),read.Content.Lines.ToArray());
+        Assert.AreEqual(canonical.DueBy,read.Content.DueBy);
+        var retry=await flow.CreateAsync(fixture.BillerID,fixture.Tenant,id,fixture.BillerID,canonical,default);
+        Assert.AreEqual(read.CreatedAt,retry.CreatedAt);
+        var after=await drafts.RetrieveAsync(key.PartitionKey,key.RowKey);
+        Assert.IsNotNull(after);
+        Assert.AreEqual(before.ETag,after.ETag);
+        Assert.AreEqual(legacyJson,after.DraftData);
         Assert.IsEmpty(messages);
     }
 
