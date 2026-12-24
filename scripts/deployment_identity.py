@@ -40,8 +40,9 @@ def manifest_version(path=Path("config/mcp-wire-version.json")):
         value = json.loads(path.read_bytes())
     except (ValueError, OSError):
         raise SystemExit("Invalid MCP wire manifest.") from None
-    require("MCP wire manifest", type(value) is dict and set(value) == {"billeeWireVersion"}
-            and type(value["billeeWireVersion"]) is int and value["billeeWireVersion"] == 2)
+    require("MCP wire manifest", type(value) is dict and set(value) == {"billeeWireVersion", "privatePersistenceVersion"}
+            and type(value["billeeWireVersion"]) is int and value["billeeWireVersion"] == 2
+            and type(value["privatePersistenceVersion"]) is int and value["privatePersistenceVersion"] == 1)
     return 2
 
 
@@ -295,6 +296,10 @@ def deployed_identity(stage):
     version = status.get("billeeWireVersion", 1)
     if type(version) is not int or version not in (1, 2):
         return None
+    # Version 2 must explicitly attest the stable private storage/hash codec.
+    if version == 2 and (type(status.get("privatePersistenceVersion")) is not int
+                         or status["privatePersistenceVersion"] != 1):
+        return None
     return version, status["commit"]
 
 
@@ -386,11 +391,14 @@ def restore_fence(env, settings, expected_commit):
     print("Verified the exact renamed binary and restored the selected MCP policy.")
 
 def guard_billee_cutover(env):
-    """One-time gate for replacing the old directory representation.
+    """One-time gate for relocating the old immutable disablement markers.
 
-    Run with old writers quiesced. A healthy, already-renamed deployed binary
-    establishes completed cutover, so subsequent releases may retain legitimate
-    new drafts/operations. No key is printed or passed on the command line.
+    The exact v2 manifest independently declares private persistence ABI 1:
+    drafts, issuance operations and creation fingerprints keep identical
+    private JSON / hash representations. A populated table is legitimate data,
+    not a failure; the cutover must neither delete nor rewrite those records.
+    Only the relocated physical CustomerDisablement table must be empty, or
+    a separately reviewed create-only marker migration is needed.
     """
     stage, _ = deployment_target(env)
     if reviewed_version(env, publishing=True) != 2:
@@ -403,29 +411,22 @@ def guard_billee_cutover(env):
     child_env = {name: value for name, value in env.items()
                  if not name.startswith(("AZURE_STORAGE_", "APPSETTING_", "MCP_OAUTH_", "REVIEWED_"))}
     child_env.update(AZURE_STORAGE_ACCOUNT=account, AZURE_STORAGE_KEY=key)
-    for table, predicate in (
-        ("CustomerDisablement", None),
-        ("InvoiceDraft", None),
-        ("InvoiceIssueOperation", None),
-        ("Billee", "CreationFingerprint gt ''"),
-    ):
-        command = ["az", "storage", "entity", "query", "--account-name", account,
-                   "--auth-mode", "key", "--table-name", table,
-                   "--select", "PartitionKey", "RowKey", "--num-results", "1",
-                   "--query", "{count:length(items),next:nextMarker}", "--output", "json",
-                   "--only-show-errors"]
-        if predicate:
-            command.extend(["--filter", predicate])
-        result = subprocess.run(command, env=child_env, text=True, capture_output=True, timeout=90)
-        require("Billee cutover inventory of " + table, result.returncode == 0)
-        try:
-            evidence = json.loads(result.stdout)
-        except (ValueError, TypeError):
-            raise SystemExit("Invalid Billee cutover inventory of " + table + ".") from None
-        require("complete empty legacy representation in " + table,
-                isinstance(evidence, dict) and evidence.get("count") == 0
-                and "next" in evidence and evidence["next"] in (None, {}))
-    print("Verified empty legacy Billee representations before cutover.")
+    table = "CustomerDisablement"
+    command = ["az", "storage", "entity", "query", "--account-name", account,
+               "--auth-mode", "key", "--table-name", table,
+               "--select", "PartitionKey", "RowKey", "--num-results", "1",
+               "--query", "{count:length(items),next:nextMarker}", "--output", "json",
+               "--only-show-errors"]
+    result = subprocess.run(command, env=child_env, text=True, capture_output=True, timeout=90)
+    require("Billee cutover inventory of " + table, result.returncode == 0)
+    try:
+        evidence = json.loads(result.stdout)
+    except (ValueError, TypeError):
+        raise SystemExit("Invalid Billee cutover inventory of " + table + ".") from None
+    require("complete empty legacy marker representation in " + table,
+            isinstance(evidence, dict) and evidence.get("count") == 0
+            and "next" in evidence and evidence["next"] in (None, {}))
+    print("Verified empty legacy disablement markers; preserve draft/issue/private fingerprint records unchanged.")
 
 
 def require_legacy_predecessor(env):
