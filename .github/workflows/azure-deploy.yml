@@ -73,6 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       main: ${{ steps.source.outputs.sha }}
+      wire-version: ${{ steps.source.outputs.wire-version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,6 +87,23 @@ jobs:
             await require('./scripts/test-publisher.cjs').authorizePublisher({
               github, context, trustedSha, triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR
             });
+            // The candidate's static manifest is read at the authenticated immutable SHA.
+            // It is data only, and the schema is exact; no feature code runs here.
+            let manifest;
+            try {
+              const { data } = await github.rest.repos.getContent({
+                ...context.repo, path: 'config/mcp-wire-version.json', ref: context.sha
+              });
+              if (data.type !== 'file' || data.encoding !== 'base64' || data.size > 128)
+                throw new Error('Invalid MCP wire manifest.');
+              manifest = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            if (manifest !== undefined && (!manifest || Object.keys(manifest).length !== 1 ||
+                manifest.billeeWireVersion !== 2))
+              throw new Error('Invalid MCP wire manifest.');
+            core.setOutput('wire-version', manifest === undefined ? '1' : '2');
             core.setOutput('sha', trustedSha);
 
   prepare:
@@ -171,6 +189,7 @@ jobs:
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
           MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}
+          REVIEWED_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
           MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
@@ -304,6 +323,7 @@ jobs:
           REVIEWED_KEY_REFERENCE: ${{ needs.prepare.outputs.reference }}
           REVIEWED_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
           REVIEWED_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
+          REVIEWED_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
         run: python3 scripts/deployment_identity.py publish
 
   test:
@@ -366,6 +386,7 @@ jobs:
           TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
           TEST_MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
           TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
+          TEST_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
           TEST_OAUTH_VERIFICATION: discovery
         run: &run_deployed_tests |
           dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --report-trx --results-directory artifacts/deployed
@@ -470,6 +491,7 @@ jobs:
           TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
           TEST_MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
           TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
+          TEST_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
           TEST_OAUTH_VERIFICATION: interactive
           TEST_MCP_OAUTH_CLIENT_ID: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && needs.prepare.outputs.client || '' }}
           TEST_MCP_OAUTH_CALLBACK: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && needs.prepare.outputs.callback || '' }}
