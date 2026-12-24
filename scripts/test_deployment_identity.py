@@ -14,13 +14,13 @@ from uuid import uuid4
 import importlib.util
 ROOT = Path(__file__).resolve().parents[1]
 STAGED = ROOT / ".github/reviewed-pipelines"
-HELPER = STAGED / "deployment_identity.py" if STAGED.exists() else ROOT / "scripts/deployment_identity.py"
+HELPER = ROOT / "scripts/deployment_identity.py"
 spec = importlib.util.spec_from_file_location("staged_billee_publisher", HELPER)
 policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = STAGED / "azure-deploy.yml" if STAGED.exists() else ROOT / ".github/workflows/azure-deploy.yml"
+WORKFLOW = ROOT / ".github/workflows/azure-deploy.yml"
 OAUTH = "APPSETTING_INVOICEMCPOAUTHOPTIONS__"
 APPS = "APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__"
 CLIENT = OAUTH + "CLIENTS__0__"
@@ -43,6 +43,16 @@ class ApplicationSettingsTests(unittest.TestCase):
             "MCP_OAUTH_CLIENT_SECRET": "synthetic-client-secret-0123456789",
             "MCP_OAUTH_SIGNING_KEY": base64.b64encode(b"k" * 32).decode(),
         }
+
+    def setUp(self):
+        # Each synthetic policy case supplies its wire version independently of the
+        # current checkout's activated manifest. Explicit temporary manifest paths
+        # still exercise the actual parser; version-2 cases override this fixture.
+        actual_manifest_version = policy.manifest_version
+        fixture = patch.object(policy, "manifest_version",
+                               side_effect=lambda path=None: actual_manifest_version(path) if path is not None else 1)
+        fixture.start()
+        self.addCleanup(fixture.stop)
 
     def env(self, stage):
         return dict(self.inputs, AZURE_ENV_NAME=stage, CUSTOM_DOMAIN_NAME=policy.HOSTS[stage],

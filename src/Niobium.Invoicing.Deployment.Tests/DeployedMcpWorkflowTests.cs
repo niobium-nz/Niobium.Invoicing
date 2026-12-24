@@ -140,8 +140,22 @@ public sealed partial class DeployedInvoiceTests
                     issuedId = receipt.GetProperty("invoiceId").GetInt64();
                     Assert.IsTrue(issuedId > 0);
                     Assert.IsTrue(JsonElement.DeepEquals(preview, receipt.GetProperty("quote")));
+                    TableEntity persistedOperation = (await operationTable.GetEntityAsync<TableEntity>(
+                        billerPartition, operation.ToString("D"))).Value;
+                    using JsonDocument persistedQuote = JsonDocument.Parse(persistedOperation.GetString("ReviewedQuote")!);
+                    Assert.AreEqual(id, persistedQuote.RootElement.GetProperty("customerId").GetGuid(),
+                        "The private issuance receipt ABI must remain stable independently of the public wire.");
+                    Assert.AreEqual(revisedName, persistedQuote.RootElement.GetProperty("customerName").GetString());
+                    Assert.IsFalse(persistedQuote.RootElement.TryGetProperty("billeeId", out _));
+                    Assert.IsFalse(persistedQuote.RootElement.TryGetProperty("billeeName", out _));
+                    Assert.AreEqual(preview.GetProperty("reviewRevision").GetString(),
+                        persistedQuote.RootElement.GetProperty("reviewRevision").GetString());
                     JsonElement retry = await Mutate(issue, "issue_invoice", issueRequest);
                     Assert.IsTrue(JsonElement.DeepEquals(receipt, retry), "Exact issue retry must return the same invoice and totals.");
+                    TableEntity persistedRetry = (await operationTable.GetEntityAsync<TableEntity>(
+                        billerPartition, operation.ToString("D"))).Value;
+                    Assert.AreEqual(persistedOperation.GetString("ReviewedQuote"), persistedRetry.GetString("ReviewedQuote"));
+                    Assert.AreEqual(persistedOperation.GetString("InputRevision"), persistedRetry.GetString("InputRevision"));
                     Assert.AreEqual(initialParents + 1, await CountOwnInvoices(parentTable, billerPartition),
                         "Issuance and exact retry must create only one parent invoice.");
 
