@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.Text.Json;
 using Azure;
 using Azure.Data.Tables;
 using Microsoft.Extensions.DependencyInjection;
@@ -206,6 +208,27 @@ public sealed partial class DeployedInvoiceTests
         var history = await ReadHistory(id, owner);
         Assert.HasCount(expectedRevisions, history);
         Assert.AreEqual(itemSubject, history[0].Snapshot.Lines.Single().Subject);
+
+        // Candidate TEST checks exercise the real app bearer and HTTP serializer,
+        // using the same email-free synthetic invoice as the existing pilot proof.
+        Assert.AreEqual("test", Required("TEST_ENVIRONMENT"));
+        string path = $"/{owner:D}/invoices/{id}/items";
+        Guid group = saved.GetGuid(nameof(Invoice.Tenant)) ?? Guid.Empty;
+        Assert.AreNotEqual(Guid.Empty, group);
+        using HttpRequestMessage request = new(HttpMethod.Get, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(owner, group));
+        using HttpResponseMessage reply = await http.SendAsync(request);
+        Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode);
+        Assert.IsTrue(reply.Headers.CacheControl?.NoStore == true);
+        using JsonDocument body = JsonDocument.Parse(await reply.Content.ReadAsByteArrayAsync());
+        JsonElement returned = body.RootElement.EnumerateArray().Single();
+        Assert.AreEqual(1L, returned.GetProperty("id").GetInt64());
+        Assert.AreEqual(itemSubject, returned.GetProperty("subject").GetString());
+        Assert.AreEqual(stored.GetInt64(nameof(InvoiceItem.LineTotalCents)), returned.GetProperty("lineTotalCents").GetInt64());
+        Assert.IsFalse(returned.TryGetProperty("invoiceIdentity", out _) || returned.TryGetProperty("eTag", out _));
+        Assert.AreEqual(saved.ETag, (await Read(id, owner)).ETag);
+        Assert.AreEqual(stored.ETag, (await tables.GetTableClient(nameof(BillerInvoiceItem)).GetEntityAsync<TableEntity>(
+            stored.PartitionKey, stored.RowKey)).Value.ETag);
     }
 
     private static async Task AssertEmptyItemPartition(string table, string partition)
