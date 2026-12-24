@@ -130,6 +130,12 @@ public sealed partial class StorageFlowTests
         string tampered = (previewHandle[0] == 'A' ? "B" : "A") + previewHandle[1..];
         Assert.AreEqual(404, (await Browser(tampered)).Status);
         Assert.AreEqual(404, (await Browser("wrong")).Status);
+        // A valid capability is still rejected when delivered in an unsupported
+        // request form, including duplicate fields and oversized chunked bodies.
+        Assert.AreEqual(404, (await Browser(previewHandle, contentType: "application/json")).Status);
+        Assert.AreEqual(404, (await Browser(previewHandle, rawForm: "handle=" + previewHandle + "&handle=" + previewHandle)).Status);
+        Assert.AreEqual(404, (await Browser(previewHandle, rawForm: "handle=" + previewHandle + new string('x', 4096), chunked: true)).Status);
+        Assert.AreEqual(404, (await Browser(previewHandle, query: "?extra=1")).Status);
 
         long id = 0;
         await RunWithScopedPilot("test", async () =>
@@ -204,7 +210,9 @@ public sealed partial class StorageFlowTests
             Assert.AreEqual(44, url.Fragment.Length);
             return url.Fragment[1..];
         }
-        async Task<(int Status, string? Html, IHeaderDictionary Headers)> Browser(string handle)
+        async Task<(int Status, string? Html, IHeaderDictionary Headers)> Browser(
+            string handle, string contentType = "application/x-www-form-urlencoded", string? rawForm = null,
+            bool chunked = false, string? query = null)
         {
             DefaultHttpContext opening = new(), http = new();
             Mock<FunctionContext> context = new();
@@ -217,9 +225,12 @@ public sealed partial class StorageFlowTests
             StringAssert.Contains(bootstrap.Content!, "form.method = 'post'");
             Assert.IsFalse(bootstrap.Content!.Contains(handle, StringComparison.Ordinal) && handle.Length == 43);
             http.Request.Method = "POST";
-            http.Request.ContentType = "application/x-www-form-urlencoded";
-            byte[] body = Encoding.ASCII.GetBytes("handle=" + handle);
-            http.Request.ContentLength = body.Length;
+            http.Request.ContentType = contentType;
+            if (query != null)
+                http.Request.QueryString = new QueryString(query);
+            byte[] body = Encoding.ASCII.GetBytes(rawForm ?? "handle=" + handle);
+            if (!chunked)
+                http.Request.ContentLength = body.Length;
             http.Request.Body = new MemoryStream(body);
             IActionResult result = await function.Run(http.Request, context.Object, default);
             return result is ContentResult content

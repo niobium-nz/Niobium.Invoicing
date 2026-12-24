@@ -48,7 +48,7 @@ each link as private: whoever possesses it may view that document until expiry.
 No additional public MCP tool or OAuth scope is introduced. Preview links cache
 bounded, exact rendered HTML in the private `InvoiceVisualLink` table; an
 actual invoice link stores only the owned invoice identity and rechecks ownership,
-visibility and verified committed lines at each GET. Unavailable or unverified
+visibility and verified committed lines whenever opened. Unavailable or unverified
 historical line evidence does not expose other billers' legacy rows.
 
 The browser link uses an opaque URL fragment (`/invoice-views#…`). Its
