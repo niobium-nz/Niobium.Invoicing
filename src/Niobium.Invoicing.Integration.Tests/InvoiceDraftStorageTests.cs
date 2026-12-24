@@ -8,6 +8,7 @@ using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Drafts;
 using Niobium.Invoicing.Core.Tests.Drafts;
 using Niobium.Invoicing.Flows;
+using Niobium.Invoicing.Server;
 
 namespace Niobium.Invoicing.Integration.Tests;
 
@@ -81,8 +82,7 @@ public sealed partial class StorageFlowTests
             Assert.IsFalse(unavailable.TryGetProperty("structuredContent", out _));
         }
 
-        JsonElement denied = await InvokeAsync(read, "create_invoice_draft", draftArguments);
-        Assert.IsTrue(denied.GetProperty("isError").GetBoolean());
+        await InvokeAsync(read, "create_invoice_draft", draftArguments, expectedStatus: 403);
         IRepository<InvoiceDraft> drafts = host!.Services.GetRequiredService<IRepository<InvoiceDraft>>();
         StorageKey key = InvoiceDraft.Key(fixture.BillerID, draftId);
         Assert.IsNull(await drafts.RetrieveAsync(key.PartitionKey, key.RowKey));
@@ -117,7 +117,7 @@ public sealed partial class StorageFlowTests
         Assert.IsTrue(foreignGroup.GetProperty("isError").GetBoolean());
         Assert.IsEmpty(messages);
 
-        async Task<JsonElement> InvokeAsync(OAuthBusinessGrant grant, string tool, object arguments)
+        async Task<JsonElement> InvokeAsync(OAuthBusinessGrant grant, string tool, object arguments, int expectedStatus = 200)
         {
             string request = JsonSerializer.Serialize(new
             {
@@ -149,9 +149,17 @@ public sealed partial class StorageFlowTests
             }, default);
             Assert.IsNotNull(redemption.Code);
             InvoiceMcpAccessToken token = tokens.Issue(redemption.Code);
-            (int status, string body, _) = await InvoiceMcpHttpTests.SendAsync(host!, new ClaimsPrincipal(), "POST", false,
-                request, token.AccessToken, tokens);
-            Assert.AreEqual(200, status);
+            (int status, string body, var headers) = await InvoiceMcpHttpTests.SendAsync(host!, new ClaimsPrincipal(), "POST", false,
+                request, token.AccessToken, tokens, new InvoiceMcpOAuthMetadata(flow, tokens));
+            Assert.AreEqual(expectedStatus, status);
+            if (expectedStatus == 403)
+            {
+                Assert.AreEqual("", body);
+                Assert.AreEqual($"Bearer resource_metadata=\"{issuer}/.well-known/oauth-protected-resource/mcp\", error=\"insufficient_scope\", scope=\"{draftScope}\"",
+                    headers.WWWAuthenticate.ToString());
+                return default;
+            }
+            Assert.IsFalse(headers.ContainsKey("WWW-Authenticate"));
             using JsonDocument message = InvoiceMcpHttpTests.ParseMessage(body);
             return message.RootElement.GetProperty("result").Clone();
         }

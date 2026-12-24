@@ -36,6 +36,8 @@ public sealed class InvoiceMcpOAuthTokenTests
         Assert.AreEqual(grant.Subject.ToString("D"), principal.FindFirst(ClaimTypes.NameIdentifier)?.Value);
         Assert.AreEqual(grant.Biller.ToString("D"), principal.FindFirst(ClaimTypes.Sid)?.Value);
         Assert.AreEqual(grant.ManagementGroup.ToString("D"), principal.FindFirst(ClaimTypes.GroupSid)?.Value);
+        Assert.AreEqual(Client, principal.FindFirst(InvoiceMcpOAuthTokenService.ClientClaim)?.Value);
+        Assert.AreEqual(scope, principal.FindFirst(InvoiceMcpOAuthTokenService.ScopeClaim)?.Value);
         Assert.IsTrue(principal.IsInRole(ReadScope));
         Assert.AreEqual(canDraft, principal.IsInRole(DraftScope));
         Assert.AreEqual(scope, issued.Scope);

@@ -187,17 +187,18 @@ public sealed class InvoiceMcpHttpTests
     }
 
     [TestMethod]
-    [DataRow("list_billees", DraftRole, "permission to browse")]
-    [DataRow("get_billee", DraftRole, "permission to browse")]
-    [DataRow("list_invoices", BilleeRole, "permission to browse")]
-    [DataRow("get_invoice", IssueRole, "permission to browse")]
-    [DataRow("preview_invoice_issue", IssueRole, "permission to browse")]
-    [DataRow("create_billee", DirectoryRole, "permission to manage billees")]
-    [DataRow("update_billee", DraftRole, "permission to manage billees")]
-    [DataRow("disable_billee", IssueRole, "permission to manage billees")]
-    [DataRow("issue_invoice", BilleeRole + " " + DirectoryRole, "permission to issue invoices")]
+    [DataRow("create_invoice_draft", DirectoryRole, DraftRole)]
+    [DataRow("list_billees", DraftRole, DirectoryRole)]
+    [DataRow("get_billee", DraftRole, DirectoryRole)]
+    [DataRow("list_invoices", BilleeRole, DirectoryRole)]
+    [DataRow("get_invoice", IssueRole, DirectoryRole)]
+    [DataRow("preview_invoice_issue", IssueRole, DirectoryRole)]
+    [DataRow("create_billee", DirectoryRole, BilleeRole)]
+    [DataRow("update_billee", DraftRole, BilleeRole)]
+    [DataRow("disable_billee", IssueRole, BilleeRole)]
+    [DataRow("issue_invoice", BilleeRole + " " + DirectoryRole, IssueRole)]
     public async Task A_direct_MCP_call_is_denied_before_argument_binding_without_its_own_permission(
-        string name, string additionalScopes, string permission)
+        string name, string additionalScopes, string requiredScope)
     {
         using IHost host = CreateHost();
         InvoiceMcpOAuthTokenService tokens = new("https://invoices.example.invalid", Resource,
@@ -212,18 +213,23 @@ public sealed class InvoiceMcpHttpTests
             @params = new { name, arguments = new { } },
         });
 
-        (int status, string body, _) = await SendAsync(host, new ClaimsPrincipal(), "POST", false, request, token, tokens);
-        Assert.AreEqual(200, status);
-        using JsonDocument message = ParseMessage(body);
-        JsonElement result = message.RootElement.GetProperty("result");
-        Assert.IsTrue(result.GetProperty("isError").GetBoolean());
-        StringAssert.Contains(result.GetRawText(), permission);
+        // No business repositories are registered: denial must happen before the SDK invokes a tool.
+        (int status, string body, IHeaderDictionary headers) = await SendAsync(host, new ClaimsPrincipal(), "POST", false,
+            request, token, tokens, MetadataFor(tokens));
+        Assert.AreEqual(403, status);
+        Assert.AreEqual("", body);
+        HashSet<string> union = new(additionalScopes.Split(' '), StringComparer.Ordinal) { ReadRole, requiredScope };
+        string requested = String.Join(' ', AllScopes.Split(' ').Where(union.Contains));
+        Assert.AreEqual($"Bearer resource_metadata=\"{Metadata}\", error=\"insufficient_scope\", scope=\"{requested}\"", headers.WWWAuthenticate.ToString());
+        Assert.AreEqual("no-store", headers.CacheControl.ToString());
     }
 
     [TestMethod]
-    [DataRow(1, false)]
-    [DataRow(0, true)]
-    public async Task Draft_tool_applies_the_authenticated_biller_and_shared_calculation(int quantity, bool emptyLines)
+    [DataRow(1, false, false)]
+    [DataRow(0, true, false)]
+    [DataRow(1, false, true)]
+    [DataRow(0, true, true)]
+    public async Task Draft_tool_applies_the_authenticated_biller_and_shared_calculation(int quantity, bool emptyLines, bool oauth)
     {
         Mock<IProfileService<Biller>> profiles = new(MockBehavior.Strict);
         Mock<IRepository<Billee>> billees = new(MockBehavior.Strict);
@@ -253,8 +259,15 @@ public sealed class InvoiceMcpHttpTests
             @params = new { name = "preview_invoice_draft", arguments = new { billeeId = BilleeID, lines } },
         });
 
-        (int status, string body, _) = await SendAsync(host, principal, "POST", false, json);
+        InvoiceMcpOAuthTokenService? tokens = oauth ? Tokens() : null;
+        string? bearer = tokens == null ? null : Token(tokens, ReadRole);
+        // Non-seekable/chunked, escaped canonical spelling: the SDK must consume the original bytes.
+        if (oauth)
+            json = json.Replace("tools/call", "tools\\u002Fcall").Replace("preview_invoice_draft", "preview_invoice_\\u0064raft");
+        (int status, string body, IHeaderDictionary headers) = await SendAsync(host, oauth ? new ClaimsPrincipal() : principal,
+            "POST", false, json, bearer, tokens, tokens == null ? null : MetadataFor(tokens), chunked: oauth);
         Assert.AreEqual(200, status);
+        Assert.IsFalse(headers.ContainsKey("WWW-Authenticate"));
         using JsonDocument response = ParseMessage(body);
         JsonElement result = response.RootElement.GetProperty("result");
         if (emptyLines)
@@ -267,6 +280,128 @@ public sealed class InvoiceMcpHttpTests
         JsonElement summary = result.GetProperty("structuredContent");
         Assert.AreEqual("NZD", summary.GetProperty("currency").GetString());
         Assert.AreEqual(11500L, summary.GetProperty("grandTotalCents").GetInt64());
+    }
+
+    private const string AllScopes = ReadRole + " " + DraftRole + " " + DirectoryRole + " " + BilleeRole + " " + IssueRole;
+
+    private static InvoiceMcpOAuthTokenService Tokens(TimeProvider? clock = null)
+        => new("https://invoices.example.invalid", Resource, RandomNumberGenerator.GetBytes(32), 300, clock ?? TimeProvider.System, [Tenant]);
+
+    private static string Token(InvoiceMcpOAuthTokenService tokens, string scopes, string client = "synthetic")
+        => tokens.Issue(new OAuthRedeemedCode(client, Resource,
+            new OAuthBusinessGrant(BillerID, BillerID, Tenant, scopes))).AccessToken;
+
+    private static InvoiceMcpOAuthMetadata MetadataFor(InvoiceMcpOAuthTokenService tokens)
+        => new(new OAuthAuthorizationCodeFlow(
+            new OAuthTransactionDomain(Mock.Of<IRepository<OAuthTransaction>>(MockBehavior.Strict), TimeProvider.System), Resource,
+            [
+                new OAuthClientRegistration { ClientId = "synthetic", Type = OAuthClientType.Public,
+                    RedirectUris = ["https://client.example.invalid/callback"], AllowedScopes = AllScopes },
+                new OAuthClientRegistration { ClientId = "limited", Type = OAuthClientType.Public,
+                    RedirectUris = ["https://limited.example.invalid/callback"], AllowedScopes = ReadRole + " " + DraftRole },
+            ], maximumStartsPerMinute: 10), tokens);
+
+    [TestMethod]
+    [DataRow("limited", ReadRole)]
+    [DataRow("unregistered", ReadRole)]
+    [DataRow("limited", ReadRole + " " + DirectoryRole)]
+    public async Task Unknown_or_ineligible_client_receives_no_impossible_scope_challenge(string client, string scopes)
+    {
+        using IHost host = CreateHost();
+        InvoiceMcpOAuthTokenService tokens = Tokens();
+        (int status, string body, IHeaderDictionary headers) = await SendAsync(host, new ClaimsPrincipal(), "POST", false,
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"issue_invoice","arguments":{}}}""",
+            Token(tokens, scopes, client), tokens, MetadataFor(tokens));
+        Assert.AreEqual(403, status);
+        Assert.AreEqual("", body);
+        Assert.IsFalse(headers.ContainsKey("WWW-Authenticate"));
+    }
+
+    private sealed class MovingClock : TimeProvider
+    {
+        internal DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [TestMethod]
+    [DataRow("missing")]
+    [DataRow("invalid")]
+    [DataRow("expired")]
+    public async Task Missing_or_invalid_bearer_uses_the_protected_resource_challenge(string mode)
+    {
+        using IHost host = CreateHost();
+        MovingClock clock = new();
+        InvoiceMcpOAuthTokenService tokens = Tokens(clock);
+        string? bearer = mode switch { "missing" => null, "expired" => Token(tokens, ReadRole), _ => "not-a-token" };
+        clock.Now = clock.Now.AddMinutes(6);
+        (int status, string body, IHeaderDictionary headers) = await SendAsync(host, new ClaimsPrincipal(), "POST", false,
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", bearer, tokens, MetadataFor(tokens));
+        Assert.AreEqual(401, status);
+        Assert.AreEqual("", body);
+        string expected = $"Bearer resource_metadata=\"{Metadata}\", scope=\"{ReadRole} {DraftRole}\"";
+        if (mode != "missing")
+            expected += ", error=\"invalid_token\"";
+        Assert.AreEqual(expected, headers.WWWAuthenticate.ToString());
+    }
+
+    [TestMethod]
+    [DataRow("""[{"method":"tools/call","params":{"name":"issue_invoice"}}]""")]
+    [DataRow("""{"method":"tools/list","method":"tools/call","params":{"name":"issue_invoice"}}""")]
+    [DataRow("""{"METHOD":"tools/call","params":{"name":"issue_invoice"}}""")]
+    [DataRow("""{"method":"TOOLS/CALL","params":{"name":"issue_invoice"}}""")]
+    [DataRow("""{"method":"tools/call","params":{"name":"ISSUE_INVOICE"}}""")]
+    [DataRow("""{"method":"tools/call","params":{"NAME":"issue_invoice"}}""")]
+    [DataRow("""{"method":"tools/call","params":{"name":"tools/list","name":"issue_invoice"}}""")]
+    [DataRow("""{"method":"tools/call","params":{"name":"issue_invoice"},"Params":{"name":"get_invoice_draft"}}""")]
+    [DataRow("""{"method":"tools/call","params":{"name":"issue_invoice"},"params":{"name":"get_invoice_draft"}}""")]
+    [DataRow("""{"method":"tools/call","params":[]}""")]
+    [DataRow("""{"method":"tools/call","params":{"name":null}}""")]
+    [DataRow("""{"method":"tools/call","params":{"name":"issue_invoice"}""")]
+    public async Task Ambiguous_or_malformed_scoped_calls_fail_before_the_sdk(string json)
+    {
+        using IHost host = CreateHost();
+        InvoiceMcpOAuthTokenService tokens = Tokens();
+        (int status, string body, IHeaderDictionary headers) = await SendAsync(host, new ClaimsPrincipal(), "POST", false,
+            json, Token(tokens, ReadRole), tokens, MetadataFor(tokens), chunked: true);
+        Assert.AreEqual(400, status);
+        Assert.AreEqual("", body);
+        Assert.IsFalse(headers.ContainsKey("WWW-Authenticate"));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Scoped_transport_enforces_actual_byte_limit_even_without_content_length(bool chunked)
+    {
+        using IHost host = CreateHost();
+        InvoiceMcpOAuthTokenService tokens = Tokens();
+        const string prefix = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""";
+        string allowed = prefix + new string(' ', InvoiceMcpRequestAdmission.MaxBytes - prefix.Length);
+        (int status, string body, IHeaderDictionary headers) = await SendAsync(host, new ClaimsPrincipal(), "POST", false,
+            allowed, Token(tokens, ReadRole), tokens, MetadataFor(tokens), chunked: chunked);
+        Assert.AreEqual(200, status);
+        using JsonDocument result = ParseMessage(body);
+        Assert.IsTrue(result.RootElement.GetProperty("result").TryGetProperty("tools", out _));
+        (status, body, headers) = await SendAsync(host, new ClaimsPrincipal(), "POST", false,
+            allowed + " ", Token(tokens, AllScopes), tokens, MetadataFor(tokens), chunked: chunked);
+        Assert.AreEqual(413, status);
+        Assert.AreEqual("", body);
+        Assert.IsFalse(headers.ContainsKey("WWW-Authenticate"));
+    }
+
+    [TestMethod]
+    public async Task Unknown_tool_remains_a_normal_SDK_error_not_a_scope_challenge()
+    {
+        using IHost host = CreateHost();
+        InvoiceMcpOAuthTokenService tokens = Tokens();
+        (int status, string body, IHeaderDictionary headers) = await SendAsync(host, new ClaimsPrincipal(), "POST", false,
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"unknown_tool","arguments":{}}}""",
+            Token(tokens, ReadRole), tokens, MetadataFor(tokens));
+        Assert.AreEqual(200, status);
+        Assert.IsFalse(headers.ContainsKey("WWW-Authenticate"));
+        using JsonDocument response = ParseMessage(body);
+        Assert.IsTrue(response.RootElement.TryGetProperty("error", out _)
+            || response.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
     }
 
     private static IHost CreateHostWithRetiredSettings()
@@ -415,7 +550,8 @@ public sealed class InvoiceMcpHttpTests
     }
 
     internal static async Task<(int, string, IHeaderDictionary)> SendAsync(IHost host, ClaimsPrincipal principal,
-        string method, bool origin, string json, string? bearer = null, InvoiceMcpOAuthTokenService? scopedTokens = null)
+        string method, bool origin, string json, string? bearer = null, InvoiceMcpOAuthTokenService? scopedTokens = null,
+        InvoiceMcpOAuthMetadata? metadata = null, bool chunked = false)
     {
         using IServiceScope scope = host.Services.CreateScope();
         using MemoryStream input = new(Encoding.UTF8.GetBytes(json));
@@ -424,8 +560,11 @@ public sealed class InvoiceMcpHttpTests
         context.Request.Method = method;
         context.Request.Path = "/mcp";
         context.Request.ContentType = "application/json";
-        context.Request.ContentLength = input.Length;
-        context.Request.Body = input;
+        if (!chunked)
+            context.Request.ContentLength = input.Length;
+        else
+            context.Request.Headers.TransferEncoding = "chunked";
+        context.Request.Body = chunked ? new NonSeekable(input.ToArray()) : input;
         context.Request.Headers.Accept = "application/json, text/event-stream";
         context.Request.Headers["Mcp-Protocol-Version"] = "2025-11-25";
         if (bearer != null)
@@ -433,7 +572,7 @@ public sealed class InvoiceMcpHttpTests
         if (origin)
             context.Request.Headers.Origin = "https://browser.example.invalid";
         context.Response.Body = output;
-        InvoiceMcp function = CreateFunction(host, scopedTokens);
+        InvoiceMcp function = CreateFunction(host, scopedTokens, metadata);
         // Exercise the installed platform middleware before the route handles a delegated token.
         Type type = typeof(PrincipalParser).Assembly.GetType("Niobium.Platform.Identity.BearerTokenMiddleware", throwOnError: true)!;
         IMiddleware bearerMiddleware = (IMiddleware)Activator.CreateInstance(type, HttpBoundaryTests.Parser())!;
@@ -445,8 +584,15 @@ public sealed class InvoiceMcpHttpTests
         return (context.Response.StatusCode, Encoding.UTF8.GetString(output.ToArray()), context.Response.Headers);
     }
 
-    private static InvoiceMcp CreateFunction(IHost host, InvoiceMcpOAuthTokenService? scopedTokens = null) => new(
-        host.Services.GetRequiredService<InvoiceMcpEndpoint>(), scopedTokens);
+    private sealed class NonSeekable(byte[] input) : MemoryStream(input)
+    {
+        public override bool CanSeek => false;
+        public override long Seek(long offset, SeekOrigin loc) => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+    }
+
+    private static InvoiceMcp CreateFunction(IHost host, InvoiceMcpOAuthTokenService? scopedTokens = null,
+        InvoiceMcpOAuthMetadata? metadata = null) => new(host.Services.GetRequiredService<InvoiceMcpEndpoint>(), scopedTokens, metadata);
 
     private static ActionContext ActionContextFor(HttpContext context) => new(context,
         new Microsoft.AspNetCore.Routing.RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor());
