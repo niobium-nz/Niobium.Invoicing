@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Drafts;
+using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.History;
 using Niobium.Profile;
 
@@ -21,6 +22,8 @@ public sealed record InvoiceIssueQuote(Guid BilleeId, string BilleeName, string 
 
 public sealed record InvoiceIssueReceipt(long InvoiceId, InvoiceIssueQuote Quote);
 
+public sealed record InvoiceRenderedPreview(InvoiceIssueQuote Quote, string Html);
+
 /// <summary>Prepare or issue a new standalone invoice without notification, using a durable operation identity.</summary>
 public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
     IRepository<Billee> billees, IProfileService<Biller> profiles, BilleeDirectoryFlow directory,
@@ -34,6 +37,22 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
         long candidate = Invoice.ParseID(clock.GetUtcNow());
         InvoiceIssuePlan plan = await PlanAsync(biller, group, candidate, normalized, cancellationToken);
         return plan.Quote;
+    }
+
+    /// <summary>Render the exact validated preview plan without allocating or persisting an invoice.</summary>
+    public async Task<InvoiceRenderedPreview> RenderPreviewAsync(Guid biller, Guid group, InvoiceIssueInput input,
+        CancellationToken cancellationToken)
+    {
+        InvoiceIssueInput normalized = Normalize(biller, group, input);
+        long candidate = Invoice.ParseID(clock.GetUtcNow());
+        InvoiceIssuePlan plan = await PlanAsync(biller, group, candidate, normalized, cancellationToken);
+        InvoiceDomain.InitializeDraftDefaults(plan.Snapshot);
+        InvoiceItem[] items = plan.Request.InvoiceItems.ToArray();
+        InvoiceDomain.ApplyPreparedCommercialContent(plan.Snapshot, plan.Request, plan.Totals, items);
+        string parent = await InvoiceDomain.RenderHTMLAsync(plan.Snapshot,
+            InvoiceLifecycleSnapshot.Create(InvoicePreparationStage.Draft), cancellationToken, preview: true);
+        string html = await HTMLFlow.RenderItemsAsync(parent, items.ToAsyncEnumerable(), cancellationToken);
+        return new(plan.Quote, html);
     }
 
     public async Task<InvoiceIssueReceipt> IssueAsync(Guid biller, Guid group, Guid actor, Guid operationId,
@@ -128,7 +147,7 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
             DueBy = quote.DueBy
         },
             quote, snapshot);
-        return new(request, profile, billee, quote with
+        return new(request, profile, billee, snapshot, totals, quote with
         {
             ReviewRevision = revision
         });
@@ -155,5 +174,6 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
     }
 
     private static ApplicationException BadRequest(string message) => new(InternalError.BadRequest, message);
-    private sealed record InvoiceIssuePlan(IssueInvoiceRequest Request, Biller Biller, Billee Billee, InvoiceIssueQuote Quote);
+    private sealed record InvoiceIssuePlan(IssueInvoiceRequest Request, Biller Biller, Billee Billee, Invoice Snapshot,
+        InvoiceValidation.Totals Totals, InvoiceIssueQuote Quote);
 }
