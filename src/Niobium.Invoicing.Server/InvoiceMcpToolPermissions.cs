@@ -1,5 +1,6 @@
 using Niobium.Invoicing.Authentication;
 using ModelContextProtocol.Server;
+using Microsoft.Extensions.DependencyInjection;
 using System.Collections.Frozen;
 using System.Reflection;
 using System.Security.Claims;
@@ -34,7 +35,7 @@ internal sealed class InvoiceMcpCapabilityAttribute(InvoiceMcpCapability capabil
 }
 
 internal sealed record InvoiceMcpToolRule(string Role, string Message,
-    InvoiceMcpActorBoundary ActorBoundary);
+    InvoiceMcpActorBoundary ActorBoundary, MethodInfo Method);
 
 /// <summary>One explicitly classified method registration governs discovery, invocation and OAuth HTTP admission.</summary>
 internal static class InvoiceMcpToolPermissions
@@ -70,7 +71,7 @@ internal static class InvoiceMcpToolPermissions
             };
             if (capability.ActorBoundary != boundary)
                 throw new InvalidOperationException("Invoicing tool capability and actor boundary disagree.");
-            rules.Add(tool.Name, new(role, message, boundary));
+            rules.Add(tool.Name, new(role, message, boundary, method));
         }
         if (rules.Count == 0)
             throw new InvalidOperationException("No classified Invoicing tools were registered.");
@@ -91,6 +92,32 @@ internal static class InvoiceMcpToolPermissions
             && actual.Distinct(StringComparer.Ordinal).Count() == actual.Length
             && actual.All(Rules.ContainsKey);
     }
+
+    internal static bool MatchesPrimitive(string? name, McpServerTool tool)
+    {
+        if (name == null || tool.ProtocolTool.Name != name || !Rules.TryGetValue(name, out var rule))
+            return false;
+        // SDK 2.4.0 attaches the exact MethodInfo to method-based tool metadata.
+        // A replaced implementation under a classified name is not equivalent.
+        MethodInfo[] methods = tool.Metadata.OfType<MethodInfo>().ToArray();
+        return methods.Length == 1 && methods[0].Equals(rule.Method);
+    }
+
+    private static bool MatchesTools(IEnumerable<McpServerTool>? tools)
+    {
+        if (tools == null)
+            return false;
+        McpServerTool[] actual = tools.ToArray();
+        return MatchesInventory(actual.Select(tool => tool.ProtocolTool.Name))
+            && actual.All(tool => MatchesPrimitive(tool.ProtocolTool.Name, tool));
+    }
+
+    internal static bool MatchesRegistry(McpServer server)
+        // The raw DI registrations reveal duplicates even if the effective SDK
+        // primitive collection retained just one. Check both, then also check
+        // the actual primitive selected for a call.
+        => MatchesTools(server.Services?.GetServices<McpServerTool>())
+            && MatchesTools(server.ServerOptions.ToolCollection);
 
     internal static (string? Role, string? Message) Requirement(string? tool)
         => tool != null && Rules.TryGetValue(tool, out var rule) ? (rule.Role, rule.Message) : default;

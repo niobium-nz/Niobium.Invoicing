@@ -6,8 +6,8 @@ using Microsoft.Extensions.Hosting;
 using ModelContextProtocol;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 using Niobium.Invoicing.Authentication;
-using Niobium.Invoicing.Options;
 using Niobium.Messaging.ServiceBus;
 using Niobium.Notification;
 using Niobium.Platform;
@@ -25,10 +25,9 @@ namespace Niobium.Invoicing.Server
     /// </summary>
     public static class DependencyModule
     {
-        /// <summary>
-        /// Process-wide guard preventing repeated registration by this module.
-        /// </summary>
-        private static volatile bool loaded;
+        private sealed class InvoicingRegistration { }
+        private sealed class McpRegistration { }
+        private sealed class QueueTelemetryRegistration { }
 
         /// <summary>
         /// Registers Functions, identity, profile, messaging, table support and Core services.
@@ -38,6 +37,9 @@ namespace Niobium.Invoicing.Server
         /// <returns>The supplied host builder.</returns>
         public static TBuilder AddInvoicing<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
         {
+            if (!builder.Services.TryBeginModuleRegistration<InvoicingRegistration>())
+                return builder;
+
             Platform.Functions.DependencyModule.AddPlatform(builder);
             builder.AddIdentity();
             builder.AddProfile(useServicePrincipalAuthentication: true);
@@ -48,13 +50,16 @@ namespace Niobium.Invoicing.Server
             builder.Services.AddInvoiceMcp();
             builder.Services.AddInvoiceQueueTelemetry(builder.Configuration);
             builder.Services.AddInvoiceOperations();
-            builder.AddInvoicing(builder.Configuration.GetSection(nameof(BillingOptions)).Bind);
+            RegisterResourceAuthorityAndNotification(builder);
             return builder;
         }
 
         /// <summary>Registers the authenticated, stateless MCP endpoint and its tools.</summary>
         public static IServiceCollection AddInvoiceMcp(this IServiceCollection services)
         {
+            if (!services.TryBeginModuleRegistration<McpRegistration>())
+                return services;
+
             InvoiceMcpToolPermissions.ValidateRegistration();
             services.TryAddSingleton<IInvoiceVisualLinkStore, InvoiceVisualLinkTableStore>();
             services.TryAddTransient<InvoiceVisualLinkService>();
@@ -68,6 +73,8 @@ namespace Niobium.Invoicing.Server
                 };
                 options.Filters.Request.ListToolsFilters.Add(next => async (context, cancellationToken) =>
                 {
+                    if (!InvoiceMcpToolPermissions.MatchesRegistry(context.Server))
+                        throw new McpException("Invoice tool registration is unavailable.");
                     ListToolsResult result = await next(context, cancellationToken);
                     if (result.NextCursor != null || !InvoiceMcpToolPermissions.MatchesInventory(result.Tools.Select(tool => tool.Name)))
                         throw new McpException("Invoice tool registration is unavailable.");
@@ -76,7 +83,16 @@ namespace Niobium.Invoicing.Server
                 });
                 options.Filters.Request.CallToolFilters.Add(next => (context, cancellationToken) =>
                 {
-                    string? error = InvoiceMcpToolPermissions.MissingPermission(context.Params?.Name, context.User);
+                    string? name = context.Params?.Name;
+                    bool registryValid = InvoiceMcpToolPermissions.MatchesRegistry(context.Server);
+                    if (registryValid
+                        && context.MatchedPrimitive == null && InvoiceMcpToolPermissions.Requirement(name).Role == null)
+                        return next(context, cancellationToken); // Preserve the SDK's genuinely unknown-tool error.
+                    string? error = !registryValid
+                        || context.MatchedPrimitive is not McpServerTool tool
+                        || !InvoiceMcpToolPermissions.MatchesPrimitive(name, tool)
+                        ? "Invoice tool registration is unavailable."
+                        : InvoiceMcpToolPermissions.MissingPermission(name, context.User);
                     // The SDK discards unknown top-level arguments. In particular,
                     // a retired optional customerId would silently widen list_invoices
                     // to an unfiltered owned listing. Do not accept either spelling as
@@ -105,6 +121,9 @@ namespace Niobium.Invoicing.Server
         /// </summary>
         public static IServiceCollection AddInvoiceQueueTelemetry(this IServiceCollection services, IConfiguration configuration)
         {
+            if (!services.TryBeginModuleRegistration<QueueTelemetryRegistration>())
+                return services;
+
             services.AddMetrics();
             services.TryAddSingleton(TimeProvider.System);
             services.TryAddSingleton<InvoiceQueueTelemetry>();
@@ -124,27 +143,9 @@ namespace Niobium.Invoicing.Server
             return services;
         }
 
-        /// <summary>
-        /// Registers resource ownership controls, default table grants and the notification broker once per
-        /// process.
-        /// </summary>
-        /// <typeparam name="TBuilder">Host builder type supporting the required registrations.</typeparam>
-        /// <param name="builder">Host builder receiving the service registrations.</param>
-        /// <param name="options">Accepted binding callback; not invoked by this overload.</param>
-        /// <returns>The supplied builder.</returns>
-        /// <remarks>
-        /// The static guard is shared across builders. Billing options are configured by Core; this overload
-        /// does not invoke its options callback.
-        /// </remarks>
-        private static TBuilder AddInvoicing<TBuilder>(this TBuilder builder, Action<BillingOptions>? options) where TBuilder : IHostApplicationBuilder
+        /// <summary>Registers resource authority and broker within the single host composition.</summary>
+        private static void RegisterResourceAuthorityAndNotification(IHostApplicationBuilder builder)
         {
-            if (loaded)
-            {
-                return builder;
-            }
-
-            loaded = true;
-
             bool isDevelopment = builder.Configuration.IsDevelopmentEnvironment();
             // SignatureService stops at the first grant. Check the invoice layout before generic table entitlements.
             builder.Services.Insert(0, ServiceDescriptor.Transient<IResourceControl, InvoiceItemAccessControl>());
@@ -154,8 +155,6 @@ namespace Niobium.Invoicing.Server
             builder.Services.GrantDatabasePersonalizedEntitlementTo(nameof(Billee),
                 DatabasePermissions.Query | DatabasePermissions.Add | DatabasePermissions.Delete | DatabasePermissions.Update);
             builder.Services.AddMessagingBroker<NotifyCommand>(isDevelopment, builder.Configuration.GetSection(nameof(NotificationQueueOptions)).Bind);
-
-            return builder;
         }
     }
 }

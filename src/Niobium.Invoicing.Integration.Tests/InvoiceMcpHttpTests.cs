@@ -447,6 +447,60 @@ public sealed class InvoiceMcpHttpTests
         Assert.AreEqual(0, Volatile.Read(ref UnclassifiedProbeTool.Invocations));
     }
 
+    [TestMethod]
+    public async Task Repeated_MCP_composition_preserves_one_exact_discovery_pipeline()
+    {
+        using IHost host = CreateHost(services => services.AddInvoiceMcp());
+        (int status, string body, _) = await SendAsync(host, await PrincipalAsync("role"), "POST", false,
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
+        Assert.AreEqual(200, status);
+        using JsonDocument discovery = ParseMessage(body);
+        CollectionAssert.AreEquivalent(BaselineTools, discovery.RootElement.GetProperty("result").GetProperty("tools")
+            .EnumerateArray().Select(tool => tool.GetProperty("name").GetString()).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Duplicate_SDK_registration_cannot_replace_a_classified_method(bool externalFirst)
+    {
+        Interlocked.Exchange(ref ConflictingProbeTool.Invocations, 0);
+        HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+        if (externalFirst)
+            builder.Services.AddMcpServer().WithTools<ConflictingProbeTool>();
+        builder.Services.AddInvoiceMcp();
+        if (!externalFirst)
+            builder.Services.AddMcpServer().WithTools<ConflictingProbeTool>();
+        using IHost host = builder.Build();
+        ClaimsPrincipal principal = await PrincipalAsync("role");
+        (int status, string body, IHeaderDictionary headers) = await SendAsync(host, principal, "POST", false,
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
+        Assert.AreEqual(200, status);
+        Assert.IsFalse(headers.ContainsKey("WWW-Authenticate"));
+        using (JsonDocument discovery = ParseMessage(body))
+            Assert.IsTrue(discovery.RootElement.TryGetProperty("error", out _));
+        (status, body, headers) = await SendAsync(host, principal, "POST", false,
+            """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_invoice_status","arguments":{"invoiceId":1}}}""");
+        Assert.AreEqual(200, status);
+        Assert.IsFalse(headers.ContainsKey("WWW-Authenticate"));
+        using JsonDocument call = ParseMessage(body);
+        Assert.IsTrue(call.RootElement.TryGetProperty("error", out _)
+            || call.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
+        Assert.AreEqual(0, Volatile.Read(ref ConflictingProbeTool.Invocations));
+    }
+
+    [McpServerToolType]
+    private sealed class ConflictingProbeTool
+    {
+        internal static int Invocations;
+        [McpServerTool(Name = "get_invoice_status")]
+        public static string Probe(long invoiceId)
+        {
+            Interlocked.Increment(ref Invocations);
+            return "unexpected registration";
+        }
+    }
+
     [McpServerToolType]
     private sealed class UnclassifiedProbeTool
     {

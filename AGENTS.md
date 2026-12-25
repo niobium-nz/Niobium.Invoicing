@@ -37,6 +37,23 @@ a named result; do not hide actions inside conditions.
 
 ## Infrastructure composition
 
+Register application modules once per `IServiceCollection` using the shared
+`TryBeginModuleRegistration<TMarker>` pattern; never use process-wide loaded
+booleans to guard independent containers. The Server host owns concrete
+storage/profile/messaging and resource-control ordering; Core owns domain,
+application and billing configuration. Repeated registration on the same
+collection keeps its original configuration and one SDK/telemetry/entitlement
+pipeline. Do not enable the process-wide IdentityModel PII switch from a
+module or implicitly for development; diagnostics must remain host-controlled
+and sanitized. This concerns registration isolation, not a claim that every
+shared provider's runtime credential cache is already container-isolated.
+
+Every Invoicing MCP SDK tool must declare a canonical tool name and typed
+capability/actor boundary on its method. Derive authorization from that
+registration and verify exact raw and served SDK inventories/matched methods
+before discovery/invocation; unknown tools remain protocol errors, not scope
+challenges. Keep domain ownership checks and existing wire contracts.
+
 All Niobium projects must keep deployed dependencies in the same environment: TEST → TEST, PROD → PROD, and no DEV/cloud fallback to another environment. Local mocks are explicit. Separate services, grants and storage; do not prefix keys to simulate isolation. For the Invoicing → Identity boundary, consult [Identity Profile environments](docs/identity-profile-environments.md).
 
 Use `rg-niobium-<service-slug>-<env>` for resource groups and
