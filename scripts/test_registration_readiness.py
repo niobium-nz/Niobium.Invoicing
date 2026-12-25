@@ -221,9 +221,9 @@ class RegistrationReadinessTests(unittest.TestCase):
                 self.assertIn("config/configreferences/appsettings",azure.call_args.args[4])
                 self.assertNotIn("secretName",azure.call_args.args[-1])
             for response in (dict(rows=[],next=None),dict(rows=[row|dict(status="AccessToKeyVaultDenied")],next=None),
-                             dict(rows=[row|dict(vault="wrong")],next=None),dict(rows=[row],next="other")):
+                             dict(rows=[row|dict(vault="wrong")],next=None),dict(rows=[row|dict(id=path.replace(sub,str(uuid4())))],next=None),dict(rows=[row],next="other")):
                 with patch.object(audit,"azure",return_value=response), self.assertRaises(audit.Unverified):
-                    audit.key_vault_references("invoicing",stage,{key})
+                    audit.key_vault_references("invoicing",stage,{key},sub)
 
     def test_fixture_configuration_does_not_read_invoice(self):
         with patch.object(audit,"azure") as azure:
