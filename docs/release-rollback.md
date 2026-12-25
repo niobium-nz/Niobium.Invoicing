@@ -45,7 +45,15 @@ proving that prohibited settings, fictional dev coordinates and fictional
 secret sentinels did not reach those children. The real ZIP must pass the
 same structural/PE metadata and digest verification as custody. Reusing that
 ZIP with a different attempt must fail. Upload only the bounded synthetic
-proof metadata, not any ZIP or credentials.
+proof metadata, not any ZIP or credentials. The successful proof must identify the
+exact candidate source and publisher path. Before initial activation, if the
+candidate head advances after a successful result (including when a narrowly
+filtered change does not automatically trigger the package-only workflow),
+obtain a fresh exact-head proof through the manual GitHub workflow dispatch;
+no operator script or development environment is needed. Subsequent active
+publishes verify the actual release ZIP on every release. The package-only
+workflow selects the staged publisher while it exists and the installed
+publisher after activation.
 
 Local isolation proved the archive validator against an actual .NET publish
 ZIP and observed Azd 1.41.0 select the fictional `test` environment without

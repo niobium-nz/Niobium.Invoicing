@@ -6,7 +6,15 @@ on:
     paths:
       - .github/workflows/release-package-only-contract.yml
       - .github/reviewed-pipelines/deployment_identity.py
-      - src/Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj
+      - scripts/deployment_identity.py
+      - 'src/**/*.csproj'
+      - 'src/**/packages.lock.json'
+      - 'Directory.*'
+      - 'NuGet.*'
+      - 'nuget.*'
+      - 'global.json'
+      - 'Niobium.Invoicing.slnx'
+      - '.config/**'
       - scripts/release_custody.py
       - scripts/release-package-metadata.cs
       - scripts/verify-release-package-only.py

@@ -39,6 +39,10 @@ class PackageOnlyChildProofTests(unittest.TestCase):
             package.validate_observed(self.observe([("test", {})]))
         for key, value in (("MCP_OAUTH_CLIENT_SECRET", package.SENTINEL),
                            ("AZURE_RESOURCE_GROUP", package.DEV_GROUP),
+                           ("AZURE_ENV_NAME", "dev"),
+                           ("AZURE_CLIENT_SECRET", package.SENTINEL),
+                           ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", package.SENTINEL),
+                           ("GITHUB_TOKEN", package.SENTINEL),
                            ("AZURE_SUBSCRIPTION_ID", package.DEV_SUB),
                            ("OTHER_SYNTHETIC_VALUE", package.SENTINEL)):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "inherited"):

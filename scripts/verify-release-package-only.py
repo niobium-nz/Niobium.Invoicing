@@ -38,6 +38,7 @@ from pathlib import Path
 command=sys.argv[1] if len(sys.argv)>1 and sys.argv[1] in ("test","publish") else "other"
 record={{"command":command,
   "forbidden":any(name in os.environ for name in {FORBIDDEN!r}),
+  "fictionalDevEnvironment":os.environ.get("AZURE_ENV_NAME")=="dev",
   "fictionalDevGroup":os.environ.get("AZURE_RESOURCE_GROUP")=={DEV_GROUP!r},
   "fictionalDevSubscription":os.environ.get("AZURE_SUBSCRIPTION_ID")=={DEV_SUB!r},
   "fictionalSecret":any({SENTINEL!r}==value for value in os.environ.values())}}
@@ -49,7 +50,7 @@ os.execv({real_dotnet!r},[{real_dotnet!r},*sys.argv[1:]])
 def validate_observed(observed):
     require(any(row["command"] == "test" for row in observed) and any(row["command"] == "publish" for row in observed),
             "Actual prepackage test and package publisher were not observed")
-    require(not any(row["forbidden"] or row["fictionalDevGroup"] or row["fictionalDevSubscription"] or row["fictionalSecret"]
+    require(not any(row["forbidden"] or row["fictionalDevEnvironment"] or row["fictionalDevGroup"] or row["fictionalDevSubscription"] or row["fictionalSecret"]
                     for row in observed), "Azd child process inherited a forbidden credential or tracked dev environment")
 
 
@@ -77,7 +78,11 @@ def main():
     (configuration / "dev" / "config.json").write_text("{}")
     (configuration / "dev" / ".env").write_text(
         f'AZURE_ENV_NAME="dev"\nAZURE_RESOURCE_GROUP="{DEV_GROUP}"\nAZURE_SUBSCRIPTION_ID="{DEV_SUB}"\n')
-    spec = importlib.util.spec_from_file_location("staged_publisher", Path(".github/reviewed-pipelines/deployment_identity.py"))
+    publisher_path = Path(".github/reviewed-pipelines/deployment_identity.py")
+    if not publisher_path.is_file():
+        publisher_path = Path("scripts/deployment_identity.py")
+    require(publisher_path.is_file(), "Missing exact reviewed publisher source")
+    spec = importlib.util.spec_from_file_location("reviewed_publisher", publisher_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     proof_root = Path(env["RUNNER_TEMP"])
@@ -95,6 +100,8 @@ def main():
                            REVIEWED_RELEASE_PUBLISHER_SHA="d"*40,
                            BUILD_BUILDNUMBER="2.0.123", APPSETTING_SERVICE_VERSION="2.0.123",
                            MCP_OAUTH_CLIENT_SECRET=SENTINEL, APPSETTING_SYNTHETIC_SENTINEL=SENTINEL,
+                           AZURE_CLIENT_SECRET=SENTINEL, ACTIONS_ID_TOKEN_REQUEST_TOKEN=SENTINEL,
+                           GITHUB_TOKEN=SENTINEL,
                            AZURE_SUBSCRIPTION_ID="22222222-2222-4222-8222-222222222222")
         # A package needs no Azure credential, OIDC or actual service setting.
         clean = module.clean_build_environment(coordinates, root)
@@ -110,14 +117,16 @@ def main():
         wrong = coordinates | {"GITHUB_RUN_ATTEMPT": str(int(coordinates["GITHUB_RUN_ATTEMPT"])+1)}
         try:
             create_manifest(package, wrong, 2)
-        except CustodyError:
-            pass
+        except CustodyError as error:
+            require(str(error) == "worker immutable assembly metadata differs from selected release",
+                    "Wrong-attempt test failed for an unrelated reason")
         else:
             raise ValueError("Actual ZIP unexpectedly accepted a mismatched attempt")
+        manifest.verify_file(package)
         version = subprocess.check_output([real_azd, "version"], env=clean, text=True, timeout=30).strip()
         require(len(version) <= 512, "Unexpected Azd version response")
         report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text(json.dumps({"source": source, "azdVersion": version,
+        report.write_text(json.dumps({"source": source, "publisherPath": str(publisher_path), "azdVersion": version,
                                       "syntheticManifest": json.loads(manifest.serialized()),
                                       "observedLocalTestAndPublish": True,
                                       "fictionalSecretsOrDeveloperSettingsInherited": False,
