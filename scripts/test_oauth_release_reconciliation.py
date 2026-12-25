@@ -207,6 +207,10 @@ class ReleaseReconciliationTests(unittest.TestCase):
         self.assertEqual(text.count("RECONCILE_CONTRACT_CLASSIFICATION: ${{ needs.manual-compatibility.outputs.classification }}"),2)
         self.assertEqual(text.count("RECONCILE_CONTRACT_SHA256: ${{ needs.manual-compatibility.outputs.report_sha256 }}"),2)
         self.assertEqual(text.count("needs.manual-compatibility.result == 'success'"),2)
+        self.assertEqual(len(re.findall(r"^      - \*manual_release_guard$",text,re.M)),4)
+        self.assertEqual(text.count("*manual_reconcile_guard"),1)
+        self.assertIn("Optional reconciliation requires the exact successful compatibility report before Azure operations.",text)
+        self.assertIn("if (select === 'true' &&",text)
 
     def test_receipt_refuses_raw_or_inconsistent_output(self):
         for data in (receipt()|dict(raw="private"),receipt("inspect",1),

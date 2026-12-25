@@ -38,3 +38,24 @@ test("exact merged reviewed tree and real independent test proof are required",a
                      {run:{head_sha:old}},{jobs:[]}])
     await assert.rejects(verifyManualRelease(fixture(opts)));
 });
+
+test("both tier guards reject stale main and missing opt-in provenance, without requiring proof on defaults",async()=>{
+  const fs=require("node:fs"),path=require("node:path");
+  const stage=path.join(__dirname,"../.github/reviewed-pipelines/azure-deploy.yml");
+  const active=path.join(__dirname,"../.github/workflows/azure-deploy.yml");
+  const workflow=fs.readFileSync(fs.existsSync(stage)?stage:active,"utf8");
+  const guard=workflow.match(/- &manual_release_guard\n[\s\S]*?script: \|\n([\s\S]*?)(?=\n      - )/);
+  assert.ok(guard,"manual release proof guard is installed");
+  const code=guard[1].split("\n").map(line=>line.replace(/^ {12}/,"")).join("\n");
+  const run=new Function("github","context","process","return (async()=>{"+code+"})()");
+  const common={REVIEWED_MANUAL_SOURCE:sha,REVIEWED_MANUAL_BASELINE:old,REVIEWED_MANUAL_REVOKE:"false"};
+  const selected={...common,REVIEWED_MANUAL_REVOKE:"true",
+    REVIEWED_MANUAL_CLASSIFICATION:"breaking",REVIEWED_MANUAL_REPORT:"a".repeat(64)};
+  const invoke=(env,current=sha)=>run({rest:{repos:{getBranch:async()=>({data:{commit:{sha:current}}})}}},{repo:{},sha},{env});
+  await invoke(common);await invoke(selected);
+  for(const [env,current] of [[{...selected,REVIEWED_MANUAL_REPORT:""},sha],
+      [{...selected,REVIEWED_MANUAL_CLASSIFICATION:"unknown"},sha],
+      [{...selected,REVIEWED_MANUAL_BASELINE:sha},sha],
+      [{...selected,REVIEWED_MANUAL_SOURCE:head},sha],[common,head]])
+    await assert.rejects(invoke(env,current));
+});

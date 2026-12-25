@@ -798,13 +798,28 @@ jobs:
       AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
       SERVICE_BUS_QUEUE_NAMES: 'issueinvoicecommand'
     steps:
-      - name: Recheck exact current main before Azure login
+      - &manual_release_guard
+        name: Recheck exact reviewed current main and selected comparison
         uses: actions/github-script@v8
-        with:
+        env: &manual_release_guard_env
+          REVIEWED_MANUAL_SOURCE: ${{ needs.manual-source.outputs.commit }}
+          REVIEWED_MANUAL_BASELINE: ${{ needs.manual-source.outputs.baseline }}
+          REVIEWED_MANUAL_REVOKE: ${{ needs.manual-source.outputs.revoke }}
+          REVIEWED_MANUAL_CLASSIFICATION: ${{ needs.manual-compatibility.outputs.classification }}
+          REVIEWED_MANUAL_REPORT: ${{ needs.manual-compatibility.outputs.report_sha256 }}
+        with: &manual_release_guard_script
           script: |
             const {data:main} = await github.rest.repos.getBranch({...context.repo,branch:'main'});
-            if (main.commit.sha !== context.sha || context.sha !== '${{ needs.manual-source.outputs.commit }}')
-              throw new Error("Reviewed main changed while queued.");
+            const source=process.env.REVIEWED_MANUAL_SOURCE, baseline=process.env.REVIEWED_MANUAL_BASELINE;
+            const select=process.env.REVIEWED_MANUAL_REVOKE;
+            if (main.commit.sha !== context.sha || source !== context.sha ||
+                !/^[a-f0-9]{40}$/.test(baseline || '') || baseline === source ||
+                !['true','false'].includes(select))
+              throw new Error("Reviewed main changed or selected source evidence is incomplete.");
+            if (select === 'true' &&
+                (!['compatible','review_required','breaking'].includes(process.env.REVIEWED_MANUAL_CLASSIFICATION) ||
+                 !/^[a-f0-9]{64}$/.test(process.env.REVIEWED_MANUAL_REPORT || '')))
+              throw new Error("Optional reconciliation requires the exact successful compatibility report before Azure operations.");
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.manual-source.outputs.commit }}
@@ -838,6 +853,7 @@ jobs:
           with open(os.environ["GITHUB_ENV"],"a") as output:
               print(f"REVIEWED_MCP_WIRE_VERSION={version}",file=output)
           PY
+      - *manual_release_guard
       - name: Prepare current reviewed TEST registration
         id: registration
         env:
@@ -861,6 +877,7 @@ jobs:
         run: python3 scripts/deployment_identity.py prepare-test
       - name: Load existing test signing configuration
         run: python scripts/test-resources.py configure
+      - *manual_release_guard
       - name: Publish
         id: publish
         env:
@@ -938,6 +955,12 @@ jobs:
       - name: Build the internal OAuth reconciliation helper without credential inputs
         if: needs.manual-source.outputs.revoke == 'true'
         run: python3 scripts/oauth-release-reconciliation.py build
+      - &manual_reconcile_guard
+        name: Recheck exact reviewed release before selected session invalidation
+        if: needs.manual-source.outputs.revoke == 'true'
+        uses: actions/github-script@v8
+        env: *manual_release_guard_env
+        with: *manual_release_guard_script
       - name: Invalidate only proven incompatible current refresh families
         if: needs.manual-source.outputs.revoke == 'true'
         env:
@@ -997,6 +1020,7 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - *manual_release_guard
       - name: Validate the read-only reference invoice settings
         env:
           REQUIRED_TEST_INVOICE_BILLER: ${{ secrets.TEST_INVOICE_BILLER }}
@@ -1027,6 +1051,7 @@ jobs:
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
         run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
 
+      - *manual_release_guard
       - name: Publish reviewed current-main PROD
         id: publish
         env:
@@ -1097,6 +1122,7 @@ jobs:
       - name: Build the internal OAuth reconciliation helper without credential inputs
         if: needs.manual-source.outputs.revoke == 'true'
         run: python3 scripts/oauth-release-reconciliation.py build
+      - *manual_reconcile_guard
       - name: Invalidate only proven incompatible current refresh families
         if: needs.manual-source.outputs.revoke == 'true'
         env:
