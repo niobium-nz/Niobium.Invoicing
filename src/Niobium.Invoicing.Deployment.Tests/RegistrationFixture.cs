@@ -145,6 +145,8 @@ public sealed partial class DeployedInvoiceTests
         internal void AddEmail(Dictionary<string, string> fields) => fields.Add("email", email);
         internal async Task AddCodeAsync(Dictionary<string, string> fields) =>
             fields.Add("code", (await ReadCodeAsync(null)).Code);
+        internal async Task AddOperationsCodeAsync(Dictionary<string, string> fields, Guid challenge) =>
+            fields.Add("code", (await ReadCodeAsync(challenge)).Code);
     }
 
     private static readonly Lazy<Task<RegistrationFixture>> FirstUser = new(() => RegistrationFixture.CreateAsync(FirstApplication));

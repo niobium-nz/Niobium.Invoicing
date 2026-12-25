@@ -35,6 +35,7 @@ public sealed partial class DeployedInvoiceTests
     private static readonly HashSet<(Guid Biller, long ID)> notificationFixtures = [];
     private static readonly HashSet<(Guid Biller, long ID)> scopedItemFixtures = [];
     private static bool receiptConsumerIndexed;
+    private static bool rollbackOnly;
     private static Guid referenceBiller;
     private static Guid? configuredReferenceBiller;
     private static long referenceInvoice;
@@ -46,6 +47,11 @@ public sealed partial class DeployedInvoiceTests
         diagnosticsStarted = DateTimeOffset.UtcNow;
         Assert.AreEqual("test", Required("TEST_ENVIRONMENT"), "Only the test environment is allowed.");
         recoveryDrill = ReadRecoveryDrillPhase();
+        rollbackOnly = Environment.GetEnvironmentVariable("TEST_ROLLBACK_DRILL") == "true";
+        if (rollbackOnly)
+            Assert.IsTrue(recoveryDrill == RecoveryDrillPhase.Inline && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+                Environment.GetEnvironmentVariable("GITHUB_REF") == "refs/heads/main" && Environment.GetEnvironmentVariable("AZURE_ENV_NAME") == "test",
+                "Only the reviewed hosted TEST rollback drill may omit unrelated fixture setup.");
         Uri endpoint = new(Required("TEST_API_URL"));
         Assert.IsTrue(endpoint.Scheme == "https" && endpoint.Host.EndsWith(".azurewebsites.net", StringComparison.Ordinal)
             && endpoint.Host.Contains("test", StringComparison.OrdinalIgnoreCase), "A test Azure Functions hostname is required.");
@@ -57,7 +63,7 @@ public sealed partial class DeployedInvoiceTests
         http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(40) };
         string expected = Required("TEST_EXPECTED_COMMIT");
         Assert.IsTrue(expected.Length == 40 && expected.All(Char.IsAsciiHexDigit), "The exact tested commit is required.");
-        if (recoveryDrill == RecoveryDrillPhase.Inline)
+        if (recoveryDrill == RecoveryDrillPhase.Inline && !rollbackOnly)
             await PrepareTelemetryAuthenticationAsync();
         await Eventually(async () =>
         {
@@ -84,7 +90,7 @@ public sealed partial class DeployedInvoiceTests
         _ = Required("TEST_SIGNING_KEY");
         _ = Required("TEST_TOKEN_ISSUER");
         _ = Required("TEST_TOKEN_AUDIENCE");
-        if (recoveryDrill == RecoveryDrillPhase.Inline)
+        if (recoveryDrill == RecoveryDrillPhase.Inline && !rollbackOnly)
         {
             receiptConsumerIndexed = await IsNotificationReceiptConsumerIndexed();
             await EnsureReferenceInvoice();
@@ -96,6 +102,9 @@ public sealed partial class DeployedInvoiceTests
     [TestInitialize]
     public void RequireRecoveryCase()
     {
+        if (rollbackOnly)
+            Assert.AreEqual(nameof(Deployed_scoped_MCP_OAuth_enforces_code_resource_and_biller_binding), TestContext.TestName,
+                "The exact hosted rollback continuity test must be selected.");
         if (recoveryDrill != RecoveryDrillPhase.Inline)
             Assert.AreEqual(nameof(Deployed_retained_blob_restores_the_committed_invoice_cutoff), TestContext.TestName,
                 "A split recovery phase must select the retained-copy case.");

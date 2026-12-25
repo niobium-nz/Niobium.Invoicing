@@ -164,7 +164,10 @@ public sealed class InvoiceIncidentDiagnosis(IRepository<Invoice> invoices, IRep
         if (entry.Actor == Guid.Empty || entry.InvoiceId <= 0 || entry.Attempt is < 0 or >= 64 ||
             !entry.SupportsLineEncoding() || !SafeVersion(entry.ETag) || !InvoiceIssueOperation.IsReviewRevision(entry.InputRevision))
             return false;
-        return !entry.Completed || entry.ReadReceipt().InvoiceId == entry.InvoiceId;
+        if (entry.Completed)
+            return entry.ReadReceipt().InvoiceId == entry.InvoiceId;
+        _ = entry.ReadReviewedQuote();
+        return true;
     }
 
     private async Task<IncidentLineEvidence> ReadLinesAsync(Invoice parent, CancellationToken cancellationToken)

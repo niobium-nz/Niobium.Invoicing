@@ -1,6 +1,6 @@
 // Select exact existing release custody evidence. No Azure identity, source
 // package, or triggered feature code is loaded here.
-const {approvedHead}=require("./delivery-policy.cjs");
+const {approvedHead,authenticatePipeline,PIPELINE_FILES}=require("./delivery-policy.cjs");
 const full="niobium-nz/Niobium.Invoicing";
 const path=".github/workflows/azure-deploy.yml";
 const SHA=/^[a-f0-9]{40}$/;
@@ -53,6 +53,22 @@ async function mergedProof(github,repo,sha,main) {
  return {merge:pr.merge_commit_sha,head:pr.head.sha};
 }
 
+async function authenticateHistoricalCustody(github,repo,source,publisher) {
+ // Validate historical immutable bytes; current branch-head/main assumptions
+ // in testedRun/authorizePublisher are deliberately inappropriate here.
+ for(const path of ["scripts/test-publisher.cjs","scripts/release_custody.py","scripts/release-package-metadata.cs"])
+   if(!PIPELINE_FILES.includes(path)) throw new Error("Custody publisher is not protected by the reviewed controller: "+path);
+ await authenticatePipeline(github,repo.owner,repo.repo,source,publisher);
+}
+function completedTrustedPublisher(jobs) {
+ const trusted=jobs.filter(job=>job.name===names.test.trusted&&job.status==="completed"&&job.conclusion==="success");
+ if(trusted.length===0)return null;
+ if(trusted.length!==1)throw new Error("Ambiguous independent TEST harness job.");
+ const baseline=trusted[0].steps?.filter(step=>/^Run trusted deployed integration tests at [a-f0-9]{40}$/.test(step.name)&&step.status==="completed"&&step.conclusion==="success");
+ if(baseline?.length!==1)throw new Error("Missing independent TEST harness source.");
+ return baseline[0].name.slice(-40);
+}
+
 async function acceptedRelease(github,repo,runId,tier,main,current=null) {
  if(!integer(runId)||!["test","prod"].includes(tier))throw new Error("Invalid exact release selection.");
  const {data:latest}=await github.rest.actions.getWorkflowRun({...repo,run_id:runId});
@@ -66,24 +82,24 @@ async function acceptedRelease(github,repo,runId,tier,main,current=null) {
  const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
    {...repo,run_id:run.id,attempt_number:run.run_attempt,per_page:100});
  let source,publisher,published;
- if(tier==="test"&&run.event==="push"&&run.head_branch!=="main"){
+ if(tier==="test"&&run.event==="push"&&typeof run.head_branch==="string"&&run.head_branch.startsWith("feature/")){
    source=run.head_sha;
    exactJob(jobs,"Build and local tests");
    exactJob(jobs,"Verify deployment source on reviewed main");
    published=exactJob(jobs,names.test.publish,!current);
+   exactStep(published,"Recheck the TEST run and publisher before loading candidate code or signing in to Azure");
+   const reviewedPublisher=completedTrustedPublisher(jobs);
    if(current){
      // A deployment may have published a new binary but failed its later
      // acceptance tests. The immutable running package marker plus the
      // trusted publisher-admission job and retained receipt identify it,
      // without treating it as a valid rollback target.
      publisher=current.publisher;
+     if(reviewedPublisher&&reviewedPublisher!==publisher)throw new Error("Running release marker differs from independent TEST harness.");
    } else {
      exactStep(exactJob(jobs,names.test.verify),"Run deployed integration tests");
-     const trusted=exactJob(jobs,names.test.trusted);
-     const baseline=trusted.steps?.filter(step=>/^Run trusted deployed integration tests at [a-f0-9]{40}$/.test(step.name)&&
-                        step.status==="completed"&&step.conclusion==="success");
-     if(baseline?.length!==1)throw new Error("Missing independent TEST harness source.");
-     publisher=baseline[0].name.slice(-40);
+     if(!reviewedPublisher)throw new Error("Missing independent TEST harness source.");
+     publisher=reviewedPublisher;
      const {data:status}=await github.rest.repos.getCombinedStatusForRef({...repo,ref:source});
      if(!status.statuses.some(s=>s.context==="Test deployment verified"&&s.state==="success"&&s.target_url===prefix+run.id))
        throw new Error("Missing exact protected TEST deployment status.");
@@ -93,6 +109,7 @@ async function acceptedRelease(github,repo,runId,tier,main,current=null) {
    }
    await ancestor(github,repo,publisher,main);
    await ancestor(github,repo,publisher,source);
+   await authenticateHistoricalCustody(github,repo,source,publisher);
  } else if(tier==="prod"&&run.event==="pull_request"){
    published=exactJob(jobs,names.prod.publish,!current);
    if(!current)exactStep(published,"Run production read-only integration tests");
@@ -114,11 +131,11 @@ async function acceptedRelease(github,repo,runId,tier,main,current=null) {
  const exact=artifacts.filter(a=>a.name===artifactName&&a.expired===false&&integer(a.id)&&
    integer(a.size_in_bytes)&&a.size_in_bytes<=65536&&DIGEST.test(a.digest));
  if(exact.length!==1)throw new Error("Exact digest receipt missing or expired; no historical package inferred.");
- const {data:again}=current
-   ? await github.rest.actions.getWorkflowRunAttempt({...repo,run_id:run.id,attempt_number:run.run_attempt})
-   : await github.rest.actions.getWorkflowRun({...repo,run_id:run.id});
- if(again.id!==run.id||again.run_attempt!==run.run_attempt||again.conclusion!==run.conclusion||
-    again.head_sha!==run.head_sha||again.path!==path)
+ const {data:again}=await github.rest.actions.getWorkflowRunAttempt({...repo,run_id:run.id,attempt_number:run.run_attempt});
+ const unchanged=value=>value.id===run.id&&value.run_attempt===run.run_attempt&&value.conclusion===run.conclusion&&
+    value.status==="completed"&&value.head_sha===run.head_sha&&value.path===path&&sameRepo(value.head_repository)&&
+    value.head_branch===run.head_branch&&value.event===run.event;
+ if(!unchanged(again)||(!current&&!unchanged((await github.rest.actions.getWorkflowRun({...repo,run_id:run.id})).data)))
    throw new Error("The release attempt changed during selection.");
  return {tier,source,publisher,run:run.id,attempt:run.run_attempt,artifact:exact[0].id,digest:exact[0].digest.slice(7)};
 }
@@ -159,7 +176,7 @@ async function selectRollback({github,context,observe=observedSource}) {
  const tier=input.environment,action=input.action;
  if(!["test","prod"].includes(tier)||!["check","rollback"].includes(action)||
     !/^[1-9][0-9]{0,15}$/.test(input.release_run??"")||!integer(Number(input.release_run)))
-   throw new Error("Select one environment, check/rollback, and the previous verified release run number.");
+   throw new Error("Select one environment, check/rollback, and the previous verified GitHub Actions run ID.");
  const running=await observe(tier);
  const target=await acceptedRelease(github,repo,Number(input.release_run),tier,context.sha);
  const current=await currentRelease(github,repo,tier,context.sha,running);

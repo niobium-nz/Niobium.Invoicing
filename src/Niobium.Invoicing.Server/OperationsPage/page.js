@@ -34,7 +34,8 @@
     };
   }
   by("challenge").addEventListener("submit", run(async () => {
-    signInApplication = by("application").value;
+    signInApplication = by("application").value.trim();
+    if (!/^[0-9a-f-]{36}$/i.test(signInApplication)) { status("Enter your known management group ID."); return; }
     signInEmail = by("email").value.trim();
     const res = await request("challenge", "POST", { application: signInApplication, email: signInEmail });
     if (res.status !== 202) {
@@ -93,15 +94,13 @@
     try {
       const res = await request("config"); if (!res.ok) throw Error();
       const config = await res.json();
-      if (!Array.isArray(config.applications) || !config.applications.length) throw Error();
-      for (const app of config.applications) {
-        if (typeof app !== "string" || !/^[0-9a-f-]{36}$/i.test(app)) throw Error();
-        const o = document.createElement("option"); o.value = app; o.textContent = app;
-        by("application").append(o);
-      }
-      if (config.applications.length > 1) {
-        const first = document.createElement("option"); first.value = ""; first.textContent = "Select a management group";
-        first.disabled = true; first.selected = true; by("application").prepend(first); by("application").required = true;
+      if (config.application === null) {
+        by("group").hidden = false;
+        by("application").required = true;
+      } else {
+        if (typeof config.application !== "string" || !/^[0-9a-f-]{36}$/i.test(config.application)) throw Error();
+        by("group").hidden = true; by("application").value = config.application;
+        by("application").required = false;
       }
       isTest = config.isTest === true; reset("Sign in to continue.");
     } catch { status("Operations sign-in is not configured for this environment."); }

@@ -17,8 +17,10 @@ function fixture(opts={}){
    ...(id===targetId?opts.targetRun:opts.currentRun)});
  const pubName=tier==="test"?"Publish the approved TEST revision":"Deploy production and run read-only integration";
  const upload="Upload package custody digest receipt ("+tier+")";
+ const admission="Recheck the TEST run and publisher before loading candidate code or signing in to Azure";
+ const comparisons=[];
  const jobs=(id)=>tier==="test"?[
-   job("Build and local tests"),job("Verify deployment source on reviewed main"),job(pubName,[upload]),
+   job("Build and local tests"),job("Verify deployment source on reviewed main"),job(pubName,opts.missingAdmission?[upload]:[admission,upload]),
    job("Deploy test and run integration",["Run deployed integration tests"]),
    job("Verify trusted deployed integration",["Run trusted deployed integration tests at "+baseline]),
  ]:[job(pubName,[upload,"Run production read-only integration tests"])];
@@ -28,6 +30,7 @@ function fixture(opts={}){
      getBranch:async()=>({data:{commit:{sha:opts.main??main}}}),
      compareCommits:async()=>({data:{status:opts.ancestry??"ahead"}}),
      listPullRequestsAssociatedWithCommit:async()=>[pr],
+     getContent:async({ref,path})=>{comparisons.push({ref,path});return {data:{type:"file",sha:opts.badBlob===path&&ref===head?other:fixtureTree}};},
      getCommit:async({ref})=>({data:{commit:{tree:{sha:ref===head&&opts.badTree?other:fixtureTree}}}}),
      getCombinedStatusForRef:async()=>({data:{statuses:opts.noStatus?[]:[{
        context:"Test deployment verified",state:"success",target_url:"https://github.com/"+full+"/actions/runs/"+targetId}]}}),
@@ -49,11 +52,12 @@ function fixture(opts={}){
  const context={repo:{owner:"niobium-nz",repo:"Niobium.Invoicing"},ref:"refs/heads/main",sha:main,eventName:"workflow_dispatch",
    payload:{inputs:{environment:tier,action:mode,release_run:String(targetId)}}};
  const observe=async()=>({source,publisher:tier==="test"?baseline:merge,run:currentId,attempt:2,...opts.observed});
- return {github,context,observe};
+ return {github,context,observe,comparisons};
 }
 
 test("selects exact reviewed prior TEST and current immutable run without an owner-supplied current revision",async()=>{
- const result=await selectRollback(fixture());
+ const f=fixture();
+ const result=await selectRollback(f);
  assert.equal(result.tier,"test");
  assert.equal(result.action,"check");
  assert.equal(result.current.run,currentId);
@@ -61,6 +65,10 @@ test("selects exact reviewed prior TEST and current immutable run without an own
  assert.equal(result.target.publisher,baseline);
  assert.equal(result.target.artifact,targetArtifact);
  assert.equal(result.current.artifact,currentArtifact);
+ for(const path of [".github/workflows/azure-deploy.yml","scripts/deployment_identity.py","scripts/test-publisher.cjs","scripts/release_custody.py","scripts/release-package-metadata.cs"]){
+   assert.equal(f.comparisons.filter(x=>x.path===path&&x.ref===head).length,2);
+   assert.equal(f.comparisons.filter(x=>x.path===path&&x.ref===baseline).length,2);
+ }
 });
 test("current failed acceptance remains identifiable but cannot be used as a rollback target",async()=>{
  const f=fixture({currentRun:{conclusion:"failure"}});
@@ -85,4 +93,12 @@ test("rejects incomplete publisher receipt and conflicting run identity",async()
      job("Verify trusted deployed integration",["Run trusted deployed integration tests at "+baseline])]:undefined});
  await assert.rejects(selectRollback(f));
  await assert.rejects(selectRollback(fixture({targetRun:{id:999}})));
+});
+
+test("historical green jobs cannot certify changed publisher or custody helper and untrusted branch",async()=>{
+ for(const path of [".github/workflows/azure-deploy.yml","scripts/deployment_identity.py","scripts/test-publisher.cjs","scripts/release_custody.py","scripts/release-package-metadata.cs"])
+   await assert.rejects(selectRollback(fixture({badBlob:path})));
+ await assert.rejects(selectRollback(fixture({missingAdmission:true})));
+ await assert.rejects(selectRollback(fixture({targetRun:{head_branch:"unexpected/feature"}})));
+ await assert.rejects(selectRollback(fixture({observed:{publisher:other}})));
 });

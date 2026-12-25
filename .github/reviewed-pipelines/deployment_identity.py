@@ -481,6 +481,27 @@ def verify_release_item_layout(env, manifest):
         raise SystemExit("Invalid invoice item writer mode readback.") from None
 
 
+def clean_build_environment(env, directory):
+    # Local package and prepackage hook do not provision or deploy. Inherit only
+    # public toolchain locations and immutable assembly provenance; never give
+    # a build application settings, Key Vault values, OAuth/fixture credentials,
+    # GitHub OIDC request tokens, or the authorized Azure CLI/azd home.
+    allowed={"PATH","DOTNET_ROOT","DOTNET_ROOT_X64","DOTNET_INSTALL_DIR","NUGET_PACKAGES","LANG","LC_ALL","LC_CTYPE",
+             "SYSTEMROOT","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","RUNNER_TOOL_CACHE","GITHUB_WORKSPACE",
+             "SourceRevisionId","GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT","BUILD_BUILDNUMBER","AZURE_ENV_NAME"}
+    result={name:value for name,value in env.items() if name in allowed}
+    if "NUGET_PACKAGES" not in result and env.get("HOME"):
+        result["NUGET_PACKAGES"]=str(Path(env["HOME"])/".nuget/packages")
+    root=Path(directory)/"build-home"
+    root.mkdir(mode=0o700)
+    for folder in ("azure","azd","dotnet","tmp"):
+        (root/folder).mkdir(mode=0o700)
+    result.update(HOME=str(root),USERPROFILE=str(root),AZURE_CONFIG_DIR=str(root/"azure"),AZD_CONFIG_DIR=str(root/"azd"),
+                  DOTNET_CLI_HOME=str(root/"dotnet"),TMPDIR=str(root/"tmp"),RUNNER_TEMP=str(root/"tmp"),
+                  DOTNET_CLI_TELEMETRY_OPTOUT="1",DOTNET_NOLOGO="1",RELEASE_PUBLISHER_SHA=env["REVIEWED_RELEASE_PUBLISHER_SHA"])
+    return result
+
+
 def publish(env):
     stage, _ = deployment_target(env)
     version = reviewed_version(env, publishing=True)
@@ -509,7 +530,7 @@ def publish(env):
     require("exact release publisher", bool(re.fullmatch("[a-f0-9]{40}", env.get("REVIEWED_RELEASE_PUBLISHER_SHA", ""))))
     with tempfile.TemporaryDirectory(prefix="release-package-", dir=env["RUNNER_TEMP"]) as directory:
         package = Path(directory) / "niobiuminvoicing.zip"
-        build_environment = environment | settings | {"RELEASE_PUBLISHER_SHA": env["REVIEWED_RELEASE_PUBLISHER_SHA"]}
+        build_environment = clean_build_environment(env, directory)
         subprocess.run(["azd", "package", "niobiuminvoicing", "--output-path", str(package), "--no-prompt"],
                        check=True, env=build_environment)
         manifest = create_manifest(package, env, version)

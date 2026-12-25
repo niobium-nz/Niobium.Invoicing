@@ -6,9 +6,10 @@ import subprocess
 import tempfile
 import unittest
 from zipfile import ZipFile, ZipInfo
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 from uuid import uuid4
 import stat
+import struct
 
 import release_custody as c
 
@@ -16,10 +17,14 @@ import release_custody as c
 def make_archive(path,extra=(),required=True):
     with ZipFile(path,"w") as archive:
         if required:
-            archive.writestr("host.json","{}")
-            archive.writestr("functions.metadata","[]")
-            archive.writestr("worker.config.json","{}")
-            archive.writestr("Synthetic.Function.dll",b"synthetic runtime")
+            archive.writestr("host.json",json.dumps({"version":"2.0","extensions":{"http":{"routePrefix":""}}}))
+            archive.writestr("functions.metadata",json.dumps([{"name":"DeploymentInfo","scriptFile":c.WORKER_DLL,
+                "entryPoint":c.WORKER+".DeploymentInfo.Run","bindings":[{"type":"httpTrigger","route":"health","methods":["get"]}]}]))
+            archive.writestr("worker.config.json",json.dumps({"description":{"language":"dotnet-isolated","defaultExecutablePath":"dotnet","defaultWorkerPath":c.WORKER_DLL}}))
+            archive.writestr(c.WORKER+".runtimeconfig.json",json.dumps({"runtimeOptions":{"tfm":"net10.0"}}))
+            archive.writestr(c.WORKER+".deps.json",json.dumps({"runtimeTarget":{"name":".NETCoreApp,Version=v10.0/linux-x64"}}))
+            fake=bytearray(128); fake[:2]=b"MZ"; struct.pack_into("<I",fake,0x3c,64); fake[64:68]=b"PE\0\0"; struct.pack_into("<H",fake,68,0xfd1d)
+            archive.writestr(c.WORKER_DLL,bytes(fake))
         for name,contents in extra:
             archive.writestr(name,contents)
 
@@ -37,6 +42,27 @@ def env(stage="test"):
 
 
 class ReleaseCustodyTests(unittest.TestCase):
+    def setUp(self):
+        # Mock only the trusted metadata-reader boundary for fake transport
+        # ZIP fixtures. Separate negative and actual published artifact proofs
+        # exercise the actual non-executing reader.
+        self.real_reader=c.read_worker_metadata
+        self.patch=patch.object(c,"read_worker_metadata",return_value=("a"*40,"b"*40,"123","2"))
+        self.reader=self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+    def test_structural_decoy_and_wrong_assembly_provenance_are_rejected(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"decoy.zip"; make_archive(path)
+            self.reader.return_value=("a"*40,"b"*40,"123","3")
+            with self.assertRaisesRegex(c.CustodyError,"assembly metadata differs"):
+                c.create_manifest(path,env(),2)
+            # Even when all manifests and PE header look plausible, a real
+            # metadata reader cannot certify this deliberately fake DLL.
+            self.reader.side_effect=self.real_reader
+            with self.assertRaisesRegex(c.CustodyError,"assembly metadata could not be verified"):
+                c.create_manifest(path,env(),2)
+
     def test_manifest_roundtrips_exact_archive_and_coordinates(self):
         with tempfile.TemporaryDirectory() as root:
             path=Path(root)/"package.zip"
@@ -109,6 +135,8 @@ class ReleaseCustodyTests(unittest.TestCase):
                 name=command[command.index("--name")+1]
                 if command[1:4]==["storage","blob","upload"]:
                     self.assertEqual("false",command[command.index("--overwrite")+1])
+                    self.assertEqual("block",command[command.index("--type")+1])
+                    self.assertEqual("*",command[command.index("--if-none-match")+1])
                     if name in blobs:
                         return subprocess.CompletedProcess(command,1,b"",b"synthetic duplicate")
                     blobs[name]=Path(command[command.index("--file")+1]).read_bytes()

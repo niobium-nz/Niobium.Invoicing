@@ -233,6 +233,12 @@ public sealed class InvoiceOperationsPageTests
         JsonElement publicConfig = JsonSerializer.SerializeToElement(((JsonResult)page.InvoiceOperationsPageConfiguration(context.Request)).Value);
         Assert.HasCount(2, publicConfig.EnumerateObject().ToArray());
         Assert.IsTrue(publicConfig.GetProperty("isTest").GetBoolean());
+        Assert.AreEqual(JsonValueKind.Null, publicConfig.GetProperty("application").ValueKind);
+        Assert.IsFalse(publicConfig.GetRawText().Contains(OtherApp.ToString("D")));
+        InvoiceIdentityOptions single = InvoiceSettings();
+        single.Applications = [App];
+        JsonElement singleConfig = JsonSerializer.SerializeToElement(((JsonResult)Page(transport.Object, bindings: single).InvoiceOperationsPageConfiguration(context.Request)).Value);
+        Assert.AreEqual(App, singleConfig.GetProperty("application").GetGuid());
         Assert.IsFalse(publicConfig.GetRawText().Contains(Secret));
         IConfigurationRoot configuration = Configuration();
         configuration["INVOICING_DEPLOYMENT_ENVIRONMENT"] = "prod";

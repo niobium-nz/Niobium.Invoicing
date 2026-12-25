@@ -88,6 +88,17 @@ public sealed partial class StorageFlowTests
         result = await diagnosis.InspectAsync(target);
         Assert.AreEqual(IncidentObservation.CompletedParentMissing, result.Observation);
         Assert.AreEqual(IncidentNextAction.InvestigateIntegrity, result.NextAction);
+
+        // A reserved row with invalid stored approved-quote JSON is an invalid
+        // checkpoint, not evidence from which to submit the original request.
+        TableClient table = tableService!.GetTableClient(prefix + nameof(InvoiceIssueOperation));
+        TableEntity malformed = (await table.GetEntityAsync<TableEntity>(key.PartitionKey, key.RowKey)).Value;
+        malformed["Completed"] = false;
+        malformed["ReviewedQuote"] = "{";
+        await table.UpdateEntityAsync(malformed, malformed.ETag, TableUpdateMode.Replace);
+        result = await diagnosis.InspectAsync(target);
+        Assert.AreEqual(IncidentObservation.InvalidCheckpoint, result.Observation);
+        Assert.AreEqual(IncidentNextAction.InvestigateIntegrity, result.NextAction);
         Assert.IsNull(await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID));
         Assert.IsEmpty(messages);
     }

@@ -12,11 +12,11 @@ The reviewed publisher builds the single Functions ZIP once with the ordinary pa
 records its exact SHA-256, byte length, source, build, environment, publisher baseline,
 GitHub run/attempt and explicit compatibility contracts. It retains both ZIP and manifest in the
 existing tier's private `release-custody` container in its package storage account, independently
-checks the account, login and container, and proves it is separate from the active Flex app-package
-container. Retention uses login-only, no-overwrite writes, exact ETag/length/digest readback.
+checks actual net10.0 Linux x64 ReadyToRun isolated worker manifests, exact health entrypoint, ZIP CRC and exact assembly source/run/attempt/publisher using PEReader without running the application, then checks the account, login and container, and proves it is separate from the active Flex app-package
+container. Retention uses login-only, create-only conditional block-blob writes, exact ETag/length/digest readback. This is application-level write-once custody, not a guarantee against deletion by an existing broadly privileged storage administrator.
 The same verified ZIP is then deployed, not rebuilt. The running health endpoint must report its
 immutable build source, publisher SHA and run/attempt; it is not enough that a host reports the
-same source commit. Configuration and application data are not embedded in this archive.
+same source commit. Configuration and application data are not embedded in this archive. The package/prepackage process receives an allowlist of public toolchain/provenance variables and isolated CLI homes; the normal secret-bearing provision/deploy settings do not enter it. This is prevention of accidental inheritance, not an OS sandbox against intentionally hostile checkout code. No actual Azure-hosted package/release rollback acceptance is inferred from the local synthetic proof.
 
 This repository is public. The actual ZIP and manifest **never** become GitHub artifacts. The
 workflow uploads only a bounded digest receipt identifying the exact run/attempt and private
@@ -36,13 +36,13 @@ metadata on its own. Private custody is not automatically deleted or made public
 Run **Verified invoice release rollback** from current reviewed main and select:
 
 - Existing environment, TEST or PROD.
-- Previous accepted Azure Deployment run number (the latest successful exact attempt, not a
+- Previous accepted Azure Deployment run ID (the numeric identifier in its `/actions/runs/<id>` URL, latest accepted exact attempt, not a
   source branch, arbitrary ZIP, package feed or hand-built artifact).
 - `check` (default, read-only) or explicitly `rollback`.
 
 The workflow acquires the same environment lock as deployment. It automatically identifies the
 current running package from immutable health provenance, authenticates its and the selected
-release's original workflow/job/review evidence, downloads the two digest receipts, compares
+release's original workflow/job/review evidence, including exact immutable historical publisher/controller files, successful publisher recheck, exact attempt and separate pinned harness, downloads the two digest receipts, compares
 their authenticated private manifests and reopens exact package bytes. A missing/expired receipt,
 wrong environment, unreviewed code, changed main or running deployment, or incompatible contract
 stops before Azure deployment.
@@ -50,7 +50,7 @@ stops before Azure deployment.
 A compatible target needs equal public MCP wire version, private persisted ABI, logical
 item/receipt/history storage contract, OAuth contract, configuration contract and item write
 layout. The tool verifies the actual current writer flag and supported authentication metadata
-and that the current cutover fence is not closed. The staged v2 OAuth/configuration ABI includes the optional typed signed TEST client, stable signed refresh binding and version-4 assertion replay rows; activation must follow the signed-client source merge. Earlier packages lacking that capability are not eligible rollback targets of this publisher. Changing these ABI identifiers is required
+and that the current cutover fence is not closed. It checks actual registered static/signed TEST client settings, exact tier issuer/resource and versioned signing reference, and matching authorization/protected-resource metadata (including signed-algorithm fields iff enabled). It rechecks the current complete applicable snapshot immediately after package download and again after restoration. The shared deployment lock serializes reviewed workflows; an independently changing external administrator is not made transactional by these checks. The staged v2 OAuth/configuration ABI includes the optional typed signed TEST client, stable signed refresh binding and version-4 assertion replay rows; activation must follow the signed-client source merge. Earlier packages lacking that capability are not eligible rollback targets of this publisher. Changing these ABI identifiers is required
 when a release changes the corresponding contract incompatibly. Equal source SHA or successful
 health alone is not evidence of schema or session compatibility.
 
@@ -61,16 +61,16 @@ or reverses business data, changes environment settings, or revokes current user
 It verifies the restored exact package marker and relevant current configuration. A retry when
 the same verified package is already running leaves it in place and performs post-checks.
 
-In TEST, the dedicated synthetic continuity drill establishes a read-scope grant and exact
+In TEST, the dedicated static confidential synthetic continuity drill establishes a read-scope grant and exact
 owned test invoice status *before* restore, retains only that synthetic refresh credential
 in the test process across the deployment, renews it on the restored binary without another
 sign-in, verifies the original biller/group scope and the same invoice status, and revokes just
 the synthetic family afterward. Normal fixture cleanup remains scoped. The drill must have
 interactive TEST OAuth configured; otherwise use check-only until that proof is possible.
-It does not post an invoice, notify a real recipient, or use production data.
+It does not use the persistent notification-fixture setup, post an invoice, notify a real recipient, or use production data. Signed-client TEST metadata is verified if enabled using the actual selected configuration, and malformed signed assertions must fail; the retained successful bearer and refresh family are the static confidential synthetic client's. This is not a claim that a genuine ChatGPT-signed refresh family has passed a deployed rollback. The signed-binding offline harness remains separate.
 
 PROD verification remains the existing five read-only HTTP checks, using the chosen exact
-release and designated fixture credential obtained without an operator manually copying it.
+release and designated fixture credential obtained without an operator manually copying it. Its coordinates must be provisioned as the existing environment's masked secret inputs `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID`, not raw public Actions variables; the optional existing token stays secret, or the exact known row is resolved with prior scoped login access. The same five read-only checks prove this fixture before any PROD restore; absent or invalid setup stops before deployment.
 A PROD rollback is a separately explicitly selected protected operation; implementing or
 testing this workflow does not authorize executing it. If compatibility cannot be established
 or a restore proof fails, report the exact stage and use the current-main reviewed roll-forward

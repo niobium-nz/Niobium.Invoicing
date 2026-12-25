@@ -16,7 +16,7 @@ on:
         default: check
         options: [check, rollback]
       release_run:
-        description: Previously verified Azure Deployment run number (latest accepted attempt)
+        description: Previously verified Azure Deployment run ID from its /actions/runs/ URL (latest accepted attempt)
         type: string
         required: true
   push:
@@ -28,6 +28,7 @@ on:
       - scripts/rollback-release.py
       - scripts/test_rollback_release.py
       - scripts/release_custody.py
+      - scripts/release-package-metadata.cs
 
 permissions: {}
 
@@ -54,6 +55,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
       - run: |
           node --test scripts/rollback-source.test.cjs
           python3 -m unittest discover -s scripts -p test_rollback_release.py
@@ -137,11 +141,22 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
       - name: Verify current configuration, authenticated private manifest and package bytes before any deployment
+        id: custody
         run: |
           python3 scripts/rollback-release.py --check-only \
             --current-receipt "$RUNNER_TEMP/rollback-current.zip" --target-receipt "$RUNNER_TEMP/rollback-target.zip" \
             --report "$RUNNER_TEMP/rollback-plan.json"
+          python3 - "$RUNNER_TEMP/rollback-plan.json" <<'PY'
+          import json,os,sys
+          value=json.load(open(sys.argv[1]))
+          assert value["status"]=="compatible_verified_check" and type(value["signedClient"]) is bool
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              out.write("signed-client="+str(value["signedClient"]).lower()+"\n")
+          PY
       - uses: Azure/setup-azd@v2
         if: inputs.action == 'rollback'
       - name: Authenticate azd for deployment only
@@ -149,23 +164,16 @@ jobs:
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
         run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
-      - uses: actions/setup-dotnet@v6
-        if: inputs.action == 'rollback' && inputs.environment == 'test'
-        with:
-          dotnet-version: '10.x.x'
       - name: Prepare existing TEST harness credentials without changing deployed settings
         if: inputs.action == 'rollback' && inputs.environment == 'test'
         run: python3 scripts/test-resources.py credentials
-      - name: Restore TEST and verify the same previously authorized synthetic session and invoice
+      - name: Restore TEST and verify the same static confidential synthetic refresh family and invoice
         if: inputs.action == 'rollback' && inputs.environment == 'test'
         timeout-minutes: 30
         env:
           TEST_ROLLBACK_DRILL: 'true'
           TEST_ROLLBACK_TARGET_SOURCE: ${{ needs.select.outputs.target-source }}
           TEST_EXPECTED_COMMIT: ${{ needs.select.outputs.current-source }}
-          TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
-          TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
-          TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}
           TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
           TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
           TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
@@ -174,6 +182,7 @@ jobs:
           TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS }}
           TEST_MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
           TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}
+          TEST_MCP_OAUTH_SIGNED_CHATGPT: ${{ steps.custody.outputs.signed-client }}
           TEST_MCP_WIRE_VERSION: '2'
           TEST_OAUTH_VERIFICATION: interactive
           TEST_MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
@@ -183,6 +192,17 @@ jobs:
           dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj \
             --configuration Release --filter FullyQualifiedName=Niobium.Invoicing.Deployment.Tests.DeployedInvoiceTests.Deployed_scoped_MCP_OAuth_enforces_code_resource_and_biller_binding \
             --report-trx --results-directory artifacts/rollback-test
+      - name: Prove the existing designated PROD fixture works before any restore
+        if: inputs.action == 'rollback' && inputs.environment == 'prod'
+        env:
+          READONLY_API_URL: https://api.invoicing.niobium.co.nz
+          READONLY_AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+          READONLY_AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          READONLY_EXPECTED_COMMIT: ${{ needs.select.outputs.current-source }}
+          READONLY_INVOICE_BILLER_ID: ${{ secrets.TEST_INVOICE_BILLER }}
+          READONLY_INVOICE_ID: ${{ secrets.TEST_INVOICE_ID }}
+          READONLY_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
+        run: python3 scripts/read-only-fixture.py --report artifacts/rollback-prod/before-read-only.json
       - name: Restore explicitly selected compatible production package
         if: inputs.action == 'rollback' && inputs.environment == 'prod'
         run: |
@@ -196,8 +216,8 @@ jobs:
           READONLY_AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           READONLY_AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           READONLY_EXPECTED_COMMIT: ${{ needs.select.outputs.target-source }}
-          READONLY_INVOICE_BILLER_ID: ${{ vars.TEST_INVOICE_BILLER }}
-          READONLY_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          READONLY_INVOICE_BILLER_ID: ${{ secrets.TEST_INVOICE_BILLER }}
+          READONLY_INVOICE_ID: ${{ secrets.TEST_INVOICE_ID }}
           READONLY_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
         run: python3 scripts/read-only-fixture.py --report artifacts/rollback-prod/read-only.json
       - name: Report only rollback compatibility, custody and verification evidence
@@ -221,6 +241,7 @@ jobs:
             ${{ runner.temp }}/rollback-plan.json
             ${{ runner.temp }}/rollback-verified.json
             artifacts/rollback-test/*.trx
+            artifacts/rollback-prod/before-read-only.json
             artifacts/rollback-prod/read-only.json
           if-no-files-found: ignore
           retention-days: 90

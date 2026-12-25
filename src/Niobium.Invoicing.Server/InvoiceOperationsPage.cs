@@ -121,7 +121,7 @@ public sealed class InvoiceOperationsPage(
             ? new StatusCodeResult(StatusCodes.Status503ServiceUnavailable)
             : new JsonResult(new
             {
-                applications = settings.Applications,
+                application = settings.Applications.Length == 1 ? (Guid?)settings.Applications[0] : null,
                 isTest = settings.IsTest
             });
     }

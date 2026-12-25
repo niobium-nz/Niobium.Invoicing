@@ -7,6 +7,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import struct
 import subprocess
 import tempfile
 from zipfile import ZipFile, BadZipFile
@@ -25,7 +26,10 @@ OAUTH_CONTRACT = 2    # static plus signed TEST client and version-4 assertion r
 SOURCES = re.compile(r"[0-9a-f]{40}")
 DIGESTS = re.compile(r"[0-9a-f]{64}")
 VERSION = re.compile(r"[0-9][A-Za-z0-9.-]{0,80}")
-REQUIRED = {"host.json", "functions.metadata", "worker.config.json"}
+WORKER = "Niobium.Invoicing.Server"
+WORKER_DLL = WORKER + ".dll"
+WORKER_JSON = {WORKER + ".runtimeconfig.json", WORKER + ".deps.json"}
+REQUIRED = {"host.json", "functions.metadata", "worker.config.json", WORKER_DLL} | WORKER_JSON
 FORBIDDEN_NAMES = {".env", ".azure", ".git", "local.settings.json", "secrets.json", "azureProfile.json".lower(),
                    "appsettings.development.json", "servicedependencies.local.json", "launchsettings.json", "testresults", "artifacts"}
 FORBIDDEN_SUFFIXES = (".pfx", ".p12", ".pem", ".key", ".sqlite", ".sqlite3", ".trx", ".dmp")
@@ -77,10 +81,33 @@ def inspect_package(path):
                 if not entry.is_dir():
                     files.add(name)
             require(REQUIRED <= files, "ZIP does not contain the Functions runtime contract")
-            for name in REQUIRED:
+            manifests={}
+            for name in REQUIRED-{WORKER_DLL}:
                 item = package.getinfo(name)
                 require(0 < item.file_size <= 8 * 1024 * 1024, "invalid Functions manifest size")
-                require(isinstance(json.loads(package.read(name)), (dict,list)), "invalid Functions manifest")
+                manifests[name]=json.loads(package.read(name))
+            host,worker,functions=manifests["host.json"],manifests["worker.config.json"],manifests["functions.metadata"]
+            require(host.get("version")=="2.0" and host.get("extensions",{}).get("http",{}).get("routePrefix")=="",
+                    "invalid Functions host routing manifest")
+            description=worker.get("description",{})
+            require(description.get("language")=="dotnet-isolated" and description.get("defaultExecutablePath")=="dotnet" and
+                    description.get("defaultWorkerPath")==WORKER_DLL,"invalid isolated worker configuration")
+            require(isinstance(functions,list) and len(functions)>0 and
+                    all(isinstance(row,dict) and row.get("scriptFile")==WORKER_DLL for row in functions),"missing actual worker function metadata")
+            health=[row for row in functions if row.get("name")=="DeploymentInfo" and row.get("entryPoint")==WORKER+".DeploymentInfo.Run" and
+                    any(binding.get("type")=="httpTrigger" and binding.get("route")=="health" and binding.get("methods")==["get"] for binding in row.get("bindings",[]))]
+            require(len(health)==1,"missing exact release health entrypoint")
+            require(manifests[WORKER+".runtimeconfig.json"].get("runtimeOptions",{}).get("tfm")=="net10.0" and
+                    manifests[WORKER+".deps.json"].get("runtimeTarget",{}).get("name")==".NETCoreApp,Version=v10.0/linux-x64",
+                    "worker release does not target net10.0 Linux x64")
+            dll=package.getinfo(WORKER_DLL)
+            require(128<=dll.file_size<=32*1024*1024,"invalid bounded worker binary size")
+            with package.open(dll) as binary:
+                header=binary.read(min(dll.file_size,65536))
+            require(header.startswith(b"MZ") and len(header)>=64,"worker is not an actual PE image")
+            offset=struct.unpack_from("<I",header,0x3c)[0]
+            require(64<=offset<=len(header)-6 and header[offset:offset+4]==b"PE\0\0" and
+                    struct.unpack_from("<H",header,offset+4)[0]==0xfd1d,"worker is not the expected Linux x64 ReadyToRun image")
             require(package.testzip() is None, "ZIP CRC validation failed")
         digest = sha_file(path)
         after = path.stat()
@@ -89,8 +116,46 @@ def inspect_package(path):
         return digest,before.st_size
     except CustodyError:
         raise
-    except (BadZipFile,OSError,ValueError,RuntimeError,NotImplementedError):
+    except (BadZipFile,OSError,ValueError,RuntimeError,NotImplementedError,AttributeError,TypeError,struct.error):
         raise CustodyError("invalid or unreadable release ZIP") from None
+
+
+def read_worker_metadata(path):
+    # Inspect a single bounded DLL in a private temporary file. PEReader reads
+    # assembly metadata only; never load/execute the application binary.
+    tool=Path(__file__).with_name("release-package-metadata.cs")
+    names={"PATH","HOME","USERPROFILE","DOTNET_ROOT","DOTNET_ROOT_X64","DOTNET_CLI_HOME","NUGET_PACKAGES",
+           "LANG","LC_ALL","LC_CTYPE","TMPDIR","SYSTEMROOT","SSL_CERT_FILE","REQUESTS_CA_BUNDLE"}
+    clean={key:value for key,value in os.environ.items() if key in names}
+    clean.update(DOTNET_CLI_TELEMETRY_OPTOUT="1",DOTNET_NOLOGO="1",MSBUILDDISABLENODEREUSE="1")
+    try:
+        with tempfile.TemporaryDirectory(prefix="release-worker-metadata-") as root:
+            target=Path(root)/WORKER_DLL
+            with ZipFile(path) as archive:
+                entry=archive.getinfo(WORKER_DLL)
+                require(128<=entry.file_size<=32*1024*1024,"invalid bounded worker binary size")
+                with target.open("xb") as output,archive.open(entry) as content:
+                    for chunk in iter(lambda:content.read(1024*1024),b""): output.write(chunk)
+            process=subprocess.run(["dotnet","run","--file",str(tool),"--",str(target)],env=clean,capture_output=True,timeout=120)
+            require(process.returncode==0 and len(process.stdout)<=65536,"worker immutable assembly metadata could not be verified")
+            # dotnet may emit first-run/compiler diagnostics before the trusted
+            # reader's one bounded marker. Never print those streams.
+            marker="NIOBIUM_RELEASE_METADATA_V1\t"
+            records=[row[len(marker):] for row in process.stdout.decode("utf-8").splitlines() if row.startswith(marker)]
+            require(len(records)==1,"missing unique worker immutable assembly metadata receipt")
+            result=records[0].split("\t")
+            require(len(result)==4 and all(SOURCES.fullmatch(item) for item in result[:2]) and
+                    all(re.fullmatch(r"[1-9][0-9]{0,15}",item) for item in result[2:]),"invalid worker immutable assembly metadata")
+            return tuple(result)
+    except CustodyError:
+        raise
+    except (BadZipFile,OSError,subprocess.TimeoutExpired,ValueError,KeyError):
+        raise CustodyError("worker immutable assembly metadata could not be verified") from None
+
+
+def verify_worker_identity(path,manifest):
+    require(read_worker_metadata(path)==(manifest.source,manifest.publisher,str(manifest.run),str(manifest.attempt)),
+            "worker immutable assembly metadata differs from selected release")
 
 
 @dataclass(frozen=True)
@@ -165,6 +230,8 @@ class PackageManifest:
 
     def verify_file(self,path):
         require(inspect_package(path)==(self.sha256,self.bytes),"release ZIP differs from the verified manifest")
+        verify_worker_identity(path,self)
+        require(sha_file(Path(path))==self.sha256,"release ZIP changed during assembly metadata inspection")
 
 
 def create_manifest(path,env,wire,configuration=CONFIGURATION_CONTRACT):
@@ -173,10 +240,13 @@ def create_manifest(path,env,wire,configuration=CONFIGURATION_CONTRACT):
         run,attempt=int(env["GITHUB_RUN_ID"]),int(env["GITHUB_RUN_ATTEMPT"])
         stage=env["AZURE_ENV_NAME"]
         layout="biller-scoped-write" if stage=="test" else "legacy-write"
-        return PackageManifest(SCHEMA,stage,env["SourceRevisionId"].lower(),
+        manifest=PackageManifest(SCHEMA,stage,env["SourceRevisionId"].lower(),
                                env["REVIEWED_RELEASE_PUBLISHER_SHA"].lower(),env["APPSETTING_SERVICE_VERSION"],
                                wire,1,STORAGE_CONTRACT,OAUTH_CONTRACT,configuration,layout,sha,size,run,attempt,
                                datetime.now(timezone.utc).isoformat()).validate()
+        verify_worker_identity(path,manifest)
+        require(sha_file(Path(path))==manifest.sha256,"release ZIP changed during assembly metadata inspection")
+        return manifest
     except (KeyError,ValueError,AttributeError):
         raise CustodyError("missing exact release workflow coordinates") from None
 
@@ -271,7 +341,7 @@ class AzureCustody:
         # A retry is allowed to reuse an already present byte-identical object,
         # never overwrite it. Even ambiguous upload failure requires real readback.
         self.call("storage","blob","upload",*args,"--file",str(path),"--overwrite","false",
-                  "--content-type",content_type,allow_failure=True)
+                  "--type","block","--if-none-match","*","--content-type",content_type,allow_failure=True)
         with tempfile.TemporaryDirectory() as directory:
             self.readback(name,Path(directory)/"proof",size,digest)
 

@@ -570,8 +570,8 @@ jobs:
     steps:
       - name: Validate the read-only reference invoice settings
         env:
-          REQUIRED_TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
-          REQUIRED_TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          REQUIRED_TEST_INVOICE_BILLER: ${{ secrets.TEST_INVOICE_BILLER }}
+          REQUIRED_TEST_INVOICE_ID: ${{ secrets.TEST_INVOICE_ID }}
         run: *check_settings
       - name: Checkout
         uses: actions/checkout@v4
@@ -653,8 +653,8 @@ jobs:
           READONLY_AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           READONLY_AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           READONLY_EXPECTED_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
-          READONLY_INVOICE_BILLER_ID: ${{ vars.TEST_INVOICE_BILLER }}
-          READONLY_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          READONLY_INVOICE_BILLER_ID: ${{ secrets.TEST_INVOICE_BILLER }}
+          READONLY_INVOICE_ID: ${{ secrets.TEST_INVOICE_ID }}
           READONLY_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
         run: python scripts/read-only-fixture.py --report artifacts/production-read-only.json
       - name: Upload production read-only results
@@ -905,8 +905,8 @@ jobs:
     steps:
       - name: Validate the read-only reference invoice settings
         env:
-          REQUIRED_TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
-          REQUIRED_TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          REQUIRED_TEST_INVOICE_BILLER: ${{ secrets.TEST_INVOICE_BILLER }}
+          REQUIRED_TEST_INVOICE_ID: ${{ secrets.TEST_INVOICE_ID }}
         run: *check_settings
       - name: Checkout
         uses: actions/checkout@v4
@@ -989,8 +989,8 @@ jobs:
           READONLY_AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           READONLY_AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           READONLY_EXPECTED_COMMIT: ${{ needs.manual-source.outputs.commit }}
-          READONLY_INVOICE_BILLER_ID: ${{ vars.TEST_INVOICE_BILLER }}
-          READONLY_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
+          READONLY_INVOICE_BILLER_ID: ${{ secrets.TEST_INVOICE_BILLER }}
+          READONLY_INVOICE_ID: ${{ secrets.TEST_INVOICE_ID }}
           READONLY_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
         run: python scripts/read-only-fixture.py --report artifacts/production-read-only.json
       - name: Upload production read-only results
@@ -1041,3 +1041,4 @@ jobs:
           else
             printf '%s\n' '### OAuth session reconciliation' 'No verified receipt. Inspect the step outcome before retrying a possibly interrupted action.' >> "$GITHUB_STEP_SUMMARY"
           fi
+

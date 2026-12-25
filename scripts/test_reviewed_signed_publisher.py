@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from tempfile import TemporaryDirectory
 
 source=Path(__file__).resolve().parents[1]/".github/reviewed-pipelines/deployment_identity.py"
 if not source.is_file():
@@ -20,6 +21,23 @@ PREFIX="APPSETTING_INVOICEMCPOAUTHOPTIONS__CLIENTS__"
 
 
 class ReviewedSignedPublisherTests(unittest.TestCase):
+    def test_build_environment_never_contains_credentials_or_ambient_session(self):
+        with TemporaryDirectory() as directory:
+            original={"PATH":"/synthetic/toolchain","HOME":"/synthetic/authorized-home","AZURE_CONFIG_DIR":"/synthetic/authorized-azure",
+                      "AZD_CONFIG_DIR":"/synthetic/authorized-azd","SourceRevisionId":"a"*40,"GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"2",
+                      "REVIEWED_RELEASE_PUBLISHER_SHA":"b"*40,"MCP_OAUTH_CLIENT_SECRET":"fake","APPSETTING_KV_STORAGETABLEOPTIONS__KEY":"fake",
+                      "ACTIONS_ID_TOKEN_REQUEST_TOKEN":"fake","ACTIONS_ID_TOKEN_REQUEST_URL":"fake","AZURE_CLIENT_SECRET":"fake","TEST_STORAGE_KEY":"fake",
+                      "GITHUB_TOKEN":"fake","GITHUB_ENV":"fake","AZURE_ENV_NAME":"test"}
+            result=delivery.clean_build_environment(original,directory)
+            self.assertNotIn("fake",result.values())
+            self.assertEqual(original["PATH"],result["PATH"])
+            self.assertEqual(original["SourceRevisionId"],result["SourceRevisionId"])
+            self.assertEqual(original["REVIEWED_RELEASE_PUBLISHER_SHA"],result["RELEASE_PUBLISHER_SHA"])
+            self.assertNotEqual(original["HOME"],result["HOME"])
+            self.assertTrue(result["AZURE_CONFIG_DIR"].startswith(directory))
+            self.assertTrue(result["AZD_CONFIG_DIR"].startswith(directory))
+            self.assertFalse(any(key.startswith(("APPSETTING_","ACTIONS_ID_TOKEN_","MCP_OAUTH_","TEST_")) for key in result))
+
     def test_default_off_keeps_static_client_policy_exact(self):
         before=delivery.oauth_settings(TEST,DIGEST,REFERENCE)
         self.assertEqual(before,delivery.oauth_settings(TEST|{"MCP_OAUTH_TEST_SIGNED_CHATGPT":"false"},DIGEST,REFERENCE))

@@ -13,7 +13,7 @@
 <p id="message" role="status" aria-live="polite">Loading…</p>
 <section id="login" hidden>
 <h2>Sign in</h2>
-<label for="application">Management group</label><select id="application" form="challenge" required></select>
+<div id="group" hidden><label for="application">Registered management group ID</label><input id="application" form="challenge" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="36" required><p>Use the known public application ID for your group.</p></div>
 <form id="challenge">
 <label for="email">Work email</label><input id="email" type="email" autocomplete="email" maxlength="50" required>
 <button type="submit">Request sign-in code</button>

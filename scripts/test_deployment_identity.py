@@ -371,9 +371,8 @@ class ApplicationSettingsTests(unittest.TestCase):
         if "--output-path" not in args:
             return
         path = Path(args[args.index("--output-path")+1])
-        with ZipFile(path, "w") as archive:
-            for name, data in (("host.json", "{}"), ("functions.metadata", "[]"), ("worker.config.json", "{}")):
-                archive.writestr(name, data)
+        from test_release_custody import make_archive
+        make_archive(path)
 
     def test_only_a_digest_and_versioned_reference_reach_azd(self):
         for stage in ("test", "prod"):
@@ -397,8 +396,14 @@ class ApplicationSettingsTests(unittest.TestCase):
                     projected = kwargs["env"]
                     for value in self.credentials.values():
                         self.assertNotIn(value, projected.values())
-                    self.assertEqual(policy.digest(self.credentials), projected[CLIENT + "CLIENTSECRETSHA256"])
-                    self.assertIn(reference, projected[OAUTH + "SIGNINGKEY"])
+                    if args[1] == "package" and hasattr(policy, "clean_build_environment"):
+                        self.assertFalse(any(name.startswith(("APPSETTING_", "MCP_OAUTH_", "TEST_", "ACTIONS_ID_TOKEN_", "REVIEWED_")) for name in projected))
+                        self.assertEqual(env["SourceRevisionId"],projected["SourceRevisionId"])
+                        self.assertEqual(env["REVIEWED_RELEASE_PUBLISHER_SHA"],projected["RELEASE_PUBLISHER_SHA"])
+                        self.assertNotEqual(env.get("HOME"),projected["HOME"])
+                    else:
+                        self.assertEqual(policy.digest(self.credentials), projected[CLIENT + "CLIENTSECRETSHA256"])
+                        self.assertIn(reference, projected[OAUTH + "SIGNINGKEY"])
                     if args[1] == "package":
                         self.write_test_package(args)
                         if "--output-path" in args:
@@ -419,6 +424,7 @@ class ApplicationSettingsTests(unittest.TestCase):
                 stack.enter_context(patch.object(policy, "require_legacy_predecessor"))
                 custody = None
                 if hasattr(policy, "create_manifest"):
+                    stack.enter_context(patch("release_custody.read_worker_metadata",return_value=("a"*40,"b"*40,"123","1")))
                     custody = stack.enter_context(patch.object(policy, "AzureCustody"))
                     stack.enter_context(patch.object(policy, "verify_release_item_layout"))
                     stack.enter_context(patch.object(policy, "await_evidence"))
@@ -452,7 +458,10 @@ class ApplicationSettingsTests(unittest.TestCase):
                 if args[1] == "package":
                     self.write_test_package(args)
                 projected = kwargs["env"]
-                self.assertEqual(match[1], projected[key])
+                if args[1] == "package" and hasattr(policy,"clean_build_environment"):
+                    self.assertNotIn(key,projected)
+                else:
+                    self.assertEqual(match[1], projected[key])
                 self.assertNotIn(APPS + "0", projected)
                 self.assertNotIn(OAUTH + "ENABLED", projected)
                 return subprocess.CompletedProcess(args, 0)
@@ -460,6 +469,7 @@ class ApplicationSettingsTests(unittest.TestCase):
             stack.enter_context(patch.object(policy, "reconcile_authorization"))
             stack.enter_context(patch.object(policy, "require_legacy_predecessor"))
             if hasattr(policy, "create_manifest"):
+                stack.enter_context(patch("release_custody.read_worker_metadata",return_value=("a"*40,"b"*40,"123","1")))
                 fake = stack.enter_context(patch.object(policy, "AzureCustody"))
                 stack.enter_context(patch.object(policy, "verify_release_item_layout"))
                 stack.enter_context(patch.object(policy, "await_evidence"))
@@ -572,9 +582,19 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertIn("secrets.MCP_OAUTH_CLIENT_SECRET", trusted)
         self.assertNotIn("secrets.TEST_INVOICE_TOKEN", prepare + candidate + trusted)
         self.assertIn("secrets.TEST_INVOICE_TOKEN", production)
-        for job in (prepare, production):
-            self.assertIn("vars.TEST_INVOICE_BILLER", job)
-            self.assertIn("vars.TEST_INVOICE_ID", job)
+        self.assertIn("vars.TEST_INVOICE_BILLER", prepare)
+        self.assertIn("vars.TEST_INVOICE_ID", prepare)
+        if "scripts/read-only-fixture.py" in production:
+            normal_prod=production.split("\n  manual-source:",1)[0]
+            manual_prod=workflow.split("\n  manual-prod:",1)[1]
+            for job in (normal_prod,manual_prod):
+                self.assertIn("secrets.TEST_INVOICE_BILLER", job)
+                self.assertIn("secrets.TEST_INVOICE_ID", job)
+                self.assertNotIn("vars.TEST_INVOICE_BILLER", job)
+                self.assertNotIn("vars.TEST_INVOICE_ID", job)
+        else:
+            self.assertIn("vars.TEST_INVOICE_BILLER", production)
+            self.assertIn("vars.TEST_INVOICE_ID", production)
         self.assertIn("TEST_INVOICE_BILLER: ${{ needs.prepare.outputs.biller }}", candidate)
         self.assertIn("TEST_INVOICE_ID: ${{ needs.prepare.outputs.invoice }}", candidate)
         for job in (deploy, production):
@@ -676,3 +696,4 @@ class ApplicationSettingsTests(unittest.TestCase):
         title = "Confirm the interactive client secret still matches the prepared registration"
         execute(title, client, True)
         execute(title, client | {"TEST_MCP_OAUTH_CLIENT_SECRET": "rotated-secret"}, False)
+

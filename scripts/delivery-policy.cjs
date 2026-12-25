@@ -10,6 +10,12 @@ const PIPELINE_FILES = [
   'scripts/test-resources.py',
   'scripts/report-storage-recovery.py',
   'scripts/deployment_identity.py',
+  'scripts/test-publisher.cjs',
+  'scripts/release_custody.py',
+  'scripts/release-package-metadata.cs',
+  'scripts/read-only-fixture.py',
+  'scripts/oauth-release-reconciliation.py',
+  'scripts/reviewed-manual-release.cjs',
 ];
 const REQUIRED_JOBS = ['Build and local tests', 'Deploy test and run integration'];
 const REQUIRED_STEP = 'Run deployed integration tests';
