@@ -35,8 +35,12 @@ publisher and explicit exact previous-attempt deferral (all Azure jobs skipped),
 and checks no prior approved active slot remains; no formal review is required
 to generate its initial TEST evidence. PR close/open/ready or review dismissal
 signals wake a bounded oldest-first search of up to 50 open owned feature PRs;
-a manual exact PR number can resume an older deferred draft. No self-trigger
-loop, actual failed test retry or unreviewed merge. Formal approval remains
+a manual exact PR number can resume an older deferred draft. If several drafts
+were deferred, a successful nondeferred ordinary unapproved TEST completion
+can wake the next bounded candidate, after rechecking no exact approved
+active slot. A deferred completion, failed test or approved active promotion
+never chains itself. No recursive retry loop, actual failed test retry or
+unreviewed merge. Formal approval remains
 required solely for promotion/merge and reviewed-candidate re-certification.
 
 With independent deployed proof complete and the exact native TEST deployment

@@ -68,15 +68,15 @@ async function noUnresolvedThreads(github,repo,prNumber) {
   }
   return false;
 }
-async function findCandidatePr(github,repo,sha) {
+async function findCandidatePr(github,repo,sha,allowDraft=false) {
   if(!exactOwner(repo)||!SHA.test(sha))throw new Error('Invalid exact promotion SHA.');
   const associated=await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit,
     {...repo,commit_sha:sha,per_page:100});
   const matches=[];
-  for(const row of associated.filter(p=>p.head?.sha===sha&&p.state==='open'&&!p.draft&&
+  for(const row of associated.filter(p=>p.head?.sha===sha&&p.state==='open'&&(allowDraft||!p.draft)&&
     p.base?.ref==='main'&&p.head.repo?.full_name===FULL&&positive(p.number))) {
     const {data:pr}=await github.rest.pulls.get({...repo,pull_number:row.number});
-    try{verifyPr(pr,sha,repo);matches.push(pr);}catch{ /* Not the exact owner or current reviewed branch. */ }
+    try{verifyPr(pr,sha,repo,allowDraft);matches.push(pr);}catch{ /* Not the exact owner or current reviewed branch. */ }
   }
   if(matches.length>1)throw new Error('Multiple exact promotion PRs require explicit resolution.');
   return matches[0]??null;
@@ -253,8 +253,8 @@ async function selectSignalPr({github,context,workflowRef,trustedSha}) {
      run.conclusion!=='success'||run.status!=='completed'||run.head_repository?.full_name!==FULL)
     throw new Error('The immutable completed promotion signal has changed.');
   if(run.path===deploymentPath&&run.event==='push'&&SHA.test(run.head_sha)) {
-    const pr=await findCandidatePr(github,repo,run.head_sha);
-    return pr?{pr,signal:'deployment',runId:run.id}:null;
+    const pr=await findCandidatePr(github,repo,run.head_sha,true);
+    return pr?{pr,signal:'deployment',runId:run.id}:{signal:'ordinary-completion',sha:run.head_sha,runId:run.id,attempt:run.run_attempt};
   }
   if(run.path!=='.github/workflows/pr-promotion-signal.yml'||!['pull_request_review','pull_request'].includes(run.event))return null;
   const signalJobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
@@ -334,6 +334,15 @@ async function planPromotion({github,context,workflowRef,trustedSha,readHealth,t
   if(!selected)return {status:'no-signal'};
   const repo=context.repo;
   if(selected.signal==='queue-release')return resumeDeferredQueue({github,context,trustedSha,readHealth,tested});
+  if(selected.signal==='ordinary-completion') {
+    const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+      {...repo,run_id:selected.runId,attempt_number:selected.attempt,per_page:100});
+    if(isDeferredPromotion(jobs))return {status:'deferred-awaiting-slot-release'};
+    // A normal completed maintainer feature without a PR can release the
+    // ordinary backlog only after exact full independent test evidence.
+    await tested(github,repo.owner,repo.repo,selected.sha,trustedSha,selected.runId);
+    return resumeDeferredQueue({github,context,trustedSha,readHealth,tested});
+  }
   const sha=selected.pr.head.sha;
   let pr;
   try{pr=await exactCurrentPr({github,repo,prNumber:selected.pr.number,sha,main:trustedSha,allowDraft:true});}
@@ -361,6 +370,12 @@ async function planPromotion({github,context,workflowRef,trustedSha,readHealth,t
     // ordinary candidates. Formal promotion itself remains review-gated.
     if(['review','pr-change'].includes(selected.signal))
       return resumeDeferredQueue({github,context,trustedSha,readHealth,tested});
+    if(selected.signal==='deployment'&&run.conclusion==='success') {
+      // Chain the next ordinary deferred candidate only after a completed
+      // nondeferred verified TEST, never from the deferred failure path.
+      await tested(github,repo.owner,repo.repo,sha,trustedSha,run.id);
+      return resumeDeferredQueue({github,context,trustedSha,readHealth,tested});
+    }
     return {status:'no-independent-approval'};
   }
   if(!await noUnresolvedThreads(github,repo,pr.number))return {status:'unresolved-review'};

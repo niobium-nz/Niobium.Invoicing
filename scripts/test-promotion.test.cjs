@@ -229,3 +229,14 @@ test('manual resume of unapproved deferred draft cannot displace the still-curre
   f.context.eventName='workflow_dispatch';f.context.payload={inputs:{pull_request:'143'}};
   assert.deepEqual(await planPromotion(f),{status:'prior-approved-slot-reserved'});
 });
+
+test('successful nondeferred ordinary TEST completion wakes next unapproved deferred candidate; no retry loop',async()=>{
+  const f=twoCandidateFixture(false);
+  const prior={...f.run,id:124,head_sha:other,head_branch:'feature/earlier'};
+  f.github.rest.actions.getWorkflowRun=async()=>({data:prior});
+  f.context.payload={workflow_run:prior};
+  const result=await planPromotion(f);
+  assert.equal(result.status,'rerun-eligible');assert.equal(result.pr,143);assert.equal(result.ordinaryTest,true);
+  const deferred=fixture({pr:{draft:true},reviews:[],jobs:deferredJobs()});
+  assert.equal((await planPromotion(deferred)).status,'deferred-awaiting-slot-release');
+});
