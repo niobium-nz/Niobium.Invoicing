@@ -47,6 +47,16 @@ legacy records with saved tokens even when a historical send failed. A blank
 recipient email still skips notification. Legacy token values remain usable;
 an already-frozen legacy invoice with no due date is not silently migrated.
 
+MCP preparation resolves a fresh transient `IssueFlow` for each conditional
+allocation attempt. The shared framework caches initialized domains within a
+single repository instance, including a newly built parent before persistence.
+Sharing that instance between simultaneous preparations could make a competing
+operation see an uncommitted parent while its authoritative Table read still finds
+nothing. Isolating each preparation keeps the existing conditional-write and
+operation-ownership checks intact; distinct contenders at the same invoice ID
+resolve the collision through the persisted parent and an allocated slot retry.
+Completed exact retries return their existing receipt without preparing again.
+
 ## Failure handling
 
 Definitive item rejections (400/404/409/412/413/422) permit a conditional transition

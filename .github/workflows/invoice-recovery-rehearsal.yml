@@ -4,18 +4,45 @@ on:
   workflow_dispatch:
     inputs:
       deployment_run:
-        description: Successful Azure Deployment run ID for the deployed TEST commit
-        required: true
+        description: Optional successful Azure Deployment run ID (blank selects the running TEST release)
+        required: false
+        default: ''
         type: string
+      mode:
+        description: New TEST rehearsal or retained fixture cleanup only
+        type: choice
+        options: [run, reconcile]
+        default: run
+      capture_run:
+        description: Optional original recovery workflow run ID or run-attempt for cleanup-only rescue
+        required: false
+        default: ''
+        type: string
+  schedule:
+    - cron: '47 14 * * 0'
+    - cron: '17 14 * * *'
   push:
-    branches: [main]
-    paths: ['.github/workflows/invoice-recovery-rehearsal.yml']
+    branches: ['**']
+    paths:
+      - .github/workflows/invoice-recovery-rehearsal.yml
+      - scripts/recovery-source.cjs
+      - scripts/recovery-source.test.cjs
+      - scripts/report-recovery-rehearsal.py
+      - scripts/test_report_recovery_rehearsal.py
+      - scripts/read-recovery-capture.py
+      - scripts/test_read_recovery_capture.py
+      - scripts/recovery-state/**
+      - scripts/test-resources.py
+      - scripts/recovery-admission-resources.py
+      - scripts/test_recovery_admission_resources.py
+      - src/Niobium.Invoicing.Deployment.Tests/DeployedInvoiceTests.cs
+      - src/Niobium.Invoicing.Deployment.Tests/RetainedRestoreHandoffTests.cs
 
 permissions: {}
 
 # Keep other TEST deployments out until capture and restore have finished.
 concurrency:
-  group: test-deploy
+  group: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || vars.TEST_RECOVERY_REHEARSAL_ENABLED == 'true') && 'test-deploy' || format('test-recovery-contract-{0}', github.run_id) }}
   cancel-in-progress: false
   queue: max
 
@@ -27,11 +54,219 @@ env:
   TEST_RECOVERY_DRILL_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
   RECOVERY_CASE: FullyQualifiedName=Niobium.Invoicing.Deployment.Tests.DeployedInvoiceTests.Deployed_retained_blob_restores_the_committed_invoice_cutoff
   RECOVERY_PROJECT: src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj
+  RECOVERY_ADMISSION_PROJECT: scripts/recovery-state/RecoveryState.csproj
 
 jobs:
+  contract:
+    name: Verify recovery selection and report contract without Azure
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && (github.event_name != 'schedule' || vars.TEST_RECOVERY_REHEARSAL_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    services:
+      azurite:
+        image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+        ports:
+          - 10002:10002
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - run: |
+          node --test scripts/recovery-source.test.cjs
+          python3 -m unittest discover -s scripts -p 'test_*recovery*.py'
+          dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- --self-test http://127.0.0.1:10002/devstoreaccount1
+          dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter FullyQualifiedName~Niobium.Invoicing.Deployment.Tests.RetainedRestoreHandoffTests
+
+  reconcile-source:
+    name: Locate a bounded uncleaned original synthetic capture
+    needs: contract
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: test
+      deployment: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+    outputs:
+      status: ${{ steps.pending.outputs.status }}
+      runId: ${{ steps.pending.outputs.runId }}
+      attempt: ${{ steps.pending.outputs.attempt }}
+      artifactId: ${{ steps.pending.outputs.artifactId }}
+      digest: ${{ steps.pending.outputs.digest }}
+      receiptSource: ${{ steps.pending.outputs.receiptSource }}
+      unresolved: ${{ steps.pending.outputs.run }}
+      original: ${{ steps.pending.outputs.original }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require exact reviewed current main before TEST state admission
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {data:main}=await github.rest.repos.getBranch({...context.repo,branch:'main'});
+            if(context.repo.owner+'/'+context.repo.repo!=='niobium-nz/Niobium.Invoicing'||
+               context.ref!=='refs/heads/main'||main.commit.sha!==context.sha)
+              throw new Error('Recovery admission requires the exact reviewed current main.');
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Prepare exact TEST admission storage access only
+        run: python scripts/recovery-admission-resources.py
+      - name: Read the durable synthetic recovery admission
+        id: durable
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- read
+      - uses: actions/github-script@v8
+        id: pending
+        env:
+          KNOWN_CAPTURE: ${{ steps.durable.outputs.original }}
+          KNOWN_SEALED: ${{ steps.durable.outputs.sealed }}
+        with:
+          script: |
+            const knownCapture=process.env.KNOWN_CAPTURE||'';
+            if(!['true','false'].includes(process.env.KNOWN_SEALED))throw new Error('Invalid durable sealed receipt state.');
+            const knownSealed=process.env.KNOWN_SEALED==='true';
+            const isComplete=async key=>{
+              const result=(await exec.getExecOutput('dotnet',
+                ['scripts/recovery-state/bin/Release/net10.0/RecoveryState.dll','completed',key],
+                {silent:true})).stdout.trim();
+              if(!['complete','incomplete'].includes(result))throw new Error('Durable recovery completion unavailable.');
+              return result==='complete';
+            };
+            const pending=await require('./scripts/recovery-source.cjs').pendingRecovery({github,context,
+              knownCapture,knownSealed,currentAttempt:Number(process.env.GITHUB_RUN_ATTEMPT),isComplete});
+            for(const [key,value] of Object.entries(pending)) core.setOutput(key,String(value));
+      - name: Preserve an already detected original before any reconciliation
+        if: (steps.pending.outputs.status == 'pending' || steps.pending.outputs.status == 'unverified_capture') && steps.durable.outputs.original == ''
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ steps.pending.outputs.original }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release --no-build --no-restore -- claim
+      - name: Complete a durable admission with exact prior cleanup or skipped capture proof
+        if: steps.pending.outputs.status == 'closed'
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ steps.pending.outputs.original }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release --no-build --no-restore -- release
+      - name: Signal a retained uncertain capture after persisting its admission
+        if: steps.pending.outputs.status == 'unverified_capture'
+        run: |
+          echo "::error::A partial or expired capture needs exact original evidence; no new capture is admitted."
+          exit 1
+
+  reconcile:
+    name: Reconcile retained TEST rehearsal fixture
+    needs: reconcile-source
+    if: needs.reconcile-source.outputs.status == 'pending'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: test
+      deployment: false
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    env:
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Prepare existing TEST fixture access
+        run: python scripts/test-resources.py credentials
+      - name: Authenticate the exact original capture receipt
+        id: receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECEIPT_SOURCE: ${{ needs.reconcile-source.outputs.receiptSource }}
+          CAPTURE_ID: ${{ needs.reconcile-source.outputs.artifactId }}
+          ORIGINAL_CAPTURE_RUN: ${{ needs.reconcile-source.outputs.runId }}-${{ needs.reconcile-source.outputs.attempt }}
+          CAPTURE_RECEIPT_DIGEST: ${{ needs.reconcile-source.outputs.digest }}
+        run: |
+          set -eu
+          if [[ "$RECEIPT_SOURCE" == private ]]; then
+            RECOVERY_ADMISSION_ORIGINAL="$ORIGINAL_CAPTURE_RUN" dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- read-receipt
+          elif [[ "$RECEIPT_SOURCE" == public ]]; then
+            [[ "$CAPTURE_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+            export CAPTURE_RECEIPT_ZIP="$RUNNER_TEMP/original-capture.zip"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$CAPTURE_ID/zip" > "$CAPTURE_RECEIPT_ZIP"
+            python3 scripts/read-recovery-capture.py
+          else
+            echo "::error::Missing exact authenticated capture receipt source."
+            exit 1
+          fi
+      - name: Verify and clean only the exact original owned TEST fixture
+        env:
+          TEST_RECOVERY_RECONCILE: 'true'
+          TEST_RECOVERY_DRILL_PHASE: cleanup
+          TEST_RECOVERY_DRILL_RUN: ${{ steps.receipt.outputs.run }}
+          TEST_RECOVERY_DRILL_HANDOFF_DIGEST: ${{ steps.receipt.outputs.digest }}
+          TEST_RECOVERY_DRILL_INVOICE: ${{ steps.receipt.outputs.invoice }}
+          TEST_EXPECTED_COMMIT: ${{ steps.receipt.outputs.commit }}
+        run: dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter "$RECOVERY_CASE"
+      - name: Complete the exact durable synthetic recovery admission
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ steps.receipt.outputs.run }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- release
+      - name: Record exact successful reconciliation
+        env:
+          ORIGINAL_CAPTURE_RUN: ${{ steps.receipt.outputs.run }}
+          ORIGINAL_COMMIT: ${{ steps.receipt.outputs.commit }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          Path(os.environ['RUNNER_TEMP'], 'reconciled.json').write_text(json.dumps({
+              'originalRun':os.environ['ORIGINAL_CAPTURE_RUN'],
+              'commit':os.environ['ORIGINAL_COMMIT'],
+              'status':'verified_cleanup'
+          }))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-recovery-reconciled-${{ steps.receipt.outputs.run }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reconciled.json
+          if-no-files-found: error
+          retention-days: 90
+
   select:
     name: Verify the TEST deployment record
-    if: github.ref == 'refs/heads/main'
+    needs: [contract, reconcile-source, reconcile]
+    if: |
+      always() && needs.contract.result == 'success' &&
+      needs.reconcile-source.result == 'success' &&
+      (needs.reconcile-source.outputs.status == 'none' || needs.reconcile-source.outputs.status == 'closed') &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_dispatch' || inputs.mode != 'reconcile') &&
+      (github.event_name != 'schedule' || github.event.schedule == '47 14 * * 0')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -51,67 +286,22 @@ jobs:
         id: deployment
         with:
           script: |
-            const { testedRun } = require('./scripts/delivery-policy.cjs');
-            const repo = context.repo;
-            const repository = `${repo.owner}/${repo.repo}`;
-            const shaFormat = /^[0-9a-f]{40}$/;
-            const idFormat = /^[1-9][0-9]{0,15}$/;
-            const harness = context.sha;
-            if (!shaFormat.test(harness)) throw new Error('A reviewed harness commit is required.');
-
-            let runId;
-            let commit;
-            let trustedMain;
-            if (context.eventName === 'workflow_dispatch') {
-              runId = context.payload.inputs?.deployment_run;
-              if (!idFormat.test(runId) || !Number.isSafeInteger(Number(runId)))
-                throw new Error('Enter a valid Azure Deployment run ID.');
-              const { data: run } = await github.rest.actions.getWorkflowRun({ ...repo, run_id: Number(runId) });
-              commit = run.head_sha;
-            } else {
-              const { data: pulls } = await github.rest.repos.listPullRequestsAssociatedWithCommit({ ...repo, commit_sha: harness });
-              const merged = pulls.find(pr => pr.merge_commit_sha === harness && pr.merged_at &&
-                pr.base.ref === 'main' && pr.head.repo?.full_name === repository);
-              if (!merged) throw new Error('The rehearsal workflow must be installed through a reviewed merge.');
-              commit = merged.head.sha;
-              const { data: merge } = await github.rest.repos.getCommit({ ...repo, ref: harness });
-              if (merge.parents.length !== 1) throw new Error('The reviewed deployment needs a squash merge.');
-              trustedMain = merge.parents[0].sha;
-            }
-            if (!shaFormat.test(commit)) throw new Error('The exact TEST deployment commit is required.');
-
-            const result = await github.rest.repos.getCombinedStatusForRef({ ...repo, ref: commit });
-            const verification = result.data.statuses.find(status => status.context === 'Test deployment verified' && status.state === 'success');
-            const prefix = `https://github.com/${repository}/actions/runs/`;
-            const certified = verification?.target_url?.startsWith(prefix) ? verification.target_url.slice(prefix.length) : '';
-            if (!idFormat.test(certified) || !Number.isSafeInteger(Number(certified)) || (runId && certified !== runId))
-              throw new Error('The selected deployment needs the protected TEST verification result.');
-
-            if (context.eventName === 'workflow_dispatch') {
-              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
-                ...repo, run_id: Number(certified), filter: 'latest', per_page: 100,
-              });
-              const trusted = jobs.find(job => job.name === 'Verify trusted deployed integration' && job.conclusion === 'success');
-              const verifiedSteps = trusted?.steps?.flatMap(step => {
-                const match = /^Run trusted deployed integration tests at ([0-9a-f]{40})$/.exec(step.name);
-                return match && step.conclusion === 'success' ? [match[1]] : [];
-              });
-              if (verifiedSteps?.length !== 1) throw new Error('The deployment needs one exact reviewed TEST harness.');
-              trustedMain = verifiedSteps[0];
-              const comparison = await github.rest.repos.compareCommits({ ...repo, base: trustedMain, head: harness });
-              if (!['ahead', 'identical'].includes(comparison.data.status))
-                throw new Error('The tested harness must be a reviewed main revision.');
-            }
-            await testedRun(github, repo.owner, repo.repo, commit, trustedMain, Number(certified));
-            core.setOutput('commit', commit);
-            core.setOutput('harness', harness);
+            const { selectRecovery } = require('./scripts/recovery-source.cjs');
+            const readHealth = async () => (await exec.getExecOutput('python3', ['-c',
+              "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
+            ], {silent:true})).stdout.trim();
+            const selected = await selectRecovery({github,context,readHealth});
+            core.setOutput('commit', selected.commit);
+            core.setOutput('harness', selected.harness);
 
   capture:
     name: Capture the owned TEST invoice
     needs: select
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: test
+    environment:
+      name: test
+      deployment: false
     permissions:
       contents: read
       id-token: write
@@ -137,6 +327,10 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Prepare existing TEST fixture access
         run: python scripts/test-resources.py credentials
+      - name: Claim exact durable synthetic recovery admission
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- claim
       - name: Capture a private recovery copy and handoff
         env:
           RECOVERY_COMMIT: ${{ needs.select.outputs.commit }}
@@ -144,6 +338,8 @@ jobs:
         run: TEST_EXPECTED_COMMIT="$RECOVERY_COMMIT" dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter "$RECOVERY_CASE"
       - name: Record the verified cutoff time
         id: cutoff
+        env:
+          EXPECTED_CAPTURE_COMMIT: ${{ needs.select.outputs.commit }}
         run: |
           python - <<'PY'
           from datetime import datetime, timezone
@@ -154,6 +350,8 @@ jobs:
 
           capture = json.loads(Path('artifacts/deployed/test-invoice-retained-capture.json').read_text())
           cutoff = datetime.fromisoformat(capture['cutoffUtc']).astimezone(timezone.utc)
+          if capture['commit'] != os.environ['EXPECTED_CAPTURE_COMMIT'] or re.fullmatch('[a-f0-9]{40}', capture['commit']) is None:
+              raise ValueError('The capture receipt must identify the selected verified TEST commit.')
           digest = capture['handoffDigest']
           invoice = capture['invoice']
           run = os.environ['TEST_RECOVERY_DRILL_RUN']
@@ -169,13 +367,60 @@ jobs:
               output.write(f'run={run}\n')
               output.write(f'invoice={invoice}\n')
           PY
+      - name: Seal exact private capture receipt
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ steps.cutoff.outputs.run }}
+          RECOVERY_CAPTURE_COMMIT: ${{ needs.select.outputs.commit }}
+          RECOVERY_CAPTURE_DIGEST: ${{ steps.cutoff.outputs.digest }}
+          RECOVERY_CAPTURE_INVOICE: ${{ steps.cutoff.outputs.invoice }}
+          RECOVERY_CAPTURE_CUTOFF: ${{ steps.cutoff.outputs.utc }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release --no-build --no-restore -- seal
+      - uses: actions/upload-artifact@v4
+        # Preserve independently verified fallback evidence even when a
+        # transient seal write failed before commit. The capture job still
+        # fails and restore is not admitted; next cleanup can use the proof.
+        if: ${{ !cancelled() && steps.cutoff.outcome == 'success' }}
+        with:
+          name: test-recovery-capture-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/deployed/test-invoice-retained-capture.json
+          if-no-files-found: error
+          retention-days: 90
+
+  age-wait:
+    name: Age the private TEST capture without Azure access
+    needs: capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A one-time repository setting can attach a 45-minute no-runner timer
+    # to this environment. No credentials or Azure permissions are used.
+    environment:
+      name: test-recovery-age
+      deployment: false
+    permissions: {}
+    steps:
+      - name: Verify the bounded cutoff after the environment wait
+        env:
+          COPY_CUTOFF_UTC: ${{ needs.capture.outputs.cutoff }}
+        run: |
+          python3 - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          import os
+          cutoff = datetime.fromisoformat(os.environ['COPY_CUTOFF_UTC'])
+          age = datetime.now(timezone.utc) - cutoff
+          if cutoff.utcoffset() != timedelta(0) or not timedelta(0) <= age < timedelta(minutes=60):
+              raise ValueError('The recovery age gate received a future or already expired cutoff.')
+          PY
 
   restore:
     name: Restore and verify the aged TEST copy
-    needs: [select, capture]
+    needs: [select, capture, age-wait]
+    outputs:
+      artifactId: ${{ steps.proof.outputs.artifact-id }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
-    environment: test
+    environment:
+      name: test
+      deployment: false
     permissions:
       contents: read
       id-token: write
@@ -206,9 +451,13 @@ jobs:
               raise ValueError('The retained copy needs a verified cutoff in the past.')
           target = cutoff + timedelta(minutes=45)
           remaining = (target - datetime.now(timezone.utc)).total_seconds()
+          if datetime.now(timezone.utc) >= cutoff + timedelta(minutes=60):
+              raise ValueError('The retained copy is already outside the recovery age target.')
           while remaining > 0:
               time.sleep(min(30, remaining))
               remaining = (target - datetime.now(timezone.utc)).total_seconds()
+          if datetime.now(timezone.utc) >= cutoff + timedelta(minutes=60):
+              raise ValueError('The scheduled restore started too late.')
           PY
       - uses: azure/login@v3
         with:
@@ -224,17 +473,26 @@ jobs:
           TEST_RECOVERY_DRILL_HANDOFF_DIGEST: ${{ needs.capture.outputs.digest }}
         run: TEST_EXPECTED_COMMIT="$RECOVERY_COMMIT" dotnet test --project "$RECOVERY_PROJECT" --configuration Release --no-build --no-restore --filter "$RECOVERY_CASE"
       - uses: actions/upload-artifact@v4
+        id: proof
         with:
           name: test-aged-invoice-recovery-${{ needs.select.outputs.commit }}-${{ github.run_attempt }}
           path: artifacts/deployed/test-invoice-retained-restore.json
           if-no-files-found: error
 
   cleanup:
-    name: Remove the published rehearsal fixture
-    needs: [select, capture, restore]
+    name: Reconcile and remove only the proven owned rehearsal fixture
+    needs: [select, capture, age-wait, restore]
+    # The harness already validates the capture run/digest, exact release,
+    # archived/restored contents and ETags. It may clean an unchanged archive
+    # even if restore failed; a partial/uncertain state is preserved.
+    if: |
+      always() && needs.select.result == 'success' &&
+      needs.capture.outputs.run != '' && needs.capture.outputs.digest != '' && needs.capture.outputs.invoice != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: test
+    environment:
+      name: test
+      deployment: false
     permissions:
       contents: read
       id-token: write
@@ -263,3 +521,81 @@ jobs:
           TEST_RECOVERY_DRILL_HANDOFF_DIGEST: ${{ needs.capture.outputs.digest }}
           TEST_RECOVERY_DRILL_INVOICE: ${{ needs.capture.outputs.invoice }}
         run: TEST_EXPECTED_COMMIT="$RECOVERY_COMMIT" dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter "$RECOVERY_CASE"
+      - name: Complete the exact durable synthetic recovery admission
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ needs.capture.outputs.run }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- release
+
+  summary:
+    name: Report recovery evidence status
+    needs: [contract, reconcile-source, reconcile, select, capture, age-wait, restore, cleanup]
+    if: always() && github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || vars.TEST_RECOVERY_REHEARSAL_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SELECT_RESULT: ${{ needs.select.result }}
+      CAPTURE_RESULT: ${{ needs.capture.result }}
+      RESTORE_RESULT: ${{ needs.restore.result }}
+      CLEANUP_RESULT: ${{ needs.cleanup.result }}
+      EXPECTED_COMMIT: ${{ needs.select.outputs.commit }}
+      CUTOFF_UTC: ${{ needs.capture.outputs.cutoff }}
+      ORIGINAL_CAPTURE_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+      CAPTURE_PROVEN: ${{ needs.capture.outputs.run != '' && needs.capture.outputs.digest != '' && needs.capture.outputs.invoice != '' }}
+      RECONCILIATION_STATUS: ${{ needs.reconcile-source.outputs.status }}
+      RECONCILIATION_RESULT: ${{ needs.reconcile.result }}
+      RECONCILIATION_RUN: ${{ needs.reconcile-source.outputs.runId }}-${{ needs.reconcile-source.outputs.attempt }}
+      UNVERIFIED_CAPTURE_RUN: ${{ needs.reconcile-source.outputs.unresolved }}
+      AGE_GATE_RESULT: ${{ needs.age-wait.result }}
+      RECOVERY_SCHEDULE_ENABLED: ${{ vars.TEST_RECOVERY_REHEARSAL_ENABLED }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Download this run's exact successful synthetic restore receipt
+        if: needs.restore.result == 'success' && needs.cleanup.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.restore.outputs.artifactId }}
+          path: ${{ runner.temp }}/current-recovery
+      - name: Find the newest previous completed and cleaned synthetic rehearsal
+        if: needs.restore.result != 'success' || needs.cleanup.result != 'success'
+        id: previous
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const prior=await require('./scripts/recovery-source.cjs').previousRecovery({github,context});
+            if(prior) for(const [key,value] of Object.entries(prior)) core.setOutput(key,String(value));
+      - name: Download only the previous exact synthetic report
+        if: steps.previous.outputs.runId != ''
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.previous.outputs.artifactId }}
+          run-id: ${{ steps.previous.outputs.runId }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/previous-recovery
+      - name: Measure actual runner occupation
+        id: occupation
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+              {...context.repo,run_id:context.runId,attempt_number:Number(process.env.GITHUB_RUN_ATTEMPT),per_page:100});
+            const names=new Set(['Capture the owned TEST invoice','Age the private TEST capture without Azure access',
+              'Restore and verify the aged TEST copy','Reconcile and remove only the proven owned rehearsal fixture',
+              'Reconcile retained TEST rehearsal fixture']);
+            // Only elapsed step execution, not the scheduler/environment wait.
+            const active=jobs.filter(j=>names.has(j.name)).flatMap(j=>j.steps||[])
+              .reduce((time,s)=>{const v=Date.parse(s.completed_at)-Date.parse(s.started_at);
+                return time+(Number.isFinite(v)&&v>0?v:0);},0);
+            core.setOutput('activeSeconds',String(Math.round(active/1000)));
+      - name: Report actual cutoff age and restoration evidence
+        if: always()
+        env:
+          PREVIOUS_COMMIT: ${{ steps.previous.outputs.commit }}
+          PREVIOUS_RUN: ${{ steps.previous.outputs.runId }}
+          ACTIVE_SECONDS: ${{ steps.occupation.outputs.activeSeconds }}
+        run: python3 scripts/report-recovery-rehearsal.py

@@ -79,7 +79,9 @@ jobs:
     needs: select
     if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main' && (needs.select.outputs.tier == 'test' || needs.select.outputs.tier == 'prod')
     runs-on: ubuntu-latest
-    environment: ${{ needs.select.outputs.tier }}
+    environment:
+      name: ${{ needs.select.outputs.tier }}
+      deployment: false
     timeout-minutes: 15
     permissions:
       contents: read
@@ -108,7 +110,7 @@ jobs:
           READINESS_EXPECTED_COMMIT: ${{ needs.select.outputs.commit }}
           # Public Actions logs show step environment values. Only fixed boolean
           # presence flags, never fixture coordinates or raw registration values.
-          READINESS_FIXTURE_CONFIGURED: ${{ vars.TEST_INVOICE_BILLER != '' && vars.TEST_INVOICE_ID != '' }}
+          READINESS_FIXTURE_CONFIGURED: ${{ (secrets.TEST_INVOICE_BILLER != '' && secrets.TEST_INVOICE_ID != '') || (vars.TEST_INVOICE_BILLER != '' && vars.TEST_INVOICE_ID != '') }}
           READINESS_APPLICATION_CONFIGURED: ${{ vars.IDENTITY_APPLICATION_ID != '' }}
           READINESS_ADDITIONAL_CONFIGURED: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS != '' }}
           READINESS_ISSUER_CONFIGURED: ${{ vars.IDENTITY_ASSERTION_ISSUER != '' }}
