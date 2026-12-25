@@ -42,6 +42,7 @@ jobs:
     name: Admit current repository feature push
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     permissions:
       contents: read
       actions: read
@@ -288,7 +289,7 @@ jobs:
         run: |
           set -eu
           case "$VERIFIED_PUBLISHER_MODE" in
-            active) script=scripts/deployment_identity.py ;;
+            active|helper-activation) script=scripts/deployment_identity.py ;;
             activation) script=.github/reviewed-pipelines/deployment_identity.py ;;
             *) echo "::error::Unknown verified release publisher mode."; exit 1 ;;
           esac

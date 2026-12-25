@@ -32,7 +32,8 @@ jobs:
           python3 -m unittest discover -s scripts -p test_release_package_only.py
       - name: Run actual package-only command on this immutable source
         run: python3 scripts/verify-release-package-only.py
-      - uses: actions/upload-artifact@v4
+      - name: Upload only the synthetic package provenance report
+        uses: actions/upload-artifact@v4
         with:
           name: credential-free-actual-package-proof-${{ github.sha }}-${{ github.run_attempt }}
           path: artifacts/release-package-only-proof.json

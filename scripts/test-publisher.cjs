@@ -1,6 +1,7 @@
 // Executed in an isolated checkout of main before any job can update the shared TEST host.
 const { authenticatePipeline } = require('./delivery-policy.cjs');
 const { authorizedPromotionRerun } = require('./test-promotion.cjs');
+const { verifyReleasePackageProof } = require('./reviewed-pipeline-activation.cjs');
 
 // Only a confirmed absent or moved feature ref is skippable; trusted-main drift is an error.
 class SupersededFeaturePush extends Error {}
@@ -39,7 +40,7 @@ async function authorizePublisher({ github, context, trustedSha, triggeringActor
   if (!['ahead', 'identical'].includes(data.status)) throw new Error('Update the deployment branch from main.');
   // The workflow, settings helper and reviewed pipeline files must all match immutable main.
   const mode=await authenticatePipeline(github, owner, repo, context.sha, trustedSha);
-  if(mode==='activation'&&!context.ref.startsWith('refs/heads/feature/reviewed-release-'))
+  if(mode!=='active'&&!context.ref.startsWith('refs/heads/feature/reviewed-release-'))
     throw new Error('Exact reviewed release activation requires the dedicated candidate branch.');
   return mode;
 }
@@ -57,7 +58,11 @@ async function preflightFeaturePush(input) {
   }
   if (!context.ref.startsWith('refs/heads/feature/')) return { admitted: false, reason: 'not-feature' };
   try {
-    await authorizePublisher(input);
+    const mode=await authorizePublisher(input);
+    if(mode!=='active') {
+      await verifyReleasePackageProof({...input,wait:true});
+      if(await authorizePublisher(input)!==mode)throw new Error('The reviewed activation changed during package proof.');
+    }
     return { admitted: true, reason: 'exact-current-feature' };
   } catch (error) {
     if (error instanceof SupersededFeaturePush) return { admitted: false, reason: 'superseded-feature' };
@@ -69,6 +74,11 @@ async function preflightFeaturePush(input) {
 // actual run and publisher on every runner, including reruns without a review.
 async function verifyTestRun({ github, context, triggeringActor, mode, trustedSha, promotionEnabled=false, promotionActor }) {
   const policy=await authorizePublisher({ github, context, trustedSha, triggeringActor, promotionEnabled, promotionActor });
+  if(policy!=='active') {
+    await verifyReleasePackageProof({github,context,wait:false});
+    if(await authorizePublisher({github,context, trustedSha, triggeringActor, promotionEnabled, promotionActor})!==policy)
+      throw new Error('The reviewed activation changed during package recheck.');
+  }
   if (!['', 'disabled', 'read', 'read-draft'].includes(mode)) throw new Error('Invalid TEST OAuth access policy.');
   const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId });
   if (!Number.isSafeInteger(context.runId) || run.id !== context.runId || run.head_sha !== context.sha ||

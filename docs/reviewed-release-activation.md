@@ -32,13 +32,19 @@ at `.github/reviewed-pipelines/activation.json`, using schema 1:
 - `replacements`: exactly the two fixed path/staged-path pairs
   (`.github/workflows/azure-deploy.yml` / its inert copy, and
   `scripts/deployment_identity.py` / its inert copy), each with the SHA of its
-  reviewed staged blob.
+  reviewed staged blob. For later maintenance of an already known protected helper,
+its deterministic staged location is `.github/reviewed-pipelines/protected/`
+followed by its full source-relative path. The trusted registry cannot be
+redefined by a candidate; use a nonempty exact subset, and couple both active
+workflow/Python publisher files whenever either changes.
 
 The existing local delivery-policy test entry point now verifies this actual
 committed manifest against the exact Git tree when the preparation candidate
 is tested in GitHub Actions; partial staging, missing manifest and stale
 protected blob identities fail. The credential-free package-only workflow
-also runs automatically on every exact release-controller candidate push.
+also runs automatically on every exact release-controller candidate push;
+reviewers verify its exact-head result during this first preparation because
+the predecessor remains active.
 The existing active publisher certifies the preparation with its normal
 candidate and independent pinned-main TEST tests; obtain real independent
 approval and a successful active native TEST deployment and merge normally.
@@ -52,21 +58,30 @@ actual result before activating non-deployment jobs.
 
 After preparation is merged and actual hosted contract results are verified,
 create an independent `feature/reviewed-release-*` activation candidate
-from the exact prepared main. Its entire diff is exactly five paths: replace
+from the exact prepared main. For the first installation its entire diff is exactly five paths: replace
 the active workflow and Python publisher with their reviewed staged blobs,
-and delete the two inert copies plus `activation.json`. No runtime
-feature changes, controller rewrite, role assignments or unrelated docs in
-this one-use transition.
+and delete the two inert copies plus `activation.json`. A future known-helper
+transition may select a different exact nonempty reviewed subset; its diff is
+exactly the selected modified protected paths, their removed staged copies and
+the removed manifest. The pair remains coupled. No unreviewed runtime feature
+changes, role assignments, protected source additions/deletions/renames or
+unrelated docs can hitch a ride on this one-use transition.
 
 The immutable main controller compares the complete protected predecessor,
 the two pinned replacements and their staged main blobs; independently
-checks that the candidate's Git compare has only the planned five changes,
-and that all three staging records are absent from that candidate. An
-ordinary exact workflow uses mode `active`; only the authenticated complete
-one-use transition can yield `activation`. The new workflow's TEST preparation
-rechecks that exact mode using the trusted main checkout. During activation it
-uses the reviewed inert publisher for preparation (which supports the new
-outputs); ordinary tests use the active publisher. All imports are from the
+checks that the candidate's Git compare has only the planned replacements
+and staging-record removals, and that the records are absent from the candidate.
+An ordinary exact workflow uses mode `active`; the reviewed coupled publisher
+transition yields `activation`, and a known protected-helper-only replacement
+yields `helper-activation`. The new workflow's TEST preparation rechecks that
+exact mode using the trusted main checkout. During the coupled publisher
+activation it uses the reviewed inert publisher for preparation (which supports
+the new outputs); ordinary and helper-only transitions use the unchanged active
+publisher. All release-controller activations also require the exact credential-free
+package-only workflow's completed actual package and synthetic provenance upload
+before any Azure-bearing job: the initial admission waits only a bounded period
+for that exact branch/source/attempt and refuses genuine failure, and subsequent
+publisher rechecks authenticate the same successful current attempt again. All imports are from the
 pinned main scripts, not candidate code, before the later exact candidate
 publish. The current workflow must otherwise validate both deployed suites
 and native active TEST deployment with normal independent review. The
@@ -74,8 +89,14 @@ credential-free package proof is also freshly generated for this exact head.
 
 A native reviewed merge consumes the manifest and staged copies, leaving
 only active publisher mode. The reviewed controller still rejects any future
-unreviewed workflow or protected helper change. Any later publisher change
-starts a new reviewed preparation, never an arbitrary branch override.
+unreviewed workflow or protected helper change. A known helper can be updated
+through its own exact reviewed staged transition rather than forcing new file
+names. If a helper changes an interface used by immutable-main preparation or
+the active publisher, keep the bootstrap compatible or include the necessary
+coupled replacements. Changing the registry itself is a distinct reviewed
+contract change: preserve/version the historical inventory for earlier custody
+receipts rather than applying newly protected paths retroactively. Any later
+publisher change starts a new reviewed preparation, never an arbitrary branch override.
 The normal merged PROD path independently verifies the actual deployed
 package and read-only fixture; no history revert or optional session revoke
 just because the controller was activated.

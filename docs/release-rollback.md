@@ -49,7 +49,10 @@ same structural/PE metadata and digest verification as custody, using the
 publisher's exact source wire manifest and recording actual SDK/Azd versions. Reusing that
 ZIP with a different attempt must fail. Upload only the bounded synthetic
 proof metadata, not any ZIP or credentials. The successful proof must identify the
-exact candidate source and publisher path. Before initial activation, keep preparation and activation candidate branches
+exact candidate source and publisher path. The authenticated release-controller
+activation admission requires that exact hosted package/provenance job and its
+current successful attempt before starting any Azure work, and rechecks it on
+subsequent protected publisher steps. Before initial activation, keep preparation and activation candidate branches
 under that prefix so each exact head has its own automatically triggered proof,
 without a missing-path-filter gap. [GitHub manual dispatch requires the workflow
 file on the default branch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow),
