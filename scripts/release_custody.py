@@ -20,12 +20,14 @@ SCHEMA = 1
 # Explicit reviewed ABI: update on incompatible release contracts; never
 # derive compatibility from release date or successful health alone.
 CONFIGURATION_CONTRACT = 1
+STORAGE_CONTRACT = 1  # dual logical layout, revision/receipt/private serialization compatibility
+OAUTH_CONTRACT = 1    # static public/confidential client protocol plus wire-v2 scope identifiers
 SOURCES = re.compile(r"[0-9a-f]{40}")
 DIGESTS = re.compile(r"[0-9a-f]{64}")
 VERSION = re.compile(r"[0-9][A-Za-z0-9.-]{0,80}")
 REQUIRED = {"host.json", "functions.metadata", "worker.config.json"}
 FORBIDDEN_NAMES = {".env", ".azure", ".git", "local.settings.json", "secrets.json", "azureProfile.json".lower(),
-                   "appsettings.development.json", "testresults", "artifacts"}
+                   "appsettings.development.json", "servicedependencies.local.json", "launchsettings.json", "testresults", "artifacts"}
 FORBIDDEN_SUFFIXES = (".pfx", ".p12", ".pem", ".key", ".sqlite", ".sqlite3", ".trx", ".dmp")
 
 
@@ -96,10 +98,14 @@ class PackageManifest:
     schema: int
     environment: str
     source: str
+    publisher: str
     build: str
     wire: int
     privatePersistence: int
+    storageContract: int
+    oauthContract: int
     configurationContract: int
+    itemLayout: str
     sha256: str
     bytes: int
     run: int
@@ -109,11 +115,13 @@ class PackageManifest:
     def validate(self):
         require(type(self.schema) is int and self.schema==SCHEMA, "unknown release manifest schema")
         require(self.environment in ("test","prod"), "unknown release tier")
-        require(isinstance(self.source,str) and SOURCES.fullmatch(self.source), "invalid release source")
+        require(isinstance(self.source,str) and SOURCES.fullmatch(self.source) and
+                isinstance(self.publisher,str) and SOURCES.fullmatch(self.publisher), "invalid release source or publisher")
         require(isinstance(self.build,str) and VERSION.fullmatch(self.build), "invalid build version")
         require(type(self.wire) is int and self.wire in (1,2) and type(self.privatePersistence) is int and
-                self.privatePersistence==1 and type(self.configurationContract) is int and
-                self.configurationContract>0, "invalid wire or configuration ABI")
+                self.privatePersistence==1 and all(type(value) is int and value>0 for value in
+                (self.storageContract,self.oauthContract,self.configurationContract)), "invalid wire or configuration ABI")
+        require(self.itemLayout in ("legacy-write", "biller-scoped-write"), "invalid logical item writer mode")
         require(isinstance(self.sha256,str) and DIGESTS.fullmatch(self.sha256), "invalid release ZIP digest")
         require(type(self.bytes) is int and 0 < self.bytes <= MAX_PACKAGE, "invalid ZIP size")
         require(type(self.run) is int and 0 < self.run < 2**53 and type(self.attempt) is int and
@@ -163,8 +171,11 @@ def create_manifest(path,env,wire,configuration=CONFIGURATION_CONTRACT):
     sha,size=inspect_package(path)
     try:
         run,attempt=int(env["GITHUB_RUN_ID"]),int(env["GITHUB_RUN_ATTEMPT"])
-        return PackageManifest(SCHEMA,env["AZURE_ENV_NAME"],env["SourceRevisionId"].lower(),env["buildVersion"],
-                               wire,1,configuration,sha,size,run,attempt,
+        stage=env["AZURE_ENV_NAME"]
+        layout="biller-scoped-write" if stage=="test" else "legacy-write"
+        return PackageManifest(SCHEMA,stage,env["SourceRevisionId"].lower(),
+                               env["REVIEWED_RELEASE_PUBLISHER_SHA"].lower(),env["APPSETTING_SERVICE_VERSION"],
+                               wire,1,STORAGE_CONTRACT,OAUTH_CONTRACT,configuration,layout,sha,size,run,attempt,
                                datetime.now(timezone.utc).isoformat()).validate()
     except (KeyError,ValueError,AttributeError):
         raise CustodyError("missing exact release workflow coordinates") from None
@@ -176,7 +187,9 @@ def compatible(current,target):
     # Neither this classification nor a manifest is a deployment grant. The
     # trusted GitHub workflow must independently prove both release receipts.
     return (current.environment==target.environment and current.wire==target.wire and
-            current.privatePersistence==target.privatePersistence and current.configurationContract==target.configurationContract)
+            current.privatePersistence==target.privatePersistence and current.storageContract==target.storageContract and
+            current.oauthContract==target.oauthContract and current.configurationContract==target.configurationContract and
+            current.itemLayout==target.itemLayout)
 
 
 def clean_cli_environment(env):
@@ -193,7 +206,8 @@ class AzureCustody:
                 env.get("AZURE_RESOURCE_GROUP")==f"rg-niobium-invoicing-{stage}", "wrong release custody target")
         try:
             self.subscription=str(UUID(env.get("AZURE_SUBSCRIPTION_ID","")))
-            require(UUID(self.subscription).int,"invalid release subscription")
+            self.tenant=str(UUID(env.get("AZURE_TENANT_ID","")))
+            require(UUID(self.subscription).int and UUID(self.tenant).int,"invalid release subscription or tenant")
         except (ValueError,TypeError,AttributeError):
             raise CustodyError("missing or invalid release subscription") from None
         self.account=f"niobiuminvoicingsts{stage}"
@@ -214,6 +228,12 @@ class AzureCustody:
 
     def private_container(self):
         group=f"rg-niobium-invoicing-{self.stage}"
+        active=self.call("account","show","--query","{id:id,tenant:tenantId}")
+        try:
+            require(UUID(active["id"])==UUID(self.subscription) and UUID(active["tenant"])==UUID(self.tenant),
+                    "wrong release custody Azure login")
+        except (TypeError,KeyError,ValueError,AttributeError):
+            raise CustodyError("invalid release custody Azure login") from None
         expected=f"/subscriptions/{self.subscription}/resourceGroups/{group}/providers/Microsoft.Storage/storageAccounts/{self.account}"
         account=self.call("storage","account","show","--resource-group",group,"--name",self.account,"--subscription",self.subscription,"--query","id")
         require(isinstance(account,str) and account.lower()==expected.lower(),"wrong release custody ARM account")
@@ -221,6 +241,13 @@ class AzureCustody:
                        "--name",CONTAINER,"--auth-mode","login","--query","{publicAccess:properties.publicAccess}")
         require(isinstance(info,dict) and "publicAccess" in info and info["publicAccess"] in (None,"None"),
                 "release custody container is not verified private")
+        function=f"/subscriptions/{self.subscription}/resourceGroups/{group}/providers/Microsoft.Web/sites/niobiuminvoicing-func-{self.stage}"
+        site=self.call("resource","show","--ids",function,"--api-version","2024-11-01",
+                       "--query","{id:id,package:properties.functionAppConfig.deployment.storage.value}")
+        require(isinstance(site,dict) and site.get("id","").lower()==function.lower() and
+                isinstance(site.get("package"),str) and re.fullmatch(
+                    rf"https://{self.account}\.blob\.core\.windows\.net/app-package-[a-z0-9-]+/?",site["package"]),
+                "active deployment container is not independently distinct from custody")
 
     def blob_args(self,name):
         return ("--account-name",self.account,"--container-name",CONTAINER,"--name",name,"--auth-mode","login")
@@ -288,3 +315,33 @@ class AzureCustody:
         require((result.environment,result.source,result.run,result.attempt)==(self.stage,source,run,attempt),
                 "custody manifest does not match trusted release coordinates")
         return result
+
+def sanitized_receipt(manifest):
+    """Public digest-only provenance; the ZIP and manifest stay in Azure."""
+    manifest.validate()
+    return {
+        "schema": SCHEMA,
+        "environment": manifest.environment,
+        "source": manifest.source,
+        "publisher": manifest.publisher,
+        "run": manifest.run,
+        "attempt": manifest.attempt,
+        "manifestSha256": hashlib.sha256(manifest.serialized()).hexdigest(),
+        "packageSha256": manifest.sha256,
+        "packageBytes": manifest.bytes,
+        "wire": manifest.wire,
+        "privatePersistence": manifest.privatePersistence,
+        "storageContract": manifest.storageContract,
+        "oauthContract": manifest.oauthContract,
+        "configurationContract": manifest.configurationContract,
+        "itemLayout": manifest.itemLayout,
+    }
+
+
+def write_receipt(manifest,env):
+    directory=Path(env["RUNNER_TEMP"])
+    require(directory.is_dir() and not directory.is_symlink(),"invalid hosted custody receipt directory")
+    target=directory/"release-package-receipt.json"
+    with target.open("x",encoding="utf-8") as output:
+        output.write(json.dumps(sanitized_receipt(manifest),sort_keys=True,separators=(",",":"))+"\n")
+    return target

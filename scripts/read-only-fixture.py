@@ -55,12 +55,31 @@ def read_category(stderr):
 
 
 def lookup(biller, invoice, env):
+    try:
+        subscription=UUID(env["READONLY_AZURE_SUBSCRIPTION_ID"])
+        tenant=UUID(env["READONLY_AZURE_TENANT_ID"])
+        if not subscription.int or not tenant.int:
+            raise ValueError()
+    except (KeyError,TypeError,ValueError):
+        raise FixtureUnavailable("invalid production Azure target") from None
     row_key = invoice.zfill(12)
     # Never allow a legacy account-key/connection-string environment variable
     # to select a different account or credential instead of the OIDC login.
     azure_env = {name: value for name, value in env.items()
                  if not name.startswith("AZURE_STORAGE_") and name != "READONLY_INVOICE_TOKEN"}
-    command = ["az", "storage", "entity", "show", "--auth-mode", "login",
+    try:
+        account=subprocess.run(["az","account","show","--query","{id:id,tenant:tenantId}","--only-show-errors","--output","json"],
+                               env=azure_env,capture_output=True,timeout=30)
+        if account.returncode:
+            raise FixtureUnavailable(read_category(account.stderr))
+        current=json.loads(account.stdout)
+        if UUID(current["id"])!=subscription or UUID(current["tenant"])!=tenant:
+            raise FixtureUnavailable("wrong production Azure login")
+    except (OSError,subprocess.TimeoutExpired):
+        raise FixtureUnavailable("fixture lookup unavailable") from None
+    except (KeyError,TypeError,ValueError,AttributeError):
+        raise FixtureUnavailable("invalid Azure login response") from None
+    command = ["az", "storage", "entity", "show", "--auth-mode", "login", "--subscription", str(subscription),
                "--account-name", ACCOUNT, "--table-name", "Invoice",
                "--partition-key", biller, "--row-key", row_key,
                "--select", "PartitionKey", "RowKey", "Token", "--only-show-errors",

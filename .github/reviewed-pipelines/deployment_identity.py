@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 from urllib import request, error
 from uuid import UUID
 
+from release_custody import AzureCustody, create_manifest, write_receipt
+
 HOSTS = {"test": "test.api.invoicing.niobium.co.nz", "prod": "api.invoicing.niobium.co.nz"}
 READ = "invoicing.mcp.read"
 SCOPES = {"read": READ, "read-draft": READ + " invoicing.mcp.draft"}
@@ -439,6 +441,21 @@ def require_legacy_predecessor(env):
             fence_settings(env).get(FENCE, "").lower() != "true")
 
 
+def verify_release_item_layout(env, manifest):
+    # Only this reviewed nonsecret layout flag is returned from the CLI's
+    # app-settings response. The Azure list call itself reads settings; never
+    # print them or claim this is a credential-free metadata API.
+    flag="BillingOptions__UseBillerScopedItemsForNewInvoices"
+    query=f"[?name=='{flag}'].{{name:name,value:value}}"
+    try:
+        rows=json.loads(app_settings_command(env,"list","--query",query,"--output","json"))
+        expected="true" if manifest.itemLayout=="biller-scoped-write" else "false"
+        require("reviewed invoice item writer mode",len(rows)==1 and rows[0]["name"]==flag and
+                rows[0]["value"].lower()==expected)
+    except (TypeError,KeyError,ValueError,AttributeError):
+        raise SystemExit("Invalid invoice item writer mode readback.") from None
+
+
 def publish(env):
     stage, _ = deployment_target(env)
     version = reviewed_version(env, publishing=True)
@@ -463,43 +480,58 @@ def publish(env):
         hashed, reference = env.get("REVIEWED_CLIENT_DIGEST", ""), env.get("REVIEWED_KEY_REFERENCE", "")
     settings.update(oauth_settings(env, hashed, reference))
     environment = {name: value for name, value in env.items() if not name.startswith(("MCP_OAUTH_", "REVIEWED_", "TEST_"))}
-    subprocess.run(["azd", "package", "--no-prompt"], check=True, env=environment | settings)
-    cutover = False
-    if version == 1:
-        require_legacy_predecessor(env)
-    if version == 2:
-        observed = deployed_identity(stage)
-        require("existing deployed wire version", observed is not None)
-        if observed[0] == 1:
-            establish_fence(env)
-            guard_billee_cutover(env)
-            cutover = True
-        elif fence_settings(env).get(FENCE, "").lower() == "true":
-            # A failed prior activation may leave the new binary behind its fence.
-            # Keep both gates closed until this exact revision is verified.
-            require("existing MCP fence", fence_closed(env))
-            cutover = True
-    staged = dict(settings)
-    if cutover:
-        staged["APPSETTING_" + FENCE] = "true"
-        staged["APPSETTING_" + OAUTH_ENABLED] = "false"
-    for command in (["provision", "--no-state"], ["deploy"]):
-        subprocess.run(["azd", *command, "--no-prompt"], check=True, env=environment | staged)
-        if command[0] == "provision":
-            reconcile_authorization(env, staged)
-            if cutover:
-                await_evidence(lambda: fence_closed(env), "MCP fence retained through provisioning")
-    if cutover:
-        restore_fence(env, settings, expected_commit)
-    elif version == 2:
-        await_evidence(lambda: deployed_identity(stage) == (2, expected_commit),
-                       "exact deployed wire version", seconds=600)
-    if capture_policy:
-        # The manual workflow will still run its normal TEST/PROD verification
-        # before the separate optional reconciliation step. No raw key in outputs.
-        require("resolved deployed OAuth client and reference", bool(hashed) and bool(reference))
-        with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            output.write(f"reconciliation-digest={hashed}\nreconciliation-reference={reference}\n")
+    with tempfile.TemporaryDirectory(prefix="release-package-", dir=env["RUNNER_TEMP"]) as directory:
+        package = Path(directory) / "niobiuminvoicing.zip"
+        subprocess.run(["azd", "package", "niobiuminvoicing", "--output-path", str(package), "--no-prompt"],
+                       check=True, env=environment | settings)
+        manifest = create_manifest(package, env, version)
+        cutover = False
+        if version == 1:
+            require_legacy_predecessor(env)
+        if version == 2:
+            observed = deployed_identity(stage)
+            require("existing deployed wire version", observed is not None)
+            if observed[0] == 1:
+                establish_fence(env)
+                guard_billee_cutover(env)
+                cutover = True
+            elif fence_settings(env).get(FENCE, "").lower() == "true":
+                # A failed prior activation may leave the new binary behind its fence.
+                # Keep both gates closed until this exact revision is verified.
+                require("existing MCP fence", fence_closed(env))
+                cutover = True
+        staged = dict(settings)
+        if cutover:
+            staged["APPSETTING_" + FENCE] = "true"
+            staged["APPSETTING_" + OAUTH_ENABLED] = "false"
+        subprocess.run(["azd", "provision", "--no-state", "--no-prompt"], check=True, env=environment | staged)
+        reconcile_authorization(env, staged)
+        if cutover:
+            await_evidence(lambda: fence_closed(env), "MCP fence retained through provisioning")
+        verify_release_item_layout(env, manifest)
+        # The active Flex deployment container is verified distinct. Preserve and
+        # independently re-read these exact ZIP bytes before publishing them.
+        custody = AzureCustody(stage, env)
+        custody.retain(manifest, package)
+        manifest.verify_file(package)
+        subprocess.run(["azd", "deploy", "niobiuminvoicing", "--from-package", str(package), "--no-prompt"],
+                       check=True, env=environment | staged)
+        manifest.verify_file(package)
+        if cutover:
+            restore_fence(env, settings, expected_commit)
+        elif version == 2:
+            await_evidence(lambda: deployed_identity(stage) == (2, expected_commit),
+                           "exact deployed wire version", seconds=600)
+        verify_release_item_layout(env, manifest)
+        # Digest-only receipt is uploaded by the workflow; it is not an acceptance
+        # receipt until the exact original run's required tests have all passed.
+        write_receipt(manifest, env)
+        if capture_policy:
+            # The manual workflow will still run its normal TEST/PROD verification
+            # before the separate optional reconciliation step. No raw key in outputs.
+            require("resolved deployed OAuth client and reference", bool(hashed) and bool(reference))
+            with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                output.write(f"reconciliation-digest={hashed}\nreconciliation-reference={reference}\n")
 
 
 if __name__ == "__main__":

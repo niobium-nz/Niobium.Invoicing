@@ -62,7 +62,7 @@ jobs:
           dotnet build src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --no-restore --nologo
       - name: Delivery policy tests
         run: |
-          node --test scripts/delivery-policy.test.cjs
+          node --test scripts/delivery-policy.test.cjs scripts/reviewed-manual-release.test.cjs
           python -m unittest discover -s scripts -p "test_*.py"
       - name: Unit tests with coverage
         run: dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --results-directory artifacts/unit
@@ -337,7 +337,16 @@ jobs:
           REVIEWED_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
           REVIEWED_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
           REVIEWED_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
+          REVIEWED_RELEASE_PUBLISHER_SHA: ${{ needs.publisher.outputs.main }}
         run: python3 scripts/deployment_identity.py publish
+      - name: Upload package custody digest receipt (test)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-custody-test-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-package-receipt.json
+          if-no-files-found: error
+          retention-days: 90
 
   test:
     name: Deploy test and run integration
@@ -531,7 +540,6 @@ jobs:
         env:
           REQUIRED_TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
           REQUIRED_TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
-          REQUIRED_TEST_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
         run: *check_settings
       - name: Checkout
         uses: actions/checkout@v4
@@ -594,16 +602,27 @@ jobs:
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
           MCP_OAUTH_SIGNING_KEY: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_SIGNING_KEY || '' }}
+          REVIEWED_RELEASE_PUBLISHER_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: python3 scripts/deployment_identity.py publish
+      - name: Upload package custody digest receipt (prod)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-custody-prod-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-package-receipt.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Run production read-only integration tests
         timeout-minutes: 5
         env:
           READONLY_API_URL: https://api.invoicing.niobium.co.nz
+          READONLY_AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+          READONLY_AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           READONLY_EXPECTED_COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
           READONLY_INVOICE_BILLER_ID: ${{ vars.TEST_INVOICE_BILLER }}
           READONLY_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
           READONLY_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
-        run: python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json
+        run: python scripts/read-only-fixture.py --report artifacts/production-read-only.json
       - name: Upload production read-only results
         if: always()
         uses: actions/upload-artifact@v4
@@ -751,7 +770,16 @@ jobs:
           REVIEWED_OAUTH_ACCESS: ${{ steps.registration.outputs.access }}
           REVIEWED_OAUTH_WORKFLOW_PERMISSIONS: ${{ steps.registration.outputs.workflow-permissions }}
           REVIEWED_MCP_WIRE_VERSION: ${{ env.REVIEWED_MCP_WIRE_VERSION }}
+          REVIEWED_RELEASE_PUBLISHER_SHA: ${{ github.sha }}
         run: python3 scripts/deployment_identity.py publish
+      - name: Upload package custody digest receipt (test)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-custody-test-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-package-receipt.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Prepare existing TEST deployed test credentials
         run: python scripts/test-resources.py credentials
       - name: Run verified current-main TEST integration
@@ -825,7 +853,6 @@ jobs:
         env:
           REQUIRED_TEST_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
           REQUIRED_TEST_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
-          REQUIRED_TEST_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
         run: *check_settings
       - name: Checkout
         uses: actions/checkout@v4
@@ -890,16 +917,27 @@ jobs:
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
           MCP_OAUTH_SIGNING_KEY: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_SIGNING_KEY || '' }}
+          REVIEWED_RELEASE_PUBLISHER_SHA: ${{ github.sha }}
         run: python3 scripts/deployment_identity.py publish
+      - name: Upload package custody digest receipt (prod)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-custody-prod-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-package-receipt.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Run production read-only integration tests
         timeout-minutes: 5
         env:
           READONLY_API_URL: https://api.invoicing.niobium.co.nz
+          READONLY_AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+          READONLY_AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           READONLY_EXPECTED_COMMIT: ${{ needs.manual-source.outputs.commit }}
           READONLY_INVOICE_BILLER_ID: ${{ vars.TEST_INVOICE_BILLER }}
           READONLY_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
           READONLY_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}
-        run: python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json
+        run: python scripts/read-only-fixture.py --report artifacts/production-read-only.json
       - name: Upload production read-only results
         if: always()
         uses: actions/upload-artifact@v4

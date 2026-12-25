@@ -25,11 +25,13 @@ def make_archive(path,extra=(),required=True):
 
 
 SUBSCRIPTION=str(uuid4())
+TENANT=str(uuid4())
+FUNCTION=f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-invoicing-test/providers/Microsoft.Web/sites/niobiuminvoicing-func-test"
 
 
 def env(stage="test"):
-    return {"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-"+stage,"AZURE_SUBSCRIPTION_ID":SUBSCRIPTION,
-            "SourceRevisionId":"a"*40,"buildVersion":"5.0.1","GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"2",
+    return {"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-"+stage,"AZURE_SUBSCRIPTION_ID":SUBSCRIPTION,"AZURE_TENANT_ID":TENANT,
+            "SourceRevisionId":"a"*40,"REVIEWED_RELEASE_PUBLISHER_SHA":"b"*40,"APPSETTING_SERVICE_VERSION":"5.0.1","GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"2",
             "AZURE_STORAGE_KEY":"not-a-real-key","MCP_OAUTH_CLIENT_SECRET":"synthetic-never-forward",
             "HOME":"/tmp/synthetic"}
 
@@ -74,7 +76,8 @@ class ReleaseCustodyTests(unittest.TestCase):
             current=c.create_manifest(path,env(),2)
             self.assertTrue(c.compatible(current,replace(current,source="b"*40)))
             for target in (replace(current,wire=1),replace(current,environment="prod"),
-                           replace(current,configurationContract=2)):
+                           replace(current,configurationContract=2),replace(current,storageContract=2),
+                           replace(current,oauthContract=2),replace(current,itemLayout="legacy-write")):
                 self.assertFalse(c.compatible(current,target))
             for bad in (replace(current,source="../index"),replace(current,sha256="x"*64),
                         replace(current,bytes=-1),replace(current,schema=True)):
@@ -93,6 +96,10 @@ class ReleaseCustodyTests(unittest.TestCase):
                 self.assertNotIn("AZURE_STORAGE_KEY",kwargs["env"])
                 self.assertNotIn("MCP_OAUTH_CLIENT_SECRET",kwargs["env"])
                 self.assertNotIn("--account-key",command)
+                if command[1:3]==["account","show"]:
+                    return subprocess.CompletedProcess(command,0,json.dumps({"id":SUBSCRIPTION,"tenant":TENANT}).encode())
+                if command[1:3]==["resource","show"]:
+                    return subprocess.CompletedProcess(command,0,json.dumps({"id":FUNCTION,"package":"https://niobiuminvoicingststest.blob.core.windows.net/app-package-synthetic"}).encode())
                 if command[1:4]==["storage","account","show"]:
                     return subprocess.CompletedProcess(command,0,json.dumps(f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-invoicing-test/providers/Microsoft.Storage/storageAccounts/niobiuminvoicingststest").encode())
                 self.assertEqual("login",command[command.index("--auth-mode")+1])
@@ -127,16 +134,50 @@ class ReleaseCustodyTests(unittest.TestCase):
                 custody.retain(saved,path)
             self.assertFalse(any("delete" in command or "set" in command for command in commands))
 
+    def test_receipt_is_digest_only_and_cannot_be_overwritten(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"package.zip"
+            make_archive(path)
+            manifest=c.create_manifest(path,env(),2)
+            receipt=c.write_receipt(manifest,env() | {"RUNNER_TEMP":root})
+            data=json.loads(receipt.read_text())
+            self.assertEqual(manifest.sha256,data["packageSha256"])
+            self.assertEqual(c.hashlib.sha256(manifest.serialized()).hexdigest(),data["manifestSha256"])
+            self.assertEqual(manifest.source,data["source"])
+            self.assertNotIn("synthetic runtime",receipt.read_text())
+            self.assertNotIn("capturedUtc",data)
+            self.assertNotIn("AZURE_STORAGE_KEY",receipt.read_text())
+            with self.assertRaises(FileExistsError):
+                c.write_receipt(manifest,env() | {"RUNNER_TEMP":root})
+
+    def test_active_container_collision_refused_without_blob_write(self):
+        result=lambda value: subprocess.CompletedProcess([],0,json.dumps(value).encode(),b"")
+        run=Mock(side_effect=[
+            result({"id":SUBSCRIPTION,"tenant":TENANT}),
+            result(f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-invoicing-test/providers/Microsoft.Storage/storageAccounts/niobiuminvoicingststest"),
+            result({"publicAccess":None}),
+            result({"id":FUNCTION,"package":"https://niobiuminvoicingststest.blob.core.windows.net/release-custody"}),
+        ])
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"package.zip"
+            make_archive(path)
+            manifest=c.create_manifest(path,env(),2)
+            with self.assertRaisesRegex(c.CustodyError,"not independently distinct"):
+                c.AzureCustody("test",env(),run=run).retain(manifest,path)
+            self.assertEqual(4,run.call_count)
+
     def test_unknown_or_public_container_and_wrong_tier_refuse_before_upload(self):
-        run=Mock(side_effect=[subprocess.CompletedProcess([],0,json.dumps(f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-invoicing-test/providers/Microsoft.Storage/storageAccounts/niobiuminvoicingststest").encode()), subprocess.CompletedProcess([],0,b'{"publicAccess":"Blob"}')])
+        run=Mock(side_effect=[subprocess.CompletedProcess([],0,json.dumps({"id":SUBSCRIPTION,"tenant":TENANT}).encode()),
+                              subprocess.CompletedProcess([],0,json.dumps(f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-invoicing-test/providers/Microsoft.Storage/storageAccounts/niobiuminvoicingststest").encode()),
+                              subprocess.CompletedProcess([],0,b'{"publicAccess":"Blob"}')])
         with tempfile.TemporaryDirectory() as root:
             path=Path(root)/"package.zip";make_archive(path);saved=c.create_manifest(path,env(),2)
             custody=c.AzureCustody("test",env(),run=run)
             with self.assertRaises(c.CustodyError):
                 custody.retain(saved,path)
-            self.assertEqual(2,run.call_count)
+            self.assertEqual(3,run.call_count)
             with self.assertRaises(c.CustodyError):
                 c.AzureCustody("prod",env(),run=run)
             with self.assertRaises(c.CustodyError):
                 custody.retain(replace(saved,environment="prod"),path)
-            self.assertEqual(2,run.call_count)
+            self.assertEqual(3,run.call_count)
