@@ -4,14 +4,18 @@ No public operator endpoint, no storage key, no secret/row output. This is
 called only by the reviewed deployment workflow *after* its exact release
 verification. Ordinary deployment does not call the revocation mode.
 """
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 from uuid import UUID
 
 import deployment_identity as delivery
+from release_custody import AzureCustody, CustodyError
 
 PROJECT = "src/Niobium.Invoicing.Operations/Niobium.Invoicing.Operations.csproj"
 OAUTH = "INVOICEMCPOAUTHOPTIONS__"
@@ -44,7 +48,7 @@ def selected_account(env):
         raise SystemExit("Invalid release Azure account evidence.") from None
 
 
-def health_and_discovery(stage,expected):
+def health_and_discovery(stage,expected,signed=False):
     require("exact verified deployed Billee release",delivery.deployed_identity(stage)==(2,expected))
     code,metadata=delivery.public_response(stage,"/.well-known/oauth-authorization-server")
     origin="https://"+delivery.HOSTS[stage]
@@ -52,6 +56,13 @@ def health_and_discovery(stage,expected):
             metadata.get("issuer")==origin and metadata.get("token_endpoint")==origin+"/oauth/token" and
             metadata.get("revocation_endpoint")==origin+"/oauth/revoke" and
             isinstance(metadata.get("grant_types_supported"),list) and "refresh_token" in metadata["grant_types_supported"])
+    methods=metadata.get("token_endpoint_auth_methods_supported")
+    require("exact signed-client discovery policy", isinstance(methods,list) and
+            set(methods)==({"client_secret_basic","client_secret_post","private_key_jwt"} if signed else
+                           {"client_secret_basic","client_secret_post"}) and
+            (metadata.get("client_id_metadata_document_supported") is True)==signed)
+    if signed:
+        require("reviewed signed-client algorithm", metadata.get("token_endpoint_auth_signing_alg_values_supported")==["RS256"])
     require("MCP challenge remains enabled",delivery.public_response(stage,"/mcp")[0]==401)
 
 
@@ -108,20 +119,26 @@ def prepare_policy(env):
     require("previously verified release client binding",digest==env.get("REVIEWED_CLIENT_DIGEST"))
     key_reference=env.get("REVIEWED_KEY_REFERENCE","")
     projected=delivery.user_settings(env)|delivery.oauth_settings(env,digest,key_reference)
-    health_and_discovery(stage,expected_commit)
+    signed=delivery.signed_client_enabled(env)=="true"
+    health_and_discovery(stage,expected_commit,signed)
     lifetime=verify_effective_policy(env,projected)
     prefix="APPSETTING_"+OAUTH
     groups=[value for name,value in projected.items() if name.startswith("APPSETTING_"+APP_PREFIX)]
+    clients=[dict(clientId=projected[prefix+"CLIENTS__0__CLIENTID"],
+                  type=projected[prefix+"CLIENTS__0__TYPE"],
+                  redirectUris=[projected[prefix+"CLIENTS__0__REDIRECTURIS__0"]],
+                  allowedScopes=projected[prefix+"CLIENTS__0__ALLOWEDSCOPES"],
+                  clientSecretSha256=digest)]
+    if signed:
+        clients.append(dict(clientId=projected[prefix+"CLIENTS__1__CLIENTID"],
+                            type=projected[prefix+"CLIENTS__1__TYPE"],
+                            redirectUris=[projected[prefix+"CLIENTS__1__REDIRECTURIS__0"]],
+                            allowedScopes=projected[prefix+"CLIENTS__1__ALLOWEDSCOPES"]))
     return dict(stage=stage,expectedCommit=expected_commit,tenantId=tenant,
                 issuer=projected[prefix+"ISSUER"],resource=projected[prefix+"RESOURCE"],
                 signingKey=env["MCP_OAUTH_SIGNING_KEY"],accessTokenLifetimeSeconds=lifetime,
                 maximumStartsPerMinute=int(projected[prefix+"MAXIMUMSTARTSPERMINUTE"]),
-                applications=groups,
-                clients=[dict(clientId=projected[prefix+"CLIENTS__0__CLIENTID"],
-                              type=projected[prefix+"CLIENTS__0__TYPE"],
-                              redirectUris=[projected[prefix+"CLIENTS__0__REDIRECTURIS__0"]],
-                              allowedScopes=projected[prefix+"CLIENTS__0__ALLOWEDSCOPES"],
-                              clientSecretSha256=digest)])
+                applications=groups,clients=clients)
 
 
 def child_environment(env):
@@ -151,17 +168,52 @@ def sanitized_receipt(raw,stage,operation):
         raise SystemExit("Invalid sanitized OAuth reconciliation receipt.") from None
 
 
+def receipt_coordinates(env, operation):
+    source=env.get("SourceRevisionId","")
+    raw_run,raw_attempt=env.get("GITHUB_RUN_ID",""),env.get("GITHUB_RUN_ATTEMPT","")
+    require("exact hosted reconciliation receipt",re.fullmatch("[a-f0-9]{40}",source)
+            and re.fullmatch("[1-9][0-9]{0,15}",raw_run)
+            and re.fullmatch("[1-9][0-9]{0,3}",raw_attempt))
+    return source,int(raw_run),int(raw_attempt),operation
+
+
+def private_receipt(custody,receipt,coordinates):
+    source,run_id,attempt,operation=coordinates
+    raw=(json.dumps(receipt,sort_keys=True,separators=(",",":"))+"\n").encode()
+    digest=hashlib.sha256(raw).hexdigest()
+    # The repository is public. Customer session counts stay in the private
+    # Azure custody container; Actions receives only status + provenance.
+    name=f"oauth-reconciliation/{source}/{run_id}-{attempt}-{operation}.json"
+    with tempfile.TemporaryDirectory() as directory:
+        path=Path(directory)/"receipt.json"
+        path.write_bytes(raw)
+        custody.write_once(name,path,len(raw),digest,"application/json")
+    return dict(stage=receipt["stage"],operation=operation,status=receipt["status"],
+                source=source,run=run_id,attempt=attempt,receiptSha256=digest)
+
+
 def run(env,operation):
     require("supported reconciliation operation",operation in ("inspect","revoke"))
     # Explicit manual dispatch input in the trusted workflow; no automatic
     # fallback to revoke on a routine deployment or failed compatibility check.
     require("explicit incompatible-session selection",operation!="revoke" or env.get("RECONCILE_INCOMPATIBLE_SESSIONS")=="true")
     policy=prepare_policy(env)
+    coordinates=receipt_coordinates(env,operation)
+    try:
+        custody=AzureCustody(policy["stage"],env)
+        # Prove the private result boundary before an irreversible revocation.
+        custody.private_container()
+    except CustodyError:
+        raise SystemExit("Private reconciliation receipt destination is unavailable; no session operation started.") from None
     try:
         result=subprocess.run(["dotnet","run","--project",PROJECT,"--configuration","Release","--no-build","--no-restore","--",operation],
                               input=json.dumps(policy).encode(),env=child_environment(env),capture_output=True,timeout=660)
         receipt=sanitized_receipt(result.stdout,policy["stage"],operation)
-        print(json.dumps(receipt,separators=(",",":")))
+        try:
+            public=private_receipt(custody,receipt,coordinates)
+        except CustodyError:
+            raise SystemExit("Session operation exited but its private receipt could not be verified; investigate before retrying.") from None
+        print(json.dumps(public,separators=(",",":")))
         # Re-read both release identity and policy to make a concurrent manual
         # change visible, including any aggregate partial revocations above.
         prepare_policy(env)

@@ -21,6 +21,9 @@ SCOPES = {"read": READ, "read-draft": READ + " invoicing.mcp.draft"}
 WORKFLOW_PERMISSIONS = ("directory", "customers", "billees", "issue")
 WORKFLOW_SETTING = "MCP_OAUTH_WORKFLOW_PERMISSIONS"
 KEY_NAME = "INVOICEMCPOAUTHOPTIONS--SIGNINGKEY"
+SIGNED_SETTING = "MCP_OAUTH_TEST_SIGNED_CHATGPT"
+SIGNED_CLIENT = "https://chatgpt.com/oauth/client.json"
+SIGNED_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
 
 
 def require(name, valid):
@@ -73,11 +76,22 @@ def workflow_permissions(env):
     return ",".join(value for value in WORKFLOW_PERMISSIONS if value in values)
 
 
+def signed_client_enabled(env):
+    """Explicit TEST-only compatible additional client; never infer it from the static credential."""
+    raw = env.get(SIGNED_SETTING, "") or "false"
+    require(SIGNED_SETTING, raw in ("false", "true"))
+    if raw == "true":
+        require("isolated signed ChatGPT TEST registration", env.get("AZURE_ENV_NAME") == "test"
+                and access(env) in SCOPES and reviewed_version(env) == 2)
+    return raw
+
+
 def user_settings(env):
     stage = env["AZURE_ENV_NAME"]
     require("CUSTOM_DOMAIN_NAME", stage in HOSTS and env["CUSTOM_DOMAIN_NAME"] == HOSTS[stage])
     mode = access(env)
     workflow_permissions(env)
+    signed_client_enabled(env)
     settings = {"APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT": "https://" + HOSTS[stage]}
     client, resource = env.get("IDENTITY_EXCHANGE_CLIENT_ID", ""), env.get("IDENTITY_EXCHANGE_RESOURCE", "")
     if stage == "test" or client or resource:
@@ -136,6 +150,7 @@ def digest(env):
 def oauth_settings(env, client_digest, key_reference):
     mode = access(env)
     workflow = workflow_permissions(env)
+    signed = signed_client_enabled(env)
     if mode == "disabled":
         return {}
     require("MCP client digest", re.fullmatch("[a-f0-9]{64}", client_digest))
@@ -151,6 +166,9 @@ def oauth_settings(env, client_digest, key_reference):
                "CLIENTS__0__CLIENTID": env["MCP_OAUTH_CLIENT_ID"], "CLIENTS__0__TYPE": "Confidential",
                "CLIENTS__0__REDIRECTURIS__0": env["MCP_OAUTH_CALLBACK"],
                "CLIENTS__0__CLIENTSECRETSHA256": client_digest, "CLIENTS__0__ALLOWEDSCOPES": scopes}
+    if signed == "true":
+        options.update({"CLIENTS__1__CLIENTID": SIGNED_CLIENT, "CLIENTS__1__TYPE": "ChatGptClientMetadataDocument",
+                        "CLIENTS__1__REDIRECTURIS__0": SIGNED_CALLBACK, "CLIENTS__1__ALLOWEDSCOPES": READ})
     return {prefix + key: value for key, value in options.items()}
 
 
@@ -469,7 +487,8 @@ def publish(env):
     settings = user_settings(env)
     if stage == "test":
         require("reviewed TEST policy", env.get("REVIEWED_OAUTH_ACCESS") == access(env)
-                and env.get("REVIEWED_OAUTH_WORKFLOW_PERMISSIONS", "") == workflow_permissions(env))
+                and env.get("REVIEWED_OAUTH_WORKFLOW_PERMISSIONS", "") == workflow_permissions(env)
+                and env.get("REVIEWED_OAUTH_TEST_SIGNED_CHATGPT", "false") == signed_client_enabled(env))
     expected_commit = env.get("SourceRevisionId", "")
     capture_policy = env.get("CAPTURE_RELEASE_OAUTH_POLICY") == "true"
     if capture_policy:
@@ -552,7 +571,8 @@ if __name__ == "__main__":
         hashed, reference = prepare(os.environ)
         with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
             outputs.write(f"access={access(os.environ)}\ndigest={hashed}\nreference={reference}\n"
-                          f"workflow-permissions={workflow_permissions(os.environ)}\n")
+                          f"workflow-permissions={workflow_permissions(os.environ)}\n"
+                          f"signed-chatgpt={signed_client_enabled(os.environ)}\n")
     elif sys.argv[1:] == ["publish"]:
         publish(os.environ)
     else:

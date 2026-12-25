@@ -50,7 +50,7 @@ stops before Azure deployment.
 A compatible target needs equal public MCP wire version, private persisted ABI, logical
 item/receipt/history storage contract, OAuth contract, configuration contract and item write
 layout. The tool verifies the actual current writer flag and supported authentication metadata
-and that the current cutover fence is not closed. Changing these ABI identifiers is required
+and that the current cutover fence is not closed. The staged v2 OAuth/configuration ABI includes the optional typed signed TEST client, stable signed refresh binding and version-4 assertion replay rows; activation must follow the signed-client source merge. Earlier packages lacking that capability are not eligible rollback targets of this publisher. Changing these ABI identifiers is required
 when a release changes the corresponding contract incompatibly. Equal source SHA or successful
 health alone is not evidence of schema or session compatibility.
 

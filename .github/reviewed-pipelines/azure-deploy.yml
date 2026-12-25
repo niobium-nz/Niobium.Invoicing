@@ -135,6 +135,7 @@ jobs:
       reference: ${{ steps.registration.outputs.reference }}
       access: ${{ steps.registration.outputs.access }}
       workflow-permissions: ${{ steps.registration.outputs.workflow-permissions }}
+      signed-chatgpt: ${{ steps.registration.outputs.signed-chatgpt }}
       location: ${{ vars.AZURE_LOCATION }}
       issuer: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
       public-key: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
@@ -202,6 +203,7 @@ jobs:
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
           MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}
+          MCP_OAUTH_TEST_SIGNED_CHATGPT: ${{ vars.MCP_OAUTH_TEST_SIGNED_CHATGPT }}
           REVIEWED_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
           MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
@@ -331,12 +333,14 @@ jobs:
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
           MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
+          MCP_OAUTH_TEST_SIGNED_CHATGPT: ${{ needs.prepare.outputs.signed-chatgpt }}
           MCP_OAUTH_CLIENT_ID: ${{ needs.prepare.outputs.client }}
           MCP_OAUTH_CALLBACK: ${{ needs.prepare.outputs.callback }}
           REVIEWED_CLIENT_DIGEST: ${{ needs.prepare.outputs.digest }}
           REVIEWED_KEY_REFERENCE: ${{ needs.prepare.outputs.reference }}
           REVIEWED_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
           REVIEWED_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
+          REVIEWED_OAUTH_TEST_SIGNED_CHATGPT: ${{ needs.prepare.outputs.signed-chatgpt }}
           REVIEWED_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
           REVIEWED_RELEASE_PUBLISHER_SHA: ${{ needs.publisher.outputs.main }}
         run: python3 scripts/deployment_identity.py publish
@@ -409,6 +413,7 @@ jobs:
           TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
           TEST_MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
           TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
+          TEST_MCP_OAUTH_SIGNED_CHATGPT: ${{ needs.prepare.outputs.signed-chatgpt }}
           TEST_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
           TEST_OAUTH_VERIFICATION: discovery
         run: &run_deployed_tests |
@@ -514,6 +519,7 @@ jobs:
           TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ needs.prepare.outputs.additional }}
           TEST_MCP_OAUTH_ACCESS: ${{ needs.prepare.outputs.access }}
           TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
+          TEST_MCP_OAUTH_SIGNED_CHATGPT: ${{ needs.prepare.outputs.signed-chatgpt }}
           TEST_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
           TEST_OAUTH_VERIFICATION: interactive
           TEST_MCP_OAUTH_CLIENT_ID: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && needs.prepare.outputs.client || '' }}
@@ -600,6 +606,7 @@ jobs:
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
           MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}
+          MCP_OAUTH_TEST_SIGNED_CHATGPT: ${{ vars.MCP_OAUTH_TEST_SIGNED_CHATGPT }}
           MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
@@ -734,6 +741,7 @@ jobs:
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
           MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}
+          MCP_OAUTH_TEST_SIGNED_CHATGPT: ${{ vars.MCP_OAUTH_TEST_SIGNED_CHATGPT }}
           MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
@@ -766,12 +774,14 @@ jobs:
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ steps.registration.outputs.access }}
           MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ steps.registration.outputs.workflow-permissions }}
+          MCP_OAUTH_TEST_SIGNED_CHATGPT: ${{ steps.registration.outputs.signed-chatgpt }}
           MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           REVIEWED_CLIENT_DIGEST: ${{ steps.registration.outputs.digest }}
           REVIEWED_KEY_REFERENCE: ${{ steps.registration.outputs.reference }}
           REVIEWED_OAUTH_ACCESS: ${{ steps.registration.outputs.access }}
           REVIEWED_OAUTH_WORKFLOW_PERMISSIONS: ${{ steps.registration.outputs.workflow-permissions }}
+          REVIEWED_OAUTH_TEST_SIGNED_CHATGPT: ${{ steps.registration.outputs.signed-chatgpt }}
           REVIEWED_MCP_WIRE_VERSION: ${{ env.REVIEWED_MCP_WIRE_VERSION }}
           REVIEWED_RELEASE_PUBLISHER_SHA: ${{ github.sha }}
         run: python3 scripts/deployment_identity.py publish
@@ -799,6 +809,7 @@ jobs:
           TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS }}
           TEST_MCP_OAUTH_ACCESS: ${{ steps.registration.outputs.access }}
           TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ steps.registration.outputs.workflow-permissions }}
+          TEST_MCP_OAUTH_SIGNED_CHATGPT: ${{ steps.registration.outputs.signed-chatgpt }}
           TEST_MCP_WIRE_VERSION: ${{ env.REVIEWED_MCP_WIRE_VERSION }}
           TEST_OAUTH_VERIFICATION: interactive
           TEST_MCP_OAUTH_CLIENT_ID: ${{ (steps.registration.outputs.access == 'read' || steps.registration.outputs.access == 'read-draft') && vars.MCP_OAUTH_CLIENT_ID || '' }}
@@ -830,6 +841,7 @@ jobs:
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
           MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}
+          MCP_OAUTH_TEST_SIGNED_CHATGPT: ${{ vars.MCP_OAUTH_TEST_SIGNED_CHATGPT }}
           MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
@@ -837,7 +849,21 @@ jobs:
           REVIEWED_CLIENT_DIGEST: ${{ steps.registration.outputs.digest }}
           REVIEWED_KEY_REFERENCE: ${{ steps.registration.outputs.reference }}
           RECONCILE_INCOMPATIBLE_SESSIONS: 'true'
-        run: python3 scripts/oauth-release-reconciliation.py revoke
+        run: |
+          set -o pipefail
+          python3 scripts/oauth-release-reconciliation.py revoke | tee "$RUNNER_TEMP/oauth-reconciliation-public.json"
+      - name: Report private reconciliation receipt provenance
+        if: always() && needs.manual-source.outputs.revoke == 'true'
+        run: |
+          if [[ -s "$RUNNER_TEMP/oauth-reconciliation-public.json" ]]; then
+            {
+              printf '%s\n' '### OAuth session reconciliation' 'Exact counts remain in the private tier release-custody container under oauth-reconciliation/<source>/<run>-<attempt>-revoke.json.' ' ```json'
+              cat "$RUNNER_TEMP/oauth-reconciliation-public.json"
+              printf '%s\n' ' ```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '%s\n' '### OAuth session reconciliation' 'No verified receipt. Inspect the step outcome before retrying a possibly interrupted action.' >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   manual-prod:
     name: Redeploy reviewed PROD and verify before optional OAuth invalidation
@@ -916,6 +942,7 @@ jobs:
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
           MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}
+          MCP_OAUTH_TEST_SIGNED_CHATGPT: ${{ vars.MCP_OAUTH_TEST_SIGNED_CHATGPT }}
           MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
@@ -966,6 +993,7 @@ jobs:
           IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
           MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
           MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}
+          MCP_OAUTH_TEST_SIGNED_CHATGPT: ${{ vars.MCP_OAUTH_TEST_SIGNED_CHATGPT }}
           MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
@@ -973,4 +1001,18 @@ jobs:
           REVIEWED_CLIENT_DIGEST: ${{ steps.publish.outputs.reconciliation-digest }}
           REVIEWED_KEY_REFERENCE: ${{ steps.publish.outputs.reconciliation-reference }}
           RECONCILE_INCOMPATIBLE_SESSIONS: 'true'
-        run: python3 scripts/oauth-release-reconciliation.py revoke
+        run: |
+          set -o pipefail
+          python3 scripts/oauth-release-reconciliation.py revoke | tee "$RUNNER_TEMP/oauth-reconciliation-public.json"
+      - name: Report private reconciliation receipt provenance
+        if: always() && needs.manual-source.outputs.revoke == 'true'
+        run: |
+          if [[ -s "$RUNNER_TEMP/oauth-reconciliation-public.json" ]]; then
+            {
+              printf '%s\n' '### OAuth session reconciliation' 'Exact counts remain in the private tier release-custody container under oauth-reconciliation/<source>/<run>-<attempt>-revoke.json.' ' ```json'
+              cat "$RUNNER_TEMP/oauth-reconciliation-public.json"
+              printf '%s\n' ' ```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '%s\n' '### OAuth session reconciliation' 'No verified receipt. Inspect the step outcome before retrying a possibly interrupted action.' >> "$GITHUB_STEP_SUMMARY"
+          fi

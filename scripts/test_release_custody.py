@@ -76,8 +76,8 @@ class ReleaseCustodyTests(unittest.TestCase):
             current=c.create_manifest(path,env(),2)
             self.assertTrue(c.compatible(current,replace(current,source="b"*40)))
             for target in (replace(current,wire=1),replace(current,environment="prod"),
-                           replace(current,configurationContract=2),replace(current,storageContract=2),
-                           replace(current,oauthContract=2),replace(current,itemLayout="legacy-write")):
+                           replace(current,configurationContract=c.CONFIGURATION_CONTRACT+1),replace(current,storageContract=2),
+                           replace(current,oauthContract=c.OAUTH_CONTRACT+1),replace(current,itemLayout="legacy-write")):
                 self.assertFalse(c.compatible(current,target))
             for bad in (replace(current,source="../index"),replace(current,sha256="x"*64),
                         replace(current,bytes=-1),replace(current,schema=True)):

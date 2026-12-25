@@ -19,9 +19,9 @@ MAX_ENTRIES = 20000
 SCHEMA = 1
 # Explicit reviewed ABI: update on incompatible release contracts; never
 # derive compatibility from release date or successful health alone.
-CONFIGURATION_CONTRACT = 1
+CONFIGURATION_CONTRACT = 2  # optional typed signed TEST client registry
 STORAGE_CONTRACT = 1  # dual logical layout, revision/receipt/private serialization compatibility
-OAUTH_CONTRACT = 1    # static public/confidential client protocol plus wire-v2 scope identifiers
+OAUTH_CONTRACT = 2    # static plus signed TEST client and version-4 assertion replay rows; older binaries are not a rollback target
 SOURCES = re.compile(r"[0-9a-f]{40}")
 DIGESTS = re.compile(r"[0-9a-f]{64}")
 VERSION = re.compile(r"[0-9][A-Za-z0-9.-]{0,80}")

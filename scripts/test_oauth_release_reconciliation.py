@@ -14,6 +14,14 @@ from uuid import uuid4
 spec=importlib.util.spec_from_file_location("release_reconciliation",Path(__file__).with_name("oauth-release-reconciliation.py"))
 audit=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(audit)
+# While the reviewed replacement publisher is staged, validate its exact
+# inert source rather than requiring the active predecessor to understand
+# the not-yet-enabled signed registry. After activation use the active file.
+staged=Path(__file__).resolve().parents[1]/".github/reviewed-pipelines/deployment_identity.py"
+if staged.is_file():
+    source=importlib.util.spec_from_file_location("staged_delivery",staged)
+    audit.delivery=importlib.util.module_from_spec(source)
+    source.loader.exec_module(audit.delivery)
 
 SUB=str(uuid4())
 TENANT=str(uuid4())
@@ -30,7 +38,8 @@ ENV=dict(AZURE_ENV_NAME="test",AZURE_RESOURCE_GROUP="rg-niobium-invoicing-test",
          MCP_OAUTH_ACCESS="read",MCP_OAUTH_WORKFLOW_PERMISSIONS="",MCP_OAUTH_CLIENT_ID="synthetic-client",
          MCP_OAUTH_CALLBACK="https://chatgpt.com/connector/synthetic",MCP_OAUTH_CLIENT_SECRET=SECRET,MCP_OAUTH_SIGNING_KEY=SIGNING,
          REVIEWED_CLIENT_DIGEST=DIGEST,REVIEWED_KEY_REFERENCE=KEY_REF,
-         AZURE_STORAGE_KEY="synthetic-never-forward",RECONCILE_INCOMPATIBLE_SESSIONS="false")
+         AZURE_STORAGE_KEY="synthetic-never-forward",RECONCILE_INCOMPATIBLE_SESSIONS="false",
+         GITHUB_RUN_ID="123",GITHUB_RUN_ATTEMPT="1")
 PROJECTED={"APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__0":APP}|audit.delivery.oauth_settings(ENV,DIGEST,KEY_REF)
 
 
@@ -56,13 +65,19 @@ class ReleaseReconciliationTests(unittest.TestCase):
             self.assertEqual(policy["clients"][0]["allowedScopes"],"invoicing.mcp.read")
             self.assertEqual(policy["clients"][0]["clientSecretSha256"],DIGEST)
             self.assertEqual(policy_read.call_args.args[1]["APPSETTING_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY"],f"@Microsoft.KeyVault(SecretUri={KEY_REF})")
-            health.assert_called_once_with("test",HEAD)
+            health.assert_called_once_with("test",HEAD,False)
             with self.assertRaises(SystemExit):
                 audit.prepare_policy(ENV|dict(REVIEWED_CLIENT_DIGEST="a"*64))
             with self.assertRaises(SystemExit):
                 audit.prepare_policy(ENV|dict(REVIEWED_KEY_REFERENCE=KEY_REF.replace("-test","-prod")))
             with self.assertRaises(SystemExit):
                 audit.prepare_policy(ENV|dict(MCP_OAUTH_ACCESS="disabled"))
+            signed=audit.prepare_policy(ENV|dict(MCP_OAUTH_TEST_SIGNED_CHATGPT="true"))
+            self.assertEqual(len(signed["clients"]),2)
+            self.assertEqual(signed["clients"][0],policy["clients"][0])
+            self.assertEqual(signed["clients"][1],dict(clientId="https://chatgpt.com/oauth/client.json",
+                type="ChatGptClientMetadataDocument",redirectUris=["https://chatgpt.com/connector_platform_oauth_redirect"],
+                allowedScopes="invoicing.mcp.read"))
 
     def test_effective_policy_requires_all_exact_settings_and_no_old_client(self):
         actual={k.removeprefix("APPSETTING_"):v for k,v in PROJECTED.items()}
@@ -89,10 +104,16 @@ class ReleaseReconciliationTests(unittest.TestCase):
 
     def test_exact_release_health_and_refresh_discovery_required(self):
         metadata={"issuer":ORIGIN,"token_endpoint":ORIGIN+"/oauth/token","revocation_endpoint":ORIGIN+"/oauth/revoke",
-                  "grant_types_supported":["authorization_code","refresh_token"]}
+                  "grant_types_supported":["authorization_code","refresh_token"],
+                  "token_endpoint_auth_methods_supported":["client_secret_basic","client_secret_post"]}
         with patch.object(audit.delivery,"deployed_identity",return_value=(2,HEAD)),\
                 patch.object(audit.delivery,"public_response",side_effect=[(200,metadata),(401,None)]):
             audit.health_and_discovery("test",HEAD)
+        signed=metadata|{"token_endpoint_auth_methods_supported":["client_secret_basic","client_secret_post","private_key_jwt"],
+                         "client_id_metadata_document_supported":True,"token_endpoint_auth_signing_alg_values_supported":["RS256"]}
+        with patch.object(audit.delivery,"deployed_identity",return_value=(2,HEAD)),\
+                patch.object(audit.delivery,"public_response",side_effect=[(200,signed),(401,None)]):
+            audit.health_and_discovery("test",HEAD,True)
         with patch.object(audit.delivery,"deployed_identity",return_value=(2,"b"*40)):
             with self.assertRaises(SystemExit):
                 audit.health_and_discovery("test",HEAD)
@@ -109,7 +130,8 @@ class ReleaseReconciliationTests(unittest.TestCase):
             prepare.assert_not_called();run.assert_not_called()
         for operation,flag,revoked in (("inspect","false",0),("revoke","true",1)):
             with patch.object(audit,"prepare_policy",return_value=policy) as prepare,\
-                    patch.object(audit.subprocess,"run",return_value=result(receipt(operation,revoked))) as run,redirect_stdout(StringIO()) as output:
+                    patch.object(audit.subprocess,"run",return_value=result(receipt(operation,revoked))) as run,\
+                    patch.object(audit,"AzureCustody") as custody,redirect_stdout(StringIO()) as output:
                 self.assertEqual(audit.run(ENV|dict(RECONCILE_INCOMPATIBLE_SESSIONS=flag),operation),0)
                 self.assertEqual(prepare.call_count,2)
                 self.assertEqual(json.loads(run.call_args.kwargs["input"]),policy)
@@ -118,7 +140,25 @@ class ReleaseReconciliationTests(unittest.TestCase):
                 self.assertNotIn("AZURE_STORAGE_KEY",run.call_args.kwargs["env"])
                 self.assertNotIn(SIGNING,output.getvalue())
                 self.assertNotIn(DIGEST,output.getvalue())
-                self.assertEqual(json.loads(output.getvalue()),receipt(operation,revoked))
+                private=receipt(operation,revoked)
+                raw=(json.dumps(private,sort_keys=True,separators=(",",":"))+"\n").encode()
+                custody.return_value.private_container.assert_called_once()
+                written=custody.return_value.write_once.call_args.args
+                self.assertEqual(written[0],f"oauth-reconciliation/{HEAD}/123-1-{operation}.json")
+                self.assertEqual(written[2:],(len(raw),hashlib.sha256(raw).hexdigest(),"application/json"))
+                public=json.loads(output.getvalue())
+                self.assertEqual(public,dict(stage="test",operation=operation,status="completed",source=HEAD,
+                                             run=123,attempt=1,receiptSha256=hashlib.sha256(raw).hexdigest()))
+                self.assertNotIn("examined",output.getvalue())
+                self.assertNotIn("revoked",output.getvalue())
+
+    def test_unverified_private_destination_blocks_session_operation(self):
+        with patch.object(audit,"prepare_policy",return_value={"stage":"test"}),\
+                patch.object(audit,"AzureCustody") as custody,patch.object(audit.subprocess,"run") as run:
+            custody.return_value.private_container.side_effect=audit.CustodyError("private destination missing")
+            with self.assertRaisesRegex(SystemExit,"no session operation started"):
+                audit.run(ENV|dict(RECONCILE_INCOMPATIBLE_SESSIONS="true"),"revoke")
+            run.assert_not_called()
 
     def test_receipt_refuses_raw_or_inconsistent_output(self):
         for data in (receipt()|dict(raw="private"),receipt("inspect",1),
