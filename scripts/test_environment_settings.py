@@ -52,7 +52,11 @@ class EnvironmentSettingTests(unittest.TestCase):
                 self.assertEqual(1, text.count(readiness_presence), path)
                 text = text.replace(readiness_presence, "          READINESS_FIXTURE_CONFIGURED: false")
             scoped = set(re.findall(r"(?:vars|secrets)\.(?:TEST|PROD)_\w+", text))
-            self.assertFalse(scoped - allowed, path)
+            # The recovery scheduler's nonsecret Boolean is a separate new
+            # TEST-only enable flag, never a credential or a raw fixture value.
+            local_allowed = allowed | ({"vars.TEST_RECOVERY_REHEARSAL_ENABLED"}
+                                       if path.name == "invoice-recovery-rehearsal.yml" else set())
+            self.assertFalse(scoped - local_allowed, path)
 
     def test_required_settings_fail_before_publish_without_disclosing_values(self):
         self.assertIn("- *check_test_settings", self.trusted)
