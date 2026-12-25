@@ -1,5 +1,6 @@
 """Exercise the reviewed access policy with synthetic inputs and no Azure access."""
 import base64
+from contextlib import ExitStack
 import hashlib
 import tempfile
 import textwrap
@@ -10,6 +11,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 import importlib.util
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +41,8 @@ class ApplicationSettingsTests(unittest.TestCase):
             "MCP_OAUTH_CALLBACK": "https://chatgpt.com/synthetic/callback",
             "MCP_OAUTH_WORKFLOW_PERMISSIONS": "",
         }
+        if hasattr(policy, "signed_client_enabled"):
+            cls.inputs["MCP_OAUTH_TEST_SIGNED_CHATGPT"] = ""
         cls.credentials = {
             "MCP_OAUTH_CLIENT_SECRET": "synthetic-client-secret-0123456789",
             "MCP_OAUTH_SIGNING_KEY": base64.b64encode(b"k" * 32).decode(),
@@ -352,58 +356,128 @@ class ApplicationSettingsTests(unittest.TestCase):
                 self.assertEqual(sorted(retired), removed[-1])
                 self.assertEqual({k: v for k, v in snapshot.items() if k not in retired}, current)
 
+    def package_coordinates(self, env, directory):
+        # The inactive custody publisher is exercised before it replaces the
+        # active predecessor. Every package has its real synthetic manifest,
+        # exact source, publisher and run coordinates.
+        if not hasattr(policy, "create_manifest"):
+            return env
+        return env | dict(REVIEWED_RELEASE_PUBLISHER_SHA="b"*40, SourceRevisionId="a"*40,
+                          GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", RUNNER_TEMP=directory,
+                          APPSETTING_SERVICE_VERSION="1.0.123")
+
+    @staticmethod
+    def write_test_package(args):
+        if "--output-path" not in args:
+            return
+        path = Path(args[args.index("--output-path")+1])
+        from test_release_custody import make_archive
+        make_archive(path)
+
     def test_only_a_digest_and_versioned_reference_reach_azd(self):
         for stage in ("test", "prod"):
-            env = self.env(stage)
-            reference = self.reference(stage)
-            if stage == "test":
-                env.update(REVIEWED_OAUTH_ACCESS="read", REVIEWED_CLIENT_DIGEST=policy.digest(self.credentials),
-                           REVIEWED_KEY_REFERENCE=reference)
-                with self.assertRaises(SystemExit):
-                    policy.publish(env | {"REVIEWED_OAUTH_ACCESS": "disabled"})
-            else:
-                env.update(self.credentials)
-            commands = []
+            with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+                env = self.package_coordinates(self.env(stage), directory)
+                reference = self.reference(stage)
+                if stage == "test":
+                    env.update(REVIEWED_OAUTH_ACCESS="read", REVIEWED_CLIENT_DIGEST=policy.digest(self.credentials),
+                               REVIEWED_KEY_REFERENCE=reference)
+                    with self.assertRaises(SystemExit):
+                        policy.publish(env | {"REVIEWED_OAUTH_ACCESS": "disabled"})
+                else:
+                    env.update(self.credentials)
+                commands = []
+                prepared_package = []
 
-            def run(args, **kwargs):
-                if args[0] == "openssl":
+                def run(args, **kwargs):
+                    if args[0] == "openssl":
+                        return subprocess.CompletedProcess(args, 0)
+                    commands.append(args[1])
+                    projected = kwargs["env"]
+                    for value in self.credentials.values():
+                        self.assertNotIn(value, projected.values())
+                    if args[1] == "package" and hasattr(policy, "clean_build_environment"):
+                        self.assertFalse(any(name.startswith(("APPSETTING_", "MCP_OAUTH_", "TEST_", "ACTIONS_ID_TOKEN_", "REVIEWED_")) for name in projected))
+                        self.assertEqual(env["SourceRevisionId"],projected["SourceRevisionId"])
+                        self.assertEqual(env["REVIEWED_RELEASE_PUBLISHER_SHA"],projected["RELEASE_PUBLISHER_SHA"])
+                        self.assertNotEqual(env.get("HOME"),projected["HOME"])
+                    else:
+                        self.assertEqual(policy.digest(self.credentials), projected[CLIENT + "CLIENTSECRETSHA256"])
+                        self.assertIn(reference, projected[OAUTH + "SIGNINGKEY"])
+                    if args[1] == "package":
+                        self.write_test_package(args)
+                        if "--output-path" in args:
+                            prepared_package.append(Path(args[args.index("--output-path")+1]))
+                    if args[1] == "deploy" and prepared_package:
+                        self.assertEqual(prepared_package[0], Path(args[args.index("--from-package")+1]))
                     return subprocess.CompletedProcess(args, 0)
-                commands.append(args[1])
-                projected = kwargs["env"]
-                for value in self.credentials.values():
-                    self.assertNotIn(value, projected.values())
-                self.assertEqual(policy.digest(self.credentials), projected[CLIENT + "CLIENTSECRETSHA256"])
-                self.assertIn(reference, projected[OAUTH + "SIGNINGKEY"])
 
-            def check_access(actual, projected):
-                self.assertEqual(["package", "provision"], commands)
-                self.assertEqual(env, actual)
-                self.assertIn(APPS + "0", projected)
-                commands.append("reconcile")
+                def check_access(actual, projected):
+                    self.assertEqual(["package", "provision"], commands)
+                    self.assertEqual(env, actual)
+                    self.assertIn(APPS + "0", projected)
+                    commands.append("reconcile")
 
-            with patch.object(policy, "reconcile_authorization", side_effect=check_access), \
-                    patch.object(policy, "signing_reference", return_value=reference) as vault, \
-                    patch.object(subprocess, "run", side_effect=run), \
-                    patch.object(policy, "require_legacy_predecessor"):
+                stack.enter_context(patch.object(policy, "reconcile_authorization", side_effect=check_access))
+                vault = stack.enter_context(patch.object(policy, "signing_reference", return_value=reference))
+                stack.enter_context(patch.object(subprocess, "run", side_effect=run))
+                stack.enter_context(patch.object(policy, "require_legacy_predecessor"))
+                custody = None
+                if hasattr(policy, "create_manifest"):
+                    stack.enter_context(patch("release_custody.read_worker_metadata",return_value=("a"*40,"b"*40,"123","1")))
+                    custody = stack.enter_context(patch.object(policy, "AzureCustody"))
+                    stack.enter_context(patch.object(policy, "verify_release_item_layout"))
+                    stack.enter_context(patch.object(policy, "await_evidence"))
+                    def retain(manifest, path):
+                        self.assertEqual(["package", "provision", "reconcile"], commands)
+                        self.assertEqual(prepared_package[0], path)
+                        manifest.verify_file(path)
+                        self.assertEqual(manifest.source, "a"*40)
+                        self.assertEqual(manifest.publisher, "b"*40)
+                        commands.append("custody")
+                    custody.return_value.retain.side_effect = retain
                 policy.publish(env)
-            self.assertEqual(1 if stage == "prod" else 0, vault.call_count)
-            self.assertEqual(["package", "provision", "reconcile", "deploy"], commands)
+                self.assertEqual(1 if stage == "prod" else 0, vault.call_count)
+                if custody:
+                    self.assertEqual(["package", "provision", "reconcile", "custody", "deploy"], commands)
+                    recorded = json.loads((Path(directory)/"release-package-receipt.json").read_text())
+                    self.assertEqual(recorded["source"], "a"*40)
+                    self.assertNotIn(self.credentials["MCP_OAUTH_SIGNING_KEY"], json.dumps(recorded))
+                else:
+                    self.assertEqual(["package", "provision", "reconcile", "deploy"], commands)
 
     def test_disabled_production_still_has_the_required_platform_verifier(self):
         production = WORKFLOW.read_text().split("\n  prod:")[1]
         key = "APPSETTING_IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY"
         match = re.search(r"^          " + key + r": '([^']+)'$", production, re.MULTILINE)
         self.assertIsNotNone(match)
-        minimal = {"AZURE_ENV_NAME": "prod", "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-prod",
-                   "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1]}
-        with patch.object(subprocess, "run") as run, patch.object(policy, "reconcile_authorization"), \
-                patch.object(policy, "require_legacy_predecessor"):
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            minimal = self.package_coordinates({"AZURE_ENV_NAME": "prod", "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-prod",
+                       "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1]}, directory)
+            def run(args, **kwargs):
+                if args[1] == "package":
+                    self.write_test_package(args)
+                projected = kwargs["env"]
+                if args[1] == "package" and hasattr(policy,"clean_build_environment"):
+                    self.assertNotIn(key,projected)
+                else:
+                    self.assertEqual(match[1], projected[key])
+                self.assertNotIn(APPS + "0", projected)
+                self.assertNotIn(OAUTH + "ENABLED", projected)
+                return subprocess.CompletedProcess(args, 0)
+            observed = stack.enter_context(patch.object(subprocess, "run", side_effect=run))
+            stack.enter_context(patch.object(policy, "reconcile_authorization"))
+            stack.enter_context(patch.object(policy, "require_legacy_predecessor"))
+            if hasattr(policy, "create_manifest"):
+                stack.enter_context(patch("release_custody.read_worker_metadata",return_value=("a"*40,"b"*40,"123","1")))
+                fake = stack.enter_context(patch.object(policy, "AzureCustody"))
+                stack.enter_context(patch.object(policy, "verify_release_item_layout"))
+                stack.enter_context(patch.object(policy, "await_evidence"))
             policy.publish(minimal)
-            for call in run.call_args_list:
-                env = call.kwargs["env"]
-                self.assertEqual(match[1], env[key])
-                self.assertNotIn(APPS + "0", env)
-                self.assertNotIn(OAUTH + "ENABLED", env)
+            self.assertTrue(observed.called)
+            if hasattr(policy, "create_manifest"):
+                fake.return_value.retain.assert_called_once()
+                self.assertTrue((Path(directory)/"release-package-receipt.json").is_file())
         self.assertEqual(self.inputs["IDENTITY_ASSERTION_PUBLIC_KEY"].strip(), policy.user_settings(self.env("prod"))[key])
 
     def test_versioned_vault_creation_rotation_and_readback(self):
@@ -494,7 +568,12 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertIn("TEST_OAUTH_VERIFICATION: interactive", trusted)
         self.assertIn("ref: ${{ steps.source.outputs.sha }}", trusted)
         self.assertIn("github.event.pull_request.merged == true", production)
-        self.assertIn("--require-fixture", production)
+        if "scripts/read-only-fixture.py" in production:
+            self.assertIn("READONLY_AZURE_SUBSCRIPTION_ID:", production)
+            self.assertIn("READONLY_AZURE_TENANT_ID:", production)
+            self.assertIn("--require-fixture", (ROOT/"scripts/read-only-fixture.py").read_text())
+        else:
+            self.assertIn("--require-fixture", production)
         for secret in self.credentials:
             self.assertNotIn("secrets." + secret, deploy + candidate + verify)
             self.assertIn("secrets." + secret, prepare)
@@ -503,9 +582,19 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertIn("secrets.MCP_OAUTH_CLIENT_SECRET", trusted)
         self.assertNotIn("secrets.TEST_INVOICE_TOKEN", prepare + candidate + trusted)
         self.assertIn("secrets.TEST_INVOICE_TOKEN", production)
-        for job in (prepare, production):
-            self.assertIn("vars.TEST_INVOICE_BILLER", job)
-            self.assertIn("vars.TEST_INVOICE_ID", job)
+        self.assertIn("vars.TEST_INVOICE_BILLER", prepare)
+        self.assertIn("vars.TEST_INVOICE_ID", prepare)
+        if "scripts/read-only-fixture.py" in production:
+            normal_prod=production.split("\n  manual-source:",1)[0]
+            manual_prod=workflow.split("\n  manual-prod:",1)[1]
+            for job in (normal_prod,manual_prod):
+                self.assertIn("secrets.TEST_INVOICE_BILLER", job)
+                self.assertIn("secrets.TEST_INVOICE_ID", job)
+                self.assertNotIn("vars.TEST_INVOICE_BILLER", job)
+                self.assertNotIn("vars.TEST_INVOICE_ID", job)
+        else:
+            self.assertIn("vars.TEST_INVOICE_BILLER", production)
+            self.assertIn("vars.TEST_INVOICE_ID", production)
         self.assertIn("TEST_INVOICE_BILLER: ${{ needs.prepare.outputs.biller }}", candidate)
         self.assertIn("TEST_INVOICE_ID: ${{ needs.prepare.outputs.invoice }}", candidate)
         for job in (deploy, production):
@@ -525,7 +614,7 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertEqual({"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "IDENTITY_EXCHANGE_RESOURCE"},
                          set(re.findall(r"vars\.(\w+)", deploy + candidate + trusted)))
         sources = dict(re.findall(r"^      ([a-z-]+): \$\{\{ vars\.(\w+) \}\}", prepared, re.M))
-        self.assertEqual(set(self.inputs) - {"MCP_OAUTH_ACCESS", "MCP_OAUTH_WORKFLOW_PERMISSIONS", "IDENTITY_EXCHANGE_RESOURCE"} |
+        self.assertEqual(set(self.inputs) - {"MCP_OAUTH_ACCESS", "MCP_OAUTH_WORKFLOW_PERMISSIONS", "MCP_OAUTH_TEST_SIGNED_CHATGPT", "IDENTITY_EXCHANGE_RESOURCE"} |
                          {"TEST_INVOICE_BILLER", "TEST_INVOICE_ID", "AZURE_LOCATION", "AZURE_RESOURCE_GROUP"},
                          set(sources.values()))
         resource = "${{ vars.IDENTITY_EXCHANGE_RESOURCE }}"
@@ -547,6 +636,14 @@ class ApplicationSettingsTests(unittest.TestCase):
                     self.assertIn(field + ": " + expression, verifier)
         self.assertIn("MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}", prepared)
         self.assertIn("workflow-permissions: ${{ steps.registration.outputs.workflow-permissions }}", prepared)
+        if hasattr(policy, "signed_client_enabled"):
+            self.assertIn("MCP_OAUTH_TEST_SIGNED_CHATGPT: ${{ vars.MCP_OAUTH_TEST_SIGNED_CHATGPT }}", prepared)
+            self.assertIn("signed-chatgpt: ${{ steps.registration.outputs.signed-chatgpt }}", prepared)
+            signed = "${{ needs.prepare.outputs.signed-chatgpt }}"
+            self.assertIn("MCP_OAUTH_TEST_SIGNED_CHATGPT: " + signed, deploy)
+            self.assertIn("REVIEWED_OAUTH_TEST_SIGNED_CHATGPT: " + signed, deploy)
+            for verifier in (candidate, trusted):
+                self.assertIn("TEST_MCP_OAUTH_SIGNED_CHATGPT: " + signed, verifier)
         permission = "${{ needs.prepare.outputs.workflow-permissions }}"
         self.assertIn("MCP_OAUTH_WORKFLOW_PERMISSIONS: " + permission, deploy)
         self.assertIn("REVIEWED_OAUTH_WORKFLOW_PERMISSIONS: " + permission, deploy)
@@ -599,3 +696,4 @@ class ApplicationSettingsTests(unittest.TestCase):
         title = "Confirm the interactive client secret still matches the prepared registration"
         execute(title, client, True)
         execute(title, client | {"TEST_MCP_OAUTH_CLIENT_SECRET": "rotated-secret"}, False)
+

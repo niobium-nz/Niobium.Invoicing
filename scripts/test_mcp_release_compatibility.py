@@ -221,6 +221,20 @@ class ReleaseCompatibilityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.Comparison().compare(old, new)
 
+    def test_reusable_workflow_exports_exact_report_provenance(self):
+        workflow=(Path(__file__).resolve().parents[1]/".github/workflows/mcp-release-compatibility.yml").read_text()
+        self.assertIn("workflow_call:",workflow)
+        self.assertIn("candidate_revision:",workflow)
+        self.assertIn("baseline_revision:",workflow)
+        self.assertIn("git merge-base --is-ancestor",workflow)
+        self.assertIn("report.get('oldRevision')",workflow)
+        self.assertIn("report.get('newRevision')",workflow)
+        self.assertIn("hashlib.sha256(raw).hexdigest()",workflow)
+        self.assertIn("jobs.compare.outputs.classification",workflow)
+        self.assertIn("jobs.compare.outputs.report_sha256",workflow)
+        self.assertNotIn("secrets.",workflow)
+        self.assertNotIn("id-token:",workflow)
+
     def test_boolean_constraint_directions(self):
         old, new = contract(), contract()
         old["tools"][0]["inputSchema"]["properties"]["filter"] = True

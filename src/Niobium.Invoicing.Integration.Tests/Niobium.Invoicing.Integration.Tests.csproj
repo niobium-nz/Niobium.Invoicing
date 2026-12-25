@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj" />
+    <ProjectReference Include="../Niobium.Invoicing.Operations/Niobium.Invoicing.Operations.csproj" />
     <PackageReference Include="Moq" Version="4.20.72" />
     <Compile Include="../../test-support/SyntheticLoginReader.cs" Link="Support/SyntheticLoginReader.cs" />
     <Compile Include="../../test-support/InvoiceCheckpoint.cs" Link="Support/InvoiceCheckpoint.cs" />

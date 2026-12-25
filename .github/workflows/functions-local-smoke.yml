@@ -8,7 +8,7 @@ on:
         type: boolean
         default: true
   push:
-    branches: ['wip/inv-ops-identity-integrated-branchproof2']
+    branches: ['wip/inv-final-release-stage-proof']
   pull_request:
     branches: [main]
     paths:
@@ -31,7 +31,7 @@ jobs:
     name: Build and exercise the real loopback Functions host
     # No deployment environment, OIDC identity or repository secrets. A fork cannot
     # select this repository's manually triggered diagnostic.
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-ops-identity-integrated-branchproof2') || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-final-release-stage-proof') || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -169,8 +169,8 @@ jobs:
   # Auxiliary WIP-only proof for the integrated operations page and signed Identity graph. This
   # is deliberately not the main workflow and never deploys any service.
   local-regression:
-    name: Full isolated cumulative operations and Identity regression
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-ops-identity-integrated-branchproof2'
+    name: Full isolated final release-controller regression
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-final-release-stage-proof'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -210,7 +210,7 @@ jobs:
 
       - name: Verify exact reviewed operational policy contracts
         run: |
-          node --test scripts/delivery-policy.test.cjs scripts/readiness-source.test.cjs scripts/incident-diagnostic-source.test.cjs scripts/recovery-source.test.cjs
+          node --test scripts/*.test.cjs
           python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Exercise private recovery admission only on disposable loopback
         run: |

@@ -15,4 +15,5 @@
   <Project Path="src/Niobium.Invoicing.Core/Niobium.Invoicing.Core.csproj" />
   <Project Path="src/Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj" />
   <Project Path="src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj" />
+  <Project Path="src/Niobium.Invoicing.Operations/Niobium.Invoicing.Operations.csproj" />
 </Solution>

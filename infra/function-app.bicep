@@ -214,6 +214,25 @@ resource storageAccountResource 'Microsoft.Storage/storageAccounts@2022-09-01' e
     storageAccount
   ]
 }
+// Immutable-by-convention private release custody, separate from the active
+// Flex deployment package container. Application hosts never select it as
+// their deployment storage; only the existing publisher retains exact bytes.
+resource deploymentBlobService 'Microsoft.Storage/storageAccounts/blobServices@2022-05-01' existing = {
+  parent: storageAccountResource
+  name: 'default'
+}
+
+resource releaseCustody 'Microsoft.Storage/storageAccounts/blobServices/containers@2022-05-01' = {
+  parent: deploymentBlobService
+  name: 'release-custody'
+  properties: {
+    publicAccess: 'None'
+  }
+  dependsOn: [
+    storageAccount
+  ]
+}
+
 resource storageRoleAssignment_Deployer 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(storageAccountResource.id, deployerPrincipalId, storageRoleDefinitionId)
   scope: storageAccountResource

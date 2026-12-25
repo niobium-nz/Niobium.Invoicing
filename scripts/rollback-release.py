@@ -1,0 +1,324 @@
+"""Independently verify and optionally restore an exact previously accepted package.
+
+Only the manually selected reviewed workflow invokes this. No provisioning,
+settings writes, secret rotation, package publication or session revocation.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import stat
+import tempfile
+from zipfile import ZipFile, BadZipFile
+from uuid import UUID
+from urllib.parse import urlsplit
+
+import deployment_identity as delivery
+import release_custody as custody
+
+FIELDS={"schema","environment","source","publisher","run","attempt","manifestSha256","packageSha256","packageBytes",
+        "wire","privatePersistence","storageContract","oauthContract","configurationContract","itemLayout"}
+SELECTED={"tier","source","publisher","run","attempt","artifact","digest"}
+SELECTION={"tier","action","current","target"}
+
+
+def require(ok, label):
+    if not ok:
+        raise custody.CustodyError(label)
+
+
+def json_bytes(data):
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            require(key not in result,"duplicate release evidence field")
+            result[key]=value
+        return result
+    return json.loads(data,object_pairs_hook=unique)
+
+
+def selection(env):
+    try:
+        target=json_bytes(env["ROLLBACK_SELECTION"])
+        require(isinstance(target,dict) and set(target)==SELECTION and target["tier"] in ("test","prod") and
+                target["action"] in ("check","rollback"),"invalid reviewed rollback selection")
+        for key in ("current","target"):
+            item=target[key]
+            require(isinstance(item,dict) and set(item)==SELECTED and item["tier"]==target["tier"] and
+                    all(isinstance(item[name],str) and custody.SOURCES.fullmatch(item[name]) for name in ("source","publisher")) and
+                    all(type(item[name]) is int and 0<item[name]<2**53 for name in ("run","attempt","artifact")) and
+                    isinstance(item["digest"],str) and custody.DIGESTS.fullmatch(item["digest"]),"invalid release receipt coordinates")
+        require(env["AZURE_ENV_NAME"]==target["tier"] and env.get("GITHUB_REF")=="refs/heads/main" and
+                env.get("GITHUB_ACTIONS")=="true","wrong hosted rollback environment")
+        return target
+    except (TypeError,ValueError,KeyError):
+        raise custody.CustodyError("invalid reviewed rollback selection") from None
+
+
+def read_receipt(path, selected):
+    require(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=65536 and
+            custody.sha_file(path)==selected["digest"],"downloaded digest receipt archive differs from GitHub")
+    try:
+        with ZipFile(path) as archive:
+            entries=archive.infolist()
+            require(len(entries)==1 and entries[0].filename=="release-package-receipt.json" and
+                    0<entries[0].file_size<=8192 and not entries[0].flag_bits&1 and
+                    not stat.S_ISLNK(entries[0].external_attr>>16),"invalid digest receipt archive")
+            receipt=json_bytes(archive.read(entries[0]))
+        require(isinstance(receipt,dict) and set(receipt)==FIELDS and type(receipt["schema"]) is int and
+                receipt["schema"]==custody.SCHEMA and receipt["environment"]==selected["tier"] and
+                all(receipt[key]==selected[key] for key in ("source","publisher","run","attempt")) and
+                all(type(receipt[key]) is int for key in ("run","attempt","packageBytes","wire","privatePersistence",
+                    "storageContract","oauthContract","configurationContract")) and
+                all(isinstance(receipt[x],str) and custody.DIGESTS.fullmatch(receipt[x]) for x in ("manifestSha256","packageSha256")),
+                "receipt differs from exact selected original workflow")
+        return receipt
+    except custody.CustodyError:
+        raise
+    except (OSError,ValueError,TypeError,KeyError,BadZipFile,RuntimeError):
+        raise custody.CustodyError("invalid digest receipt archive") from None
+
+
+def manifest_from(private, receipt):
+    result=private.load_manifest(receipt["source"],receipt["run"],receipt["attempt"],receipt["manifestSha256"])
+    require(custody.sanitized_receipt(result)==receipt,"private manifest differs from the authenticated public receipt")
+    return result
+
+
+def identity(manifest):
+    return (manifest.source,str(manifest.run),str(manifest.attempt),manifest.publisher)
+
+
+def observed_release(stage,manifest):
+    status,health=delivery.public_response(stage,"/health")
+    return (status==200 and isinstance(health,dict) and health.get("status")=="ready" and
+            (health.get("commit"),health.get("releaseRun"),health.get("releaseAttempt"),health.get("releasePublisher"))==identity(manifest) and
+            health.get("billeeWireVersion")==manifest.wire and health.get("privatePersistenceVersion")==manifest.privatePersistence and
+            health.get("mcpOAuthChallengeVersion")==1)
+
+
+def setting_key(name):
+    return name.casefold().replace(":","__")
+
+
+def exact_scope_words(value):
+    words=value.split(" ")
+    allowed={delivery.READ,"invoicing.mcp.draft","invoicing.mcp.directory","invoicing.mcp.billees","invoicing.mcp.issue"}
+    require(delivery.READ in words and set(words)<=allowed and len(words)==len(set(words)),"unsupported current OAuth grant registry")
+    return set(words)
+
+
+def configured_clients(selected,stage,enabled):
+    prefix="invoicemcpoauthoptions__clients__"
+    entries={key[len(prefix):]:value for key,value in selected.items() if key.startswith(prefix)}
+    static_fields={"0__clientid","0__type","0__redirecturis__0","0__allowedscopes","0__clientsecretsha256"}
+    signed_fields={"1__clientid","1__type","1__redirecturis__0","1__allowedscopes"}
+    if not enabled:
+        require(not entries,"disabled OAuth has a stale client registry")
+        return False,set()
+    require(set(entries) in (static_fields,static_fields|signed_fields),"unknown or incomplete current OAuth client registry")
+    require(entries["0__type"]=="Confidential" and bool(entries["0__clientid"]) and
+            re.fullmatch(r"[a-f0-9]{64}",entries["0__clientsecretsha256"]),"invalid static OAuth registration")
+    callback=urlsplit(entries["0__redirecturis__0"])
+    require(callback.scheme=="https" and callback.hostname and callback.username is None and callback.password is None and
+            not callback.fragment,"invalid configured static OAuth redirect")
+    scopes=exact_scope_words(entries["0__allowedscopes"])
+    signed=set(entries)==static_fields|signed_fields
+    if signed:
+        require(stage=="test" and entries["1__type"]=="ChatGptClientMetadataDocument" and
+                entries["1__clientid"]==delivery.SIGNED_CLIENT and entries["1__redirecturis__0"]==delivery.SIGNED_CALLBACK and
+                entries["1__allowedscopes"]==delivery.READ and entries["0__clientid"]!=entries["1__clientid"],
+                "unsupported current signed OAuth registration")
+    return signed,scopes
+
+
+def exact_list(value,expected):
+    return isinstance(value,list) and all(isinstance(item,str) for item in value) and len(value)==len(expected) and set(value)==set(expected)
+
+
+def compatible_configuration(env,current,target):
+    require(custody.compatible(current,target),"incompatible wire, storage, OAuth, configuration ABI or write layout; use reviewed roll-forward")
+    require(current.wire==2 and current.privatePersistence==1 and
+            current.storageContract==custody.STORAGE_CONTRACT and current.oauthContract==custody.OAUTH_CONTRACT and
+            current.configurationContract==custody.CONFIGURATION_CONTRACT,
+            "rollback helper does not understand the running release compatibility contract")
+    stage=current.environment
+    require(observed_release(stage,current),"running package or wire contract changed after selection")
+    delivery.verify_release_item_layout(env,current)
+    # Compare exact applicable settings, not raw keys or arbitrary unrelated
+    # configuration. Azure CLI receives the app settings before projection;
+    # the helper neither logs nor publishes the projected values.
+    names=json.loads(delivery.app_settings_command(env,"list","--query","[].name","--output","json"))
+    require(isinstance(names,list) and all(isinstance(name,str) for name in names),"invalid app setting inventory")
+    fixed={
+        delivery.FENCE.casefold(),"azurewebjobs_invoicemcp_disabled",delivery.OAUTH_ENABLED.casefold(),delivery.TOKEN_TTL.casefold(),
+        "billingoptions__usebillerscopeditemsfornewinvoices","invoicemcpoauthoptions__issuer",
+        "invoicemcpoauthoptions__resource","invoicemcpoauthoptions__maximumstartsperminute",
+        "invoicemcpoauthoptions__signingkey","invoicemcpoauthoptions__cleanupenabled",
+        "azurewebjobs.invoicemcpoauthcleanup.disabled","azurewebjobs_invoicemcpoauthcleanup_disabled",
+        "invoiceidentityoptions__exchangeresource","identityserviceoptions__accesstokenendpoint",
+        "identityserviceoptions__accesstokenissuer","identityserviceoptions__accesstokenaudience",
+        "identityserviceoptions__idtokenissuer","profileoptions__profileservicehost",
+    }
+    pattern=re.compile(r"invoicemcpoauthoptions__clients__[0-9]+__(clientid|type|redirecturis__[0-9]+|allowedscopes|clientsecretsha256)"
+                       r"|invoiceidentityoptions__applications__[0-9]+|identityserviceoptions__tokenexchangeclientids__[0-9]+")
+    keys={}
+    for name in names:
+        key=setting_key(name)
+        canonical=key.removeprefix("kv_")
+        if canonical in fixed or pattern.fullmatch(canonical):
+            require(key==canonical and key not in keys,"ambiguous current OAuth, identity or item setting aliases")
+            keys[key]=name
+        elif canonical.startswith(("invoicemcpoauthoptions__","invoiceidentityoptions__","invoiceidentitybindingoptions__")):
+            raise custody.CustodyError("unrecognized current OAuth or identity configuration")
+    allowed=list(keys.values())
+    query="[?contains(`"+json.dumps(allowed)+"`, name)].{name:name,value:value}"
+    rows=json.loads(delivery.app_settings_command(env,"list","--query",query,"--output","json"))
+    require(isinstance(rows,list) and len(rows)==len(allowed) and
+            all(isinstance(row,dict) and row.get("name") in allowed and isinstance(row.get("value"),str) for row in rows),
+            "incomplete rollback compatibility settings")
+    selected={setting_key(row["name"]):row["value"] for row in rows}
+    require(set(selected)==set(keys),"ambiguous rollback compatibility values")
+    require(all(selected.get(name,"false").lower()=="false" for name in
+                (delivery.FENCE.casefold(),"azurewebjobs_invoicemcp_disabled")),"current MCP cutover fence is not open")
+    enabled=selected.get(delivery.OAUTH_ENABLED.casefold(),"").lower()
+    require(enabled in ("true","false"),"unknown current OAuth configuration")
+    signed,scopes=configured_clients(selected,stage,enabled=="true")
+    status,metadata=delivery.public_response(stage,"/.well-known/oauth-authorization-server")
+    resource_status,resource=delivery.public_response(stage,"/.well-known/oauth-protected-resource/mcp")
+    if enabled=="true":
+        issuer="https://"+delivery.HOSTS[stage]
+        reference=selected.get("invoicemcpoauthoptions__signingkey","")
+        require(selected.get("invoicemcpoauthoptions__issuer")==issuer and
+                selected.get("invoicemcpoauthoptions__resource")==issuer+"/mcp" and
+                re.fullmatch(rf"@Microsoft\.KeyVault\(SecretUri=https://niobiuminvoicing-kv-{stage}\.vault\.azure\.net/secrets/{delivery.KEY_NAME}/[a-fA-F0-9]{{32}}\)",reference,re.IGNORECASE),
+                "current issuer, resource or versioned signing-key reference does not match the reviewed tier")
+        methods={"client_secret_basic","client_secret_post"}|({"private_key_jwt"} if signed else set())
+        signed_fields={"client_id_metadata_document_supported","token_endpoint_auth_signing_alg_values_supported","revocation_endpoint_auth_signing_alg_values_supported"}
+        require(status==200 and isinstance(metadata,dict) and metadata.get("issuer")==issuer and
+                metadata.get("authorization_endpoint")==issuer+"/oauth/authorize" and
+                metadata.get("token_endpoint")==issuer+"/oauth/token" and
+                metadata.get("revocation_endpoint")==issuer+"/oauth/revoke" and
+                exact_list(metadata.get("response_types_supported"),["code"]) and
+                exact_list(metadata.get("grant_types_supported"),["authorization_code","refresh_token"]) and
+                exact_list(metadata.get("code_challenge_methods_supported"),["S256"]) and
+                exact_list(metadata.get("token_endpoint_auth_methods_supported"),methods) and
+                exact_list(metadata.get("revocation_endpoint_auth_methods_supported"),methods) and
+                exact_list(metadata.get("scopes_supported"),scopes) and
+                metadata.get("authorization_response_iss_parameter_supported") is True,
+                "current public authentication mode incompatible with this rollback helper")
+        require((signed and metadata.get("client_id_metadata_document_supported") is True and
+                 metadata.get("token_endpoint_auth_signing_alg_values_supported")==["RS256"] and
+                 metadata.get("revocation_endpoint_auth_signing_alg_values_supported")==["RS256"]) or
+                (not signed and not signed_fields.intersection(metadata)),"current signed-client metadata differs from exact configured registry")
+        require(resource_status==200 and isinstance(resource,dict) and resource.get("resource")==issuer+"/mcp" and
+                resource.get("authorization_servers")==[issuer] and resource.get("bearer_methods_supported")==["header"] and
+                exact_list(resource.get("scopes_supported"),scopes),"current protected resource differs from authorization registry")
+        # Compare stable metadata after sorting only validated string arrays.
+        for key,value in (("__authorization_metadata__",metadata),("__protected_resource_metadata__",resource)):
+            selected[key]=json.dumps({name:sorted(item) if isinstance(item,list) else item
+                                      for name,item in value.items()},sort_keys=True,separators=(",",":"))
+    else:
+        require(status==404 and resource_status==404,"disabled OAuth discovery does not match current settings")
+    selected["__signed_client__"]=signed
+    return selected
+
+
+def deploy_exact(env,stage,path,manifest):
+    require(env.get("GITHUB_ACTIONS")=="true" and env.get("GITHUB_REF")=="refs/heads/main",
+            "rollback deployment is restricted to reviewed hosted CI")
+    group=f"rg-niobium-invoicing-{stage}"
+    require(env.get("AZURE_RESOURCE_GROUP")==group,"wrong rollback resource group")
+    try:
+        subscription=str(UUID(env["AZURE_SUBSCRIPTION_ID"]))
+    except (KeyError,ValueError):
+        raise custody.CustodyError("invalid rollback subscription") from None
+    location=env.get("AZURE_LOCATION","")
+    require(re.fullmatch(r"[a-z0-9]+",location),"invalid rollback Azure location")
+    # AZD local environment only. No provision, up, package, app setting
+    # mutation, backup, or historical workflow execution is performed.
+    subprocess.run(["azd","env","new",stage,"--subscription",subscription,"--location",location,"--no-prompt"],
+                   check=True,env=env)
+    subprocess.run(["azd","env","set","AZURE_RESOURCE_GROUP",group,"--environment",stage,"--no-prompt"],
+                   check=True,env=env)
+    manifest.verify_file(path)
+    subprocess.run(["azd","deploy","niobiuminvoicing","--from-package",str(path),"--environment",stage,"--no-prompt"],
+                   check=True,env=env)
+    manifest.verify_file(path)
+    delivery.await_evidence(lambda: observed_release(stage,manifest),
+                            "exact rollback package identity",seconds=600)
+
+
+def main(env,current_archive,target_archive,report,force_check):
+    result={"status":"unverified","environment":None,"phase":"selection"}
+    try:
+        selected=selection(env)
+        stage,action=selected["tier"],"check" if force_check else selected["action"]
+        require(env.get("AZURE_RESOURCE_GROUP")==f"rg-niobium-invoicing-{stage}" and
+                env.get("CUSTOM_DOMAIN_NAME",delivery.HOSTS[stage])==delivery.HOSTS[stage],"wrong reviewed rollback target")
+        env=dict(env)|{"CUSTOM_DOMAIN_NAME":delivery.HOSTS[stage]}
+        result.update(environment=stage,action=action)
+        result["phase"]="private_manifests"
+        private=custody.AzureCustody(stage,env)
+        current=manifest_from(private,read_receipt(current_archive,selected["current"]))
+        target=manifest_from(private,read_receipt(target_archive,selected["target"]))
+        result.update(current=current.source,target=target.source,currentRun=current.run,currentAttempt=current.attempt,
+                      targetRun=target.run,targetAttempt=target.attempt,packageSha256=target.sha256)
+        result["phase"]="current_compatibility"
+        before=compatible_configuration(env,current,target)
+        result["compatible"]=True
+        result["signedClient"]=before.get("__signed_client__",False)
+        result["phase"]="package_bytes"
+        with tempfile.TemporaryDirectory(prefix="verified-rollback-",dir=env["RUNNER_TEMP"]) as root:
+            downloaded=Path(root)/"target.zip"
+            private.restore_bytes(target,downloaded)
+            same=identity(current)==identity(target) and current.sha256==target.sha256
+            if not same:
+                # The presently running package remains eligible for deliberate
+                # restoration only if its own retained bytes prove exact.
+                private.restore_bytes(current,Path(root)/"current.zip")
+            result["packageBytesVerified"]=True
+            require(compatible_configuration(env,current,target)==before,"relevant current package or configuration changed during custody verification")
+            if action=="check":
+                result["status"]="compatible_verified_check"
+            elif same:
+                result["status"]="already_running"
+            else:
+                result["phase"]="deployment"
+                deploy_exact(env,stage,downloaded,target)
+                result["status"]="package_deployed"
+            if action=="rollback":
+                result["phase"]="restored_identity_and_configuration"
+                after=compatible_configuration(env,target,target)
+                require(after==before,"relevant current configuration changed during rollback")
+                result["verifiedHealth"]=True
+                # Caller must still prove the representative TEST/PROD
+                # acceptance checks; health and bytes alone are insufficient.
+                result["acceptance"]="required"
+        result["phase"]="complete"
+        return 0
+    except custody.CustodyError as error:
+        result["status"]="unverified"
+        result["reason"]=str(error)
+        return 1
+    except (SystemExit,subprocess.CalledProcessError,OSError,TypeError,ValueError,KeyError,AttributeError):
+        result["status"]="unverified"
+        result["reason"]="release selection, configuration or deployment could not be verified; inspect reviewed workflow"
+        return 1
+    finally:
+        report.parent.mkdir(parents=True,exist_ok=True)
+        report.write_text(json.dumps(result,sort_keys=True,separators=(",",":"))+"\n")
+        print(json.dumps(result,sort_keys=True,separators=(",",":")))
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--current-receipt",required=True,type=Path)
+    parser.add_argument("--target-receipt",required=True,type=Path)
+    parser.add_argument("--report",required=True,type=Path)
+    parser.add_argument("--check-only",action="store_true")
+    args=parser.parse_args()
+    raise SystemExit(main(os.environ,args.current_receipt,args.target_receipt,args.report,args.check_only))

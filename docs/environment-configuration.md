@@ -299,7 +299,10 @@ provider-owned allowlisted receipt.
 1. CI registration and reference-invoice **presence flags only**. Public
    Actions step logs may expose environment values, so no raw fixture
    coordinates, management-group values, issuer, public key or exchange
-   variables are passed to this diagnostic. It validates the actual selected
+   variables are passed to this diagnostic. The fixture flag accepts a complete
+   same-tier masked secret pair (staged private release verification) or the
+   existing complete variable pair during transition; it never prints either
+   value or combines incomplete pairs. It validates the actual selected
    tier's deployed registration structure privately, including contiguous,
    unique application GUIDs, exchange client/resource consistency, RSA public
    key format, same-tier route and absence of retired authorization setting

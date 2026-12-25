@@ -51,6 +51,15 @@ class EnvironmentSettingTests(unittest.TestCase):
                 # never project either fixture coordinate into the diagnostic.
                 self.assertEqual(1, text.count(readiness_presence), path)
                 text = text.replace(readiness_presence, "          READINESS_FIXTURE_CONFIGURED: false")
+            if path.name == "verified-release-rollback.yml":
+                # Protected PROD read-only before/after fixture checks require
+                # the exact private stored coordinates; no other job gets them.
+                for field, setting in (("READONLY_INVOICE_BILLER_ID", "TEST_INVOICE_BILLER"),
+                                       ("READONLY_INVOICE_ID", "TEST_INVOICE_ID")):
+                    projection = "          " + field + ": ${{ secrets." + setting + " }}"
+                    self.assertEqual(2, text.count(projection), path)
+                    text = text.replace(projection, "          " + field + ": masked")
+                self.assertEqual(2, text.count("run: python3 scripts/read-only-fixture.py --report artifacts/rollback-prod/"), path)
             scoped = set(re.findall(r"(?:vars|secrets)\.(?:TEST|PROD)_\w+", text))
             # The recovery scheduler's nonsecret Boolean is a separate new
             # TEST-only enable flag, never a credential or a raw fixture value.
