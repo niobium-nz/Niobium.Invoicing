@@ -363,9 +363,17 @@ class RegistrationReadinessTests(unittest.TestCase):
                 current=("test." if stage=="test" else "")+f"api.{service}.niobium.co.nz"
                 other=("test." if stage=="prod" else "")+f"api.{service}.niobium.co.nz"
                 correct=[dict(id=site,hosts=[current]),dict(id=store,table=f"https://niobium{service}std{stage}.table.core.windows.net/")]
-                with patch.object(audit,"azure",side_effect=correct):
+                with patch.object(audit,"azure",side_effect=correct) as azure:
                     audit.arm_site_and_store(service,stage,SUBSCRIPTION)
+                    self.assertEqual(azure.call_args_list[0].args, ("resource","show","--ids",site,
+                                     "--api-version","2024-11-01","--query","{id:id,hosts:properties.hostNames}"))
                 for responses in ([correct[0]|dict(hosts=[current,other]),correct[1]],
+                                  [correct[0]|dict(hosts=None),correct[1]],
+                                  [correct[0]|dict(hosts=current),correct[1]],
+                                  [correct[0]|dict(hosts=[current,None]),correct[1]],
+                                  [correct[0]|dict(id=None),correct[1]],
+                                  [correct[0],correct[1]|dict(table=None)],
+                                  [correct[0],correct[1]|dict(id=None)],
                                   [correct[0],correct[1]|dict(table="https://wrong.table.core.windows.net/")]):
                     with patch.object(audit,"azure",side_effect=responses), self.assertRaises(audit.Unverified):
                         audit.arm_site_and_store(service,stage,SUBSCRIPTION)
