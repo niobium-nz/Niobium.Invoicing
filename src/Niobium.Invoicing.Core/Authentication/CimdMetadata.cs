@@ -164,6 +164,7 @@ internal sealed class CimdUnavailableException : Exception
 /// <summary>Only validated same-origin public keys; bounded cache and single-flight rollover.</summary>
 internal sealed class CimdPublicKeyCache(HttpClient http, TimeProvider clock, TimeSpan? requestBudget = null) : IDisposable
 {
+    private static readonly string[] PrivateKeyFields = ["d", "p", "q", "dp", "dq", "qi", "oth"];
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan MinimumRefreshInterval = TimeSpan.FromSeconds(10);
     private readonly Lock gate = new();
@@ -368,7 +369,7 @@ internal sealed class CimdPublicKeyCache(HttpClient http, TimeProvider clock, Ti
             if (CimdJson.StringField(entry, "kty") != "RSA" || CimdJson.StringField(entry, "alg") != ChatGptCimd.Algorithm ||
                 (entry.TryGetProperty("use", out _) && CimdJson.StringField(entry, "use") != "sig"))
                 continue;
-            if (new[] {"d", "p", "q", "dp", "dq", "qi", "oth"}.Any(name => entry.TryGetProperty(name, out _)) ||
+            if (PrivateKeyFields.Any(name => entry.TryGetProperty(name, out _)) ||
                 entry.TryGetProperty("key_ops", out JsonElement operations) &&
                 (operations.ValueKind != JsonValueKind.Array || operations.GetArrayLength() != 1 ||
                  operations[0].ValueKind != JsonValueKind.String || operations[0].GetString() != "verify"))

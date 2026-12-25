@@ -33,6 +33,7 @@ internal interface ICimdAssertionReplayStore
 internal sealed class CimdClientAssertionValidator(
     CimdPublicKeyCache keys, ICimdAssertionReplayStore replay, TimeProvider time)
 {
+    private static readonly string[] ForbiddenHeaderFields = ["jku", "jwk", "x5u", "x5c", "crit", "b64", "enc", "cty"];
     internal const int MaximumLifetimeSeconds = 300;
     internal const int ClockSkewSeconds = 30;
     // Retain through the acceptance skew, two replicas' maximum assumed
@@ -59,7 +60,7 @@ internal sealed class CimdClientAssertionValidator(
             JsonElement h = header.RootElement, p = payload.RootElement;
             if (h.ValueKind != JsonValueKind.Object || p.ValueKind != JsonValueKind.Object ||
                 CimdJson.StringField(h, "alg") != ChatGptCimd.Algorithm ||
-                new[] { "jku", "jwk", "x5u", "x5c", "crit", "b64", "enc", "cty" }.Any(name => h.TryGetProperty(name, out _)) ||
+                ForbiddenHeaderFields.Any(name => h.TryGetProperty(name, out _)) ||
                 h.TryGetProperty("typ", out _) && CimdJson.StringField(h, "typ") is not ("JWT" or "client-authentication+jwt"))
                 return CimdAssertionResult.InvalidClient;
             string? kid = CimdJson.StringField(h, "kid");
