@@ -8,11 +8,15 @@ on:
       - 'scripts/mcp-release-compatibility.py'
       - 'scripts/test_mcp_release_compatibility.py'
       - 'global.json'
+      - 'azure.yaml'
+      - 'config/**'
+      - 'infra/**'
+      - 'scripts/deployment_identity.py'
+      - '.github/workflows/azure-deploy.yml'
       - 'src/Niobium.Invoicing.Server/**'
       - 'src/Niobium.Invoicing.Core/**'
       - 'src/Niobium.Invoicing.Contracts/**'
       - 'src/Niobium.Invoicing.Integration.Tests/McpReleaseContractTests.cs'
-      - 'src/Niobium.Invoicing.Integration.Tests/InvoiceMcpHttpTests.cs'
       - 'src/Niobium.Invoicing.Integration.Tests/*.csproj'
   workflow_dispatch:
     inputs:

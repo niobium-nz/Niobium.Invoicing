@@ -1,14 +1,17 @@
 using System.Reflection;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Moq;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Server;
+using Niobium.Platform.Identity;
 
 namespace Niobium.Invoicing.Integration.Tests;
 
@@ -69,6 +72,16 @@ public sealed class McpReleaseContractTests
         InvoiceMcp function = new(host.Services.GetRequiredService<InvoiceMcpEndpoint>(), tokens, metadata);
         JsonElement resource = ToJson(function.InvoiceMcpProtectedResource(request.Request));
         JsonElement authorization = ToJson(new InvoiceMcpOAuthDiscovery(metadata).InvoiceMcpOAuthAuthorizationServer(request.Request));
+        HttpTriggerAttribute trigger = typeof(InvoiceMcp).GetMethod(nameof(InvoiceMcp.Run))!
+            .GetParameters().Single(parameter => parameter.ParameterType == typeof(HttpRequest))
+            .GetCustomAttribute<HttpTriggerAttribute>()!;
+        Assert.IsNotNull(trigger);
+        string route = trigger.Route ?? throw new InvalidOperationException("The declared MCP route is missing.");
+        Assert.IsFalse(String.IsNullOrWhiteSpace(route));
+        string declaredRoute = "/" + route.TrimStart('/');
+        string[] declaredMethods = (trigger.Methods ?? throw new InvalidOperationException("The declared transport methods are missing."))
+            .Order(StringComparer.OrdinalIgnoreCase).Select(method => method.ToLowerInvariant()).ToArray();
+
         CollectionAssert.AreEquivalent(scopes, Strings(resource, "scopes_supported"));
         CollectionAssert.AreEquivalent(scopes, Strings(authorization, "scopes_supported"));
         Assert.AreEqual(Resource, resource.GetProperty("resource").GetString());
@@ -81,10 +94,9 @@ public sealed class McpReleaseContractTests
                 .Append(read).Order(StringComparer.Ordinal).ToArray();
             string bearer = tokens.Issue(new OAuthRedeemedCode(Client, Resource,
                 new OAuthBusinessGrant(biller, biller, group, String.Join(' ', selected)))).AccessToken;
-            (int status, string body, _) = await InvoiceMcpHttpTests.SendAsync(host, new ClaimsPrincipal(),
-                "POST", false, """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", bearer, tokens, metadata);
+            (int status, string body) = await ListToolsAsync(host, function, declaredRoute, bearer);
             Assert.AreEqual(200, status);
-            using JsonDocument reply = InvoiceMcpHttpTests.ParseMessage(body);
+            using JsonDocument reply = ParseReply(body);
             JsonElement list = reply.RootElement.GetProperty("result");
             Assert.IsTrue(!list.TryGetProperty("nextCursor", out JsonElement cursor) || cursor.ValueKind == JsonValueKind.Null,
                 "Capture every tool before publishing a contract.");
@@ -121,6 +133,8 @@ public sealed class McpReleaseContractTests
             formatVersion = 1,
             scopes,
             resourcePath = new Uri(resource.GetProperty("resource").GetString()!).PathAndQuery,
+            declaredMcpRoute = declaredRoute,
+            declaredMcpMethods = declaredMethods,
             authorization = AuthorizationProfile(authorization, resource),
             registrationProfiles = CaptureOptionalRegistrationProfiles(transactions, group, scopes),
             tools = descriptions.Select(entry => new
@@ -141,6 +155,51 @@ public sealed class McpReleaseContractTests
             using FileStream output = new(destination, FileMode.CreateNew, FileAccess.Write);
             await JsonSerializer.SerializeAsync(output, contract, new JsonSerializerOptions { WriteIndented = true });
         }
+    }
+
+    // The complete request construction, middleware invocation and JSON/SSE
+    // extraction are part of the copied immutable comparison instrument.
+    // Neither revision's unrelated test helpers own this interpretation.
+    private static async Task<(int Status, string Body)> ListToolsAsync(IHost host, InvoiceMcp function,
+        string route, string bearer)
+    {
+        using IServiceScope scope = host.Services.CreateScope();
+        using MemoryStream input = new(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""));
+        using MemoryStream output = new();
+        DefaultHttpContext request = new() { RequestServices = scope.ServiceProvider, User = new ClaimsPrincipal() };
+        request.Request.Method = HttpMethods.Post;
+        request.Request.Path = route;
+        request.Request.ContentType = "application/json";
+        request.Request.ContentLength = input.Length;
+        request.Request.Body = input;
+        request.Request.Headers.Accept = "application/json, text/event-stream";
+        request.Request.Headers["Mcp-Protocol-Version"] = "2025-11-25";
+        request.Request.Headers.Authorization = $"Bearer {bearer}";
+        request.Response.Body = output;
+        PrincipalParser parser = new(Microsoft.Extensions.Options.Options.Create(new IdentityServiceOptions
+        {
+            AccessTokenSecret = "synthetic-release-contract-signing-key-never-used-in-production",
+            AccessTokenIssuer = "synthetic-release-contract",
+            AccessTokenAudience = "synthetic-release-contract-client",
+        }));
+        Type type = typeof(PrincipalParser).Assembly.GetType("Niobium.Platform.Identity.BearerTokenMiddleware", throwOnError: true)!;
+        IMiddleware middleware = (IMiddleware)Activator.CreateInstance(type, parser)!;
+        await middleware.InvokeAsync(request, async context =>
+        {
+            IActionResult result = await function.Run(context.Request);
+            await result.ExecuteResultAsync(new ActionContext(context,
+                new Microsoft.AspNetCore.Routing.RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor()));
+        });
+        return (request.Response.StatusCode, Encoding.UTF8.GetString(output.ToArray()));
+    }
+
+    private static JsonDocument ParseReply(string body)
+    {
+        if (body.TrimStart().StartsWith('{'))
+            return JsonDocument.Parse(body);
+        string[] events = body.Split('\n').Where(line => line.StartsWith("data: {", StringComparison.Ordinal)).ToArray();
+        Assert.HasCount(1, events, "Expected one unambiguous JSON-RPC tools/list response.");
+        return JsonDocument.Parse(events[0][6..]);
     }
 
     private static object AuthorizationProfile(JsonElement authorization, JsonElement resource) => new

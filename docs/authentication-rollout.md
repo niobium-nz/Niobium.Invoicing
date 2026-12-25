@@ -275,12 +275,11 @@ manually disconnect or recreate their plugin.
    relevant pull requests, using the same synthetic SDK instrument on both
    revisions. It captures actual OAuth scope identifiers, the minimum sufficient
    grants for each tool, input/output schemas, exact issuer/endpoint identifiers,
-   authorization capabilities and opt-in client-registration profiles. A newly
+   authorization capabilities, declared Functions transport routes/methods and opt-in client-registration profiles. The copied instrument builds its own synthetic request, middleware and JSON/SSE parser rather than depending on each revision's other test helpers. Its direct route invocation does not replace deployed Functions routing, actual environment settings or ChatGPT client acceptance. A newly
    supported registration mode (including a signed CIMD profile when present)
    requires interoperability review, not automatic revocation.
    Review the linked JSON report when a breaking or not-provably-compatible
-   change is flagged; description-only and compatible additions require no
-   repeated operator maintenance. For a manual diagnosis, run the workflow on
+   change is flagged; unchanged complex schemas and description-only changes are ignored, but a change inside any complex or unknown schema context is explicitly reviewed because interacting keywords can alter previously accepted/emitted values. New operations (including reads) available to existing consent require review of data and permission meaning; additions requiring a new permission do not silently expand an existing grant. Proven compatible additions require no repeated operator maintenance. For a manual diagnosis, run the workflow on
    main (previous first-parent release automatically), or provide an explicit
    ancestor SHA to compare a particular revision. Reports are versioned by
    source commit, use fictional identities and never contain real client
