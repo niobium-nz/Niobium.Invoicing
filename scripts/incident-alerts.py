@@ -16,7 +16,7 @@ PHASES = {"plan", "enable", "disable"}
 POLICY = {
     "deadletter": ("PT5M", [("deadletter", "DeadletteredMessages", "GreaterThan", "Maximum")]),
     "stalled": ("PT15M", [("backlog", "ActiveMessages", "GreaterThan", "Minimum"),
-                         ("completion", "CompletedMessages", "LessThanOrEqual", "Total")]),
+                         ("completion", "CompleteMessage", "LessThanOrEqual", "Total")]),
 }
 
 
@@ -124,12 +124,18 @@ def main(env):
         stage, action, group, broker, rules = select(env)
         before = existing(group, stage, broker, rules)
         enable = action != "disable"  # plan previews the explicit enable operation.
+        desired = {suffix: enable if enable or current is not None else None for suffix, current in before.items()}
+        selected = {suffix: resource for suffix, resource in rules.items() if desired[suffix] is not None}
         template = Path(__file__).resolve().parents[1] / "infra" / "incident-alerts.bicep"
         params = ["--resource-group", group, "--template-file", str(template),
-                  "--parameters", f"environmentName={stage}", f"enabled={str(enable).lower()}"]
+                  "--parameters", f"environmentName={stage}", f"enabled={str(enable).lower()}",
+                  f"deployDeadletter={str('deadletter' in selected).lower()}",
+                  f"deployStalled={str('stalled' in selected).lower()}"]
+        # ARM only distinguishes Modify/NoChange under FullResourcePayloads;
+        # project to IDs and change kinds before Python receives the result.
         delta = planned_changes(azure("deployment", "group", "what-if", *params, "--no-pretty-print",
-                                      "--result-format", "ResourceIdOnly", "--query",
-                                      "changes[].{changeType:changeType,resourceId:resourceId}"), rules)
+                                      "--result-format", "FullResourcePayloads", "--query",
+                                      "changes[].{changeType:changeType,resourceId:resourceId}"), selected) if selected else {}
         receipt = {"environment": stage, "action": action, "previousEnabled": before,
                    "planned": delta, "enabledIfApplied": enable, "actionGroups": 0,
                    "metricTimeSeries": 3}
@@ -139,11 +145,15 @@ def main(env):
         # An external edit between planning and apply would be overwritten.
         # Re-read the exact known rules immediately and refuse changed settings.
         require(existing(group, stage, broker, rules) == before, "alert settings changed since plan")
+        if before == desired and all(change == "NoChange" for change in delta.values()):
+            receipt["verifiedEnabled"] = before
+            print(json.dumps(receipt, separators=(",", ":")))
+            return 0
         create = azure("deployment", "group", "create", *params, "--mode", "Incremental",
                        "--name", "invoicing-incident-alerts-v1", "--query", "properties.provisioningState")
         require(create == "Succeeded", "alert ARM deployment did not prove success")
         after = existing(group, stage, broker, rules)
-        require(all(value is enable for value in after.values()), "alert readback differs from requested action")
+        require(after == desired, "alert readback differs from requested action")
         receipt["verifiedEnabled"] = after
         print(json.dumps(receipt, separators=(",", ":")))
         return 0

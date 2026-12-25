@@ -80,6 +80,30 @@ class IncidentDiagnosticsTests(unittest.TestCase):
         with self.assertRaises(diag.Unverified):
             diag.parse_platform_series(rows,"ActiveMessages","Minimum",start,end)
 
+    def test_completion_metric_uses_exact_provider_contract(self):
+        start,end=diag.broker_window(NOW)
+        rows=[{"name":{"value":"CompleteMessage"},"timeseries":[{"metadatavalues":[{"name":{"value":"EntityName"},"value":"issueinvoicecommand"}],
+              "data":[{"timeStamp":diag.iso(start+timedelta(minutes=i)),"total":0} for i in range(15)]}]}]
+        with patch.object(diag,"azure",return_value=rows) as azure:
+            self.assertEqual(15,len(diag.broker_metric("test",SUB,"CompleteMessage","Total",start,end)))
+            self.assertIn("--metric",azure.call_args.args)
+            self.assertEqual("CompleteMessage",azure.call_args.args[azure.call_args.args.index("--metric")+1])
+            with self.assertRaises(diag.Unverified):
+                diag.broker_metric("test",SUB,"CompletedMessages","Total",start,end)
+            self.assertEqual(1,azure.call_count)
+
+    def test_application_query_refuses_partial_or_ambiguous_success(self):
+        component={"id":f"/subscriptions/{SUB}/resourceGroups/rg-niobium-invoicing-test/providers/Microsoft.Insights/components/niobiuminvoicing-appi-test","app":str(uuid4())}
+        rows=[[diag.iso(START),1,5,1,0,0]]
+        with patch.object(diag,"azure",side_effect=[component,dict(errorCode=None,tableCount=1,rows=rows)]) as azure:
+            self.assertEqual(1,len(diag.processing_bins("test",SUB,START,END)))
+            self.assertIn("errorCode:error.code",azure.call_args.args[-1])
+        for bad in (dict(errorCode="PartialError",tableCount=1,rows=rows),dict(errorCode=None,tableCount=2,rows=rows),
+                    dict(errorCode=None,tableCount=0,rows=None)):
+            with patch.object(diag,"azure",side_effect=[component,bad]):
+                with self.assertRaises(diag.Unverified):
+                    diag.processing_bins("test",SUB,START,END)
+
     def test_selected_subscription_and_tenant_before_any_other_read(self):
         env=dict(DIAGNOSTIC_ENVIRONMENT="test",DIAGNOSTIC_SUBSCRIPTION_ID=SUB,DIAGNOSTIC_TENANT_ID=TENANT)
         with patch.object(diag,"azure",return_value={"id":SUB,"tenant":TENANT}) as azure:

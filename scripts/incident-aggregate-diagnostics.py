@@ -181,7 +181,7 @@ def parse_platform_series(metrics,metric,aggregation,start,end):
 
 
 def broker_metric(stage,subscription,metric,aggregation,start,end):
-    require((metric,aggregation) in (("ActiveMessages","Minimum"),("CompletedMessages","Total")),
+    require((metric,aggregation) in (("ActiveMessages","Minimum"),("CompleteMessage","Total")),
             "unsupported incident platform metric")
     ns=f"/subscriptions/{subscription}/resourceGroups/rg-niobium-invoicing-{stage}/providers/Microsoft.ServiceBus/namespaces/niobiuminvoicing-sb-{stage}"
     raw=azure("monitor","metrics","list","--resource",ns,"--metric",metric,"--aggregation",aggregation,
@@ -202,8 +202,11 @@ def processing_bins(stage,subscription,start,end):
     # settings to assert exporter equality; missing/wrong-route telemetry
     # remains unverified. The deployed TEST suite verifies the actual destination.
     url=f"https://api.applicationinsights.io/v1/apps/{UUID(selected['app'])}/query?"+urlencode({"query":metric_query(stage,start,end)})
-    rows=azure("rest","--method","get","--resource","https://api.applicationinsights.io","--url",url,"--query","tables[0].rows")
-    return parse_bins(rows,start,end)
+    response=azure("rest","--method","get","--resource","https://api.applicationinsights.io","--url",url,
+                   "--query","{errorCode:error.code,tableCount:length(tables || `[]`),rows:tables[0].rows}")
+    require(isinstance(response,dict) and response.get("errorCode") is None and response.get("tableCount")==1,
+            "application telemetry result incomplete or ambiguous")
+    return parse_bins(response["rows"],start,end)
 
 
 def main(env):
@@ -222,7 +225,7 @@ def main(env):
         for phase,action in (("broker",lambda:queue_snapshot(stage,subscription)),
                              ("processing_telemetry",lambda:processing_bins(stage,subscription,start,end)),
                              ("active_broker_metric",lambda:broker_metric(stage,subscription,"ActiveMessages","Minimum",broker_start,broker_end)),
-                             ("completion_broker_metric",lambda:broker_metric(stage,subscription,"CompletedMessages","Total",broker_start,broker_end))):
+                             ("completion_broker_metric",lambda:broker_metric(stage,subscription,"CompleteMessage","Total",broker_start,broker_end))):
             try:
                 value=action()
                 if phase=="broker": queue=value
