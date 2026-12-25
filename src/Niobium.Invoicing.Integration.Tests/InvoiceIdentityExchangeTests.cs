@@ -370,7 +370,7 @@ public sealed partial class InvoiceIdentityExchangeTests
         public KeyValuePair<string, string>[]? IssuedClaims { get; private set; }
         public bool NextCalled { get; private set; }
 
-        public Fixture(IAzureTableClientFactory? roleStore = null)
+        public Fixture(IAzureTableClientFactory? roleStore = null, bool includeIncidentDescriptor = false)
         {
             IdentityServiceOptions options = new()
             {
@@ -412,6 +412,8 @@ public sealed partial class InvoiceIdentityExchangeTests
                 .AddSingleton(Parser).AddSingleton(Builder.Object).AddSingleton(Registration.Object)
                 .AddSingleton(Descriptor.Object).AddTransient(typeof(Lazy<>), typeof(LazyWrapper<>))
                 .AddInvoicingTokenExchange();
+            if (includeIncidentDescriptor)
+                registrations.AddSingleton<IEntitlementDescriptor, InvoiceOperationsEntitlementDescriptor>();
             if (roleStore == null)
             {
                 registrations.AddSingleton(RoleReads);

@@ -17,6 +17,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="OperationsPage/index.html" LogicalName="Niobium.Invoicing.OperationsPage.html" />
+    <EmbeddedResource Include="OperationsPage/page.js" LogicalName="Niobium.Invoicing.OperationsPage.js" />
+    <EmbeddedResource Include="OperationsPage/page.css" LogicalName="Niobium.Invoicing.OperationsPage.css" />
     <EmbeddedResource Include="profile-environments.json" LogicalName="Niobium.Invoicing.ProfileEnvironments" />
     <None Update="host.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -39,6 +42,7 @@
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.1.0" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
     <PackageReference Include="Niobium.Platform.Functions" Version="5.0.0" />
+    <PackageReference Include="Niobium.Channel.Identity" Version="5.0.120" />
     <PackageReference Include="Niobium.Platform.Identity" Version="5.0.120" />
     <PackageReference Include="Niobium.Platform.StorageTable" Version="5.0.120" />
     <PackageReference Include="Niobium.Platform.ServiceBus" Version="5.0.120" />
@@ -51,6 +55,9 @@
 
   <ItemGroup>
     <AssemblyMetadata Include="Commit" Value="$(SourceRevisionId)" />
+    <AssemblyMetadata Include="ReleaseRun" Value="$(GITHUB_RUN_ID)" Condition="'$(GITHUB_RUN_ID)' != ''" />
+    <AssemblyMetadata Include="ReleaseAttempt" Value="$(GITHUB_RUN_ATTEMPT)" Condition="'$(GITHUB_RUN_ATTEMPT)' != ''" />
+    <AssemblyMetadata Include="ReleasePublisher" Value="$(RELEASE_PUBLISHER_SHA)" Condition="'$(RELEASE_PUBLISHER_SHA)' != ''" />
   </ItemGroup>
 
 </Project>
