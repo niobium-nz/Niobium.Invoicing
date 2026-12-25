@@ -1,0 +1,130 @@
+name: Invoice aggregate incident diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Existing tier (no invoice identifiers or tokens)
+        type: choice
+        required: true
+        default: test
+        options: [test, prod]
+      minutes:
+        description: Complete telemetry lookback in minutes
+        type: choice
+        required: true
+        default: '30'
+        options: ['30', '60']
+  workflow_run:
+    workflows: ["Azure Deployment"]
+    types: [completed]
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/invoice-incident-diagnostics.yml
+      - scripts/incident-aggregate-diagnostics.py
+      - scripts/test_incident_aggregate_diagnostics.py
+      - scripts/incident-diagnostic-source.cjs
+      - scripts/incident-diagnostic-source.test.cjs
+
+permissions: {}
+
+jobs:
+  contract:
+    name: Verify aggregate diagnostic contract without Azure
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --test scripts/incident-diagnostic-source.test.cjs
+          python3 -m unittest discover -s scripts -p 'test_incident_aggregate_diagnostics.py'
+
+  select:
+    name: Select the reviewed aggregate diagnostic
+    needs: contract
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main' && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tier: ${{ steps.source.outputs.tier }}
+      minutes: ${{ steps.source.outputs.minutes }}
+      trigger: ${{ steps.source.outputs.trigger }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/github-script@v8
+        id: source
+        with:
+          script: |
+            const target = await require('./scripts/incident-diagnostic-source.cjs').selectIncident({github,context});
+            if (!target) {
+              core.notice("No exact deployed failure signal; no Azure inspection.");
+              return;
+            }
+            for (const key of ["tier","minutes","trigger"]) core.setOutput(key,target[key]);
+
+  diagnose:
+    name: Inspect current aggregate queue and telemetry
+    needs: select
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main' && (needs.select.outputs.tier == 'test' || needs.select.outputs.tier == 'prod')
+    runs-on: ubuntu-latest
+    environment: ${{ needs.select.outputs.tier }}
+    concurrency:
+      group: invoice-aggregate-incident-${{ needs.select.outputs.tier }}
+      cancel-in-progress: false
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Recheck reviewed main
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {data:main}=await github.rest.repos.getBranch({...context.repo,branch:"main"});
+            if(main.commit.sha!==context.sha) core.setFailed("Reviewed main changed while queued.");
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Inspect only bounded numeric aggregates and broker counts
+        env:
+          DIAGNOSTIC_ENVIRONMENT: ${{ needs.select.outputs.tier }}
+          DIAGNOSTIC_MINUTES: ${{ needs.select.outputs.minutes }}
+          DIAGNOSTIC_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          DIAGNOSTIC_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          set -o pipefail
+          python3 scripts/incident-aggregate-diagnostics.py | tee "$RUNNER_TEMP/aggregate-incident.json"
+      - name: Display sanitized diagnostic
+        if: always()
+        env:
+          TRIGGER: ${{ needs.select.outputs.trigger }}
+        run: |
+          if [[ -f "$RUNNER_TEMP/aggregate-incident.json" ]]; then
+            {
+              printf '%s\n' '### Aggregate incident diagnostic' "Trigger: $TRIGGER" ' ```json'
+              cat "$RUNNER_TEMP/aggregate-incident.json"
+              printf '%s\n' ' ```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
