@@ -1,9 +1,6 @@
 name: PR readiness
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review]
   workflow_run:
     workflows: [Azure Deployment]
     types: [completed]

@@ -1,0 +1,100 @@
+name: Environment no-deployment contract
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Existing environment whose non-deployment mode should be checked
+        type: choice
+        options: [test, prod]
+        default: test
+  push:
+    branches: [main]
+    paths: ['.github/workflows/environment-no-deployment-contract.yml']
+
+permissions: {}
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.environment == 'prod' && 'production-deploy' || 'test-deploy' }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  before:
+    name: Read native deployment history before the no-op probe
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      deployments: read
+    outputs:
+      tier: ${{ steps.history.outputs.tier }}
+      snapshot: ${{ steps.history.outputs.snapshot }}
+    steps:
+      - uses: actions/github-script@v8
+        id: history
+        env:
+          SELECTED_TIER: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'test' }}
+        with:
+          script: |
+            const {data:main}=await github.rest.repos.getBranch({...context.repo,branch:'main'});
+            if(main.commit.sha!==context.sha||!['test','prod'].includes(process.env.SELECTED_TIER))
+              throw new Error('The no-deployment probe requires exact current main and an existing tier.');
+            const tier=process.env.SELECTED_TIER;
+            const {data:rows}=await github.rest.repos.listDeployments({...context.repo,environment:tier,per_page:30});
+            const history=rows.map(r=>[r.id,r.sha,r.environment]).sort((a,b)=>b[0]-a[0]);
+            const activeStatus=[];
+            for(const [id] of history.slice(0,5)){
+              const {data:statuses}=await github.rest.repos.listDeploymentStatuses({...context.repo,deployment_id:id,per_page:1});
+              const status=statuses[0];
+              activeStatus.push([id,status?.id??null,status?.state??null]);
+            }
+            const snapshot={history,activeStatus};
+            if(history.some(([id,sha,environment])=>!Number.isSafeInteger(id)||!(/^[a-f0-9]{40}$/.test(sha))||environment!==tier))
+              throw new Error('Native deployment history could not be verified.');
+            core.setOutput('tier',tier);
+            core.setOutput('snapshot',JSON.stringify(snapshot));
+
+  probe:
+    name: Use protected environment without creating a deployment
+    needs: before
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment:
+      name: ${{ needs.before.outputs.tier }}
+      deployment: false
+    permissions: {}
+    steps:
+      - name: No-op (no checkout, no environment values, no cloud identity)
+        run: echo 'Environment-bound non-deployment job executed.'
+
+  after:
+    name: Verify native deployment history was not changed by the probe
+    needs: [before, probe]
+    if: always() && needs.before.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      deployments: read
+    steps:
+      - uses: actions/github-script@v8
+        env:
+          SELECTED_TIER: ${{ needs.before.outputs.tier }}
+          BEFORE: ${{ needs.before.outputs.snapshot }}
+          PROBE_RESULT: ${{ needs.probe.result }}
+        with:
+          script: |
+            if(process.env.PROBE_RESULT!=='success')throw new Error('No-deployment environment probe did not execute; check environment rule compatibility.');
+            const tier=process.env.SELECTED_TIER;
+            const {data:rows}=await github.rest.repos.listDeployments({...context.repo,environment:tier,per_page:30});
+            const history=rows.map(r=>[r.id,r.sha,r.environment]).sort((a,b)=>b[0]-a[0]);
+            const activeStatus=[];
+            for(const [id] of history.slice(0,5)){
+              const {data:statuses}=await github.rest.repos.listDeploymentStatuses({...context.repo,deployment_id:id,per_page:1});
+              const status=statuses[0];
+              activeStatus.push([id,status?.id??null,status?.state??null]);
+            }
+            const snapshot={history,activeStatus};
+            if(JSON.stringify(snapshot)!==process.env.BEFORE)
+              throw new Error('Native deployment history changed; cannot prove the no-op did not create a record.');
+            core.notice('Verified environment-bound no-op with unchanged native deployment history.');
