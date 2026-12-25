@@ -21,7 +21,7 @@ namespace Niobium.Invoicing.Operations;
 internal static class Program
 {
     private const int MaximumPolicyBytes = 64 * 1024;
-    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -30,7 +30,6 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
-        if (args is ["diagnose-invoice"]) return await InvoiceIncidentCommand.RunAsync();
         if (args is not ["inspect"] && args is not ["revoke"])
         {
             Console.WriteLine("{\"status\":\"invalid_operation\"}");
@@ -43,13 +42,13 @@ internal static class Program
         string stage = "unknown";
         try
         {
-            Policy policy = await ReadInputAsync<Policy>(stop.Token);
+            Policy policy = await ReadPolicyAsync(stop.Token);
             policy.Validate();
             stage = policy.Stage;
             // This is an additional release-identity fence. The trusted workflow
             // separately verifies the complete effective client and signing-key
             // reference policy. A health result alone is not permission to revoke.
-            await RequireDeployedRevision(policy.Issuer, policy.ExpectedCommit, stop.Token);
+            await RequireDeployedRevision(policy, stop.Token);
             byte[] signingKey = Convert.FromBase64String(policy.SigningKey);
             InvoiceMcpOAuthTokenService tokens;
             try
@@ -75,7 +74,7 @@ internal static class Program
             // A concurrent non-workflow settings or deployment edit invalidates
             // the overall result; any already committed conditional revocations
             // are reflected by the aggregate report instead of hidden.
-            await RequireDeployedRevision(policy.Issuer, policy.ExpectedCommit, stop.Token);
+            await RequireDeployedRevision(policy, stop.Token);
             bool complete = report.Complete && report.Failed == 0;
             Console.WriteLine(JsonSerializer.Serialize(new {
                 status = complete ? "completed" : "incomplete", stage, operation = args[0], report,
@@ -107,7 +106,7 @@ internal static class Program
         return 1;
     }
 
-    internal static async Task<T> ReadInputAsync<T>(CancellationToken cancellationToken) where T : class
+    private static async Task<Policy> ReadPolicyAsync(CancellationToken cancellationToken)
     {
         using Stream source = Console.OpenStandardInput();
         byte[] buffer = new byte[MaximumPolicyBytes + 1];
@@ -120,14 +119,12 @@ internal static class Program
                 if (read == 0) break;
                 count += read;
             }
-            return ParseInput<T>(buffer.AsMemory(0,count));
+            return ParsePolicy(buffer.AsMemory(0,count));
         }
         finally { CryptographicOperations.ZeroMemory(buffer); }
     }
 
-    internal static Policy ParsePolicy(ReadOnlyMemory<byte> input) => ParseInput<Policy>(input);
-
-    internal static T ParseInput<T>(ReadOnlyMemory<byte> input) where T : class
+    internal static Policy ParsePolicy(ReadOnlyMemory<byte> input)
     {
         if (input.Length == 0 || input.Length > MaximumPolicyBytes)
             throw new InvalidDataException("Invalid policy size.");
@@ -137,7 +134,7 @@ internal static class Program
         if (document.RootElement.ValueKind != JsonValueKind.Object ||
             HasDuplicateProperties(document.RootElement))
             throw new InvalidDataException("Invalid policy shape.");
-        return document.RootElement.Deserialize<T>(Json) ?? throw new InvalidDataException("Missing policy.");
+        return document.RootElement.Deserialize<Policy>(Json) ?? throw new InvalidDataException("Missing policy.");
     }
 
     private static bool HasDuplicateProperties(JsonElement item)
@@ -158,14 +155,14 @@ internal static class Program
         return false;
     }
 
-    internal static async Task RequireDeployedRevision(string issuer, string expectedCommit, CancellationToken cancellationToken)
+    private static async Task RequireDeployedRevision(Policy policy,CancellationToken cancellationToken)
     {
         using CancellationTokenSource readBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         readBudget.CancelAfter(TimeSpan.FromSeconds(15));
         CancellationToken bounded = readBudget.Token;
         using HttpClient http = new(new HttpClientHandler {AllowAutoRedirect=false})
             {Timeout=TimeSpan.FromSeconds(15)};
-        using HttpRequestMessage request = new(HttpMethod.Get,issuer+"/health");
+        using HttpRequestMessage request = new(HttpMethod.Get,policy.Issuer+"/health");
         request.Headers.CacheControl = new() { NoCache=true };
         using HttpResponseMessage response = await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,bounded);
         if (response.StatusCode!=HttpStatusCode.OK)
@@ -183,7 +180,7 @@ internal static class Program
         using JsonDocument document=JsonDocument.Parse(body.AsMemory(0,count));
         JsonElement root=document.RootElement;
         if(root.GetProperty("status").GetString()!="ready" ||
-           root.GetProperty("commit").GetString()!=expectedCommit ||
+           root.GetProperty("commit").GetString()!=policy.ExpectedCommit ||
            root.GetProperty("billeeWireVersion").GetInt32()!=2 ||
            root.GetProperty("privatePersistenceVersion").GetInt32()!=1)
             throw new InvalidDataException("The selected deployment revision is unverified.");

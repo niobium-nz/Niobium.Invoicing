@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Operations · Niobium Invoicing</title>
+<link rel="stylesheet" href="/operations/page.css">
+<script defer src="/operations/page.js"></script>
+</head>
+<body>
+<main>
+<header><p class="eyebrow">NIOBIUM INVOICING</p><h1>Invoice operations</h1><p>Read-only incident diagnosis for authorized operators.</p></header>
+<p id="message" role="status" aria-live="polite">Loading…</p>
+<section id="login" hidden>
+<h2>Sign in</h2>
+<label for="application">Management group</label><select id="application" form="challenge" required></select>
+<form id="challenge">
+<label for="email">Work email</label><input id="email" type="email" autocomplete="email" maxlength="50" required>
+<button type="submit">Request sign-in code</button>
+</form>
+<form id="verification" hidden>
+<label for="code">Eight-digit verification code</label><input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" minlength="8" maxlength="8" pattern="[0-9]{8}" required>
+<button type="submit">Sign in</button><button type="button" id="cancel" class="secondary">Start over</button>
+</form>
+</section>
+<section id="diagnosis" hidden>
+<h2>Inspect an incident</h2><p>The management group is taken from your verified session. This page never retries, issues, settles, or sends an invoice.</p>
+<form id="inspect">
+<label for="reference">Exact invoice or issue operation reference</label>
+<input id="reference" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="38" maxlength="80" required aria-describedby="reference-help">
+<p id="reference-help">Use invoice ID@biller ID or operation ID@biller ID. Do not enter a name or email address.</p>
+<button type="submit">Inspect</button><button type="button" id="signout" class="secondary">Sign out</button>
+</form>
+<div id="result" hidden><h3>Diagnosis</h3><dl id="report"></dl></div>
+</section>
+</main>
+</body></html>

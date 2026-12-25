@@ -46,6 +46,7 @@ namespace Niobium.Invoicing.Server
             builder.AddCore();
             builder.Services.AddInvoiceMcp();
             builder.Services.AddInvoiceQueueTelemetry(builder.Configuration);
+            builder.Services.AddInvoiceOperations();
             builder.AddInvoicing(builder.Configuration.GetSection(nameof(BillingOptions)).Bind);
             return builder;
         }
