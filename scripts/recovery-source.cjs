@@ -225,7 +225,7 @@ async function pendingRecovery({github,context,knownCapture='',currentAttempt=1,
         // Absence of job/steps is not evidence after runner loss.
         if(knownCapture===key) {
           const step=capture?.steps?.find(s=>s.name==="Capture a private recovery copy and handoff");
-          if(completedStep(capture,"Claim exact durable synthetic recovery admission")&&step?.conclusion==="skipped")
+          if(step?.status==="completed"&&step.conclusion==="skipped")
             return {status:"closed",original:key};
           unresolved.push(key);
         }

@@ -81,8 +81,9 @@ the first durable admission, inspect existing rehearsal history; any unknown
 original discovered by the bounded legacy scan is durably claimed before
 further work. Each exact capture checks repository, workflow path, ancestry,
 run/attempt, completed capture/cutoff steps and immutable artifact digest.
-If an admission was written but the reviewed actual capture step was explicitly
-skipped, it can be completed without guessing any private records. Missing job
+If the durable admission was written but the reviewed actual capture step was explicitly
+completed/skipped, it can be completed even if the claim acknowledgement was lost,
+without guessing any private records. Missing job
 or step metadata is uncertainty, not proof of no capture. A failed/cancelled job
 with a validated cutoff can still perform its own guarded cleanup even if the
 public artifact upload failed.

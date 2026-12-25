@@ -169,6 +169,16 @@ test("known durable admission permits retirement only on explicit skipped captur
     {name:"Capture a private recovery copy and handoff",status:"completed",conclusion:"skipped",started_at:"2026-12-23T01:02:00Z"}
   ]}});
   assert.deepEqual(await pendingRecovery({...skipped,knownCapture:"234-1"}),{status:"closed",original:"234-1"});
+  const lostAcknowledgement=pending({capture:{steps:[
+    {name:"Claim exact durable synthetic recovery admission",status:"completed",conclusion:"failure"},
+    {name:"Capture a private recovery copy and handoff",status:"completed",conclusion:"skipped"}
+  ]}});
+  assert.deepEqual(await pendingRecovery({...lostAcknowledgement,knownCapture:"234-1"}),{status:"closed",original:"234-1"});
+  const ambiguous=pending({capture:{steps:[
+    {name:"Claim exact durable synthetic recovery admission",status:"completed",conclusion:"failure"},
+    {name:"Capture a private recovery copy and handoff",status:"queued",conclusion:"skipped"}
+  ]}});
+  assert.equal((await pendingRecovery({...ambiguous,knownCapture:"234-1"})).status,"unverified_capture");
 });
 test("active original takes precedence over a request to rescue unrelated history",async()=>{
   const f=pending({event:"workflow_dispatch",input:"999-1"});
