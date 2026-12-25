@@ -447,3 +447,22 @@ test('publishing rechecks the exact run and publisher even after preparation suc
     await assert.rejects(verifyTestRun(input));
   }
 });
+
+test('exact source-only reviewed promotion deferral is pending, never success', async () => {
+  const input=fixture();
+  input.state.jobs=[
+    {name:'Build and local tests',conclusion:'success'},
+    {name:'Defer non-ready TEST promotion',conclusion:'success'},
+    ...['Prepare TEST OAuth on reviewed main','Publish the approved TEST revision','Deploy test and run integration',
+       'Verify trusted deployed integration'].map(name=>({name,conclusion:'skipped'}))];
+  await readiness(input);
+  assert.deepEqual(input.state.statuses.map(s=>s.state),['pending']);
+  await assert.rejects(testedRun(input.github,'owner','repo','head',trustedSha),/promotion is deferred/);
+  const superseded=fixture();superseded.state.jobs=input.state.jobs;
+  superseded.state.runSnapshots.push(run,{...run,run_attempt:2});
+  await readiness(superseded);
+  assert.deepEqual(superseded.state.statuses,[]);
+  const wrong=fixture();wrong.state.jobs=input.state.jobs.map(j=>j.name==='Deploy test and run integration'?{...j,conclusion:'failure'}:j);
+  await assert.rejects(readiness(wrong));
+  assert.deepEqual(wrong.state.statuses.map(s=>s.state),['failure']);
+});

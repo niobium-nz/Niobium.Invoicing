@@ -33,6 +33,9 @@ concurrency:
 env:
   buildVersion: '${{ vars.MAJOR_VERSION }}.${{ vars.MINOR_VERSION }}.${{ github.run_number }}'
   SourceRevisionId: '${{ github.event.pull_request.merge_commit_sha || github.sha }}'
+  REVIEWED_TEST_PROMOTION_ENABLED: ${{ vars.REVIEWED_TEST_PROMOTION_ENABLED }}
+  REVIEWED_TEST_PROMOTION_APP_ACTOR: ${{ vars.REVIEWED_TEST_PROMOTION_APP_ACTOR }}
+  REVIEWED_TEST_PROMOTION_APP_CLIENT_ID: ${{ vars.REVIEWED_TEST_PROMOTION_APP_CLIENT_ID }}
 
 jobs:
   admit:
@@ -41,6 +44,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     outputs:
       admitted: ${{ steps.admission.outputs.admitted }}
     steps:
@@ -54,7 +59,8 @@ jobs:
           script: |
             const trustedSha = (await exec.getExecOutput('git', ['rev-parse', 'HEAD'])).stdout.trim();
             const result = await require('./scripts/test-publisher.cjs').preflightFeaturePush({
-              github, context, trustedSha, triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR
+              github, context, trustedSha, triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR,
+              promotionEnabled: process.env.REVIEWED_TEST_PROMOTION_ENABLED === "true", promotionActor: process.env.REVIEWED_TEST_PROMOTION_APP_ACTOR
             });
             core.setOutput('admitted', result.admitted ? 'true' : 'false');
             core.notice('TEST admission: ' + result.reason);
@@ -87,7 +93,7 @@ jobs:
           dotnet build src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --no-restore --nologo
       - name: Delivery policy tests
         run: |
-          node --test scripts/delivery-policy.test.cjs scripts/test-publisher-preflight.test.cjs scripts/reviewed-manual-release.test.cjs scripts/rollback-source.test.cjs
+          node --test scripts/delivery-policy.test.cjs scripts/test-publisher-preflight.test.cjs scripts/test-promotion.test.cjs scripts/reviewed-manual-release.test.cjs scripts/rollback-source.test.cjs
           python -m unittest discover -s scripts -p "test_*.py"
       - name: Unit tests with coverage
         run: dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --results-directory artifacts/unit
@@ -109,7 +115,13 @@ jobs:
     needs: verify
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      deployments: read
     outputs:
+      promotion: ${{ steps.source.outputs.promotion }}
       main: ${{ steps.source.outputs.sha }}
       wire-version: ${{ steps.source.outputs.wire-version }}
     steps:
@@ -123,8 +135,33 @@ jobs:
           script: |
             const trustedSha = (await exec.getExecOutput('git', ['rev-parse', 'HEAD'])).stdout.trim();
             await require('./scripts/test-publisher.cjs').authorizePublisher({
-              github, context, trustedSha, triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR
+              github, context, trustedSha, triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR,
+              promotionEnabled: process.env.REVIEWED_TEST_PROMOTION_ENABLED === "true", promotionActor: process.env.REVIEWED_TEST_PROMOTION_APP_ACTOR
             });
+            // Public local tests have completed. In the opt-in reviewed promotion
+            // mode, never displace an approved active exact candidate before
+            // its immutable-main completion controller has had its merge slot.
+            let promotion=true;
+            if(process.env.REVIEWED_TEST_PROMOTION_ENABLED==='true') {
+              if(!/^[a-z0-9-]+\[bot\]$/.test(process.env.REVIEWED_TEST_PROMOTION_APP_ACTOR||'') ||
+                 !process.env.REVIEWED_TEST_PROMOTION_APP_CLIENT_ID)
+                throw new Error('Configure the exact repository-scoped promotion App first.');
+              const gate=require('./scripts/test-promotion.cjs');
+              const ready=await gate.reviewReadyCandidate({github,context,trustedSha});
+              promotion=ready.admitted;
+              core.notice('Review-ready TEST admission: '+ready.reason);
+              if(promotion) {
+                const readHealth=async()=>(await exec.getExecOutput('python3',['-c',
+                  "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
+                ],{silent:true})).stdout.trim();
+                const prior=await gate.priorPromotionReservation({github,context,trustedSha,readHealth});
+                if(prior) {
+                  promotion=false;
+                  core.notice('Preserving exact approved active candidate PR #'+prior.pr+' for its native merge.');
+                }
+              }
+            }
+            core.setOutput('promotion',promotion?'true':'false');
             // The candidate's static manifest is read at the authenticated immutable SHA.
             // It is data only, and the schema is exact; no feature code runs here.
             let manifest;
@@ -144,15 +181,25 @@ jobs:
             core.setOutput('wire-version', manifest === undefined ? '1' : '2');
             core.setOutput('sha', trustedSha);
 
+  defer-promotion:
+    name: Defer non-ready TEST promotion
+    needs: publisher
+    if: github.event_name == 'push' && needs.publisher.outputs.promotion == 'false'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'Public build completed; exact reviewed TEST promotion is deferred. No Azure job starts.'
+
   prepare:
     name: Prepare TEST OAuth on reviewed main
     needs: publisher
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && needs.publisher.outputs.promotion == 'true'
     runs-on: ubuntu-latest
     environment: test
     permissions:
       contents: read
       actions: read
+      pull-requests: read
       id-token: write
     outputs:
       publisher-fingerprint: ${{ steps.principals.outputs.fingerprint }}
@@ -185,7 +232,8 @@ jobs:
           script: |
             await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
-              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
+              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY,
+              promotionEnabled: process.env.REVIEWED_TEST_PROMOTION_ENABLED === "true", promotionActor: process.env.REVIEWED_TEST_PROMOTION_APP_ACTOR
             });
       - name: Record the shared TEST Azure identity
         id: principals
@@ -250,6 +298,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
       id-token: write
     env:
       AZURE_ENV_NAME: test
@@ -291,7 +340,8 @@ jobs:
           script: |
             await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
-              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
+              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY,
+              promotionEnabled: process.env.REVIEWED_TEST_PROMOTION_ENABLED === "true", promotionActor: process.env.REVIEWED_TEST_PROMOTION_APP_ACTOR
             });
       - &check_test_publisher
         name: Check the protected TEST publisher before Azure login
@@ -387,6 +437,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
       id-token: write
     env:
       AZURE_ENV_NAME: test
@@ -405,7 +456,8 @@ jobs:
           script: |
             await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
-              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
+              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY,
+              promotionEnabled: process.env.REVIEWED_TEST_PROMOTION_ENABLED === "true", promotionActor: process.env.REVIEWED_TEST_PROMOTION_APP_ACTOR
             });
       - *check_test_publisher
       - uses: actions/checkout@v4
@@ -476,6 +528,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
       id-token: write
     env:
       AZURE_ENV_NAME: test
@@ -507,7 +560,8 @@ jobs:
           script: |
             await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
-              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY
+              triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY,
+              promotionEnabled: process.env.REVIEWED_TEST_PROMOTION_ENABLED === "true", promotionActor: process.env.REVIEWED_TEST_PROMOTION_APP_ACTOR
             });
       - *check_test_publisher
       - name: Confirm the interactive client secret still matches the prepared registration

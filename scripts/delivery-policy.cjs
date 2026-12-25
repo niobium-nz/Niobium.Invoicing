@@ -11,6 +11,7 @@ const PIPELINE_FILES = [
   'scripts/report-storage-recovery.py',
   'scripts/deployment_identity.py',
   'scripts/test-publisher.cjs',
+  'scripts/test-promotion.cjs',
   'scripts/release_custody.py',
   'scripts/release-package-metadata.cs',
   'scripts/read-only-fixture.py',
@@ -25,6 +26,7 @@ const TEST_EVIDENCE_DELAYS = [0, 15_000, 30_000, 60_000, 120_000, 180_000, 240_0
 const NO_DEPLOYMENT_EVIDENCE = 'This feature commit has no successful authenticated build, test deployment and deployed integration run.';
 
 class SupersededWorkflowAttempt extends Error {}
+class DeferredPromotionRun extends Error {}
 
 function matchesFeatureRun(run, sha, repository) {
   return run != null && run.head_sha === sha && run.event === 'push' && run.head_branch !== 'main' &&
@@ -71,12 +73,21 @@ function testStepEvidence(job, name) {
   return step.conclusion === 'success' && step.status === 'completed' ? 'verified' : 'incomplete';
 }
 
+// A reviewed intentional source-only review deferral is not failed code
+// or successful deployment. Inspect the same exact-attempt job response.
+function isDeferredPromotion(jobs) {
+  const exact = (name, conclusion) => { const matching=jobs.filter(job=>job.name===name); return matching.length===1&&matching[0].conclusion===conclusion; };
+  return exact('Defer non-ready TEST promotion', 'success') && exact('Build and local tests', 'success') &&
+    ['Prepare TEST OAuth on reviewed main', 'Publish the approved TEST revision', 'Deploy test and run integration',
+      'Verify trusted deployed integration'].every(name => exact(name, 'skipped'));
+}
 async function hasDeploymentEvidence(github, owner, repo, run, trustedSha, pause) {
   for (const delay of TEST_EVIDENCE_DELAYS) {
     if (delay) await pause(delay);
     const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
       owner, repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
     });
+    if (isDeferredPromotion(jobs)) throw new DeferredPromotionRun("The public build passed; TEST promotion is deferred.");
     const [build, deployment] = REQUIRED_JOBS.map(name => jobs.find(job => job.name === name));
     const trusted = jobs.find(job => job.name === TRUSTED_TEST_JOB);
     if (![build, deployment, trusted].every(job => job?.conclusion === 'success')) return false;
@@ -194,6 +205,12 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
     }
     throw error;
   }
+  if (failure instanceof DeferredPromotionRun && eligibleRun(current, sha, `${owner}/${repo}`)) {
+    await github.rest.repos.createCommitStatus({ owner, repo, sha, state: 'pending', context: 'Test deployment verified',
+      description: 'Public build passed; TEST promotion is waiting for exact review/active slot.', target_url: current.html_url });
+    core.notice('TEST deployment correctly deferred; no deployment success claimed.');
+    return;
+  }
   if (failure) {
     await github.rest.repos.createCommitStatus({ owner, repo, sha, state: 'failure', context: 'Test deployment verified',
       description: 'A successful run with the trusted main pipeline definition is required.' });
@@ -204,4 +221,4 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
   core.notice(`Feature commit is eligible for review: ${current.html_url}`);
 }
 
-module.exports = { mergeEligibility, readiness, testedRun, eligibleRun, approvedHead, authenticatePipeline, PIPELINE_FILES };
+module.exports = { isDeferredPromotion, mergeEligibility, readiness, testedRun, eligibleRun, approvedHead, authenticatePipeline, PIPELINE_FILES };

@@ -1,10 +1,11 @@
 // Executed in an isolated checkout of main before any job can update the shared TEST host.
 const { authenticatePipeline } = require('./delivery-policy.cjs');
+const { authorizedPromotionRerun, reviewReadyCandidate } = require('./test-promotion.cjs');
 
 // Only a confirmed absent or moved feature ref is skippable; trusted-main drift is an error.
 class SupersededFeaturePush extends Error {}
 
-async function authorizePublisher({ github, context, trustedSha, triggeringActor }) {
+async function authorizePublisher({ github, context, trustedSha, triggeringActor, promotionEnabled=false, promotionActor }) {
   const { owner, repo } = context.repo;
   const branch = context.ref?.replace(/^refs\/heads\//, '');
   const push = context.payload;
@@ -14,6 +15,8 @@ async function authorizePublisher({ github, context, trustedSha, triggeringActor
     throw new Error('A current feature push in the deployment repository is required.');
   }
   for (const username of new Set([context.actor, triggeringActor])) {
+    if (username === triggeringActor && username !== context.actor &&
+        await authorizedPromotionRerun({github,context,trustedSha,triggeringActor,promotionEnabled,promotionActor})) continue;
     const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username });
     if (!['admin', 'maintain'].includes(data.role_name)) {
       throw new Error('A repository maintainer must publish or rerun a TEST deployment.');
@@ -61,8 +64,10 @@ async function preflightFeaturePush(input) {
 
 // GitHub applies any environment rules before starting the job. Verify the
 // actual run and publisher on every runner, including reruns without a review.
-async function verifyTestRun({ github, context, triggeringActor, mode, trustedSha }) {
-  await authorizePublisher({ github, context, trustedSha, triggeringActor });
+async function verifyTestRun({ github, context, triggeringActor, mode, trustedSha, promotionEnabled=false, promotionActor }) {
+  await authorizePublisher({ github, context, trustedSha, triggeringActor, promotionEnabled, promotionActor });
+  if (promotionEnabled && !(await reviewReadyCandidate({github,context,trustedSha})).admitted)
+    throw new Error("The exact candidate is no longer independently review-ready.");
   if (!['', 'disabled', 'read', 'read-draft'].includes(mode)) throw new Error('Invalid TEST OAuth access policy.');
   const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId });
   if (!Number.isSafeInteger(context.runId) || run.id !== context.runId || run.head_sha !== context.sha ||
@@ -74,3 +79,4 @@ async function verifyTestRun({ github, context, triggeringActor, mode, trustedSh
 }
 
 module.exports = { authorizePublisher, verifyTestRun, preflightFeaturePush };
+

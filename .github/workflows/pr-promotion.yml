@@ -1,0 +1,116 @@
+name: Reviewed TEST promotion
+
+on:
+  workflow_run:
+    workflows: [Azure Deployment, PR promotion signal]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Exact repository PR number for an exceptional reviewed retry
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: reviewed-test-promotion
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  promote:
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main' && vars.REVIEWED_TEST_PROMOTION_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      deployments: read
+      statuses: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Locate exact current independent approval and candidate
+        id: plan
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const readHealth=async()=>(await exec.getExecOutput('python3',['-c',
+              "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
+            ],{silent:true})).stdout.trim();
+            const plan=await require('./scripts/test-promotion.cjs').planPromotion({
+              github,context,readHealth,trustedSha:process.env.GITHUB_WORKFLOW_SHA,workflowRef:process.env.GITHUB_WORKFLOW_REF
+            });
+            for(const [key,value] of Object.entries(plan))core.setOutput(key,String(value));
+            core.notice('Reviewed TEST promotion: '+plan.status);
+      - name: Obtain only the repo-scoped federated promotion App token
+        id: app
+        if: steps.plan.outputs.status == 'candidate-active' || steps.plan.outputs.status == 'rerun-eligible'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.REVIEWED_TEST_PROMOTION_APP_CLIENT_ID }}
+          owner: niobium-nz
+          repositories: Niobium.Invoicing
+          permission-contents: write
+          permission-actions: write
+          permission-pull-requests: read
+          permission-deployments: read
+          permission-statuses: read
+      - name: Resume only the exact verified review-ready push
+        if: steps.plan.outputs.status == 'rerun-eligible'
+        uses: actions/github-script@v8
+        env:
+          EXPECTED_PR: ${{ steps.plan.outputs.pr }}
+          EXPECTED_SHA: ${{ steps.plan.outputs.sha }}
+          EXPECTED_RUN: ${{ steps.plan.outputs.runId }}
+          EXPECTED_ATTEMPT: ${{ steps.plan.outputs.attempt }}
+          EXPECTED_JOB: ${{ steps.plan.outputs.jobId }}
+        with:
+          github-token: ${{ steps.app.outputs.token }}
+          script: |
+            const readHealth=async()=>(await exec.getExecOutput('python3',['-c',
+              "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
+            ],{silent:true})).stdout.trim();
+            const result=await require('./scripts/test-promotion.cjs').rerunPromotion({
+              github,appGithub:github,context,readHealth,trustedSha:process.env.GITHUB_WORKFLOW_SHA,
+              workflowRef:process.env.GITHUB_WORKFLOW_REF,expected:{
+                pr:Number(process.env.EXPECTED_PR),sha:process.env.EXPECTED_SHA,runId:Number(process.env.EXPECTED_RUN),
+                attempt:Number(process.env.EXPECTED_ATTEMPT),jobId:Number(process.env.EXPECTED_JOB)
+              }
+            });
+            core.notice('Reviewed TEST promotion: '+result.status);
+      - name: Merge only while exact independent TEST certification is active
+        if: steps.plan.outputs.status == 'candidate-active'
+        uses: actions/github-script@v8
+        env:
+          EXPECTED_SHA: ${{ steps.plan.outputs.sha }}
+          EXPECTED_RUN: ${{ steps.plan.outputs.runId }}
+        with:
+          github-token: ${{ steps.app.outputs.token }}
+          script: |
+            const readHealth=async()=>(await exec.getExecOutput('python3',['-c',
+              "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
+            ],{silent:true})).stdout.trim();
+            const input={github,appGithub:github,context,readHealth,
+              trustedSha:process.env.GITHUB_WORKFLOW_SHA,workflowRef:process.env.GITHUB_WORKFLOW_REF,
+              sha:process.env.EXPECTED_SHA,runId:Number(process.env.EXPECTED_RUN)};
+            const controller=require('./scripts/test-promotion.cjs');
+            const {setTimeout:sleep}=require('node:timers/promises');
+            // Existing independent protected status controller can lag the completed
+            // deployed job. Wait only for that exact status, never manufacture it.
+            for(let check=0;check<9;check++){
+              try{
+                const result=await controller.mergePromotion(input);
+                core.notice('Reviewed TEST promotion: '+result.status);
+                if(result.status==='merged')core.notice('Exact protected merged revision: '+result.commit);
+                return;
+              }catch(error){
+                if(error.message!=='The exact protected TEST certification is required.'||check===8)throw error;
+                await sleep(15000);
+              }
+            }

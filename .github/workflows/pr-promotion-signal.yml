@@ -1,0 +1,17 @@
+name: PR promotion signal
+
+on:
+  pull_request_review:
+    types: [submitted]
+
+permissions: {}
+
+jobs:
+  signal:
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.event.review.state == 'approved' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # No checkout, no credentials, no executable PR artifacts. The reviewed
+      # main completion controller obtains current PR and approval via GitHub.
+      - run: echo 'A repository-owned PR received an approval signal.'
