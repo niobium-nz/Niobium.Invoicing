@@ -47,12 +47,12 @@ public sealed partial class OAuthAuthorizationCodeFlow
 
         RefreshGrantCompatibility Classify(OAuthTransaction.RefreshSession session)
         {
-            if (!clients.TryGetValue(session.ClientId, out RegisteredClient? client) || client.SecretDigest == null
+            if (!clients.TryGetValue(session.ClientId, out RegisteredClient? client) || client.RefreshBinding is not { } binding
                 || session.Resource != resource || !client.RedirectUris.Contains(session.RedirectUri)
                 || !InvoiceMcpScopePolicy.Allows(client.Scopes, InvoiceMcpScopePolicy.Parse(session.Grant.Scope))
                 || !tokens.Accepts(session.Grant))
                 return RefreshGrantCompatibility.Incompatible;
-            return OAuthTransaction.MatchesRefreshBinding(session, client.SecretDigest, tokens) switch
+            return OAuthTransaction.MatchesRefreshBinding(session, binding, tokens) switch
             {
                 true => RefreshGrantCompatibility.Compatible,
                 false => RefreshGrantCompatibility.Incompatible,

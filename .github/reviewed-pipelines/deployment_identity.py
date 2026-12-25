@@ -441,6 +441,13 @@ def require_legacy_predecessor(env):
             fence_settings(env).get(FENCE, "").lower() != "true")
 
 
+def observed_package_identity(stage):
+    code, health = public_response(stage, "/health")
+    if code!=200 or not isinstance(health,dict) or health.get("status")!="ready":
+        return None
+    return (health.get("commit"),health.get("releaseRun"),health.get("releaseAttempt"),health.get("releasePublisher"))
+
+
 def verify_release_item_layout(env, manifest):
     # Only this reviewed nonsecret layout flag is returned from the CLI's
     # app-settings response. The Azure list call itself reads settings; never
@@ -480,10 +487,12 @@ def publish(env):
         hashed, reference = env.get("REVIEWED_CLIENT_DIGEST", ""), env.get("REVIEWED_KEY_REFERENCE", "")
     settings.update(oauth_settings(env, hashed, reference))
     environment = {name: value for name, value in env.items() if not name.startswith(("MCP_OAUTH_", "REVIEWED_", "TEST_"))}
+    require("exact release publisher", bool(re.fullmatch("[a-f0-9]{40}", env.get("REVIEWED_RELEASE_PUBLISHER_SHA", ""))))
     with tempfile.TemporaryDirectory(prefix="release-package-", dir=env["RUNNER_TEMP"]) as directory:
         package = Path(directory) / "niobiuminvoicing.zip"
+        build_environment = environment | settings | {"RELEASE_PUBLISHER_SHA": env["REVIEWED_RELEASE_PUBLISHER_SHA"]}
         subprocess.run(["azd", "package", "niobiuminvoicing", "--output-path", str(package), "--no-prompt"],
-                       check=True, env=environment | settings)
+                       check=True, env=build_environment)
         manifest = create_manifest(package, env, version)
         cutover = False
         if version == 1:
@@ -513,6 +522,10 @@ def publish(env):
         # independently re-read these exact ZIP bytes before publishing them.
         custody = AzureCustody(stage, env)
         custody.retain(manifest, package)
+        # Preserve the digest receipt even if the following publish/health
+        # step fails. It identifies a *retained* artifact, not an accepted
+        # release; the original run's required acceptance is separate.
+        write_receipt(manifest, env)
         manifest.verify_file(package)
         subprocess.run(["azd", "deploy", "niobiuminvoicing", "--from-package", str(package), "--no-prompt"],
                        check=True, env=environment | staged)
@@ -523,9 +536,9 @@ def publish(env):
             await_evidence(lambda: deployed_identity(stage) == (2, expected_commit),
                            "exact deployed wire version", seconds=600)
         verify_release_item_layout(env, manifest)
-        # Digest-only receipt is uploaded by the workflow; it is not an acceptance
-        # receipt until the exact original run's required tests have all passed.
-        write_receipt(manifest, env)
+        await_evidence(lambda: observed_package_identity(stage)==(
+            manifest.source,str(manifest.run),str(manifest.attempt),manifest.publisher),
+            "exact deployed immutable package identity", seconds=600)
         if capture_policy:
             # The manual workflow will still run its normal TEST/PROD verification
             # before the separate optional reconciliation step. No raw key in outputs.

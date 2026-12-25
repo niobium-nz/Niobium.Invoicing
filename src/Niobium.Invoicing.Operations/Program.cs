@@ -67,7 +67,9 @@ internal static class Program
             CloudTableRepository<OAuthTransaction> repository = new(factory,
                 NullLogger<CloudTableRepository<OAuthTransaction>>.Instance) { TableName = nameof(OAuthTransaction) };
             OAuthTransactionDomain domain = new(repository, TimeProvider.System);
-            OAuthAuthorizationCodeFlow flow = new(domain, policy.Resource, policy.Clients, policy.MaximumStartsPerMinute);
+            using OAuthChatGptSignedClient? signed = policy.Clients.Any(client => client.Type == OAuthClientType.ChatGptClientMetadataDocument)
+                ? new OAuthChatGptSignedClient(policy.Issuer, domain, TimeProvider.System) : null;
+            OAuthAuthorizationCodeFlow flow = new(domain, policy.Resource, policy.Clients, policy.MaximumStartsPerMinute, signed);
             report = await flow.ReconcileRefreshFamiliesAsync(new OAuthRefreshFamilyTableInventory(factory), tokens, revoke, stop.Token);
             // A concurrent non-workflow settings or deployment edit invalidates
             // the overall result; any already committed conditional revocations
@@ -155,19 +157,22 @@ internal static class Program
 
     private static async Task RequireDeployedRevision(Policy policy,CancellationToken cancellationToken)
     {
+        using CancellationTokenSource readBudget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        readBudget.CancelAfter(TimeSpan.FromSeconds(15));
+        CancellationToken bounded = readBudget.Token;
         using HttpClient http = new(new HttpClientHandler {AllowAutoRedirect=false})
             {Timeout=TimeSpan.FromSeconds(15)};
         using HttpRequestMessage request = new(HttpMethod.Get,policy.Issuer+"/health");
         request.Headers.CacheControl = new() { NoCache=true };
-        using HttpResponseMessage response = await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancellationToken);
+        using HttpResponseMessage response = await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,bounded);
         if (response.StatusCode!=HttpStatusCode.OK)
             throw new InvalidDataException("The selected deployment health is unverified.");
-        using Stream stream=await response.Content.ReadAsStreamAsync(cancellationToken);
+        using Stream stream=await response.Content.ReadAsStreamAsync(bounded);
         byte[] body=new byte[4097];
         int count=0;
         while(count<body.Length)
         {
-            int read=await stream.ReadAsync(body.AsMemory(count),cancellationToken);
+            int read=await stream.ReadAsync(body.AsMemory(count),bounded);
             if(read==0) break;
             count+=read;
         }
@@ -202,12 +207,15 @@ internal static class Program
                 "prod"=>"https://api.invoicing.niobium.co.nz",
                 _=>throw new InvalidDataException("Unknown environment."),
             };
+            bool signed = Clients?.Any(client => client.Type == OAuthClientType.ChatGptClientMetadataDocument) == true;
+            if (signed && Stage != "test")
+                throw new InvalidDataException("Signed client policy is not enabled in this deployment tier.");
             if (!Regex.IsMatch(ExpectedCommit,"^[0-9a-f]{40}$",RegexOptions.CultureInvariant) ||
                 TenantId==Guid.Empty || Issuer!=expected || Resource!=expected+"/mcp" ||
                 Clients is not {Length:>0 and <=100} || Applications is not {Length:>0 and <=100} ||
                 Applications.Any(a=>a==Guid.Empty) || Applications.Distinct().Count()!=Applications.Length ||
                 AccessTokenLifetimeSeconds is <1 or >3600 || MaximumStartsPerMinute<=0 ||
-                (long)Clients.Length*MaximumStartsPerMinute>OAuthTransactionRetention.MaximumSupportedAdmissionsPerMinute)
+                (long)Clients.Length*MaximumStartsPerMinute+(signed?OAuthChatGptSignedClient.MaximumAssertionsPerMinute:0)>OAuthTransactionRetention.MaximumSupportedAdmissionsPerMinute)
                 throw new InvalidDataException("Invalid deployed OAuth policy.");
         }
     }

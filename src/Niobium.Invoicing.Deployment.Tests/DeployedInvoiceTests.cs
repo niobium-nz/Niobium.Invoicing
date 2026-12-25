@@ -120,7 +120,7 @@ public sealed partial class DeployedInvoiceTests
         if (bus != null)
             await bus.DisposeAsync();
         services?.Dispose();
-        if (recoveryDrill == RecoveryDrillPhase.Inline)
+        if (recoveryDrill == RecoveryDrillPhase.Inline && Environment.GetEnvironmentVariable("TEST_ROLLBACK_DRILL") != "true")
         {
             await CaptureStorageRecoveryEvidence();
             await CaptureHostDiagnostics();

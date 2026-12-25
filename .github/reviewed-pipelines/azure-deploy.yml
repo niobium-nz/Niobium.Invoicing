@@ -307,6 +307,7 @@ jobs:
       - name: Load existing test signing configuration
         run: python scripts/test-resources.py configure
       - name: Publish
+        id: publish
         env:
           AZURE_LOCATION: ${{ needs.prepare.outputs.location }}
           AZURE_ENV_NAME: 'test'
@@ -340,12 +341,12 @@ jobs:
           REVIEWED_RELEASE_PUBLISHER_SHA: ${{ needs.publisher.outputs.main }}
         run: python3 scripts/deployment_identity.py publish
       - name: Upload package custody digest receipt (test)
-        if: success()
+        if: always() && (steps.publish.outcome == 'success' || steps.publish.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: release-custody-test-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-package-receipt.json
-          if-no-files-found: error
+          if-no-files-found: ${{ steps.publish.outcome == 'success' && 'error' || 'ignore' }}
           retention-days: 90
 
   test:
@@ -567,6 +568,7 @@ jobs:
         run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
 
       - name: Publish
+        id: publish
         env:
           AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
           AZURE_ENV_NAME: 'prod'
@@ -605,12 +607,12 @@ jobs:
           REVIEWED_RELEASE_PUBLISHER_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: python3 scripts/deployment_identity.py publish
       - name: Upload package custody digest receipt (prod)
-        if: success()
+        if: always() && (steps.publish.outcome == 'success' || steps.publish.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: release-custody-prod-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-package-receipt.json
-          if-no-files-found: error
+          if-no-files-found: ${{ steps.publish.outcome == 'success' && 'error' || 'ignore' }}
           retention-days: 90
       - name: Run production read-only integration tests
         timeout-minutes: 5
@@ -740,6 +742,7 @@ jobs:
       - name: Load existing test signing configuration
         run: python scripts/test-resources.py configure
       - name: Publish
+        id: publish
         env:
           AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
           AZURE_ENV_NAME: 'test'
@@ -773,12 +776,12 @@ jobs:
           REVIEWED_RELEASE_PUBLISHER_SHA: ${{ github.sha }}
         run: python3 scripts/deployment_identity.py publish
       - name: Upload package custody digest receipt (test)
-        if: success()
+        if: always() && (steps.publish.outcome == 'success' || steps.publish.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: release-custody-test-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-package-receipt.json
-          if-no-files-found: error
+          if-no-files-found: ${{ steps.publish.outcome == 'success' && 'error' || 'ignore' }}
           retention-days: 90
       - name: Prepare existing TEST deployed test credentials
         run: python scripts/test-resources.py credentials
@@ -920,12 +923,12 @@ jobs:
           REVIEWED_RELEASE_PUBLISHER_SHA: ${{ github.sha }}
         run: python3 scripts/deployment_identity.py publish
       - name: Upload package custody digest receipt (prod)
-        if: success()
+        if: always() && (steps.publish.outcome == 'success' || steps.publish.outcome == 'failure')
         uses: actions/upload-artifact@v4
         with:
           name: release-custody-prod-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-package-receipt.json
-          if-no-files-found: error
+          if-no-files-found: ${{ steps.publish.outcome == 'success' && 'error' || 'ignore' }}
           retention-days: 90
       - name: Run production read-only integration tests
         timeout-minutes: 5

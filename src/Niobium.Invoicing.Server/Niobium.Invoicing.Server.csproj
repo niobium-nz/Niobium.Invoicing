@@ -51,6 +51,9 @@
 
   <ItemGroup>
     <AssemblyMetadata Include="Commit" Value="$(SourceRevisionId)" />
+    <AssemblyMetadata Include="ReleaseRun" Value="$(GITHUB_RUN_ID)" Condition="'$(GITHUB_RUN_ID)' != ''" />
+    <AssemblyMetadata Include="ReleaseAttempt" Value="$(GITHUB_RUN_ATTEMPT)" Condition="'$(GITHUB_RUN_ATTEMPT)' != ''" />
+    <AssemblyMetadata Include="ReleasePublisher" Value="$(RELEASE_PUBLISHER_SHA)" Condition="'$(RELEASE_PUBLISHER_SHA)' != ''" />
   </ItemGroup>
 
 </Project>

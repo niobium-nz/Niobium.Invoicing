@@ -31,6 +31,15 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(workflow.SequenceEqual(supportedWorkflow.Select(entry => entry.Permission).Where(workflow.Contains)));
         Assert.IsTrue(mode != "disabled" || workflow.Length == 0);
         string verification = Required("TEST_OAUTH_VERIFICATION");
+        bool rollbackDrill = Environment.GetEnvironmentVariable("TEST_ROLLBACK_DRILL") == "true";
+        if (rollbackDrill)
+        {
+            Assert.IsTrue(Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+                Environment.GetEnvironmentVariable("GITHUB_REF") == "refs/heads/main" &&
+                Environment.GetEnvironmentVariable("AZURE_ENV_NAME") == "test" &&
+                Environment.GetEnvironmentVariable("TEST_ENVIRONMENT") == "test" &&
+                verification == "interactive" && mode != "disabled", "Rollback continuity is a reviewed hosted synthetic TEST-only drill.");
+        }
         Assert.IsTrue(verification is "interactive" or "discovery");
         Assert.AreEqual(verification == "interactive" && mode != "disabled", !String.IsNullOrWhiteSpace(client));
         // Pin the public destination independently of deployment inputs before using any credentials.
@@ -114,6 +123,8 @@ public sealed partial class DeployedInvoiceTests
             return;
         }
         var first = await VerifyBrowserAsync(await RegistrationFixture.StartAsync(FirstApplication), verifyWorkflow: true);
+        if (rollbackDrill)
+            return;
         if (mode == "read-draft" || workflow.Contains("directory"))
             await VerifyBrowserAsync(await RegistrationFixture.StartAsync(FirstApplication), first);
         if (OtherApplication is Guid second)
@@ -145,6 +156,49 @@ public sealed partial class DeployedInvoiceTests
             using HttpResponseMessage answer = await RedeemAsync(code, verifier);
             string original = await ExpectOAuthTokenAsync(answer, InvoiceMcpReadRole, revokeAfter: false);
             string refresh = await ReadRefreshAsync(answer);
+            if (rollbackDrill)
+            {
+                // Keep the *original* authorized refresh family entirely in
+                // this process. It must renew on the restored binary without
+                // sign-in, not be replaced by a newly created post-rollback grant.
+                string retained = refresh;
+                try
+                {
+                    long retainedInvoice = await SeedInvoice(owner, application, String.Empty);
+                    using HttpResponseMessage before = await ReadStatusAsync(retainedInvoice, original, oauth);
+                    Assert.AreEqual(HttpStatusCode.OK, before.StatusCode);
+                    using JsonDocument originalStatus = await McpMessage(before);
+                    JsonElement expectedStatus = originalStatus.RootElement.GetProperty("result").GetProperty("structuredContent").Clone();
+                    await ApplyReviewedRollbackAsync();
+                    using HttpResponseMessage restored = await RefreshAsync(retained);
+                    string restoredBearer = await ExpectOAuthTokenAsync(restored, InvoiceMcpReadRole, revokeAfter: false);
+                    retained = await ReadRefreshAsync(restored);
+                    JsonWebToken restoredIdentity = new(restoredBearer);
+                    Assert.IsTrue(Guid.Parse(restoredIdentity.Subject) == owner &&
+                        Guid.Parse(restoredIdentity.GetPayloadValue<string>("biller")) == owner &&
+                        Guid.Parse(restoredIdentity.GetPayloadValue<string>("management_group")) == application);
+                    using HttpResponseMessage after = await ReadStatusAsync(retainedInvoice, restoredBearer, oauth);
+                    Assert.AreEqual(HttpStatusCode.OK, after.StatusCode);
+                    using JsonDocument restoredStatus = await McpMessage(after);
+                    Assert.IsTrue(JsonElement.DeepEquals(expectedStatus,
+                        restoredStatus.RootElement.GetProperty("result").GetProperty("structuredContent")),
+                        "The same saved synthetic invoice must remain readable with the original refreshed consent.");
+                    TestContext.WriteLine("Restored exact package; the pre-rollback synthetic OAuth family renewed without sign-in and the same owned invoice status matched.");
+                    return (owner, restoredBearer, null);
+                }
+                finally
+                {
+                    // Only the synthetic family just created here, never a
+                    // real user or the entire OAuth transaction table.
+                    using HttpResponseMessage removed = await SendClientAsync("/oauth/revoke", new()
+                    {
+                        ["token"] = retained, ["token_type_hint"] = "refresh_token",
+                    });
+                    Assert.AreEqual(HttpStatusCode.OK, removed.StatusCode, "Synthetic rollback grant cleanup must be verified.");
+                    using HttpResponseMessage denied = await RefreshAsync(retained);
+                    await AssertDeniedExchange(denied, "invalid_grant");
+                }
+            }
             using HttpResponseMessage increase = await RefreshAsync(refresh, InvoiceMcpReadRole + " " + InvoiceMcpDraftRole);
             await AssertDeniedExchange(increase, "invalid_scope");
             foreach (string permission in requestedWorkflowScopes)
