@@ -36,9 +36,17 @@ public static class InvoiceMcpOAuthComposition
         InvoiceMcpOAuthOptions options = section.Get<InvoiceMcpOAuthOptions>() ?? throw new InvalidOperationException("MCP OAuth settings are required.");
         if (options.Clients is not { Length: > 0 } || options.MaximumStartsPerMinute <= 0 || options.AccessTokenLifetimeSeconds is < 1 or > 3600)
             throw new InvalidOperationException("MCP OAuth requires registered clients, a positive authorization limit and an access-token lifetime of up to one hour.");
-        if ((long)options.Clients.Length * options.MaximumStartsPerMinute > OAuthTransactionRetention.MaximumSupportedAdmissionsPerMinute)
-            throw new InvalidOperationException("The total MCP OAuth authorization limit exceeds transaction cleanup capacity.");
+        bool signedClient = options.Clients.Any(client => client.Type == OAuthClientType.ChatGptClientMetadataDocument);
+        if ((long)options.Clients.Length * options.MaximumStartsPerMinute
+            + (signedClient ? OAuthChatGptSignedClient.MaximumAssertionsPerMinute : 0)
+            > OAuthTransactionRetention.MaximumSupportedAdmissionsPerMinute)
+            throw new InvalidOperationException("The combined MCP OAuth authorization and assertion limit exceeds transaction cleanup capacity.");
         IdentityProfileEnvironment.Validate(configuration);
+        if (signedClient && (options.Issuer != OAuthChatGptSignedClient.TestIssuer
+            || options.Resource != OAuthChatGptSignedClient.TestIssuer + "/mcp"
+            || configuration["INVOICING_DEPLOYMENT_ENVIRONMENT"] != "test"
+                && !String.Equals(configuration["WEBSITE_SITE_NAME"], "niobiuminvoicing-func-test", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("The signed ChatGPT client is restricted to the verified TEST deployment authority.");
         if (!Uri.TryCreate(configuration["ProfileOptions:ProfileServiceHost"], UriKind.Absolute, out Uri? identityOrigin)
             || identityOrigin.Scheme != Uri.UriSchemeHttps)
             throw new InvalidOperationException("MCP OAuth requires the same-environment HTTPS Identity origin.");
@@ -66,8 +74,15 @@ public static class InvoiceMcpOAuthComposition
         OAuthClientRegistration[] clients = options.Clients;
         int maximumStartsPerMinute = options.MaximumStartsPerMinute;
         services.AddSingleton<OAuthTransactionDomain>();
+        if (signedClient)
+        {
+            string issuer = options.Issuer;
+            services.AddSingleton(provider => new OAuthChatGptSignedClient(issuer,
+                provider.GetRequiredService<OAuthTransactionDomain>(), provider.GetRequiredService<TimeProvider>()));
+        }
         services.AddSingleton(provider => new OAuthAuthorizationCodeFlow(provider.GetRequiredService<OAuthTransactionDomain>(),
-            provider.GetRequiredService<InvoiceMcpOAuthTokenService>().Resource, clients, maximumStartsPerMinute));
+            provider.GetRequiredService<InvoiceMcpOAuthTokenService>().Resource, clients, maximumStartsPerMinute,
+            signedClient ? provider.GetRequiredService<OAuthChatGptSignedClient>() : null));
         services.AddSingleton<InvoiceMcpOAuthMetadata>();
         services.AddHttpClient<IInvoiceMcpLogin, InvoiceMcpIdentityLogin>(client =>
         {

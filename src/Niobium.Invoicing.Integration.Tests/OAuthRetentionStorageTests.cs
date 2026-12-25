@@ -62,6 +62,27 @@ public sealed partial class StorageFlowTests
         };
     }
 
+    [TestMethod]
+    public async Task Signed_assertion_replay_row_survives_acceptance_and_replica_clock_skew_until_its_retention_deadline()
+    {
+        DateTimeOffset expiry = new(2026, 12, 12, 1, 0, 0, TimeSpan.Zero);
+        StorageKey key = OAuthTransaction.AssertionReplayKey(ChatGptCimd.ClientId, "synthetic-skew-proof");
+        DateTimeOffset retainedUntil = expiry.AddSeconds(CimdClientAssertionValidator.ReplayRetentionSeconds);
+        TableClient table = tableService!.GetTableClient(prefix + nameof(OAuthTransaction));
+        await table.AddEntityAsync(new TableEntity(key.PartitionKey, key.RowKey)
+        {
+            [nameof(OAuthTransaction.Version)] = 4,
+            [nameof(OAuthTransaction.ExpiresAt)] = retainedUntil,
+            [nameof(OAuthTransaction.TransactionData)] = "1",
+        });
+        IOAuthTransactionExpiryStore store = new OAuthTransactionTableStore(host!.Services.GetRequiredService<IAzureTableClientFactory>());
+        DateTimeOffset latestAcceptanceWithSkew = expiry.AddSeconds(3 * CimdClientAssertionValidator.ClockSkewSeconds);
+        _ = await store.DeleteExpiredAsync(key.PartitionKey, latestAcceptanceWithSkew, default);
+        Assert.IsTrue((await table.GetEntityIfExistsAsync<TableEntity>(key.PartitionKey, key.RowKey)).HasValue);
+        _ = await store.DeleteExpiredAsync(key.PartitionKey, retainedUntil, default);
+        Assert.IsFalse((await table.GetEntityIfExistsAsync<TableEntity>(key.PartitionKey, key.RowKey)).HasValue);
+    }
+
     private sealed class RetentionClock(DateTimeOffset cutoff) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => cutoff;

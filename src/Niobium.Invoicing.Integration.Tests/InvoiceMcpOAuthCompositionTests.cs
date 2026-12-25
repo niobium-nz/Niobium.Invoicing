@@ -72,4 +72,53 @@ public sealed class InvoiceMcpOAuthCompositionTests
         configuration["InvoiceMcpOAuthOptions:MaximumStartsPerMinute"] = "129";
         Assert.ThrowsExactly<InvalidOperationException>(() => new ServiceCollection().AddInvoiceMcpOAuth(configuration));
     }
+
+    [TestMethod]
+    public void Signed_client_registration_is_opt_in_TEST_only_and_shares_existing_cleanup_budget()
+    {
+        using RSA assertionKey = RSA.Create(2048);
+        using ConfigurationManager configuration = new();
+        configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["INVOICING_DEPLOYMENT_ENVIRONMENT"] = "test",
+            ["WEBSITE_SITE_NAME"] = "niobiuminvoicing-func-test",
+            ["InvoiceMcpOAuthOptions:Enabled"] = "true",
+            ["InvoiceMcpOAuthOptions:Issuer"] = OAuthChatGptSignedClient.TestIssuer,
+            ["InvoiceMcpOAuthOptions:Resource"] = OAuthChatGptSignedClient.TestIssuer + "/mcp",
+            ["InvoiceMcpOAuthOptions:SigningKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+            ["InvoiceMcpOAuthOptions:MaximumStartsPerMinute"] = "10",
+            ["InvoiceMcpOAuthOptions:Clients:0:ClientId"] = OAuthChatGptSignedClient.ClientId,
+            ["InvoiceMcpOAuthOptions:Clients:0:Type"] = "ChatGptClientMetadataDocument",
+            ["InvoiceMcpOAuthOptions:Clients:0:AllowedScopes"] = "invoicing.mcp.read",
+            ["InvoiceMcpOAuthOptions:Clients:0:RedirectUris:0"] = OAuthChatGptSignedClient.RedirectUri,
+            ["InvoiceMcpOAuthOptions:Clients:1:ClientId"] = "existing-static-test-client",
+            ["InvoiceMcpOAuthOptions:Clients:1:Type"] = "Confidential",
+            ["InvoiceMcpOAuthOptions:Clients:1:AllowedScopes"] = "invoicing.mcp.read",
+            ["InvoiceMcpOAuthOptions:Clients:1:RedirectUris:0"] = "https://synthetic.example.invalid/callback",
+            ["InvoiceMcpOAuthOptions:Clients:1:ClientSecretSha256"] = new string('a', 64),
+            ["ProfileOptions:ProfileServiceHost"] = "https://test.api.identity.niobium.co.nz",
+            ["IdentityServiceOptions:IDTokenIssuer"] = "https://identity.example.invalid",
+            ["IdentityServiceOptions:IDTokenPublicKey"] = assertionKey.ExportSubjectPublicKeyInfoPem(),
+            ["InvoiceIdentityOptions:Applications:0"] = Guid.NewGuid().ToString("D"),
+        });
+        ServiceCollection services = [];
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton(Mock.Of<IRepository<OAuthTransaction>>(MockBehavior.Strict));
+        services.AddSingleton(Mock.Of<IAzureTableClientFactory>(MockBehavior.Strict));
+        services.AddInvoiceMcpOAuth(configuration);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        OAuthAuthorizationCodeFlow codes = provider.GetRequiredService<OAuthAuthorizationCodeFlow>();
+        Assert.IsTrue(codes.SupportsClientIdMetadataDocument);
+        Assert.IsTrue(codes.SupportsRefresh);
+        CollectionAssert.AreEquivalent(new[] { "private_key_jwt", "client_secret_post", "client_secret_basic" },
+            codes.TokenEndpointAuthenticationMethods.ToArray());
+
+        configuration["InvoiceMcpOAuthOptions:MaximumStartsPerMinute"] = "33";
+        Assert.ThrowsExactly<InvalidOperationException>(() => new ServiceCollection().AddInvoiceMcpOAuth(configuration));
+        configuration["InvoiceMcpOAuthOptions:MaximumStartsPerMinute"] = "10";
+        configuration["INVOICING_DEPLOYMENT_ENVIRONMENT"] = "prod";
+        configuration["WEBSITE_SITE_NAME"] = "niobiuminvoicing-func-prod";
+        configuration["ProfileOptions:ProfileServiceHost"] = "https://api.identity.niobium.co.nz";
+        Assert.ThrowsExactly<InvalidOperationException>(() => new ServiceCollection().AddInvoiceMcpOAuth(configuration));
+    }
 }

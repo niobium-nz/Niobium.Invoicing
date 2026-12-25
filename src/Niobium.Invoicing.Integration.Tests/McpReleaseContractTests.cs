@@ -121,25 +121,8 @@ public sealed class McpReleaseContractTests
             formatVersion = 1,
             scopes,
             resourcePath = new Uri(resource.GetProperty("resource").GetString()!).PathAndQuery,
-            authorization = new
-            {
-                issuer = Endpoint(authorization, "issuer"),
-                authorizationServers = Strings(resource, "authorization_servers"),
-                bearerMethods = Strings(resource, "bearer_methods_supported"),
-                authorizationEndpoint = Endpoint(authorization, "authorization_endpoint"),
-                tokenEndpoint = Endpoint(authorization, "token_endpoint"),
-                revocationEndpoint = Endpoint(authorization, "revocation_endpoint"),
-                registrationEndpoint = Endpoint(authorization, "registration_endpoint"),
-                grantTypes = Strings(authorization, "grant_types_supported"),
-                responseTypes = Strings(authorization, "response_types_supported"),
-                challengeMethods = Strings(authorization, "code_challenge_methods_supported"),
-                tokenAuthenticationMethods = Strings(authorization, "token_endpoint_auth_methods_supported"),
-                revocationAuthenticationMethods = Strings(authorization, "revocation_endpoint_auth_methods_supported"),
-                tokenAuthenticationSigningAlgorithms = Strings(authorization, "token_endpoint_auth_signing_alg_values_supported"),
-                revocationAuthenticationSigningAlgorithms = Strings(authorization, "revocation_endpoint_auth_signing_alg_values_supported"),
-                authorizationResponseIssuer = Flag(authorization, "authorization_response_iss_parameter_supported"),
-                clientIdMetadataDocumentSupported = Flag(authorization, "client_id_metadata_document_supported"),
-            },
+            authorization = AuthorizationProfile(authorization, resource),
+            registrationProfiles = CaptureOptionalRegistrationProfiles(transactions, group, scopes),
             tools = descriptions.Select(entry => new
             {
                 name = entry.Key,
@@ -160,6 +143,65 @@ public sealed class McpReleaseContractTests
         }
     }
 
+    private static object AuthorizationProfile(JsonElement authorization, JsonElement resource) => new
+    {
+        issuer = Endpoint(authorization, "issuer"),
+        resourceIdentifier = Endpoint(resource, "resource"),
+        authorizationServers = Strings(resource, "authorization_servers"),
+        bearerMethods = Strings(resource, "bearer_methods_supported"),
+        authorizationEndpoint = Endpoint(authorization, "authorization_endpoint"),
+        tokenEndpoint = Endpoint(authorization, "token_endpoint"),
+        revocationEndpoint = Endpoint(authorization, "revocation_endpoint"),
+        registrationEndpoint = Endpoint(authorization, "registration_endpoint"),
+        grantTypes = Strings(authorization, "grant_types_supported"),
+        responseTypes = Strings(authorization, "response_types_supported"),
+        challengeMethods = Strings(authorization, "code_challenge_methods_supported"),
+        tokenAuthenticationMethods = Strings(authorization, "token_endpoint_auth_methods_supported"),
+        revocationAuthenticationMethods = Strings(authorization, "revocation_endpoint_auth_methods_supported"),
+        tokenAuthenticationSigningAlgorithms = Strings(authorization, "token_endpoint_auth_signing_alg_values_supported"),
+        revocationAuthenticationSigningAlgorithms = Strings(authorization, "revocation_endpoint_auth_signing_alg_values_supported"),
+        authorizationResponseIssuer = Flag(authorization, "authorization_response_iss_parameter_supported"),
+        clientIdMetadataDocumentSupported = Flag(authorization, "client_id_metadata_document_supported"),
+    };
+
+    private static IReadOnlyDictionary<string, object> CaptureOptionalRegistrationProfiles(
+        OAuthTransactionDomain transactions, Guid group, string[] scopes)
+    {
+        // The baseline-reviewed instrument runs against old and new source
+        // revisions. Reflection detects the additive opt-in client mode
+        // without requiring the old source to implement future types or
+        // contacting the real provider. Discovery is metadata only.
+        SortedDictionary<string, object> result = new(StringComparer.Ordinal);
+        if (!Enum.TryParse("ChatGptClientMetadataDocument", out OAuthClientType signedType))
+            return result;
+        Type type = typeof(OAuthAuthorizationCodeFlow).Assembly.GetType(
+            "Niobium.Invoicing.Authentication.OAuthChatGptSignedClient", throwOnError: true)!;
+        const string issuer = "https://test.api.invoicing.niobium.co.nz";
+        const string resource = issuer + "/mcp";
+        using IDisposable signed = (IDisposable)Activator.CreateInstance(type, issuer, transactions, TimeProvider.System)!;
+        OAuthClientRegistration[] registrations =
+        [
+            new OAuthClientRegistration
+            {
+                ClientId = "https://chatgpt.com/oauth/client.json",
+                Type = signedType,
+                RedirectUris = ["https://chatgpt.com/connector_platform_oauth_redirect"],
+                AllowedScopes = String.Join(' ', scopes),
+            },
+        ];
+        OAuthAuthorizationCodeFlow codes = (OAuthAuthorizationCodeFlow)Activator.CreateInstance(
+            typeof(OAuthAuthorizationCodeFlow), transactions, resource, registrations, 10, signed)!;
+        InvoiceMcpOAuthTokenService tokens = new(issuer, resource, RandomNumberGenerator.GetBytes(32), 300, TimeProvider.System, [group]);
+        InvoiceMcpOAuthMetadata metadata = new(codes, tokens);
+        var context = new DefaultHttpContext();
+        JsonElement auth = ToJson(new InvoiceMcpOAuthDiscovery(metadata).InvoiceMcpOAuthAuthorizationServer(context.Request));
+        // The protected-resource representation comes from the same actual
+        // configured metadata. No business tool or provider is invoked.
+        JsonElement protectedResource = JsonSerializer.SerializeToElement(metadata.ProtectedResource());
+        result.Add("chatgpt-cimd", AuthorizationProfile(auth, protectedResource));
+        return result;
+    }
+
     private static JsonElement ToJson(IActionResult result)
     {
         Assert.IsInstanceOfType<JsonResult>(result);
@@ -170,9 +212,16 @@ public sealed class McpReleaseContractTests
         ? value.EnumerateArray().Select(item => item.GetString()!).Order(StringComparer.Ordinal).ToArray()
         : [];
 
-    private static string? Endpoint(JsonElement data, string name) => data.TryGetProperty(name, out JsonElement value)
-        ? new Uri(value.GetString()!, UriKind.Absolute).AbsoluteUri
-        : null;
+    private static string? Endpoint(JsonElement data, string name)
+    {
+        if (!data.TryGetProperty(name, out JsonElement value))
+            return null;
+        string? endpoint = value.GetString();
+        Assert.IsTrue(Uri.TryCreate(endpoint, UriKind.Absolute, out _));
+        // The OAuth issuer/target is compared as an exact identifier, rather
+        // than normalizing away a trailing slash or other textual change.
+        return endpoint;
+    }
 
     private static bool Flag(JsonElement data, string name)
         => data.TryGetProperty(name, out JsonElement value) && value.GetBoolean();

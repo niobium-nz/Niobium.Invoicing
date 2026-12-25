@@ -4,9 +4,25 @@ using System.Text.Json;
 
 namespace Niobium.Invoicing.Authentication;
 
-internal enum CimdAssertionEndpoint { Token, Revoke }
-internal enum CimdAssertionResult { Valid, InvalidClient, TemporarilyUnavailable }
-internal enum CimdReplayResult { Consumed, Repeated, Unavailable }
+internal enum CimdAssertionEndpoint
+{
+    Token,
+    Revoke,
+}
+
+internal enum CimdAssertionResult
+{
+    Valid,
+    InvalidClient,
+    TemporarilyUnavailable,
+}
+
+internal enum CimdReplayResult
+{
+    Consumed,
+    Repeated,
+    Unavailable,
+}
 
 internal interface ICimdAssertionReplayStore
 {
@@ -37,43 +53,43 @@ internal sealed class CimdClientAssertionValidator(
             string[] parts = assertion.Split('.');
             if (parts.Length != 3)
                 return CimdAssertionResult.InvalidClient;
-            using JsonDocument header = CimdJson.Parse(CimdJson.DecodeBase64Url(parts[0],2048));
-            using JsonDocument payload = CimdJson.Parse(CimdJson.DecodeBase64Url(parts[1],8192));
-            byte[] signature = CimdJson.DecodeBase64Url(parts[2],1024);
+            using JsonDocument header = CimdJson.Parse(CimdJson.DecodeBase64Url(parts[0], 2048));
+            using JsonDocument payload = CimdJson.Parse(CimdJson.DecodeBase64Url(parts[1], 8192));
+            byte[] signature = CimdJson.DecodeBase64Url(parts[2], 1024);
             JsonElement h = header.RootElement, p = payload.RootElement;
             if (h.ValueKind != JsonValueKind.Object || p.ValueKind != JsonValueKind.Object ||
-                CimdJson.StringField(h,"alg") != ChatGptCimd.Algorithm ||
-                new[] { "jku", "jwk", "x5u", "x5c", "crit", "b64", "enc", "cty" }.Any(name => h.TryGetProperty(name,out _)) ||
-                h.TryGetProperty("typ",out _) && CimdJson.StringField(h,"typ") is not ("JWT" or "client-authentication+jwt"))
+                CimdJson.StringField(h, "alg") != ChatGptCimd.Algorithm ||
+                new[] { "jku", "jwk", "x5u", "x5c", "crit", "b64", "enc", "cty" }.Any(name => h.TryGetProperty(name, out _)) ||
+                h.TryGetProperty("typ", out _) && CimdJson.StringField(h, "typ") is not ("JWT" or "client-authentication+jwt"))
                 return CimdAssertionResult.InvalidClient;
-            string? kid = CimdJson.StringField(h,"kid");
+            string? kid = CimdJson.StringField(h, "kid");
             if (kid is not { Length: > 0 and <= 128 } || kid.Any(character => character is < '!' or > '~'))
                 return CimdAssertionResult.InvalidClient;
-            string? jti = CimdJson.StringField(p,"jti");
+            string? jti = CimdJson.StringField(p, "jti");
             string target = TestIssuer + (endpoint == CimdAssertionEndpoint.Token ? "/oauth/token" : "/oauth/revoke");
             long now = time.GetUtcNow().ToUnixTimeSeconds();
-            if (CimdJson.StringField(p,"iss") != clientId || CimdJson.StringField(p,"sub") != clientId ||
-                !AcceptAudience(p,target) || !IsValidJti(jti) || !TryNumericDate(p,"exp",out long expiry) ||
+            if (CimdJson.StringField(p, "iss") != clientId || CimdJson.StringField(p, "sub") != clientId ||
+                !AcceptAudience(p, target) || !IsValidJti(jti) || !TryNumericDate(p, "exp", out long expiry) ||
                 expiry <= now - ClockSkewSeconds || expiry > now + MaximumLifetimeSeconds ||
-                p.TryGetProperty("iat",out _) && (!TryNumericDate(p,"iat",out long issued) ||
-                    issued < now - MaximumLifetimeSeconds || issued > now + ClockSkewSeconds || issued > expiry || expiry-issued > MaximumLifetimeSeconds) ||
-                p.TryGetProperty("nbf",out _) && (!TryNumericDate(p,"nbf",out long notBefore) ||
+                p.TryGetProperty("iat", out _) && (!TryNumericDate(p, "iat", out long issued) ||
+                    issued < now - MaximumLifetimeSeconds || issued > now + ClockSkewSeconds || issued > expiry || expiry - issued > MaximumLifetimeSeconds) ||
+                p.TryGetProperty("nbf", out _) && (!TryNumericDate(p, "nbf", out long notBefore) ||
                     notBefore > now + ClockSkewSeconds || notBefore > expiry))
                 return CimdAssertionResult.InvalidClient;
 
             // Never fetch a URL carried by the JWT. Key selection is confined to
             // the reviewed ChatGPT CIMD and its same-origin public key set.
-            RSAParameters? publicKey = await keys.GetKeyAsync(kid,cancellationToken);
+            RSAParameters? publicKey = await keys.GetKeyAsync(kid, cancellationToken);
             if (publicKey is not { } key)
                 return CimdAssertionResult.InvalidClient;
-            byte[] signingInput = Encoding.ASCII.GetBytes(parts[0]+"."+parts[1]);
-            if (!Verify(key,signingInput,signature))
+            byte[] signingInput = Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]);
+            if (!Verify(key, signingInput, signature))
             {
                 // Key operators should change kid on rollover, but permit a
                 // bounded refresh even for same-kid replacement. The cache's
                 // global single-flight/minimum interval limits attacker fetches.
-                RSAParameters? refreshed = await keys.RefreshAfterSignatureMismatchAsync(kid,cancellationToken);
-                if (refreshed is not { } next || !Verify(next,signingInput,signature))
+                RSAParameters? refreshed = await keys.RefreshAfterSignatureMismatchAsync(kid, cancellationToken);
+                if (refreshed is not { } next || !Verify(next, signingInput, signature))
                     return CimdAssertionResult.InvalidClient;
             }
 
@@ -81,8 +97,8 @@ internal sealed class CimdClientAssertionValidator(
             // previously valid claim cannot become an expired admitted row.
             if (expiry <= time.GetUtcNow().ToUnixTimeSeconds() - ClockSkewSeconds)
                 return CimdAssertionResult.InvalidClient;
-            CimdReplayResult consumed = await replay.ConsumeAsync(clientId,jti!,
-                DateTimeOffset.FromUnixTimeSeconds(expiry+ReplayRetentionSeconds),cancellationToken);
+            CimdReplayResult consumed = await replay.ConsumeAsync(clientId, jti!,
+                DateTimeOffset.FromUnixTimeSeconds(expiry + ReplayRetentionSeconds), cancellationToken);
             return consumed switch
             {
                 CimdReplayResult.Consumed => CimdAssertionResult.Valid,
@@ -107,39 +123,39 @@ internal sealed class CimdClientAssertionValidator(
 
     private static bool Verify(RSAParameters key, byte[] input, byte[] signature)
     {
-        using RSA verifier=RSA.Create();
+        using RSA verifier = RSA.Create();
         verifier.ImportParameters(key);
-        return verifier.VerifyData(input,signature,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
+        return verifier.VerifyData(input, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     }
 
-    private static bool TryNumericDate(JsonElement value,string name,out long date)
+    private static bool TryNumericDate(JsonElement value, string name, out long date)
     {
-        date=0;
-        return value.TryGetProperty(name,out JsonElement field) && field.ValueKind==JsonValueKind.Number && field.TryGetInt64(out date);
+        date = 0;
+        return value.TryGetProperty(name, out JsonElement field) && field.ValueKind == JsonValueKind.Number && field.TryGetInt64(out date);
     }
 
-    private static bool AcceptAudience(JsonElement value,string endpoint)
+    private static bool AcceptAudience(JsonElement value, string endpoint)
     {
-        if (!value.TryGetProperty("aud",out JsonElement audience))
+        if (!value.TryGetProperty("aud", out JsonElement audience))
             return false;
         if (audience.ValueKind == JsonValueKind.Array)
         {
-            if (audience.GetArrayLength()!=1)
+            if (audience.GetArrayLength() != 1)
                 return false;
-            audience=audience[0];
+            audience = audience[0];
         }
         // RFC 7523 permits the authorization server identifier or exact
         // endpoint. A shared durable jti ledger prevents cross-use at token
         // and revocation endpoints. Any other audience is rejected.
-        return audience.ValueKind==JsonValueKind.String && (audience.GetString()==TestIssuer || audience.GetString()==endpoint);
+        return audience.ValueKind == JsonValueKind.String && (audience.GetString() == TestIssuer || audience.GetString() == endpoint);
     }
 
     internal static bool IsValidJti(string? jti)
-        => jti is {Length:>0 and <=256} && jti.All(character => character is >= '!' and <= '~');
+        => jti is { Length: > 0 and <= 256 } && jti.All(character => character is >= '!' and <= '~');
 
     // Future signed refresh families use the stable client/authentication
     // method identity, not a per-JWKS-key fingerprint. The family MAC still
     // requires the existing server-private refresh signing key.
     internal static byte[] StableRefreshBinding()
-        => SHA256.HashData(Encoding.UTF8.GetBytes("Niobium.Invoicing/MCP/CIMD/private_key_jwt/v1\0"+ChatGptCimd.ClientId));
+        => SHA256.HashData(Encoding.UTF8.GetBytes("Niobium.Invoicing/MCP/CIMD/private_key_jwt/v1\0" + ChatGptCimd.ClientId));
 }

@@ -191,21 +191,14 @@ class Comparison:
                 # result for changed references, conditionals, pattern, format or defaults.
                 self.note(REVIEW, pointer(path, key), "Complex constraint or semantic metadata changed; review required")
 
-    def compare(self, old, new):
-        old_scopes, old_tools = tool_index(old)
-        new_scopes, new_tools = tool_index(new)
-        for name in sorted(old_scopes - new_scopes):
-            self.note(BREAKING, pointer("/scopes", name), "Previously supported OAuth permission removed")
-        for name in sorted(new_scopes - old_scopes):
-            self.note(COMPATIBLE, pointer("/scopes", name), "New optional permission; existing grants are not expanded")
-        if old.get("resourcePath") != new.get("resourcePath"):
-            self.note(BREAKING, "/resourcePath", "MCP resource path changed")
-        before, after = old["authorization"], new["authorization"]
+    def authorization(self, before, after, root):
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            raise ValueError("Invalid OAuth metadata profile.")
         for name in sorted(before.keys() | after.keys()):
             a, b = before.get(name), after.get(name)
             if a == b:
                 continue
-            path = pointer("/authorization", name)
+            path = pointer(root, name)
             if isinstance(a, list) and isinstance(b, list):
                 for value in sorted(set(a) - set(b)):
                     self.note(BREAKING, pointer(path, value), "Previously supported OAuth capability removed")
@@ -218,6 +211,27 @@ class Comparison:
                           if registration_change else "OAuth capability introduced")
             else:
                 self.note(BREAKING, path, "Existing OAuth endpoint or metadata capability changed")
+
+    def compare(self, old, new):
+        old_scopes, old_tools = tool_index(old)
+        new_scopes, new_tools = tool_index(new)
+        for name in sorted(old_scopes - new_scopes):
+            self.note(BREAKING, pointer("/scopes", name), "Previously supported OAuth permission removed")
+        for name in sorted(new_scopes - old_scopes):
+            self.note(COMPATIBLE, pointer("/scopes", name), "New optional permission; existing grants are not expanded")
+        if old.get("resourcePath") != new.get("resourcePath"):
+            self.note(BREAKING, "/resourcePath", "MCP resource path changed")
+        self.authorization(old["authorization"], new["authorization"], "/authorization")
+        before_profiles, after_profiles = old.get("registrationProfiles", {}), new.get("registrationProfiles", {})
+        if not isinstance(before_profiles, dict) or not isinstance(after_profiles, dict):
+            raise ValueError("Invalid additional client registration profiles.")
+        for name in sorted(before_profiles.keys() - after_profiles.keys()):
+            self.note(BREAKING, pointer("/registrationProfiles", name), "Previously supported client registration profile removed")
+        for name in sorted(after_profiles.keys() - before_profiles.keys()):
+            self.note(REVIEW, pointer("/registrationProfiles", name),
+                      "New supported client registration profile; prove first-time connection and existing installation compatibility")
+        for name in sorted(before_profiles.keys() & after_profiles.keys()):
+            self.authorization(before_profiles[name], after_profiles[name], pointer("/registrationProfiles", name))
         for name in sorted(old_tools.keys() - new_tools.keys()):
             self.note(BREAKING, pointer("/tools", name), "Previously discoverable tool removed")
         for name in sorted(new_tools.keys() - old_tools.keys()):

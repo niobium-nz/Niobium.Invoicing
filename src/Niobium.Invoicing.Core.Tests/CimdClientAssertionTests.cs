@@ -44,21 +44,43 @@ public sealed class CimdClientAssertionTests
         internal bool Redirect;
         internal bool NetworkFailure;
         internal bool NoStore;
+        internal Action<Dictionary<string, object?>>? JwkChange;
+        internal TaskCompletionSource? MetadataStarted;
+        internal TaskCompletionSource? ResumeMetadata;
+        internal HttpContent? StalledMetadata;
         internal List<string> Requests {get;} = [];
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             string uri=request.RequestUri!.AbsoluteUri;
             Requests.Add(uri);
             Assert.IsTrue(uri==ChatGptCimd.ClientId || uri==ChatGptCimd.KeySet);
-            if(NetworkFailure) throw new HttpRequestException("Synthetic outage.");
-            if(Redirect) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Redirect)
+            if (NetworkFailure)
+                throw new HttpRequestException("Synthetic outage.");
+            if (Redirect)
+                return new HttpResponseMessage(HttpStatusCode.Redirect)
+                {
+                    RequestMessage = request, Headers = { Location = new Uri("https://private.example.invalid/") },
+                };
+            if (uri == ChatGptCimd.ClientId)
             {
-                RequestMessage=request,
-                Headers={Location=new Uri("https://private.example.invalid/")},
-            });
-            RSAParameters parameters=Key.ExportParameters(false);
-            var jwk=new {kty="RSA",kid=Kid,use="sig",alg="RS256",n=Base64(parameters.Modulus!),e=Base64(parameters.Exponent!)};
+                MetadataStarted?.TrySetResult();
+                if (ResumeMetadata != null)
+                    await ResumeMetadata.Task.WaitAsync(cancellationToken);
+                if (StalledMetadata != null)
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        RequestMessage = request,
+                        Content = StalledMetadata,
+                    };
+            }
+            RSAParameters parameters = Key.ExportParameters(false);
+            Dictionary<string, object?> jwk = new()
+            {
+                ["kty"] = "RSA", ["kid"] = Kid, ["use"] = "sig", ["alg"] = "RS256",
+                ["n"] = Base64(parameters.Modulus!), ["e"] = Base64(parameters.Exponent!),
+            };
+            JwkChange?.Invoke(jwk);
             object document=uri==ChatGptCimd.ClientId ? new {
                 client_id=MetadataClient,redirect_uris=new[]{Callback},jwks_uri=MetadataJwks,
                 token_endpoint_auth_method="private_key_jwt",token_endpoint_auth_methods_supported=Methods,
@@ -71,7 +93,7 @@ public sealed class CimdClientAssertionTests
                 Content=new StringContent(JsonSerializer.Serialize(document),Encoding.UTF8,"application/json"),
             };
             if(NoStore) response.Headers.CacheControl=new(){NoStore=true};
-            return Task.FromResult(response);
+            return response;
         }
     }
 
@@ -253,5 +275,147 @@ public sealed class CimdClientAssertionTests
         Assert.ThrowsExactly<InvalidDataException>(()=>CimdJson.DecodeBase64Url("AQ==",64));
         CollectionAssert.AreEqual(new byte[]{1},CimdJson.DecodeBase64Url("AQ",64));
         CollectionAssert.AreEqual(CimdClientAssertionValidator.StableRefreshBinding(),CimdClientAssertionValidator.StableRefreshBinding());
+    }
+
+    private sealed class StalledBody : Stream
+    {
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                throw new InvalidOperationException("Unreachable synthetic body.");
+            }
+            catch (OperationCanceledException)
+            {
+                Cancelled.TrySetResult();
+                throw;
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task A_stalled_response_body_is_bounded_even_after_successful_HTTP_headers()
+    {
+        using RSA key = RSA.Create(2048);
+        Clock clock = new();
+        using StalledBody body = new();
+        using StreamContent content = new(body);
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        Documents documents = new(key) { StalledMetadata = content };
+        using HttpClient http = new(documents);
+        using CimdPublicKeyCache keys = new(http, clock, TimeSpan.FromMilliseconds(200));
+        Replay replay = new();
+        CimdClientAssertionValidator validator = new(keys, replay, clock);
+        Task<CimdAssertionResult> result = validator.ValidateAsync(ChatGptCimd.ClientId, ChatGptCimd.AssertionType,
+            Signed(key, clock, "stalled"), CimdAssertionEndpoint.Token, default);
+        await body.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(CimdAssertionResult.TemporarilyUnavailable, await result.WaitAsync(TimeSpan.FromSeconds(5)));
+        await body.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.HasCount(1, documents.Requests);
+        Assert.AreEqual(0, replay.Calls);
+    }
+
+    [TestMethod]
+    public async Task Disconnecting_first_waiter_does_not_cancel_the_shared_bounded_metadata_read()
+    {
+        using RSA key = RSA.Create(2048);
+        Clock clock = new();
+        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Documents documents = new(key) { MetadataStarted = started, ResumeMetadata = resume };
+        using HttpClient http = new(documents);
+        using CimdPublicKeyCache keys = new(http, clock);
+        Replay replay = new();
+        CimdClientAssertionValidator validator = new(keys, replay, clock);
+        using CancellationTokenSource caller = new();
+        Task<CimdAssertionResult> first = validator.ValidateAsync(ChatGptCimd.ClientId, ChatGptCimd.AssertionType,
+            Signed(key, clock, "disconnect"), CimdAssertionEndpoint.Token, caller.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Task<CimdAssertionResult> second = validator.ValidateAsync(ChatGptCimd.ClientId, ChatGptCimd.AssertionType,
+            Signed(key, clock, "still-waiting"), CimdAssertionEndpoint.Token, default);
+        caller.Cancel();
+        try
+        {
+            await first.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Fail("The requesting caller should be cancelled.");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            resume.TrySetResult();
+        }
+        Assert.AreEqual(CimdAssertionResult.Valid, await second.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.HasCount(2, documents.Requests);
+        Assert.HasCount(1, replay.Seen);
+    }
+
+    [TestMethod]
+    public async Task Same_kid_key_rotation_has_a_bounded_refresh_and_rejects_the_retired_signature()
+    {
+        using RSA first = RSA.Create(2048);
+        using RSA second = RSA.Create(2048);
+        Clock clock = new();
+        Documents documents = new(first);
+        using HttpClient http = new(documents);
+        using CimdPublicKeyCache keys = new(http, clock);
+        Replay replay = new();
+        CimdClientAssertionValidator validator = new(keys, replay, clock);
+        Assert.AreEqual(CimdAssertionResult.Valid, await Validate(Signed(first, clock, "first")));
+        documents.Key = second;
+        Assert.AreEqual(CimdAssertionResult.InvalidClient, await Validate(Signed(second, clock, "too-early")));
+        Assert.HasCount(2, documents.Requests);
+        clock.Advance(TimeSpan.FromSeconds(11));
+        Assert.AreEqual(CimdAssertionResult.Valid, await Validate(Signed(second, clock, "rotated")));
+        Assert.AreEqual(CimdAssertionResult.InvalidClient, await Validate(Signed(first, clock, "retired")));
+        Assert.HasCount(4, documents.Requests);
+        Assert.HasCount(2, replay.Seen);
+        Task<CimdAssertionResult> Validate(string assertion)
+            => validator.ValidateAsync(ChatGptCimd.ClientId, ChatGptCimd.AssertionType, assertion, CimdAssertionEndpoint.Token, default);
+    }
+
+    [TestMethod]
+    public async Task Reject_ambiguous_RSA_key_operations_and_noncanonical_integer_parameters()
+    {
+        using RSA key = RSA.Create(2048);
+        foreach (Action<Dictionary<string, object?>> mutate in new Action<Dictionary<string, object?>>[]
+        {
+            entry => entry["key_ops"] = new[] { "sign" },
+            entry => entry["key_ops"] = new[] { "verify", "sign" },
+            entry => entry["key_ops"] = "verify",
+            entry => entry["d"] = "synthetic-private-field-must-never-be-published",
+            entry => entry["n"] = Base64([0, .. key.ExportParameters(false).Modulus!]),
+            entry => entry["e"] = Base64([0, .. key.ExportParameters(false).Exponent!]),
+        })
+        {
+            Clock clock = new();
+            Documents documents = new(key) { JwkChange = mutate };
+            using HttpClient http = new(documents);
+            using CimdPublicKeyCache keys = new(http, clock);
+            Replay replay = new();
+            CimdClientAssertionValidator validator = new(keys, replay, clock);
+            Assert.AreEqual(CimdAssertionResult.InvalidClient, await validator.ValidateAsync(ChatGptCimd.ClientId,
+                ChatGptCimd.AssertionType, Signed(key, clock, "wrong-key"), CimdAssertionEndpoint.Token, default));
+            Assert.AreEqual(0, replay.Calls);
+        }
     }
 }

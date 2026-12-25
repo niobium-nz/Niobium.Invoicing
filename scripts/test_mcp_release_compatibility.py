@@ -129,6 +129,15 @@ class ReleaseCompatibilityTests(unittest.TestCase):
         new["authorization"]["registrationEndpoint"] = "https://oauth.example.invalid/register"
         self.assertEqual(2, len(self.compare(old, new, module.REVIEW)))
 
+    def test_additional_registration_profile_needs_interoperability_review(self):
+        old, new = contract(), contract()
+        new["registrationProfiles"] = {"chatgpt-cimd": {"tokenAuthenticationMethods": ["private_key_jwt"]}}
+        self.compare(old, new, module.REVIEW)
+        self.compare(new, old, module.BREAKING)
+        changed = copy.deepcopy(new)
+        changed["registrationProfiles"]["chatgpt-cimd"]["tokenAuthenticationMethods"] = []
+        self.compare(new, changed, module.BREAKING)
+
     def test_added_optional_property_on_previously_open_input_requires_review(self):
         old, new = contract(), contract()
         old["tools"][0]["inputSchema"]["additionalProperties"] = True
