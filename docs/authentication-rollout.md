@@ -274,8 +274,10 @@ manually disconnect or recreate their plugin.
    now compares the exact reviewed baseline and candidate server discovery on
    relevant pull requests, using the same synthetic SDK instrument on both
    revisions. It captures actual OAuth scope identifiers, the minimum sufficient
-   grants for each tool, input/output schemas, exact issuer/endpoint identifiers,
-   authorization capabilities, declared Functions transport routes/methods and opt-in client-registration profiles. The copied instrument builds its own synthetic request, middleware and JSON/SSE parser rather than depending on each revision's other test helpers. Its direct route invocation does not replace deployed Functions routing, actual environment settings or ChatGPT client acceptance. A newly
+   grants for each tool, checking visibility remains present for every larger
+   scope grant (a non-monotone disappear/reappear fails export), input/output
+   schemas, exact issuer/endpoint identifiers,
+   authorization capabilities, declared Functions transport routes/methods and opt-in client-registration profiles. The visibility experiment observes tools/list only; real tool execution authorization and effects remain separate deployed proof. The copied instrument builds its own synthetic request, middleware and JSON/SSE parser rather than depending on each revision's other test helpers. Its direct route invocation does not replace deployed Functions routing, actual environment settings or ChatGPT client acceptance. A newly
    supported registration mode (including a signed CIMD profile when present)
    requires interoperability review, not automatic revocation.
    Review the linked JSON report when a breaking or not-provably-compatible

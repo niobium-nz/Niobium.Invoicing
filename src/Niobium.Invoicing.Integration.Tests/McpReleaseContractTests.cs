@@ -122,6 +122,10 @@ public sealed class McpReleaseContractTests
                 if (!grants[name].Any(previousGrant => previousGrant.All(scope => selected.Contains(scope, StringComparer.Ordinal))))
                     grants[name].Add(selected);
             }
+            // Minimal sufficient grant sets are sound only if discovery visibility
+            // is monotone for every scope superset; a disappear/reappear must
+            // fail export rather than become a falsely compatible contract.
+            RequireMonotoneVisibility(grants, selected, unique);
             if (mask == (1 << optional.Length) - 1)
                 CollectionAssert.AreEquivalent(descriptions.Keys.ToArray(), unique.ToArray(),
                     "A full valid scope grant must expose every available tool.");
@@ -157,6 +161,31 @@ public sealed class McpReleaseContractTests
         }
     }
 
+    private static void RequireMonotoneVisibility(IReadOnlyDictionary<string, List<string[]>> known,
+        IReadOnlyCollection<string> selected, IReadOnlySet<string> visible)
+    {
+        foreach ((string tool, List<string[]> minima) in known)
+        {
+            if (minima.Any(grant => grant.All(scope => selected.Contains(scope, StringComparer.Ordinal))))
+                Assert.IsTrue(visible.Contains(tool), $"Tool visibility disappears under a scope superset: {tool}.");
+        }
+    }
+
+    [TestMethod]
+    public void Minimal_grant_export_rejects_disappearing_intermediate_scope_superset()
+    {
+        IReadOnlyDictionary<string, List<string[]>> minima = new Dictionary<string, List<string[]>>
+        {
+            ["public-read"] = [["read"]],
+            ["requires-write"] = [["read", "write"]],
+        };
+        RequireMonotoneVisibility(minima, ["read"], new HashSet<string> { "public-read" });
+        RequireMonotoneVisibility(minima, ["read", "different"], new HashSet<string> { "public-read" });
+        Assert.ThrowsExactly<AssertFailedException>(() =>
+            RequireMonotoneVisibility(minima, ["read", "different"], new HashSet<string>()));
+        RequireMonotoneVisibility(minima, ["read", "write", "different"], new HashSet<string> { "public-read", "requires-write" });
+    }
+
     // The complete request construction, middleware invocation and JSON/SSE
     // extraction are part of the copied immutable comparison instrument.
     // Neither revision's unrelated test helpers own this interpretation.
@@ -166,7 +195,11 @@ public sealed class McpReleaseContractTests
         using IServiceScope scope = host.Services.CreateScope();
         using MemoryStream input = new(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""));
         using MemoryStream output = new();
-        DefaultHttpContext request = new() { RequestServices = scope.ServiceProvider, User = new ClaimsPrincipal() };
+        DefaultHttpContext request = new()
+        {
+            RequestServices = scope.ServiceProvider,
+            User = new ClaimsPrincipal()
+        };
         request.Request.Method = HttpMethods.Post;
         request.Request.Path = route;
         request.Request.ContentType = "application/json";
@@ -288,3 +321,4 @@ public sealed class McpReleaseContractTests
     private static JsonElement? Optional(JsonElement data, string name)
         => data.TryGetProperty(name, out JsonElement value) ? value : null;
 }
+
