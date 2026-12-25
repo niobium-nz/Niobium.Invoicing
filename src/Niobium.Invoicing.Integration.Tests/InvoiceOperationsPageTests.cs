@@ -201,6 +201,36 @@ public sealed class InvoiceOperationsPageTests
     }
 
     [TestMethod]
+    [DataRow("invalid_grant", null, 400, 403)]
+    [DataRow("invalid_request", "invalid_subject_token", 400, 403)]
+    [DataRow("registration_required", null, 400, 403)]
+    [DataRow("temporarily_unavailable", null, 503, 503)]
+    public async Task Operations_page_keeps_exchange_denial_and_retry_categories(string error, string? reason, int status, int expected)
+    {
+        int calls = 0;
+        InvoiceOperationsPage page = Page(Factory(request =>
+        {
+            if (++calls == 1)
+            {
+                Assert.AreEqual(Identity + "/auth", request.RequestUri!.AbsoluteUri);
+                HttpResponseMessage result = new(HttpStatusCode.OK);
+                result.Headers.TryAddWithoutValidation("Authorization", "Bearer " + Assertion);
+                return Task.FromResult(result);
+            }
+            Assert.AreEqual(Origin + "/token", request.RequestUri!.AbsoluteUri);
+            return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)
+            {
+                Content = JsonContent.Create(new TokenExchangeError { Error = error, Reason = reason })
+            });
+        }));
+        HttpRequest request = Request(new OperationsVerification(App, Email, Challenge, Code));
+        Assert.AreEqual(expected, ((StatusCodeResult)await page.InvoiceOperationsPageSession(request, default)).StatusCode);
+        Assert.AreEqual(2, calls);
+        Assert.AreEqual(0L, request.HttpContext.Response.Body.Length);
+        Assert.AreEqual(0, request.HttpContext.Response.Headers.SetCookie.Count);
+    }
+
+    [TestMethod]
     public async Task Operations_page_declines_cross_origin_unknown_app_and_invalid_inputs_before_any_identity_request()
     {
         Mock<IHttpClientFactory> transport = new(MockBehavior.Strict);

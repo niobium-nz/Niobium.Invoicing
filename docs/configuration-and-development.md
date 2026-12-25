@@ -31,6 +31,8 @@ In the discovery workspace, a reviewed `/workspace/.niobium-tools/env.sh` suppli
 
 ## Clean-cache verification
 
+For the normal operator path, use the hosted [Functions-host local smoke](https://github.com/niobium-nz/Niobium.Invoicing/actions/workflows/functions-local-smoke.yml) workflow with its default `clean_cache` input. It selects the source revision, isolates NuGet caches, builds both Release projects and executes the actual loopback Functions diagnostic. No local tooling or deployment environment is required. The commands below document the optional developer reproduction of the earlier clean-cache verification. See [hosted/local smoke details](integration-tests.md#local-functions-http-smoke-test).
+
 Commit `fe14b58dcc0851557e9c9ba7c4072ac41dfb28b6` restored and built the
 solution and deployed-test project in a fresh checkout. All seven resolved
 package graphs, including WorkerExtensions, used the empty-at-start package

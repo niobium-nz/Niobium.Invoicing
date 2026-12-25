@@ -1,22 +1,88 @@
-name: Production registration readiness
+name: Environment readiness
 
 on:
   workflow_dispatch:
+    inputs:
+      environment:
+        description: Existing deployment to inspect (read-only)
+        required: true
+        type: choice
+        default: test
+        options: [test, prod]
+  workflow_run:
+    workflows: ["Azure Deployment"]
+    types: [completed]
   push:
-    branches: [main]
+    branches-ignore: [main]
     paths:
       - .github/workflows/registration-readiness.yml
       - scripts/registration_readiness.py
+      - scripts/test_registration_readiness.py
+      - scripts/readiness-source.cjs
+      - scripts/readiness-source.test.cjs
 
 permissions: {}
 
 jobs:
-  inspect:
-    name: Inspect production registration configuration
-    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main'
+  contract:
+    name: Verify diagnostic contract without Azure
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
-    environment: prod
-    timeout-minutes: 10
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          node --test scripts/readiness-source.test.cjs
+          python3 -m unittest discover -s scripts -p 'test_registration_readiness.py'
+
+  select:
+    name: Authenticate diagnostic target on main
+    needs: contract
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main' && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      tier: ${{ steps.source.outputs.tier }}
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/github-script@v8
+        id: source
+        with:
+          script: |
+            const selected = await require('./scripts/readiness-source.cjs').selectReadiness({github,context});
+            if (!selected) {
+              core.notice("No authenticated successful deployment signal; no Azure inspection.");
+              return;
+            }
+            core.setOutput("tier",selected.tier);
+            core.setOutput("commit",selected.commit);
+
+  inspect:
+    name: Inspect same-environment registration and dependencies
+    needs: select
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main' && (needs.select.outputs.tier == 'test' || needs.select.outputs.tier == 'prod')
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ needs.select.outputs.tier }}
+      deployment: false
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
@@ -36,12 +102,31 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
-      - name: Check registration, exchange, sender role and templates without sending mail
+      - name: Inspect configuration and dependencies without writes, sign-ins or messages
         env:
-          IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
-          IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS }}
-          IDENTITY_ASSERTION_ISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
-          IDENTITY_ASSERTION_PUBLIC_KEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
-          IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
-          IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
-        run: python3 scripts/registration_readiness.py
+          READINESS_ENVIRONMENT: ${{ needs.select.outputs.tier }}
+          READINESS_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+          READINESS_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          READINESS_EXPECTED_COMMIT: ${{ needs.select.outputs.commit }}
+          # Public Actions logs show step environment values. Only fixed boolean
+          # presence flags, never fixture coordinates or raw registration values.
+          READINESS_FIXTURE_CONFIGURED: ${{ (secrets.TEST_INVOICE_BILLER != '' && secrets.TEST_INVOICE_ID != '') || (vars.TEST_INVOICE_BILLER != '' && vars.TEST_INVOICE_ID != '') }}
+          READINESS_APPLICATION_CONFIGURED: ${{ vars.IDENTITY_APPLICATION_ID != '' }}
+          READINESS_ADDITIONAL_CONFIGURED: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS != '' }}
+          READINESS_ISSUER_CONFIGURED: ${{ vars.IDENTITY_ASSERTION_ISSUER != '' }}
+          READINESS_PUBLIC_KEY_CONFIGURED: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY != '' }}
+          READINESS_EXCHANGE_CLIENT_CONFIGURED: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID != '' }}
+          READINESS_EXCHANGE_RESOURCE_CONFIGURED: ${{ vars.IDENTITY_EXCHANGE_RESOURCE != '' }}
+        run: |
+          set -o pipefail
+          python3 scripts/registration_readiness.py | tee "$RUNNER_TEMP/environment-readiness.txt"
+      - name: Summarize only fixed diagnostic outcomes
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/environment-readiness.txt" ]]; then
+            {
+              printf '%s\n' '### Environment readiness' ' ```text'
+              cat "$RUNNER_TEMP/environment-readiness.txt"
+              printf '%s\n' ' ```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -300,21 +300,21 @@ test('workflow verification works with no pull-request or branch-management API 
   assert.equal(input.state.created.length, 0);
 });
 
-test('PR events update readiness without opening another PR', async () => {
-  const input = fixture(); input.context.eventName = 'pull_request_target';
-  input.context.payload = { pull_request: input.state.pr }; await readiness(input);
-  assert.equal(input.state.statuses[0].state, 'success'); assert.equal(input.state.created.length, 0);
-});
-
-test('a PR refresh with an empty run list cannot overwrite readiness', async () => {
+test('PR-open or ready events cannot publish privileged readiness', async () => {
   const input = fixture();
   input.context.eventName = 'pull_request_target';
   input.context.payload = { pull_request: input.state.pr };
-  input.state.runs = [];
-
-  await assert.rejects(readiness(input), /no successful authenticated/);
-
+  await assert.rejects(readiness(input), /Repository writes require/);
   assert.equal(input.state.runReads.length, 0);
+  assert.equal(input.state.statuses.length, 0);
+  assert.equal(input.state.created.length, 0);
+});
+
+test('completion with missing exact run cannot overwrite readiness', async () => {
+  const input = fixture();
+  input.state.runs = [];
+  await assert.rejects(readiness(input), /deployment run could not be verified/);
+  assert.deepEqual(input.state.runReads, [run.id]);
   assert.equal(input.state.statuses.length, 0);
 });
 
