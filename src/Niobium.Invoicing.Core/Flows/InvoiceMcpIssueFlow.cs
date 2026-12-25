@@ -31,7 +31,7 @@ public sealed record InvoiceRenderedPreview(InvoiceIssueQuote Quote, string Html
 /// <summary>Prepare or issue a new standalone invoice without notification, using a durable operation identity.</summary>
 public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
     IRepository<Billee> billees, IProfileService<Biller> profiles, BilleeDirectoryFlow directory,
-    IssueFlow issuer,
+    Func<IssueFlow> createIssuer,
     TimeProvider clock) : IFlow
 {
     public async Task<InvoiceIssueQuote> PreviewAsync(Guid biller, Guid group, InvoiceIssueInput input,
@@ -88,6 +88,11 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
             InvoiceIssueOperationDomain.RequireReviewedQuote(intent, plan.Quote);
             InvoiceChangeOrigin origin = new(InvoiceChangeAuthority.AuthenticatedBiller, actor.ToString(),
                 "Issued through Invoicing MCP");
+            // The shared domain repository has a per-flow instance/partition cache.
+            // Obtain a fresh transient IssueFlow for each preparation attempt, so
+            // simultaneous requests or slot retries cannot see another attempt's
+            // uncommitted domain before the conditional Table write.
+            IssueFlow issuer = createIssuer();
             ApplicationException? conflict = null;
             try
             {

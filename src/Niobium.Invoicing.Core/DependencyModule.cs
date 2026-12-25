@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Logging;
 using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Drafts;
+using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Items;
 using Niobium.Invoicing.Options;
 using Niobium.Messaging;
@@ -67,6 +68,7 @@ public static class DependencyModule
         builder.Services.TryAddTransient<InvoiceItemStore>();
         builder.Services.TryAddTransient<BilleeDisablementStore>();
         builder.Services.TryAddTransient<InvoiceIssueOperationDomain>();
+        builder.Services.TryAddTransient<Func<IssueFlow>>(provider => () => provider.GetRequiredService<IssueFlow>());
         builder.Services.RegisterDomainComponents(typeof(DependencyModule));
         return builder;
     }
