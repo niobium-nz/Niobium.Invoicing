@@ -7,6 +7,8 @@ on:
         description: Restore from empty isolated NuGet caches and public NuGet.org only
         type: boolean
         default: true
+  push:
+    branches: ['wip/inv-ops-integrated-branchproof2']
   pull_request:
     branches: [main]
     paths:
@@ -29,7 +31,7 @@ jobs:
     name: Build and exercise the real loopback Functions host
     # No deployment environment, OIDC identity or repository secrets. A fork cannot
     # select this repository's manually triggered diagnostic.
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-ops-integrated-branchproof2') || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -84,7 +86,7 @@ jobs:
       - name: Select fresh-cache or standard restore
         shell: bash
         env:
-          CLEAN_CACHE: ${{ github.event_name == 'pull_request' || inputs.clean_cache }}
+          CLEAN_CACHE: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || inputs.clean_cache }}
         run: |
           set -euo pipefail
           if [[ "$CLEAN_CACHE" == 'true' ]]; then
@@ -168,7 +170,7 @@ jobs:
   # is deliberately not the main workflow and never deploys any service.
   local-regression:
     name: Full isolated integrated operations local regression
-    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/wip/inv-ops-integrated-local-')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-ops-integrated-branchproof2'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
