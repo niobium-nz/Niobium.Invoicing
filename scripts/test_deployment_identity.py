@@ -523,10 +523,13 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertIn("ref: refs/heads/main", verify)
         self.assertIn("authorizePublisher", verify)
         self.assertIn("needs: publisher", prepare)
+        successor = "\n  manual-prod:\n" in workflow
         for job in (prepare, deploy, candidate, trusted):
             self.assertIn("actions: read", job)
             self.assertNotIn("deployments:", job)
-            self.assertIn("environment: test\n", job)
+            expected_environment = ("    environment:\n      name: test\n      deployment: false\n"
+                                    if successor and job != deploy else "    environment: test\n")
+            self.assertIn(expected_environment, job)
             step = job.split("verifyTestRun", 1)[0].rsplit("\n      - ", 1)[-1]
             self.assertIn("uses: actions/github-script@", step)
             self.assertNotIn("if:", step)

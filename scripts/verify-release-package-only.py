@@ -36,7 +36,11 @@ def make_wrapper(real_dotnet, evidence):
 import json,os,sys
 from pathlib import Path
 command=sys.argv[1] if len(sys.argv)>1 and sys.argv[1] in ("test","publish") else "other"
+pipe=os.environ.get("TESTINGPLATFORM_PIPE_DIRECTORY")
+pipe_private=bool(pipe and Path(pipe).is_dir() and len(os.fsencode(Path(pipe)/("0"*32)))<=103
+                  and (os.stat(pipe).st_mode & 0o077)==0)
 record={{"command":command,
+  "shortPrivatePipe":pipe_private,
   "forbidden":any(name in os.environ for name in {FORBIDDEN!r}),
   "fictionalDevEnvironment":os.environ.get("AZURE_ENV_NAME")=="dev",
   "fictionalDevGroup":os.environ.get("AZURE_RESOURCE_GROUP")=={DEV_GROUP!r},
@@ -47,11 +51,14 @@ os.execv({real_dotnet!r},[{real_dotnet!r},*sys.argv[1:]])
 """
 
 
-def validate_observed(observed):
+def validate_observed(observed, require_pipe=False):
     require(any(row["command"] == "test" for row in observed) and any(row["command"] == "publish" for row in observed),
             "Actual prepackage test and package publisher were not observed")
     require(not any(row["forbidden"] or row["fictionalDevEnvironment"] or row["fictionalDevGroup"] or row["fictionalDevSubscription"] or row["fictionalSecret"]
                     for row in observed), "Azd child process inherited a forbidden credential or tracked dev environment")
+    if require_pipe:
+        require(all(row["shortPrivatePipe"] for row in observed if row["command"] in ("test", "publish")),
+                "Actual test/package child did not inherit its short private testing-platform pipe directory")
 
 
 def main():
@@ -104,37 +111,37 @@ def main():
                            GITHUB_TOKEN=SENTINEL,
                            AZURE_SUBSCRIPTION_ID="22222222-2222-4222-8222-222222222222")
         # A package needs no Azure credential, OIDC or actual service setting.
-        clean = module.clean_build_environment(coordinates, root)
-        require(all(key not in clean for key in FORBIDDEN), "Build environment inherited prohibited credential/settings")
-        require(all(value != SENTINEL for value in clean.values()), "Fictional secret entered the clean environment")
-        package = root / "niobiuminvoicing.zip"
-        subprocess.run([real_azd, "package", "niobiuminvoicing", "--output-path", str(package), "--no-prompt"],
-                       check=True, env=clean, timeout=1200)
-        require(evidence.is_file() and evidence.stat().st_size <= 256*1024, "Missing bounded actual child proof")
-        observed = [json.loads(row) for row in evidence.read_text().splitlines()]
-        validate_observed(observed)
-        wire = module.manifest_version()
-        manifest = create_manifest(package, coordinates, wire)
-        wrong = coordinates | {"GITHUB_RUN_ATTEMPT": str(int(coordinates["GITHUB_RUN_ATTEMPT"])+1)}
-        try:
-            create_manifest(package, wrong, wire)
-        except CustodyError as error:
-            require(str(error) == "worker immutable assembly metadata differs from selected release",
-                    "Wrong-attempt test failed for an unrelated reason")
-        else:
-            raise ValueError("Actual ZIP unexpectedly accepted a mismatched attempt")
-        manifest.verify_file(package)
-        version = subprocess.check_output([real_azd, "version"], env=clean, text=True, timeout=30).strip()
-        require(len(version) <= 512, "Unexpected Azd version response")
-        sdk = subprocess.check_output([real_dotnet, "--version"], env=clean, text=True, timeout=30).strip()
-        require(bool(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", sdk)), "Unexpected .NET SDK version response")
-        report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text(json.dumps({"source": source, "publisherPath": str(publisher_path), "azdVersion": version, "dotnetVersion": sdk,
-                                      "syntheticManifest": json.loads(manifest.serialized()),
-                                      "observedLocalTestAndPublish": True,
-                                      "fictionalSecretsOrDeveloperSettingsInherited": False,
-                                      "wrongAttemptRejected": True}, indent=2))
-        print("Actual synthetic Azd package, immutable metadata and wrong-attempt rejection verified.")
+        with module.clean_build_environment(coordinates, root) as clean:
+            require(all(key not in clean for key in FORBIDDEN), "Build environment inherited prohibited credential/settings")
+            require(all(value != SENTINEL for value in clean.values()), "Fictional secret entered the clean environment")
+            package = root / "niobiuminvoicing.zip"
+            subprocess.run([real_azd, "package", "niobiuminvoicing", "--output-path", str(package), "--no-prompt"],
+                           check=True, env=clean, timeout=1200)
+            require(evidence.is_file() and evidence.stat().st_size <= 256*1024, "Missing bounded actual child proof")
+            observed = [json.loads(row) for row in evidence.read_text().splitlines()]
+            validate_observed(observed, require_pipe=True)
+            wire = module.manifest_version()
+            manifest = create_manifest(package, coordinates, wire)
+            wrong = coordinates | {"GITHUB_RUN_ATTEMPT": str(int(coordinates["GITHUB_RUN_ATTEMPT"])+1)}
+            try:
+                create_manifest(package, wrong, wire)
+            except CustodyError as error:
+                require(str(error) == "worker immutable assembly metadata differs from selected release",
+                        "Wrong-attempt test failed for an unrelated reason")
+            else:
+                raise ValueError("Actual ZIP unexpectedly accepted a mismatched attempt")
+            manifest.verify_file(package)
+            version = subprocess.check_output([real_azd, "version"], env=clean, text=True, timeout=30).strip()
+            require(len(version) <= 512, "Unexpected Azd version response")
+            sdk = subprocess.check_output([real_dotnet, "--version"], env=clean, text=True, timeout=30).strip()
+            require(bool(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", sdk)), "Unexpected .NET SDK version response")
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text(json.dumps({"source": source, "publisherPath": str(publisher_path), "azdVersion": version, "dotnetVersion": sdk,
+                                          "syntheticManifest": json.loads(manifest.serialized()),
+                                          "observedLocalTestAndPublish": True,
+                                          "fictionalSecretsOrDeveloperSettingsInherited": False,
+                                          "wrongAttemptRejected": True, "privateShortTestPipeVerified": True}, indent=2))
+            print("Actual synthetic Azd package, immutable metadata and wrong-attempt rejection verified.")
 
 
 if __name__ == "__main__":

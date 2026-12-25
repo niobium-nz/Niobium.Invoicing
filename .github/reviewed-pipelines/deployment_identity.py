@@ -1,5 +1,6 @@
 """Project registered applications and optional MCP client policy, never individual billers."""
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -481,6 +482,7 @@ def verify_release_item_layout(env, manifest):
         raise SystemExit("Invalid invoice item writer mode readback.") from None
 
 
+@contextmanager
 def clean_build_environment(env, directory):
     # Local package and prepackage hook do not provision or deploy. Inherit only
     # public toolchain locations and immutable assembly provenance; never give
@@ -499,7 +501,16 @@ def clean_build_environment(env, directory):
     result.update(HOME=str(root),USERPROFILE=str(root),AZURE_CONFIG_DIR=str(root/"azure"),AZD_CONFIG_DIR=str(root/"azd"),
                   DOTNET_CLI_HOME=str(root/"dotnet"),TMPDIR=str(root/"tmp"),RUNNER_TEMP=str(root/"tmp"),
                   DOTNET_CLI_TELEMETRY_OPTOUT="1",DOTNET_NOLOGO="1",RELEASE_PUBLISHER_SHA=env["REVIEWED_RELEASE_PUBLISHER_SHA"])
-    return result
+    # Microsoft.Testing.Platform uses a Unix-domain socket for each test
+    # worker. The isolated RUNNER_TEMP/build-home path can exceed the native
+    # 103-byte socket limit. Keep only that pipe path separately short/private;
+    # never inherit a developer's pipe directory or relax the isolated homes.
+    with tempfile.TemporaryDirectory(prefix="ivp-", dir="/tmp" if os.name == "posix" else None) as pipes:
+        if os.name == "posix":
+            require("short private testing-platform pipe path",
+                    len(os.fsencode(Path(pipes) / ("0" * 32))) <= 103)
+        result["TESTINGPLATFORM_PIPE_DIRECTORY"] = pipes
+        yield result
 
 
 def publish(env):
@@ -530,9 +541,9 @@ def publish(env):
     require("exact release publisher", bool(re.fullmatch("[a-f0-9]{40}", env.get("REVIEWED_RELEASE_PUBLISHER_SHA", ""))))
     with tempfile.TemporaryDirectory(prefix="release-package-", dir=env["RUNNER_TEMP"]) as directory:
         package = Path(directory) / "niobiuminvoicing.zip"
-        build_environment = clean_build_environment(env, directory)
-        subprocess.run(["azd", "package", "niobiuminvoicing", "--output-path", str(package), "--no-prompt"],
-                       check=True, env=build_environment)
+        with clean_build_environment(env, directory) as build_environment:
+            subprocess.run(["azd", "package", "niobiuminvoicing", "--output-path", str(package), "--no-prompt"],
+                           check=True, env=build_environment)
         manifest = create_manifest(package, env, version)
         cutover = False
         if version == 1:

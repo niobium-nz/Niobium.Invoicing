@@ -117,3 +117,5 @@ path rather than automatically trying further packages.
 
 This is a separate mechanism from backup/restore of persisted invoice records. See
 [invoice recovery](invoice-recovery.md) for domain-level conditional recovery and [#136](https://github.com/niobium-nz/Niobium.Invoicing/issues/136).
+
+The initial actual hosted credential-free Azd package rehearsal identified a real prepackage toolchain constraint: the deliberately isolated nested build home's Microsoft.Testing.Platform Unix socket path reached 107 bytes (native maximum 103), so tests could not start. The shared staged publisher now creates a separately short private per-build pipe directory through `TESTINGPLATFORM_PIPE_DIRECTORY`, scoped to the package command and removed even on failure. It continues to isolate all CLI homes and temporary paths, does not inherit a developer's pipe directory or credentials, and does not skip/disable any prepackage tests. The actual child-process proof asserts that both test and publish commands inherited the short private pipe directory; the final real package proof is required again after this fix.

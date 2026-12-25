@@ -1,6 +1,7 @@
 """Synthetic checks of the package-only instrumentation; no real settings or network."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -47,6 +48,43 @@ class PackageOnlyChildProofTests(unittest.TestCase):
                            ("OTHER_SYNTHETIC_VALUE", package.SENTINEL)):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "inherited"):
                 package.validate_observed(self.observe([("test", {}), ("publish", {key: value})]))
+
+
+class PrivatePackagePipeTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "Unix-domain socket constraint")
+    def test_deep_runner_home_keeps_isolated_short_pipe_and_cleans_it(self):
+        root = Path(__file__).resolve().parents[1]
+        staged = root / ".github/reviewed-pipelines/deployment_identity.py"
+        source = staged if staged.is_file() else root / "scripts/deployment_identity.py"
+        spec = importlib.util.spec_from_file_location("private_pipe_publisher", source)
+        publisher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(publisher)
+        with tempfile.TemporaryDirectory(prefix="long-credential-free-package-test-") as directory:
+            deep = Path(directory) / ("x" * 75)
+            deep.mkdir()
+            env = {"PATH": os.environ.get("PATH", "/usr/bin"),
+                   "REVIEWED_RELEASE_PUBLISHER_SHA": "a" * 40,
+                   "TESTINGPLATFORM_PIPE_DIRECTORY": package.SENTINEL,
+                   "MCP_OAUTH_CLIENT_SECRET": package.SENTINEL}
+            with publisher.clean_build_environment(env, deep) as cleaned:
+                pipe = Path(cleaned["TESTINGPLATFORM_PIPE_DIRECTORY"])
+                self.assertTrue(pipe.is_dir())
+                self.assertLessEqual(len(os.fsencode(pipe / ("0" * 32))), 103)
+                self.assertEqual(0, pipe.stat().st_mode & 0o077)
+                self.assertNotEqual(str(pipe), package.SENTINEL)
+                self.assertNotIn("MCP_OAUTH_CLIENT_SECRET", cleaned)
+                self.assertTrue(Path(cleaned["HOME"]).is_relative_to(deep))
+                self.assertTrue(Path(cleaned["TMPDIR"]).is_relative_to(deep))
+                self.assertTrue(Path(cleaned["AZURE_CONFIG_DIR"]).is_relative_to(deep))
+                rows = PackageOnlyChildProofTests().observe([("test", {"TESTINGPLATFORM_PIPE_DIRECTORY": str(pipe)}),
+                                                            ("publish", {"TESTINGPLATFORM_PIPE_DIRECTORY": str(pipe)})])
+                package.validate_observed(rows, require_pipe=True)
+            self.assertFalse(pipe.exists())
+
+    def test_package_child_short_pipe_proof_is_required(self):
+        rows = PackageOnlyChildProofTests().observe([("test", {}), ("publish", {})])
+        with self.assertRaisesRegex(ValueError, "short private"):
+            package.validate_observed(rows, require_pipe=True)
 
 
 class PackageOnlyWorkflowTests(unittest.TestCase):
