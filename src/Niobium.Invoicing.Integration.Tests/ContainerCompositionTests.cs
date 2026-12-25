@@ -21,15 +21,15 @@ public sealed class ContainerCompositionTests
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    public void Independent_development_and_production_like_containers_register_each_module_once(bool developmentFirst)
+    public async Task Independent_development_and_production_like_containers_register_each_module_once(bool developmentFirst)
     {
         // No host is started and no external provider is called. Each graph
         // uses separate fictional service coordinates and its own options.
         bool sensitiveLoggingBefore = IdentityModelEventSource.ShowPII;
         HostApplicationBuilder first = Builder(developmentFirst, "first");
         HostApplicationBuilder second = Builder(!developmentFirst, "second");
-        using ServiceProvider firstProvider = Compose(first, developmentFirst, "first");
-        using ServiceProvider secondProvider = Compose(second, !developmentFirst, "second");
+        await using ServiceProvider firstProvider = await Compose(first, developmentFirst, "first");
+        await using ServiceProvider secondProvider = await Compose(second, !developmentFirst, "second");
 
         Assert.AreNotSame(firstProvider.GetRequiredService<IOptions<BillingOptions>>().Value,
             secondProvider.GetRequiredService<IOptions<BillingOptions>>().Value);
@@ -62,7 +62,7 @@ public sealed class ContainerCompositionTests
         return builder;
     }
 
-    private static ServiceProvider Compose(HostApplicationBuilder builder, bool development, string label)
+    private static async Task<ServiceProvider> Compose(HostApplicationBuilder builder, bool development, string label)
     {
         builder.AddInvoicing();
         int count = builder.Services.Count;
@@ -103,7 +103,7 @@ public sealed class ContainerCompositionTests
         }
         catch
         {
-            provider.Dispose();
+            await provider.DisposeAsync();
             throw;
         }
     }
