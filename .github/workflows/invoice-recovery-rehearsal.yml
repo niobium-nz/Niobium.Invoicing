@@ -35,6 +35,8 @@ on:
       - scripts/test-resources.py
       - scripts/recovery-admission-resources.py
       - scripts/test_recovery_admission_resources.py
+      - src/Niobium.Invoicing.Deployment.Tests/DeployedInvoiceTests.cs
+      - src/Niobium.Invoicing.Deployment.Tests/RetainedRestoreHandoffTests.cs
 
 permissions: {}
 
@@ -82,6 +84,7 @@ jobs:
           node --test scripts/recovery-source.test.cjs
           python3 -m unittest discover -s scripts -p 'test_*recovery*.py'
           dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- --self-test http://127.0.0.1:10002/devstoreaccount1
+          dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter FullyQualifiedName~Niobium.Invoicing.Deployment.Tests.RetainedRestoreHandoffTests
 
   reconcile-source:
     name: Locate a bounded uncleaned original synthetic capture

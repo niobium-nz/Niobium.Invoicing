@@ -38,13 +38,16 @@ The old billed-runner estimates in the [proposed schedule](delivery-and-operatio
 are therefore hypothetical; Azure storage, transactions and monitoring can
 still cost money. No actual Azure bill is implied.
 
-The workflow's secret-free age gate supports a GitHub [environment wait timer](https://docs.github.com/actions/reference/workflows-and-actions/deployments-and-environments#wait-timer)
-could free the idle runner without surrendering the workflow-level TEST lock.
-For the no-runner wait, configure the existing workflow environment
-`test-recovery-age` once (repository Settings / Environments), with a 45-minute
-wait timer, deployment branch restricted to `main`, no required reviewers,
-no environment secrets, no Azure identity federation. This is not the existing
-TEST deployment environment. The workflow keeps its global TEST lock while
+The workflow's secret-free age gate uses a GitHub [environment wait timer](https://docs.github.com/actions/reference/workflows-and-actions/deployments-and-environments#wait-timer)
+to free the idle runner without surrendering the workflow-level TEST lock.
+The dedicated environment `test-recovery-age` was provisioned on 25 December
+2026 UTC and its native configuration independently read back: 45-minute wait
+timer, exactly one custom branch policy (`main`), no required reviewers,
+zero secrets and variables. It is not the existing TEST deployment
+environment and uses no Azure federation. A new repository would need this
+one-time environment setup; the existing operator need only run the workflow.
+The recurring enable flag remains unset; no timer run or cloud cost was
+initiated by setting up the empty environment. The workflow keeps its global TEST lock while
 the environment timer waits, and then checks the captured cutoff again.
 Without the timer, the existing restore-job wait remains a bounded fallback;
 a delayed, expired or changed timer never bypasses the 45–60 minute age
@@ -164,3 +167,5 @@ are activated by the source change. #139 remains open for hosted repeated
 capture/restore and interrupted/cancelled recovery, actual cadence proof and
 separately verified backup custody/frequency. It does not establish a production
 recovery guarantee.
+
+The credential-free contract lane also compiles the deployment test project and selects only `RetainedRestoreHandoffTests`, including exact cleanup-only environment guards. It does not enter `DeployedInvoiceTests`' actual Azure fixture initialization. A non-main manual dispatch can verify this exact public-source contract without consuming a serialized TEST deployment or accessing Azure; all actual rehearsal jobs remain current-main-only. Real capture/restore/cadence acceptance is separate.
