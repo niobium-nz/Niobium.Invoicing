@@ -122,6 +122,20 @@ class ReleaseCompatibilityTests(unittest.TestCase):
         new["tools"][0]["inputSchema"]["properties"]["nested"] = {"$ref": "#/$defs/Record2"}
         self.compare(old, new, module.REVIEW)
 
+    def test_new_registration_mode_requires_review_without_inferred_revocation(self):
+        old, new = contract(), contract()
+        old["authorization"]["clientIdMetadataDocumentSupported"] = False
+        new["authorization"]["clientIdMetadataDocumentSupported"] = True
+        new["authorization"]["registrationEndpoint"] = "https://oauth.example.invalid/register"
+        self.assertEqual(2, len(self.compare(old, new, module.REVIEW)))
+
+    def test_added_optional_property_on_previously_open_input_requires_review(self):
+        old, new = contract(), contract()
+        old["tools"][0]["inputSchema"]["additionalProperties"] = True
+        new["tools"][0]["inputSchema"]["additionalProperties"] = True
+        new["tools"][0]["inputSchema"]["properties"]["extra"] = {"type": "integer"}
+        self.compare(old, new, module.REVIEW)
+
     def test_endpoint_and_refresh_capability_change_breaks(self):
         old, new = contract(), contract()
         new["authorization"]["tokenEndpoint"] = "/oauth/new-token"

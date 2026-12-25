@@ -105,17 +105,25 @@ def consecutive(bins,start,end,predicate):
     return False
 
 
-def classify(queue,bins,start,end,health):
+def classify(queue,bins,start,end,health,broker_metrics=None):
     signals=[]
     if not health: signals.append("deployment_health_unverified")
     if queue is not None:
         if queue["dead"]>0: signals.append("dead_letter_backlog")
+        if queue["status"] not in ("Active","SendDisabled"): signals.append("broker_queue_not_receiving")
         if queue["active"]>0 and not any(b["processed"]>0 for b in bins.values()):
             signals.append("active_backlog_without_observed_processing")
     if consecutive(bins,start,end,lambda b:b["ageSamples"]>0 and b["ageMax"]>=AGE_THRESHOLD_SECONDS):
         signals.append("sustained_observed_processing_age")
     if consecutive(bins,start,end,lambda b:b["failed"]>=FAILED_ATTEMPT_THRESHOLD):
         signals.append("sustained_failed_processing_attempts")
+    if broker_metrics is not None:
+        active,completed=broker_metrics
+        if len(active)==15 and len(completed)==15 and active.keys()==completed.keys():
+            if all(v>0 for v in active.values()) and all(v==0 for v in completed.values()):
+                signals.append("sustained_broker_backlog_without_completion")
+        else:
+            signals.append("incomplete_broker_metric_coverage")
     if not bins: signals.append("queue_telemetry_not_observed")
     if len(bins)<int((end-start)/BIN): signals.append("incomplete_metric_bin_coverage")
     return signals or ["no_configured_signal_observed"]
@@ -142,6 +150,46 @@ def queue_snapshot(stage,subscription):
     return {k:value[k] for k in ("active","dead","scheduled","status")}
 
 
+def broker_window(now):
+    end=(now-timedelta(minutes=5)).replace(second=0,microsecond=0)
+    return end-timedelta(minutes=15),end
+
+
+def parse_platform_series(metrics,metric,aggregation,start,end):
+    require(isinstance(metrics,list) and len(metrics)==1 and metrics[0]["name"]["value"]==metric,
+            "unexpected platform metric response")
+    series=metrics[0]["timeseries"]
+    require(isinstance(series,list) and len(series)==1,"missing or ambiguous queue metric dimension")
+    item=series[0]
+    dims=item["metadatavalues"]
+    require(len(dims)==1 and dims[0]["name"]["value"].lower()=="entityname" and dims[0]["value"]==QUEUE,
+            "unexpected broker metric queue")
+    points={}
+    seen=set()
+    for row in item["data"]:
+        require(("timeStamp" in row)!=("timestamp" in row),"invalid platform timestamp field")
+        ts=parse_time(row.get("timeStamp",row.get("timestamp")))
+        require(start<=ts<=end and (ts-start)%timedelta(minutes=1)==timedelta(0) and ts not in seen,
+                "invalid or duplicate platform metric timestamp")
+        seen.add(ts)
+        if ts==end: continue
+        value=row.get(aggregation.lower())
+        if value is None: continue
+        require(finite(value),"invalid broker metric point")
+        points[ts]=value
+    return points
+
+
+def broker_metric(stage,subscription,metric,aggregation,start,end):
+    require((metric,aggregation) in (("ActiveMessages","Minimum"),("CompletedMessages","Total")),
+            "unsupported incident platform metric")
+    ns=f"/subscriptions/{subscription}/resourceGroups/rg-niobium-invoicing-{stage}/providers/Microsoft.ServiceBus/namespaces/niobiuminvoicing-sb-{stage}"
+    raw=azure("monitor","metrics","list","--resource",ns,"--metric",metric,"--aggregation",aggregation,
+              "--interval","1m","--start-time",iso(start),"--end-time",iso(end),
+              "--filter","EntityName eq 'issueinvoicecommand'","--query","value")
+    return parse_platform_series(raw,metric,aggregation,start,end)
+
+
 def processing_bins(stage,subscription,start,end):
     group=f"rg-niobium-invoicing-{stage}"
     component=f"niobiuminvoicing-appi-{stage}"
@@ -162,27 +210,37 @@ def main(env):
     try:
         stage,subscription=selected_tier(env)
         minutes=int(env.get("DIAGNOSTIC_MINUTES","30"))
-        start,end=window(datetime.now(timezone.utc),minutes)
+        now=datetime.now(timezone.utc)
+        start,end=window(now,minutes)
+        broker_start,broker_end=broker_window(now)
         observed=delivery.deployed_identity(stage)
         queue=None
         bins={}
+        active={}
+        completed={}
         unavailable=[]
         for phase,action in (("broker",lambda:queue_snapshot(stage,subscription)),
-                             ("processing_telemetry",lambda:processing_bins(stage,subscription,start,end))):
+                             ("processing_telemetry",lambda:processing_bins(stage,subscription,start,end)),
+                             ("active_broker_metric",lambda:broker_metric(stage,subscription,"ActiveMessages","Minimum",broker_start,broker_end)),
+                             ("completion_broker_metric",lambda:broker_metric(stage,subscription,"CompletedMessages","Total",broker_start,broker_end))):
             try:
                 value=action()
                 if phase=="broker": queue=value
-                else: bins=value
+                elif phase=="processing_telemetry": bins=value
+                elif phase=="active_broker_metric": active=value
+                else: completed=value
             except (Unverified,KeyError,TypeError,ValueError) as error:
                 unavailable.append({"phase":phase,"reason":str(error) if isinstance(error,Unverified) else "invalid aggregate response"})
-        signals=classify(queue,bins,start,end,observed is not None)
+        signals=classify(queue,bins,start,end,observed is not None,(active,completed))
         if queue is None and "no_configured_signal_observed" in signals:
             signals=["broker_unverified"]
         if unavailable and "no_configured_signal_observed" in signals:
             signals=["diagnostic_coverage_unverified"]
         print(json.dumps({"stage":stage,"observedCommit":observed[1] if observed else None,
             "completeWindow":{"start":iso(start),"end":iso(end)},"broker":queue,
-            "metricBins":len(bins),"expectedBins":int((end-start)/BIN),"signals":signals,"unavailable":unavailable,
+            "metricBins":len(bins),"expectedBins":int((end-start)/BIN),
+            "brokerMetricCoverage":{"active":len(active),"completed":len(completed),"expected":15},
+            "signals":signals,"unavailable":unavailable,
             "scope":"aggregate only; no invoice/provider outcome or automatic repair proven"},separators=(",",":")))
         return 1 if unavailable or observed is None else 0
     except (Unverified,KeyError,TypeError,ValueError):

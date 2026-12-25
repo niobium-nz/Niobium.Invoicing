@@ -149,10 +149,16 @@ class Comparison:
         for name in sorted(prop_a.keys() - prop_b.keys()):
             self.note(BREAKING, pointer(pointer(path, "properties"), name), "Declared property removed")
         for name in sorted(prop_b.keys() - prop_a.keys()):
+            old_extra = before.get("additionalProperties", True)
             incompatible = (direction == "input" and name in req_b
-                            or direction == "output" and before.get("additionalProperties", True) is not True)
-            self.note(BREAKING if incompatible else COMPATIBLE, pointer(pointer(path, "properties"), name),
-                      "Declared property added" + ("; conflicts with previous client contract" if incompatible else ""))
+                            or direction == "output" and old_extra is not True)
+            # If old clients could already submit an undeclared key, a newly
+            # described optional field may constrain those previous values.
+            inspect = direction == "input" and not incompatible and old_extra is not False
+            field = pointer(pointer(path, "properties"), name)
+            self.note(BREAKING if incompatible else REVIEW if inspect else COMPATIBLE, field,
+                      "Declared property added" + ("; conflicts with previous client contract" if incompatible
+                      else "; previously unconstrained/extra input may now be interpreted differently" if inspect else ""))
         for name in sorted(prop_a.keys() & prop_b.keys()):
             self.schema(prop_a[name], prop_b[name], pointer(pointer(path, "properties"), name), direction)
 
@@ -206,7 +212,10 @@ class Comparison:
                 for value in sorted(set(b) - set(a)):
                     self.note(COMPATIBLE, pointer(path, value), "OAuth capability added")
             elif a is None and b is not None or a is False and b is True:
-                self.note(COMPATIBLE, path, "OAuth capability introduced")
+                registration_change = name in {"registrationEndpoint", "clientIdMetadataDocumentSupported"}
+                self.note(REVIEW if registration_change else COMPATIBLE, path,
+                          "New OAuth client-registration mode; verify existing installation and first-time connection"
+                          if registration_change else "OAuth capability introduced")
             else:
                 self.note(BREAKING, path, "Existing OAuth endpoint or metadata capability changed")
         for name in sorted(old_tools.keys() - new_tools.keys()):

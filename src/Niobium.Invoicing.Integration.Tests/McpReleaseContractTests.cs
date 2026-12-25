@@ -123,16 +123,22 @@ public sealed class McpReleaseContractTests
             resourcePath = new Uri(resource.GetProperty("resource").GetString()!).PathAndQuery,
             authorization = new
             {
+                issuer = Endpoint(authorization, "issuer"),
+                authorizationServers = Strings(resource, "authorization_servers"),
+                bearerMethods = Strings(resource, "bearer_methods_supported"),
                 authorizationEndpoint = Endpoint(authorization, "authorization_endpoint"),
                 tokenEndpoint = Endpoint(authorization, "token_endpoint"),
                 revocationEndpoint = Endpoint(authorization, "revocation_endpoint"),
+                registrationEndpoint = Endpoint(authorization, "registration_endpoint"),
                 grantTypes = Strings(authorization, "grant_types_supported"),
                 responseTypes = Strings(authorization, "response_types_supported"),
                 challengeMethods = Strings(authorization, "code_challenge_methods_supported"),
                 tokenAuthenticationMethods = Strings(authorization, "token_endpoint_auth_methods_supported"),
                 revocationAuthenticationMethods = Strings(authorization, "revocation_endpoint_auth_methods_supported"),
-                authorizationResponseIssuer = authorization.TryGetProperty("authorization_response_iss_parameter_supported",
-                    out JsonElement responseIssuer) && responseIssuer.GetBoolean(),
+                tokenAuthenticationSigningAlgorithms = Strings(authorization, "token_endpoint_auth_signing_alg_values_supported"),
+                revocationAuthenticationSigningAlgorithms = Strings(authorization, "revocation_endpoint_auth_signing_alg_values_supported"),
+                authorizationResponseIssuer = Flag(authorization, "authorization_response_iss_parameter_supported"),
+                clientIdMetadataDocumentSupported = Flag(authorization, "client_id_metadata_document_supported"),
             },
             tools = descriptions.Select(entry => new
             {
@@ -165,8 +171,11 @@ public sealed class McpReleaseContractTests
         : [];
 
     private static string? Endpoint(JsonElement data, string name) => data.TryGetProperty(name, out JsonElement value)
-        ? new Uri(value.GetString()!).PathAndQuery
+        ? new Uri(value.GetString()!, UriKind.Absolute).AbsoluteUri
         : null;
+
+    private static bool Flag(JsonElement data, string name)
+        => data.TryGetProperty(name, out JsonElement value) && value.GetBoolean();
 
     private static JsonElement? Optional(JsonElement data, string name)
         => data.TryGetProperty(name, out JsonElement value) ? value : null;
