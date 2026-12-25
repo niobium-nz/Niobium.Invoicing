@@ -75,6 +75,9 @@ public sealed partial class DeployedInvoiceTests
         // A create-only Role assignment is bounded to this newly minted synthetic subject.
         // No existing user's row is updated and the exact row is conditionally removed.
         TableClient roles = tables.GetTableClient("Role");
+        // A fresh TEST environment can legitimately have no shared Role table.
+        // Only provision the empty table; never seed a real grant or remove it.
+        await roles.CreateIfNotExistsAsync();
         string partition = account.Application.ToString("D"), row = owner.ToString("D");
         Assert.IsFalse((await roles.GetEntityIfExistsAsync<TableEntity>(partition, row)).HasValue);
         bool attempted = false;
