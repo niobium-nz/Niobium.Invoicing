@@ -176,21 +176,22 @@ async function mergeEligibility({ github, context, pullNumber }) {
 async function readiness({ github, context, core, trustedSha, workflowRef, pause }) {
   const { owner, repo } = context.repo;
   const mainRef = 'refs/heads/main';
-  if (!['workflow_run', 'pull_request_target'].includes(context.eventName) || context.ref !== mainRef ||
+  if (context.eventName !== 'workflow_run' || context.ref !== mainRef ||
       context.sha !== trustedSha || !/^[0-9a-f]{40}$/.test(trustedSha ?? '') ||
       workflowRef !== `${owner}/${repo}/.github/workflows/pr-readiness.yml@${mainRef}`) {
     throw new Error('Repository writes require the controller defined by the immutable main workflow commit.');
   }
-  const pr = context.payload.pull_request;
   const eventRun = context.payload.workflow_run;
-  if (pr && pr.head.repo?.full_name !== `${owner}/${repo}`) return;
-  if (eventRun && (eventRun.head_repository?.full_name !== `${owner}/${repo}` || eventRun.event !== 'push' || eventRun.head_branch === 'main')) return;
-  const sha = pr?.head.sha ?? eventRun?.head_sha;
+  // Only the authenticated deployment-completion event publishes the immutable
+  // feature SHA status. Opening/reopening a PR cannot mint or refresh it.
+  if (!eventRun || eventRun.head_repository?.full_name !== `${owner}/${repo}` ||
+      eventRun.event !== 'push' || eventRun.head_branch === 'main') return;
+  const sha = eventRun.head_sha;
   if (!sha) throw new Error('Missing feature commit.');
-  if (eventRun && (!Number.isSafeInteger(eventRun.id) || eventRun.id < 1)) throw new Error('Missing deployment run ID.');
-  const run = await selectRun(github, owner, repo, sha, eventRun?.id);
+  if (!Number.isSafeInteger(eventRun.id) || eventRun.id < 1) throw new Error('Missing deployment run ID.');
+  const run = await selectRun(github, owner, repo, sha, eventRun.id);
   if (!run) throw new Error(NO_DEPLOYMENT_EVIDENCE);
-  const expected = eventRun ?? run;
+  const expected = eventRun;
   let failure;
   let current;
   try {
