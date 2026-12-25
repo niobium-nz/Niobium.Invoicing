@@ -1,6 +1,5 @@
 using Azure;
 using Niobium.Invoicing.Billees;
-using Niobium.Invoicing.Flows;
 using System.Net;
 
 namespace Niobium.Invoicing.Drafts;
@@ -21,7 +20,7 @@ public sealed class InvoiceDraftDomain(Lazy<IRepository<InvoiceDraft>> repositor
         InvoiceDraftContent content, CancellationToken cancellationToken)
     {
         if (actor == Guid.Empty || content == null || content.BilleeId == Guid.Empty || content.Lines == null
-            || content.Lines.Count is < 1 or > InvoiceDraftPreviewFlow.MaximumLines
+            || content.Lines.Count is < 1 or > InvoicePlanning.MaximumLines
             || content.Lines.Any(item => item?.Subject == null))
             throw new ApplicationException(InternalError.BadRequest, "A billee and between 1 and 100 draft items are required.");
 

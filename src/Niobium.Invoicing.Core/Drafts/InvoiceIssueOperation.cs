@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using Niobium.Invoicing.Flows;
 
 namespace Niobium.Invoicing.Drafts;
 
@@ -146,7 +145,7 @@ public sealed class InvoiceIssueOperation
     internal static long OrderedLineId(int zeroBasedPosition, int lineCount)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(zeroBasedPosition);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(lineCount, InvoiceDraftPreviewFlow.MaximumLines);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(lineCount, InvoicePlanning.MaximumLines);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(zeroBasedPosition, lineCount);
         // Keeping all representations four digits lets Azure Table's ordinal row-key order,
         // the existing notification sort and numerical history agree without changing those contracts.

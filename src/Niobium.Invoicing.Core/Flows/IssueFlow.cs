@@ -23,12 +23,12 @@ public class IssueFlow(UpsertFlow upsert, EmailFlow email) : IFlow
     public Task RunAsync(IssueInvoiceRequest request, Billee? billee, CancellationToken cancellationToken)
         => RunAsync(request, billee, null, cancellationToken);
 
-    internal Task RunMcpAsync(IssueInvoiceRequest request, Billee billee, Biller biller, Guid operationId,
+    internal Task RunReviewedAsync(IssueInvoiceRequest request, Billee billee, Biller biller, Guid operationId,
         InvoiceChangeOrigin origin, CancellationToken cancellationToken)
     {
         if (request.NotifyBillee || operationId == Guid.Empty)
             throw new ApplicationException(InternalError.BadRequest, "An MCP issue operation cannot send notifications.");
-        return upsert.RunMcpAsync(request, billee, biller, operationId, origin, cancellationToken);
+        return upsert.RunReviewedAsync(request, billee, biller, operationId, origin, cancellationToken);
     }
 
     public async Task RunAsync(IssueInvoiceRequest request, Billee? billee, InvoiceChangeOrigin? origin,
