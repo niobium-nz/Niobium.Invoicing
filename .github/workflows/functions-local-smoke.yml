@@ -164,11 +164,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Auxiliary WIP-only proof for the integrated operational automation candidates. This
+  # Auxiliary WIP-only proof for the integrated operations page and signed Identity graph. This
   # is deliberately not the main workflow and never deploys any service.
   local-regression:
-    name: Full isolated integrated operations local regression
-    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/wip/inv-ops-integrated-local-')
+    name: Full isolated cumulative operations and Identity regression
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/wip/inv-ops-identity-integrated-')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

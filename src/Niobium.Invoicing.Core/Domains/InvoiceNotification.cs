@@ -9,7 +9,7 @@ public partial class InvoiceDomain
             throw Conflict("The evidence does not match the frozen invoice notification.");
     }
 
-    private static bool HasFrozenNotificationContext(Invoice invoice)
+    internal static bool HasFrozenNotificationContext(Invoice invoice)
     {
         InvoiceLifecycleSnapshot? lifecycle = invoice.ReadLifecycle();
         InvoicePreparationStage preparation = lifecycle?.Preparation ?? invoice.GetPreparationStage();

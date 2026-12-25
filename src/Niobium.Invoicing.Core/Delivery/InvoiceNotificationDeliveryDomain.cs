@@ -159,6 +159,9 @@ public sealed class InvoiceNotificationDeliveryDomain(
     };
 
     private void VerifyStoredEvidence(InvoiceNotificationDelivery evidence)
+        => VerifyStoredEvidence(evidence, PartitionKey, RowKey);
+
+    internal static void VerifyStoredEvidence(InvoiceNotificationDelivery evidence, string? partitionKey, string? rowKey)
     {
         bool validSubmissionFailure = evidence.Version switch
         {
@@ -175,7 +178,8 @@ public sealed class InvoiceNotificationDeliveryDomain(
             && evidence.SubmittedAt == null && evidence.DeliveredAt == null
             && evidence.LastDelayedAt == null && evidence.LastFailureAt == null;
 
-        if (evidence.Biller != PartitionKey || evidence.InvoiceID != RowKey
+        if (String.IsNullOrWhiteSpace(partitionKey) || String.IsNullOrWhiteSpace(rowKey)
+            || evidence.Biller != partitionKey || evidence.InvoiceID != rowKey
             || String.IsNullOrWhiteSpace(evidence.ETag) || evidence.ETag == "*"
             || !ValidValue(evidence.SubmissionID, 128) || !(knownProvider || submissionOnly)
             || !validSubmissionFailure
