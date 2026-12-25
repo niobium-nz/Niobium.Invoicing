@@ -74,8 +74,10 @@ runner loss, missed schedules, arbitrarily old unresolved attempts and
 artifact expiry; an old completed attempt cannot be recaptured or cleaned
 again. Private state is not copied to GitHub. Daily enabled checks read only
 the dedicated admission state using the existing TEST workflow identity and
-storage credential; no application, signing or Service Bus secrets are
-retrieved for this metadata stage. The table is auto-created only on first
+storage credential through the additive reviewed `recovery-admission-resources.py`
+helper (reuse the existing masking/CLI transport without altering the protected
+Azure Deployment `test-resources.py`); no application, signing or Service Bus
+secrets are retrieved for this metadata stage. The table is auto-created only on first
 claim, not during an idle read. Do not configure TTL or delete its custody
 records.
 
