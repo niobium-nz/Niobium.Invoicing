@@ -31,6 +31,30 @@ The initial public digest receipts expire after 90 days under GitHub retention. 
 choose a newer verified release or reviewed roll-forward; do not trust orphaned private package
 metadata on its own. Private custody is not automatically deleted or made public.
 
+### Credential-free package proof
+
+The **Credential-free release package contract** GitHub workflow runs on an exact
+candidate source change or by manual workflow dispatch. It has public source
+read access only, no environment assignment, OIDC token, Azure login, resource
+provisioning or deployment. It replaces the disposable checkout's tracked dev
+metadata with explicitly fictional values before calling the staged publisher's
+same clean environment helper and actual `azd package niobiuminvoicing` command.
+The ordinary prepackage and package-producing dotnet children must both run.
+An instrumented dotnet wrapper records only command classes and booleans
+proving that prohibited settings, fictional dev coordinates and fictional
+secret sentinels did not reach those children. The real ZIP must pass the
+same structural/PE metadata and digest verification as custody. Reusing that
+ZIP with a different attempt must fail. Upload only the bounded synthetic
+proof metadata, not any ZIP or credentials.
+
+Local isolation proved the archive validator against an actual .NET publish
+ZIP and observed Azd 1.41.0 select the fictional `test` environment without
+inheriting tracked dev settings. The actual Azd package was not completed
+in the small isolated cloud (build/capacity constraints); the hosted exact
+candidate proof is therefore required before activating the new publisher.
+Neither local nor hosted package-only proof is evidence of actual Azure
+custody, same-tier compatible accepted history or the TEST restore drill.
+
 ## One operator workflow
 
 Run **Verified invoice release rollback** from current reviewed main and select:

@@ -1,0 +1,46 @@
+name: Credential-free release package contract
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - .github/workflows/release-package-only-contract.yml
+      - .github/reviewed-pipelines/deployment_identity.py
+      - src/Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj
+      - scripts/release_custody.py
+      - scripts/release-package-metadata.cs
+      - scripts/verify-release-package-only.py
+      - scripts/test_release_package_only.py
+      - scripts/test_release_custody.py
+      - azure.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Actual Azd package and immutable metadata without cloud credentials
+    if: github.repository == 'niobium-nz/Niobium.Invoicing'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - uses: Azure/setup-azd@v2
+      - name: Verify synthetic private custody and archive contracts
+        run: |
+          python3 -m unittest discover -s scripts -p test_release_custody.py
+          python3 -m unittest discover -s scripts -p test_release_package_only.py
+      - name: Run actual package-only command on this immutable source
+        run: python3 scripts/verify-release-package-only.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: credential-free-actual-package-proof-${{ github.sha }}-${{ github.run_attempt }}
+          path: artifacts/release-package-only-proof.json
+          if-no-files-found: error
