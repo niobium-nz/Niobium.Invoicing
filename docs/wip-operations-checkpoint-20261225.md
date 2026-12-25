@@ -1,0 +1,10 @@
+# Operations implementation checkpoint — 25 December 2026
+
+This branch is a **work-in-progress custody checkpoint**, not a tested candidate or an approved deployment. It contains no production data or credentials. Do not merge this combined branch or use its commit as release evidence. Split each issue below onto the then-current main, run the complete normal protected review/TEST/PROD process, and preserve independent exact-head acceptance.
+
+- #144: isolated IssueFlow factory per preparation attempt; deterministic storage-race tests. First same-head CI rerun on unrelated #143 passed; this proposed fix itself has not yet been tested.
+- #135: proposed hosted MCP compatibility comparison, synthetic contract export and refresh consent regression. No actual public/published-client upgrade proof yet; public publication is not approved by this checkpoint.
+- #134: proposed private refresh-family fingerprint, bounded table inventory and conditional reconciliation domain with synthetic tests. No operator endpoint/workflow, permission grant, live inspection, or live revocation has been performed. Add an explicitly authorized opt-in reviewed deployment workflow through the existing staged publisher mechanism, preserving default-off compatibility and scope.
+- #137: proposed five-check read-only PROD fixture credential wrapper and unit tests; not wired to the protected deployment pipeline. Keep exact fixture verification and any required role scoped to the existing authorized publisher.
+
+The active independent #141 branch/PR #143 owns the serial TEST verification window. Its hosted local Functions smoke passed; candidate deployment suite passed 109/109 and independently pinned-main deployment verification is in progress. This checkpoint skips CI solely to avoid deploying unreviewed combined work; each individual candidate must run all standard checks. All normal branch protections and exact-head reviews remain required. Continue from remote main after #143 completes. Development is cloud/hosted only; no connected Mac or physical Linux work.

@@ -8,6 +8,7 @@ using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Browsing;
 using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Drafts;
+using Niobium.Invoicing.Domains;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.History;
 using Niobium.Invoicing.Items;
@@ -147,32 +148,98 @@ public sealed partial class StorageFlowTests
     }
 
     [TestMethod]
-    public async Task Distinct_operations_at_the_same_millisecond_get_distinct_invoices_and_never_replace_a_legacy_invoice()
+    public async Task Independent_preparation_domains_cannot_observe_an_unpersisted_invoice()
     {
         IssueInvoiceRequest fixture = await IssueFixtureAsync();
         IServiceProvider services = host!.Services;
-        IssueFlow issuer = services.GetRequiredService<IssueFlow>();
-        await RunWithScopedPilot("prod", () => issuer.RunAsync(fixture, null, default));
-        Invoice? original = await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID);
-        Assert.IsNotNull(original);
-        InvoiceMcpIssueFlow flow = NewMcpIssueFlow(services, new IssueTestClock(Invoice.ParseID(fixture.InvoiceID)));
-        InvoiceIssueInput input = new(fixture.BilleeID, [new("Synthetic service", null, 100, 1)]);
-        InvoiceIssueQuote quote = await flow.PreviewAsync(fixture.BillerID, fixture.Tenant, input, default);
-        await RunWithScopedPilot("test", async () =>
-        {
-            Guid firstId = Guid.NewGuid();
-            Guid secondId = Guid.NewGuid();
-            InvoiceIssueReceipt[] both = await Task.WhenAll(RunAsync(firstId), RunAsync(secondId));
-            CollectionAssert.AreEquivalent(new[] { fixture.InvoiceID - 1, fixture.InvoiceID - 2 },
-                both.Select(result => result.InvoiceId).ToArray());
-            Assert.AreEqual(original.ETag, (await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID))?.ETag);
-            Assert.AreEqual(both[0], await RunAsync(firstId));
-            Assert.AreEqual(both[1], await RunAsync(secondId));
-            Assert.IsEmpty(messages);
-        });
+        Biller biller = profiles[(fixture.Tenant, fixture.BillerID)];
+        Billee? billee = await services.GetRequiredService<IRepository<Billee>>().RetrieveAsync(
+            Billee.BuildPartitionKey(fixture.BillerID), Billee.BuildRowKey(fixture.BilleeID));
+        Assert.IsNotNull(billee);
+        using IServiceScope scope = services.CreateScope();
+        IDomainRepository<InvoiceDomain, Invoice> first = scope.ServiceProvider.GetRequiredService<IDomainRepository<InvoiceDomain, Invoice>>();
+        IDomainRepository<InvoiceDomain, Invoice> second = scope.ServiceProvider.GetRequiredService<IDomainRepository<InvoiceDomain, Invoice>>();
+        Assert.AreNotSame(first, second, "Each transient preparation must own its unit-of-work cache.");
+        Invoice unpersisted = Invoice.BuildNew(fixture.InvoiceID, biller, billee);
+        unpersisted.ClaimMcpOperation(Guid.NewGuid());
+        InvoiceDomain draft = await first.BuildAsync(unpersisted);
+        Assert.IsNotNull(await draft.TryGetEntityAsync());
+        // Characterize the pinned framework at the exact pre-persistence point;
+        // forceLoad removes the instance entry, not the partition's built domain.
+        InvoiceDomain shared = await first.GetAsync(Invoice.BuildPartitionKey(fixture.BillerID),
+            Invoice.BuildRowKey(fixture.InvoiceID), forceLoad: true);
+        Assert.AreSame(draft, shared, "The pinned framework exposes its own uncommitted domain within this unit of work.");
+        Assert.IsNotNull(await shared.TryGetEntityAsync());
+        Assert.IsNull(await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID));
+        InvoiceDomain independent = await second.GetAsync(Invoice.BuildPartitionKey(fixture.BillerID),
+            Invoice.BuildRowKey(fixture.InvoiceID), forceLoad: true);
+        Assert.AreNotSame(draft, independent);
+        Assert.IsNull(await independent.TryGetEntityAsync());
+        Assert.IsEmpty(messages);
+    }
 
-        Task<InvoiceIssueReceipt> RunAsync(Guid op) => flow.IssueAsync(fixture.BillerID, fixture.Tenant,
-            fixture.BillerID, op, input, quote.DueBy, quote.ReviewRevision, default);
+    [TestMethod]
+    public async Task Distinct_operations_at_the_same_millisecond_get_distinct_invoices_and_never_replace_a_legacy_invoice()
+    {
+        // Exercise the same in-process flow concurrently, not merely two isolated
+        // requests. The factory barrier holds both after selecting the same free
+        // allocation and before either may begin conditional preparation.
+        for (int round = 0; round < 8; round++)
+        {
+            IssueInvoiceRequest fixture = await IssueFixtureAsync();
+            IServiceProvider services = host!.Services;
+            IssueFlow legacyIssuer = services.GetRequiredService<IssueFlow>();
+            await RunWithScopedPilot("prod", () => legacyIssuer.RunAsync(fixture, null, default));
+            Invoice? original = await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID);
+            Assert.IsNotNull(original);
+            using Barrier preparationBarrier = new(2);
+            int preparationCalls = 0;
+            InvoiceMcpIssueFlow flow = NewMcpIssueFlow(services, new IssueTestClock(Invoice.ParseID(fixture.InvoiceID)),
+                CreateIssuer);
+            InvoiceIssueInput input = new(fixture.BilleeID, [new("Synthetic service", null, 100, 1)]);
+            InvoiceIssueQuote quote = await flow.PreviewAsync(fixture.BillerID, fixture.Tenant, input, default);
+            Assert.AreEqual(0, preparationCalls, "Preview must not construct an issuance flow.");
+            await RunWithScopedPilot("test", async () =>
+            {
+                Guid firstId = Guid.NewGuid();
+                Guid secondId = Guid.NewGuid();
+                InvoiceIssueReceipt[] both = await Task.WhenAll(
+                    Task.Run(() => RunAsync(firstId)), Task.Run(() => RunAsync(secondId)));
+                CollectionAssert.AreEquivalent(new[] { fixture.InvoiceID - 1, fixture.InvoiceID - 2 },
+                    both.Select(result => result.InvoiceId).ToArray());
+                Assert.AreEqual(original.ETag, (await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID))?.ETag);
+                Assert.AreEqual(3, preparationCalls, "The two simultaneous contenders and one slot retry use fresh preparations.");
+                await AssertOwnedAsync(both[0], firstId);
+                await AssertOwnedAsync(both[1], secondId);
+                Assert.AreEqual(both[0], await RunAsync(firstId));
+                Assert.AreEqual(both[1], await RunAsync(secondId));
+                Assert.AreEqual(3, preparationCalls, "Completed exact retries must not prepare again.");
+                Assert.IsEmpty(messages);
+            });
+
+            IssueFlow CreateIssuer()
+            {
+                int ordinal = Interlocked.Increment(ref preparationCalls);
+                if (ordinal <= 2 && !preparationBarrier.SignalAndWait(TimeSpan.FromSeconds(10)))
+                    throw new TimeoutException("Both synthetic contenders must reach preparation before continuing.");
+                return services.GetRequiredService<IssueFlow>();
+            }
+
+            Task<InvoiceIssueReceipt> RunAsync(Guid op) => flow.IssueAsync(fixture.BillerID, fixture.Tenant,
+                fixture.BillerID, op, input, quote.DueBy, quote.ReviewRevision, default);
+
+            async Task AssertOwnedAsync(InvoiceIssueReceipt receipt, Guid operation)
+            {
+                Invoice? saved = await ReadMcpInvoiceAsync(fixture.BillerID, receipt.InvoiceId);
+                Assert.IsNotNull(saved);
+                Assert.IsTrue(saved.OwnedByMcpOperation(fixture.BillerID, fixture.Tenant, receipt.InvoiceId, operation));
+                Assert.AreEqual(InvoiceItemLayout.BillerScoped, saved.GetItemLayout());
+                InvoiceItem[] items = await services.GetRequiredService<InvoiceItemStore>().ReadAsync(saved, default).ToArrayAsync();
+                Assert.HasCount(1, items);
+                Assert.AreEqual("Synthetic service", items[0].Subject);
+                Assert.IsNull(saved.Token);
+            }
+        }
     }
 
     [TestMethod]
@@ -357,12 +424,12 @@ public sealed partial class StorageFlowTests
         });
     }
 
-    private static InvoiceMcpIssueFlow NewMcpIssueFlow(IServiceProvider services, TimeProvider clock) => new(
+    private static InvoiceMcpIssueFlow NewMcpIssueFlow(IServiceProvider services, TimeProvider clock, Func<IssueFlow>? createIssuer = null) => new(
         new InvoiceIssueOperationDomain(services.GetRequiredService<IRepository<InvoiceIssueOperation>>(),
             services.GetRequiredService<IRepository<Invoice>>(), clock),
         services.GetRequiredService<IRepository<Billee>>(), services.GetRequiredService<IProfileService<Biller>>(),
         services.GetRequiredService<BilleeDirectoryFlow>(),
-        services.GetRequiredService<IssueFlow>(), clock);
+        createIssuer ?? (() => services.GetRequiredService<IssueFlow>()), clock);
 
     private static async Task<IssueInvoiceRequest> IssueFixtureAsync()
     {

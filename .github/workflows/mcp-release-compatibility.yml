@@ -1,0 +1,143 @@
+name: MCP release compatibility
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/mcp-release-compatibility.yml'
+      - 'scripts/mcp-release-compatibility.py'
+      - 'scripts/test_mcp_release_compatibility.py'
+      - 'global.json'
+      - 'src/Niobium.Invoicing.Server/**'
+      - 'src/Niobium.Invoicing.Core/**'
+      - 'src/Niobium.Invoicing.Contracts/**'
+      - 'src/Niobium.Invoicing.Integration.Tests/McpReleaseContractTests.cs'
+      - 'src/Niobium.Invoicing.Integration.Tests/InvoiceMcpHttpTests.cs'
+      - 'src/Niobium.Invoicing.Integration.Tests/*.csproj'
+  workflow_dispatch:
+    inputs:
+      baseline_revision:
+        description: Optional full baseline SHA; main defaults to its previous first-parent release
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-release-compatibility-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: Compare actual MCP discovery contracts
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      PR_BASE_REVISION: ${{ github.event.pull_request.base.sha }}
+      MANUAL_BASE_REVISION: ${{ inputs.baseline_revision }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_REVISION }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve immutable source revisions
+        id: revisions
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          base="$PR_BASE_REVISION"
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+            base="$MANUAL_BASE_REVISION"
+            if [[ -z "$base" ]]; then
+              test "$GITHUB_REF" = 'refs/heads/main' || { echo 'Select main or supply an exact ancestor baseline SHA.'; exit 1; }
+              base="$(git rev-parse HEAD^1)"
+            fi
+          fi
+          [[ "$base" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$base" "$CANDIDATE_REVISION"
+          printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.revisions.outputs.base }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: baseline/global.json
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: candidate/global.json
+      - name: Select the same read-only test instrument for both revisions
+        shell: bash
+        env:
+          BASE_REVISION: ${{ steps.revisions.outputs.base }}
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = "$BASE_REVISION"
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_REVISION"
+          instrument=src/Niobium.Invoicing.Integration.Tests/McpReleaseContractTests.cs
+          mkdir -p "$RUNNER_TEMP/mcp-release-contract"
+          # Once adopted, use the reviewed baseline harness and comparator on
+          # both trees. The initial adoption measures the old runtime with the
+          # same proposed instrumentation; application sources remain unchanged.
+          if [[ -f "baseline/$instrument" ]]; then
+            cp "baseline/$instrument" "candidate/$instrument"
+          else
+            cp "candidate/$instrument" "baseline/$instrument"
+          fi
+          if [[ -f baseline/scripts/mcp-release-compatibility.py ]]; then
+            cp baseline/scripts/mcp-release-compatibility.py "$RUNNER_TEMP/mcp-release-contract/comparator.py"
+          else
+            cp candidate/scripts/mcp-release-compatibility.py "$RUNNER_TEMP/mcp-release-contract/comparator.py"
+          fi
+      - name: Verify comparison rules
+        shell: bash
+        working-directory: candidate
+        run: python3 -m unittest discover -s scripts -p test_mcp_release_compatibility.py
+      - name: Capture baseline server discovery
+        shell: bash
+        working-directory: baseline
+        env:
+          TEST_MCP_RELEASE_CONTRACT: ${{ runner.temp }}/mcp-release-contract/baseline.json
+        run: |
+          set -euo pipefail
+          dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --filter FullyQualifiedName=Niobium.Invoicing.Integration.Tests.McpReleaseContractTests.Export_actual_MCP_release_contract
+          test -s "$TEST_MCP_RELEASE_CONTRACT"
+      - name: Capture candidate server discovery
+        shell: bash
+        working-directory: candidate
+        env:
+          TEST_MCP_RELEASE_CONTRACT: ${{ runner.temp }}/mcp-release-contract/candidate.json
+        run: |
+          set -euo pipefail
+          dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --filter FullyQualifiedName=Niobium.Invoicing.Integration.Tests.McpReleaseContractTests.Export_actual_MCP_release_contract
+          test -s "$TEST_MCP_RELEASE_CONTRACT"
+      - name: Report contract differences independently of OAuth grant revocation
+        shell: bash
+        env:
+          BASE_REVISION: ${{ steps.revisions.outputs.base }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/mcp-release-contract"
+          python3 "$evidence/comparator.py" "$evidence/baseline.json" "$evidence/candidate.json" \
+            --old-revision "$BASE_REVISION" --new-revision "$CANDIDATE_REVISION" \
+            --report "$evidence/comparison.json" --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: mcp-release-contract-${{ env.CANDIDATE_REVISION }}
+          path: |
+            ${{ runner.temp }}/mcp-release-contract/baseline.json
+            ${{ runner.temp }}/mcp-release-contract/candidate.json
+            ${{ runner.temp }}/mcp-release-contract/comparison.json
+          if-no-files-found: error
+          retention-days: 90
