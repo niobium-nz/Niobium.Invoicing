@@ -253,3 +253,21 @@ test("workflow retains cutoff receipt after failed seal without accepting failed
   assert.match(capture.slice(seal,fallback),/if:\s+\$\{\{\s*!cancelled\(\) && steps\.cutoff\.outcome == 'success'\s*\}\}/);
   assert.doesNotMatch(capture.slice(seal,fallback),/continue-on-error:\s*true/);
 });
+
+// GitHub applies an implicit success() to jobs without a status-check
+// function, so an optional skipped ancestor can skip a valid selected path.
+test("recovery continuation depends on successful direct prerequisites, not the optional skipped reconciliation",()=>{
+  const {readFileSync}=require("node:fs");
+  const {join}=require("node:path");
+  const yaml=readFileSync(join(__dirname,"../.github/workflows/invoice-recovery-rehearsal.yml"),"utf8");
+  const stages={
+    capture:["age-wait","select","needs.select.result == 'success'"],
+    "age-wait":["restore","capture","needs.capture.result == 'success'"],
+    restore:["cleanup","[select, capture, age-wait]","needs.select.result == 'success' && needs.capture.result == 'success' && needs.age-wait.result == 'success'"]
+  };
+  for(const [name,[next,needs,condition]] of Object.entries(stages)){
+    const job=yaml.slice(yaml.indexOf("\n  "+name+":"),yaml.indexOf("\n  "+next+":"));
+    assert.ok(job.includes("    needs: "+needs+"\n"),name);
+    assert.ok(job.includes("    if: ${{ !cancelled() && "+condition+" }}\n"),name);
+  }
+});
