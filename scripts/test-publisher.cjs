@@ -38,7 +38,10 @@ async function authorizePublisher({ github, context, trustedSha, triggeringActor
   const { data } = await github.rest.repos.compareCommits({ owner, repo, base: trustedSha, head: context.sha });
   if (!['ahead', 'identical'].includes(data.status)) throw new Error('Update the deployment branch from main.');
   // The workflow, settings helper and reviewed pipeline files must all match immutable main.
-  await authenticatePipeline(github, owner, repo, context.sha, trustedSha);
+  const mode=await authenticatePipeline(github, owner, repo, context.sha, trustedSha);
+  if(mode==='activation'&&!context.ref.startsWith('refs/heads/feature/reviewed-release-'))
+    throw new Error('Exact reviewed release activation requires the dedicated candidate branch.');
+  return mode;
 }
 
 // A cheap, read-only preflight before checkout of candidate code or the expensive
@@ -65,7 +68,7 @@ async function preflightFeaturePush(input) {
 // GitHub applies any environment rules before starting the job. Verify the
 // actual run and publisher on every runner, including reruns without a review.
 async function verifyTestRun({ github, context, triggeringActor, mode, trustedSha, promotionEnabled=false, promotionActor }) {
-  await authorizePublisher({ github, context, trustedSha, triggeringActor, promotionEnabled, promotionActor });
+  const policy=await authorizePublisher({ github, context, trustedSha, triggeringActor, promotionEnabled, promotionActor });
   if (!['', 'disabled', 'read', 'read-draft'].includes(mode)) throw new Error('Invalid TEST OAuth access policy.');
   const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId });
   if (!Number.isSafeInteger(context.runId) || run.id !== context.runId || run.head_sha !== context.sha ||
@@ -74,6 +77,7 @@ async function verifyTestRun({ github, context, triggeringActor, mode, trustedSh
       run.head_branch !== context.ref.slice('refs/heads/'.length)) {
     throw new Error('The TEST run must match the current feature push and deployment workflow.');
   }
+  return policy;
 }
 
 module.exports = { authorizePublisher, verifyTestRun, preflightFeaturePush };

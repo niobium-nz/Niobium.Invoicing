@@ -1,0 +1,154 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const {readFileSync,existsSync}=require("node:fs");
+const {join}=require("node:path");
+const {authenticatePipeline,PIPELINE_FILES}=require("./delivery-policy.cjs");
+const {MANIFEST,REPLACEMENTS}=require("./reviewed-pipeline-activation.cjs");
+const {authorizePublisher,verifyTestRun}=require("./test-publisher.cjs");
+
+const full="niobium-nz/Niobium.Invoicing", owner="niobium-nz", repo="Niobium.Invoicing";
+const main="a".repeat(40), feature="b".repeat(40);
+const branch="feature/reviewed-release-activation";
+const absent=()=>Object.assign(new Error("missing fictional file"),{status:404});
+
+function fixture(options={}) {
+  const base=Object.fromEntries(PIPELINE_FILES.map((path,i)=>[path,(i+1).toString(16).padStart(40,"0")]));
+  const replacements=REPLACEMENTS.map((x,i)=>({...x,sha:String(i+5).repeat(40)}));
+  const manifest={schema:1,base,replacements};
+  const files=REPLACEMENTS.flatMap(x=>[{filename:x.path,status:"modified"},{filename:x.staged,status:"removed"}]);
+  files.push({filename:MANIFEST,status:"removed"});
+  const state={manifest,base,replacements,files,reads:[],...options};
+  const github={rest:{repos:{
+    getContent:async({path,ref})=>{
+      state.reads.push([path,ref]);
+      if(path===MANIFEST) {
+        if(ref===feature&&!state.retainedManifest||ref===main&&state.noManifest)throw absent();
+        const bytes=Buffer.from(JSON.stringify(state.manifest));
+        return {data:{type:"file",encoding:"base64",size:bytes.length,sha:"c".repeat(40),content:bytes.toString("base64")}};
+      }
+      const staged=state.replacements.find(x=>x.staged===path);
+      if(staged) {
+        if(ref===feature&&!state.retainedStage)throw absent();
+        return {data:{type:"file",sha:state.badStaged?"d".repeat(40):staged.sha}};
+      }
+      const replacement=state.replacements.find(x=>x.path===path);
+      const hash=ref===feature&&replacement&&!state.ordinary?replacement.sha:state.base[path];
+      return {data:{type:"file",sha:hash}};
+    },
+    compareCommits:async()=>({data:{status:"ahead",files:state.files}}),
+    getBranch:async({branch:requested})=>({data:{commit:{sha:requested==="main"?main:feature}}}),
+    getCollaboratorPermissionLevel:async()=>({data:{role_name:"admin"}})
+  },actions:{
+    getWorkflowRun:async()=>({data:{id:123,head_sha:feature,event:"push",path:".github/workflows/azure-deploy.yml",
+      head_repository:{full_name:full},head_branch:state.branch??branch}})
+  }}};
+  const context={repo:{owner,repo},ref:"refs/heads/"+(state.branch??branch),sha:feature,eventName:"push",actor:"fictional-maintainer",
+    runId:123,payload:{after:feature,deleted:false,repository:{full_name:full,fork:false}}};
+  return {github,context,triggeringActor:"fictional-maintainer",trustedSha:main,state};
+}
+const check=f=>authenticatePipeline(f.github,owner,repo,feature,main);
+
+test("ordinary feature exact protected files never inspect a staging manifest",async()=>{
+  const f=fixture({ordinary:true,noManifest:true});
+  assert.equal(await check(f),"active");
+  assert.equal(f.state.reads.some(([path])=>path===MANIFEST),false);
+});
+test("reviewed complete pair matches immutable main manifest and consumes exact staged source only",async()=>{
+  const f=fixture();
+  assert.equal(await check(f),"activation");
+  assert.equal(await authorizePublisher(f),"activation");
+  assert.equal(await verifyTestRun({...f,mode:"read"}),"activation");
+  assert.ok(f.state.reads.some(([path,ref])=>path===MANIFEST&&ref===main));
+});
+test("absent, malformed, stale or feature-supplied activation manifest cannot authorize pipeline changes",async()=>{
+  for (const mutate of [
+    x=>{x.state.noManifest=true;x.state.retainedManifest=true;},
+    x=>{x.state.manifest.schema=2;},
+    x=>{x.state.manifest.base={...x.state.base,[PIPELINE_FILES[0]]:"f".repeat(40)};},
+    x=>{x.state.manifest.replacements=[x.state.replacements[0],x.state.replacements[0]];},
+    x=>{x.state.manifest.replacements=x.state.replacements.map((r,i)=>i===0?{...r,sha:"e".repeat(40)}:r);},
+    x=>{x.state.badStaged=true;},
+    x=>{x.state.retainedManifest=true;},
+    x=>{x.state.retainedStage=true;}
+  ]) {
+    const f=fixture();mutate(f);
+    await assert.rejects(check(f),/Untrusted pipeline definition/);
+  }
+});
+test("activation cannot mix runtime changes, other pipeline paths or keep its manifest around",async()=>{
+  for(const mutate of [
+    x=>x.state.files.push({filename:"src/runtime.cs",status:"modified"}),
+    x=>x.state.files.pop(),
+    x=>x.state.files[0].status="added",
+    x=>x.state.files[0].filename=x.state.files[1].filename
+  ]) {
+    const f=fixture();mutate(f);
+    await assert.rejects(check(f),/Untrusted pipeline definition/);
+  }
+  const f=fixture({branch:"feature/ordinary"});
+  await assert.rejects(authorizePublisher(f),/dedicated candidate branch/);
+});
+test("trusted activation preparation uses reviewed staged helper, normal preparation uses active helper",()=>{
+  const staged=join(__dirname,"../.github/reviewed-pipelines/azure-deploy.yml");
+  const active=join(__dirname,"../.github/workflows/azure-deploy.yml");
+  const workflow=readFileSync(existsSync(staged)?staged:active,"utf8");
+  const prepare=workflow.slice(workflow.indexOf("\n  prepare:"),workflow.indexOf("\n  deploy-test:"));
+  assert.match(prepare,/ref: \$\{\{ needs\.publisher\.outputs\.main \}\}/);
+  assert.match(prepare,/id: verified-source\s+uses: actions\/github-script@v8/);
+  assert.match(prepare,/const mode=await require\('\.\/scripts\/test-publisher\.cjs'\)\.verifyTestRun/);
+  assert.match(prepare,/VERIFIED_PUBLISHER_MODE: \$\{\{ steps\.verified-source\.outputs\.mode \}\}/);
+  assert.match(prepare,/active\) script=scripts\/deployment_identity\.py/);
+  assert.match(prepare,/activation\) script=\.github\/reviewed-pipelines\/deployment_identity\.py/);
+  assert.match(prepare,/PYTHONPATH="\$PWD\/scripts" python3 "\$script" prepare-test/);
+  assert.ok(prepare.indexOf("verifyTestRun")<prepare.indexOf("azure/login@"));
+  assert.doesNotMatch(prepare,/ref: \$\{\{ github\.sha \}\}/);
+});
+
+function verifyPreparationManifest(root,required) {
+  const file=join(root,MANIFEST);
+  const stagedCount=REPLACEMENTS.filter(item=>existsSync(join(root,item.staged))).length;
+  if(!stagedCount) {
+    assert.equal(existsSync(file),false,"an installed activation must consume its manifest");
+    return;
+  }
+  assert.equal(stagedCount,REPLACEMENTS.length,"never stage half of the reviewed publisher pair");
+  if(!existsSync(file)&&!required)return;
+  assert.ok(existsSync(file),"the actual staged publisher needs its reviewed exact activation manifest");
+  const {execFileSync}=require("node:child_process");
+  const git=(...args)=>execFileSync("git",args,{cwd:root,encoding:"utf8"}).trim();
+  const hash=path=>git("rev-parse","HEAD:"+path);
+  const manifest=JSON.parse(readFileSync(file,"utf8"));
+  assert.deepEqual(manifest,JSON.parse(git("show","HEAD:"+MANIFEST)),"manifest must be the committed exact source");
+  assert.deepEqual(Object.keys(manifest).sort(),["base","replacements","schema"]);
+  assert.equal(manifest.schema,1);
+  assert.deepEqual(manifest.base,Object.fromEntries(PIPELINE_FILES.map(path=>[path,hash(path)])));
+  assert.deepEqual(manifest.replacements,REPLACEMENTS.map(item=>({...item,sha:hash(item.staged)})));
+}
+test("actual preparation checkout must pin complete protected Git blob identities",()=>{
+  // Inactive local checkpoint can omit a final stage manifest; a hosted
+  // preparation candidate cannot. No-stage installed code has no manifest.
+  verifyPreparationManifest(join(__dirname,".."),process.env.GITHUB_ACTIONS==="true");
+});
+test("real isolated Git tree manifest detects missing, partial or stale preparation",()=>{
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+  const {execFileSync}=require("node:child_process");
+  const root=fs.mkdtempSync(join(os.tmpdir(),"inv-activation-tree-"));
+  try {
+    const git=(...args)=>execFileSync("git",args,{cwd:root,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+    const write=(name,value)=>{const target=join(root,name);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,value);};
+    git("init","-q");git("config","user.email","synthetic@example.invalid");git("config","user.name","Synthetic local test");
+    for(const name of PIPELINE_FILES)write(name,"fixture:"+name);
+    write(REPLACEMENTS[0].staged,"fictional staged first");
+    assert.throws(()=>verifyPreparationManifest(root,true),/never stage half/);
+    write(REPLACEMENTS[1].staged,"fictional staged second");
+    assert.throws(()=>verifyPreparationManifest(root,true),/needs its reviewed exact activation manifest/);
+    git("add",".");git("commit","-qm","synthetic protected files");
+    const sha=name=>git("rev-parse","HEAD:"+name);
+    const manifest={schema:1,base:Object.fromEntries(PIPELINE_FILES.map(name=>[name,sha(name)])),
+      replacements:REPLACEMENTS.map(item=>({...item,sha:sha(item.staged)}))};
+    write(MANIFEST,JSON.stringify(manifest));git("add",".");git("commit","-qm","synthetic pinned preparation");
+    verifyPreparationManifest(root,true);
+    write(PIPELINE_FILES[0],"changed protected predecessor");git("add",".");git("commit","-qm","synthetic drift");
+    assert.throws(()=>verifyPreparationManifest(root,true));
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

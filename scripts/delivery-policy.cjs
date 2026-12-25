@@ -1,5 +1,6 @@
 // Privileged entry point: only the controller loaded from the default branch may publish readiness status.
 const { setTimeout: sleep } = require('node:timers/promises');
+const { activatedPipeline } = require('./reviewed-pipeline-activation.cjs');
 
 const WORKFLOW = 'azure-deploy.yml';
 const WORKFLOW_PATH = `.github/workflows/${WORKFLOW}`;
@@ -12,6 +13,7 @@ const PIPELINE_FILES = [
   'scripts/deployment_identity.py',
   'scripts/test-publisher.cjs',
   'scripts/test-promotion.cjs',
+  'scripts/reviewed-pipeline-activation.cjs',
   'scripts/release_custody.py',
   'scripts/release-package-metadata.cs',
   'scripts/read-only-fixture.py',
@@ -49,17 +51,20 @@ function approvedHead(reviews, head) {
 
 async function authenticatePipeline(github, owner, repo, featureSha, trustedSha) {
   if (!/^[0-9a-f]{40}$/.test(trustedSha ?? '')) throw new Error('An immutable trusted main commit is required.');
+  const observed=new Map();
   for (const path of PIPELINE_FILES) {
     // Read Git blob identities through the API. Never download or execute feature policy code.
     const [feature, trusted] = await Promise.all([
       github.rest.repos.getContent({ owner, repo, path, ref: featureSha }),
       github.rest.repos.getContent({ owner, repo, path, ref: trustedSha }),
     ]);
-    if (feature.data.type !== 'file' || trusted.data.type !== 'file' ||
-        !feature.data.sha || feature.data.sha !== trusted.data.sha) {
-      throw new Error(`Untrusted pipeline definition: ${path}. Pipeline changes require reviewed activation on main before automatic certification.`);
-    }
+    if (feature.data.type !== 'file' || trusted.data.type !== 'file' || !feature.data.sha || !trusted.data.sha)
+      throw new Error('Untrusted pipeline definition: '+path+'. Pipeline changes require reviewed activation on main before automatic certification.');
+    observed.set(path,{feature:feature.data.sha,trusted:trusted.data.sha});
   }
+  const changed=PIPELINE_FILES.filter(path=>observed.get(path).feature!==observed.get(path).trusted);
+  if(!changed.length)return "active";
+  return activatedPipeline({github,owner,repo,featureSha,trustedSha,paths:PIPELINE_FILES,observed,changed});
 }
 
 function testStepEvidence(job, name) {

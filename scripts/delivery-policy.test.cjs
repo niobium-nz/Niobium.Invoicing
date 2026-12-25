@@ -466,3 +466,7 @@ test('exact source-only reviewed promotion deferral is pending, never success', 
   await assert.rejects(readiness(wrong));
   assert.deepEqual(wrong.state.statuses.map(s=>s.state),['failure']);
 });
+
+// Also run the exact release-controller activation contract under the existing
+// active Azure Deployment local test entry point during preparation.
+require('./reviewed-pipeline-activation.test.cjs');

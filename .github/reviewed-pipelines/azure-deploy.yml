@@ -225,16 +225,18 @@ jobs:
           ref: ${{ needs.publisher.outputs.main }}
           persist-credentials: false
       - name: Verify the TEST deployment run and publisher
+        id: verified-source
         uses: actions/github-script@v8
         env:
           ACCESS_POLICY: ${{ vars.MCP_OAUTH_ACCESS }}
         with:
           script: |
-            await require('./scripts/test-publisher.cjs').verifyTestRun({
+            const mode=await require('./scripts/test-publisher.cjs').verifyTestRun({
               github, context, trustedSha: '${{ needs.publisher.outputs.main }}',
               triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR, mode: process.env.ACCESS_POLICY,
               promotionEnabled: process.env.REVIEWED_TEST_PROMOTION_ENABLED === "true", promotionActor: process.env.REVIEWED_TEST_PROMOTION_APP_ACTOR
             });
+            core.setOutput("mode",mode);
       - name: Record the shared TEST Azure identity
         id: principals
         env:
@@ -282,7 +284,17 @@ jobs:
           MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
           MCP_OAUTH_CLIENT_SECRET: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
           MCP_OAUTH_SIGNING_KEY: ${{ (vars.MCP_OAUTH_ACCESS == 'read' || vars.MCP_OAUTH_ACCESS == 'read-draft') && secrets.MCP_OAUTH_SIGNING_KEY || '' }}
-        run: python3 scripts/deployment_identity.py prepare-test
+          VERIFIED_PUBLISHER_MODE: ${{ steps.verified-source.outputs.mode }}
+        run: |
+          set -eu
+          case "$VERIFIED_PUBLISHER_MODE" in
+            active) script=scripts/deployment_identity.py ;;
+            activation) script=.github/reviewed-pipelines/deployment_identity.py ;;
+            *) echo "::error::Unknown verified release publisher mode."; exit 1 ;;
+          esac
+          # The checkout is immutable reviewed main. New imports are from its
+          # pinned scripts directory, never from candidate source.
+          PYTHONPATH="$PWD/scripts" python3 "$script" prepare-test
       - name: Grant the shared OIDC identity read access to the TEST Login table
         run: |
           az deployment group create --resource-group rg-niobium-identity-test \
