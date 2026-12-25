@@ -1,6 +1,9 @@
 // Executed in an isolated checkout of main before any job can update the shared TEST host.
 const { authenticatePipeline } = require('./delivery-policy.cjs');
 
+// Only a confirmed absent or moved feature ref is skippable; trusted-main drift is an error.
+class SupersededFeaturePush extends Error {}
+
 async function authorizePublisher({ github, context, trustedSha, triggeringActor }) {
   const { owner, repo } = context.repo;
   const branch = context.ref?.replace(/^refs\/heads\//, '');
@@ -17,14 +20,43 @@ async function authorizePublisher({ github, context, trustedSha, triggeringActor
     }
   }
   const ref = async branch => (await github.rest.repos.getBranch({ owner, repo, branch })).data.commit.sha;
-  const [mainSha, candidateSha] = await Promise.all([ref('main'), ref(branch)]);
-  if (mainSha !== trustedSha || candidateSha !== context.sha) {
-    throw new Error('The deployment or main revision has been superseded.');
+  const [mainSha, candidate] = await Promise.all([
+    ref('main'),
+    ref(branch).then(sha => ({ sha }), error => ({ error }))
+  ]);
+  if (mainSha !== trustedSha) throw new Error('The reviewed main revision has been superseded.');
+  if (candidate.error) {
+    if (candidate.error.status !== 404) throw candidate.error;
+    throw new SupersededFeaturePush('The feature branch is no longer present.');
+  }
+  if (candidate.sha !== context.sha) {
+    throw new SupersededFeaturePush('The deployment feature revision has been superseded.');
   }
   const { data } = await github.rest.repos.compareCommits({ owner, repo, base: trustedSha, head: context.sha });
   if (!['ahead', 'identical'].includes(data.status)) throw new Error('Update the deployment branch from main.');
   // The workflow, settings helper and reviewed pipeline files must all match immutable main.
   await authenticatePipeline(github, owner, repo, context.sha, trustedSha);
+}
+
+// A cheap, read-only preflight before checkout of candidate code or the expensive
+// local build. The final publisher independently re-authenticates everything.
+async function preflightFeaturePush(input) {
+  const { context, trustedSha, triggeringActor } = input;
+  const { owner, repo } = context.repo;
+  const push = context.payload;
+  if (context.eventName !== 'push' || !context.ref?.startsWith('refs/heads/') ||
+      push.deleted || push.after !== context.sha || push.repository?.full_name !== owner + '/' + repo ||
+      push.repository.fork !== false || !context.actor || !triggeringActor || !/^[a-f0-9]{40}$/.test(trustedSha)) {
+    throw new Error('A current repository branch push is required.');
+  }
+  if (!context.ref.startsWith('refs/heads/feature/')) return { admitted: false, reason: 'not-feature' };
+  try {
+    await authorizePublisher(input);
+    return { admitted: true, reason: 'exact-current-feature' };
+  } catch (error) {
+    if (error instanceof SupersededFeaturePush) return { admitted: false, reason: 'superseded-feature' };
+    throw error;
+  }
 }
 
 // GitHub applies any environment rules before starting the job. Verify the
@@ -41,4 +73,4 @@ async function verifyTestRun({ github, context, triggeringActor, mode, trustedSh
   }
 }
 
-module.exports = { authorizePublisher, verifyTestRun };
+module.exports = { authorizePublisher, verifyTestRun, preflightFeaturePush };

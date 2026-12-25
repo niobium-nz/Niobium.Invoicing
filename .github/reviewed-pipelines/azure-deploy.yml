@@ -35,9 +35,34 @@ env:
   SourceRevisionId: '${{ github.event.pull_request.merge_commit_sha || github.sha }}'
 
 jobs:
+  admit:
+    name: Admit current repository feature push
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      admitted: ${{ steps.admission.outputs.admitted }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - id: admission
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const trustedSha = (await exec.getExecOutput('git', ['rev-parse', 'HEAD'])).stdout.trim();
+            const result = await require('./scripts/test-publisher.cjs').preflightFeaturePush({
+              github, context, trustedSha, triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR
+            });
+            core.setOutput('admitted', result.admitted ? 'true' : 'false');
+            core.notice('TEST admission: ' + result.reason);
+
   verify:
     name: Build and local tests
-    if: github.event_name == 'push'
+    needs: admit
+    if: github.event_name == 'push' && needs.admit.outputs.admitted == 'true'
     runs-on: ubuntu-latest
     services:
       azurite:
@@ -62,7 +87,7 @@ jobs:
           dotnet build src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --no-restore --nologo
       - name: Delivery policy tests
         run: |
-          node --test scripts/delivery-policy.test.cjs scripts/reviewed-manual-release.test.cjs
+          node --test scripts/delivery-policy.test.cjs scripts/test-publisher-preflight.test.cjs scripts/reviewed-manual-release.test.cjs scripts/rollback-source.test.cjs
           python -m unittest discover -s scripts -p "test_*.py"
       - name: Unit tests with coverage
         run: dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --results-directory artifacts/unit
