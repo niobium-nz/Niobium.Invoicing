@@ -1,0 +1,142 @@
+"""Synthetic ZIPs and mocked login-only Azure operations; no live service."""
+from dataclasses import replace
+from pathlib import Path
+import json
+import subprocess
+import tempfile
+import unittest
+from zipfile import ZipFile, ZipInfo
+from unittest.mock import Mock
+from uuid import uuid4
+import stat
+
+import release_custody as c
+
+
+def make_archive(path,extra=(),required=True):
+    with ZipFile(path,"w") as archive:
+        if required:
+            archive.writestr("host.json","{}")
+            archive.writestr("functions.metadata","[]")
+            archive.writestr("worker.config.json","{}")
+            archive.writestr("Synthetic.Function.dll",b"synthetic runtime")
+        for name,contents in extra:
+            archive.writestr(name,contents)
+
+
+SUBSCRIPTION=str(uuid4())
+
+
+def env(stage="test"):
+    return {"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-"+stage,"AZURE_SUBSCRIPTION_ID":SUBSCRIPTION,
+            "SourceRevisionId":"a"*40,"buildVersion":"5.0.1","GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"2",
+            "AZURE_STORAGE_KEY":"not-a-real-key","MCP_OAUTH_CLIENT_SECRET":"synthetic-never-forward",
+            "HOME":"/tmp/synthetic"}
+
+
+class ReleaseCustodyTests(unittest.TestCase):
+    def test_manifest_roundtrips_exact_archive_and_coordinates(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"package.zip"
+            make_archive(path)
+            saved=c.create_manifest(path,env(),2)
+            self.assertEqual(saved,c.PackageManifest.read(saved.serialized()))
+            self.assertEqual(saved.blob,f"packages/{'a'*40}/{saved.sha256}.zip")
+            self.assertEqual(saved.manifest_blob,f"manifests/{'a'*40}/123-2.json")
+            saved.verify_file(path)
+            make_archive(path,[("changed.dll",b"changed")])
+            with self.assertRaises(c.CustodyError):
+                saved.verify_file(path)
+
+    def test_reject_unsafe_or_non_runtime_zip(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"package.zip"
+            for bad in ("../escape","absolute/../escape","/absolute","C:/escape","name\\other","local.settings.json",
+                        ".azure/config.json","keys/a.pfx","appsettings.json","testresults/fixture.json",".env.local",
+                        "HOST.JSON","ignored/notes.pem"):
+                with self.subTest(bad=bad):
+                    make_archive(path,[(bad,b"fictional")])
+                    with self.assertRaises(c.CustodyError):
+                        c.inspect_package(path)
+            link=ZipInfo("link")
+            link.create_system=3
+            link.external_attr=stat.S_IFLNK<<16
+            make_archive(path,[(link,b"file")])
+            with self.assertRaises(c.CustodyError):
+                c.inspect_package(path)
+            make_archive(path,required=False,extra=[("arbitrary",b"fictional")])
+            with self.assertRaises(c.CustodyError):
+                c.inspect_package(path)
+
+    def test_manifest_never_treats_compatible_as_authorized(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"package.zip";make_archive(path)
+            current=c.create_manifest(path,env(),2)
+            self.assertTrue(c.compatible(current,replace(current,source="b"*40)))
+            for target in (replace(current,wire=1),replace(current,environment="prod"),
+                           replace(current,configurationContract=2)):
+                self.assertFalse(c.compatible(current,target))
+            for bad in (replace(current,source="../index"),replace(current,sha256="x"*64),
+                        replace(current,bytes=-1),replace(current,schema=True)):
+                with self.assertRaises(c.CustodyError):
+                    bad.validate()
+            with self.assertRaises(c.CustodyError):
+                c.PackageManifest.read(current.serialized().replace(b'"wire":2',b'"wire":1,"wire":2'))
+
+    def test_private_custody_reuses_only_exact_byte_identical_object(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"package.zip";make_archive(path);saved=c.create_manifest(path,env(),2)
+            blobs={}
+            commands=[]
+            def run(command,**kwargs):
+                commands.append(command)
+                self.assertNotIn("AZURE_STORAGE_KEY",kwargs["env"])
+                self.assertNotIn("MCP_OAUTH_CLIENT_SECRET",kwargs["env"])
+                self.assertNotIn("--account-key",command)
+                if command[1:4]==["storage","account","show"]:
+                    return subprocess.CompletedProcess(command,0,json.dumps(f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-invoicing-test/providers/Microsoft.Storage/storageAccounts/niobiuminvoicingststest").encode())
+                self.assertEqual("login",command[command.index("--auth-mode")+1])
+                self.assertEqual("niobiuminvoicingststest",command[command.index("--account-name")+1])
+                if command[1:4]==["storage","container","show"]:
+                    return subprocess.CompletedProcess(command,0,b'{"publicAccess":null}')
+                name=command[command.index("--name")+1]
+                if command[1:4]==["storage","blob","upload"]:
+                    self.assertEqual("false",command[command.index("--overwrite")+1])
+                    if name in blobs:
+                        return subprocess.CompletedProcess(command,1,b"",b"synthetic duplicate")
+                    blobs[name]=Path(command[command.index("--file")+1]).read_bytes()
+                    return subprocess.CompletedProcess(command,0,b"{}")
+                if command[1:4]==["storage","blob","show"]:
+                    return subprocess.CompletedProcess(command,0,json.dumps(dict(size=len(blobs[name]),etag='"v1"')).encode())
+                if command[1:4]==["storage","blob","download"]:
+                    self.assertEqual('"v1"',command[command.index("--if-match")+1])
+                    self.assertEqual(str(len(blobs[name])-1),command[command.index("--end-range")+1])
+                    Path(command[command.index("--file")+1]).write_bytes(blobs[name])
+                    return subprocess.CompletedProcess(command,0,b"{}")
+                self.fail("unexpected Azure operation")
+            custody=c.AzureCustody("test",env(),run=run)
+            custody.retain(saved,path)
+            custody.retain(saved,path)
+            self.assertEqual({saved.blob,saved.manifest_blob},blobs.keys())
+            loaded=custody.load_manifest(saved.source,saved.run,saved.attempt,c.hashlib.sha256(saved.serialized()).hexdigest())
+            self.assertEqual(saved,loaded)
+            restored=Path(root)/"restore.zip";custody.restore_bytes(loaded,restored)
+            self.assertEqual(path.read_bytes(),restored.read_bytes())
+            blobs[saved.blob]=b"X"*saved.bytes
+            with self.assertRaisesRegex(c.CustodyError,"readback"):
+                custody.retain(saved,path)
+            self.assertFalse(any("delete" in command or "set" in command for command in commands))
+
+    def test_unknown_or_public_container_and_wrong_tier_refuse_before_upload(self):
+        run=Mock(side_effect=[subprocess.CompletedProcess([],0,json.dumps(f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-invoicing-test/providers/Microsoft.Storage/storageAccounts/niobiuminvoicingststest").encode()), subprocess.CompletedProcess([],0,b'{"publicAccess":"Blob"}')])
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"package.zip";make_archive(path);saved=c.create_manifest(path,env(),2)
+            custody=c.AzureCustody("test",env(),run=run)
+            with self.assertRaises(c.CustodyError):
+                custody.retain(saved,path)
+            self.assertEqual(2,run.call_count)
+            with self.assertRaises(c.CustodyError):
+                c.AzureCustody("prod",env(),run=run)
+            with self.assertRaises(c.CustodyError):
+                custody.retain(replace(saved,environment="prod"),path)
+            self.assertEqual(2,run.call_count)

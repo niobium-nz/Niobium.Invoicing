@@ -103,6 +103,8 @@ jobs:
       - name: Inspect configuration and dependencies without writes, sign-ins or messages
         env:
           READINESS_ENVIRONMENT: ${{ needs.select.outputs.tier }}
+          READINESS_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+          READINESS_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           READINESS_EXPECTED_COMMIT: ${{ needs.select.outputs.commit }}
           READINESS_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
           READINESS_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}

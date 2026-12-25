@@ -10,7 +10,7 @@ function fixture(eventName, input = {}) {
   const repo = {owner:"niobium-nz",repo:"Niobium.Invoicing"};
   const pull = {number:1,head:{sha:head,repo:{full_name:full}},base:{ref:"main",repo:{full_name:full}}};
   const jobs = input.jobs ?? [{name:"Deploy test and run integration",conclusion:"success"},
-    {name:"Verify trusted deployed integration",conclusion:"success"}];
+    {name:"Verify trusted deployed integration",conclusion:"success",steps:[{name:"Run trusted deployed integration tests at "+main,conclusion:"success"}]}];
   const status = {context:"Test deployment verified",state:"success",target_url:"https://github.com/"+full+"/actions/runs/123"};
   const calls = [];
   const api = {
@@ -20,10 +20,11 @@ function fixture(eventName, input = {}) {
       listPullRequestsAssociatedWithCommit:async () => input.pulls ?? [pull],
       compareCommits:data({status:input.ancestry ?? "ahead"}),
     },
-    actions:{listJobsForWorkflowRunAttempt:async args => {calls.push(["jobs",args]);return jobs;}},
+    actions:{listJobsForWorkflowRunAttempt:async args => {calls.push(["jobs",args]);return jobs;},getWorkflowRun:data({...run,...input.current})},
     pulls:{get:data({...pull,merged:true,merge_commit_sha:merge,...input.pull})},
   };
   return {calls, github:{rest:api,paginate:async (fn,args)=>fn(args)},
+    testedRun:async (...args)=>{calls.push(["tested",...args.slice(3)]);return {run_attempt:input.verifiedAttempt??2};},
     context:{repo,sha:main,ref:input.ref??"refs/heads/main",eventName,
       payload:{workflow_run:run,inputs:{environment:input.environment??"test"}}},
     pause:async()=>{}};
@@ -39,12 +40,16 @@ test("TEST exact attempt, two successful suites, and exact protected status",asy
   assert.deepEqual(await selectReadiness(f),{tier:"test",commit:head});
   assert.equal(f.calls[0][1].attempt_number,2);
   assert.equal(f.calls[1][1].ref,head);
+  assert.deepEqual(f.calls[2],["tested",head,main,123]);
+  await assert.rejects(selectReadiness(fixture("workflow_run",{verifiedAttempt:1})),/superseded/);
   assert.equal(await selectReadiness(fixture("workflow_run",{jobs:[]})),null);
   await assert.rejects(selectReadiness(fixture("workflow_run",{statuses:[{context:"Test deployment verified",state:"success",target_url:"other"}]})),/No exact protected TEST/);
 });
 test("PROD exact merged squash commit, not feature head", async()=>{
   const opts={run:{event:"pull_request"},jobs:[{name:"Deploy production and run read-only integration",conclusion:"success"}]};
   assert.deepEqual(await selectReadiness(fixture("workflow_run",opts)),{tier:"prod",commit:merge});
+  assert.deepEqual(await selectReadiness(fixture("workflow_run",{...opts,run:{event:"pull_request",head_sha:merge}})),{tier:"prod",commit:merge});
+  await assert.rejects(selectReadiness(fixture("workflow_run",{...opts,current:{run_attempt:3}})),/attempt changed/);
   await assert.rejects(selectReadiness(fixture("workflow_run",{...opts,pull:{merged:false}})),/exact merged/);
   await assert.rejects(selectReadiness(fixture("workflow_run",{...opts,ancestry:"diverged"})),/reviewed main/);
 });

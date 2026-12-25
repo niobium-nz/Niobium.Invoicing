@@ -13,9 +13,11 @@ import registration_readiness as audit
 APP = str(uuid4())
 OTHER = str(uuid4())
 PRINCIPAL = str(uuid4())
-IDENTITY = ("/subscriptions/example/resourceGroups/rg-niobium-identity-prod/providers/"
+SUBSCRIPTION = str(uuid4())
+TENANT = str(uuid4())
+IDENTITY = (f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-identity-prod/providers/"
             "Microsoft.ManagedIdentity/userAssignedIdentities/niobiumidentity-id-prod")
-NAMESPACE = "/subscriptions/example/resourceGroups/notify/providers/Microsoft.ServiceBus/namespaces/niobiumnotify-sb-prod"
+NAMESPACE = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-notify-prod/providers/Microsoft.ServiceBus/namespaces/niobiumnotify-sb-prod"
 QUEUE = NAMESPACE + "/queues/notifycommand"
 SENDER = "/roleDefinitions/69a216fc-b8fb-44d8-bc22-1f3c2cd27a39"
 ROW = dict(sender="sender@example.invalid", name="Example", subject="Verify your email", blob="mail/verify.html")
@@ -25,13 +27,12 @@ BODY = "{{VERIFICATIONCODE}} expires in {{VALIDITYMINUTES}} minutes."
 class RegistrationReadinessTests(unittest.TestCase):
     def sender(self, grants, status="Active", stage="prod"):
         queue = QUEUE.replace("-prod", "-" + stage)
-        replies = [{IDENTITY.replace("-prod", "-" + stage): {"principalId": PRINCIPAL}},
-                   [NAMESPACE.replace("-prod", "-" + stage)], {"id": queue, "status": status}, grants]
+        replies = [dict(type="SystemAssigned, UserAssigned", systemPrincipal=OTHER, assigned={IDENTITY.replace("-prod", "-" + stage): {"principalId": PRINCIPAL}}),
+                   {"id": queue, "status": status}, grants]
         with patch.object(audit, "azure", side_effect=replies) as run:
-            audit.sender_access(stage)
+            audit.sender_access(stage,SUBSCRIPTION)
             self.assertEqual([args.args[:3] for args in run.call_args_list],
-                             [("functionapp", "identity", "show"), ("servicebus", "namespace", "list"),
-                              ("servicebus", "queue", "show"), ("role", "assignment", "list")])
+                             [("functionapp", "identity", "show"), ("servicebus", "queue", "show"), ("role", "assignment", "list")])
             args = run.call_args.args
             self.assertEqual(queue, args[args.index("--scope") + 1])
             self.assertEqual(PRINCIPAL, args[args.index("--assignee-object-id") + 1])
@@ -45,9 +46,9 @@ class RegistrationReadinessTests(unittest.TestCase):
                 self.sender(grants)
         with self.assertRaises(audit.Unverified):
             self.sender([{"role": SENDER}], "SendDisabled")
-        with patch.object(audit, "azure", return_value={IDENTITY.replace("prod", "test"): {"principalId": PRINCIPAL}}):
+        with patch.object(audit, "azure", return_value=dict(type="SystemAssigned, UserAssigned",systemPrincipal=OTHER,assigned={IDENTITY.replace("prod", "test"): {"principalId": PRINCIPAL}})):
             with self.assertRaises(audit.Unverified):
-                audit.sender_access("prod")
+                audit.sender_access("prod",SUBSCRIPTION)
 
     def template(self, row=ROW, body=BODY, stage="prod"):
         def run(*args):
@@ -80,7 +81,8 @@ class RegistrationReadinessTests(unittest.TestCase):
         output = StringIO()
         failed = subprocess.CompletedProcess([], 1, b"", b"AuthorizationPermissionMismatch private detail")
         with patch.object(audit.subprocess, "run", return_value=failed), patch.object(audit, "template") as inspect, \
-                patch.object(audit.deployment_identity, "deployed_identity", return_value=(2, "a"*40)), redirect_stdout(output):
+                patch.object(audit.deployment_identity, "deployed_identity", return_value=(2, "a"*40)), \
+                patch.object(audit, "selected_subscription", return_value=SUBSCRIPTION), redirect_stdout(output):
             result = audit.main({"READINESS_ENVIRONMENT": "prod", "IDENTITY_APPLICATION_ID": APP.upper(), "IDENTITY_ADDITIONAL_APPLICATION_IDS": OTHER})
         self.assertEqual(1, result)
         self.assertIn("IDENTITY_ASSERTION_ISSUER", output.getvalue())
@@ -122,10 +124,11 @@ class RegistrationReadinessTests(unittest.TestCase):
                         MCP_OAUTH_ACCESS="read-draft")
         with ExitStack() as stack:
             for name in ("template", "sender_access", "deployed_settings", "provider_profile", "provider_assertion",
-                         "key_vault_references"):
+                         "key_vault_references", "arm_site_and_store"):
                 stack.enter_context(patch.object(audit, name))
-            stack.enter_context(patch.object(audit, "app_settings", return_value={}))
+            stack.enter_context(patch.object(audit, "app_settings", return_value={"INVOICEMCPOAUTHOPTIONS__ENABLED":"false"}))
             stack.enter_context(patch.object(audit, "one_identity", return_value=PRINCIPAL))
+            stack.enter_context(patch.object(audit, "selected_subscription", return_value=SUBSCRIPTION))
             stack.enter_context(patch.object(audit.deployment_identity, "deployed_identity", return_value=(2, "a"*40)))
             stack.enter_context(patch.object(audit.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)))
             output = stack.enter_context(redirect_stdout(StringIO()))
@@ -180,7 +183,8 @@ class RegistrationReadinessTests(unittest.TestCase):
                             IDENTITYAPIOPTIONS__TRUSTEDPROFILECLIENTS__0__CLIENTID=PRINCIPAL,
                             IDENTITYAPIOPTIONS__TRUSTEDPROFILECLIENTS__0__CANREAD="true",
                             IDENTITYAPIOPTIONS__TRUSTEDPROFILECLIENTS__0__CANWRITE="true")
-            audit.provider_profile(stage, PRINCIPAL, provider, {})
+            selected={"AZURE_CLIENT_ID":PRINCIPAL} if stage=="test" else {}
+            audit.provider_profile(stage, PRINCIPAL, provider, selected)
             for bad in (dict(AZUREWEBJOBSSTORAGE__TABLESERVICEURI=f"https://niobiumidentitystd{other}.table.core.windows.net"),
                         dict(STORAGETABLEOPTIONS__FULLYQUALIFIEDDOMAINNAME=f"niobiumidentitystd{other}.table.core.windows.net"),
                         dict(IDENTITYAPIOPTIONS__APPLICATIONID=OTHER),
@@ -188,7 +192,7 @@ class RegistrationReadinessTests(unittest.TestCase):
                         dict(IDENTITYAPIOPTIONS__TRUSTEDPROFILECLIENTS__0__CANWRITE="false"),
                         dict(IDENTITYAPIOPTIONS__TRUSTEDPROFILECLIENTS__0__REQUIREDROLE="additional")):
                 with self.assertRaises(audit.Unverified):
-                    audit.provider_profile(stage, PRINCIPAL, provider | bad, {})
+                    audit.provider_profile(stage, PRINCIPAL, provider | bad, selected)
             with self.assertRaisesRegex(audit.Unverified,"selected"):
                 audit.provider_profile(stage, PRINCIPAL, provider, {"AZURE_CLIENT_ID":OTHER})
 
@@ -203,7 +207,7 @@ class RegistrationReadinessTests(unittest.TestCase):
                 audit.provider_assertion(config,state,{name:key})
         with redirect_stdout(StringIO()) as output:
             audit.provider_assertion(config,{name:"@Microsoft.KeyVault(reference)"},{name:key})
-        self.assertIn("not private-key proof",output.getvalue())
+        self.assertIn("UNVERIFIED by metadata",output.getvalue())
 
     def test_reference_checks_are_ARM_metadata_only_and_require_resolved_same_tier(self):
         sub=str(uuid4())
@@ -211,14 +215,14 @@ class RegistrationReadinessTests(unittest.TestCase):
             key=audit.SIGNING_REFERENCE
             path=f"/subscriptions/{sub}/resourceGroups/rg-niobium-invoicing-{stage}/providers/Microsoft.Web/sites/niobiuminvoicing-func-{stage}/config/configreferences/appsettings/{key}"
             row=dict(id=path,vault=f"niobiuminvoicing-kv-{stage}",status="Resolved")
-            with patch.object(audit,"azure",side_effect=[sub,dict(rows=[row],next=None)]) as azure:
-                audit.key_vault_references("invoicing",stage,{key})
+            with patch.object(audit,"azure",return_value=dict(rows=[row],next=None)) as azure:
+                audit.key_vault_references("invoicing",stage,{key},sub)
                 self.assertEqual(azure.call_args.args[:3],("rest","--method","GET"))
                 self.assertIn("config/configreferences/appsettings",azure.call_args.args[4])
                 self.assertNotIn("secretName",azure.call_args.args[-1])
             for response in (dict(rows=[],next=None),dict(rows=[row|dict(status="AccessToKeyVaultDenied")],next=None),
                              dict(rows=[row|dict(vault="wrong")],next=None),dict(rows=[row],next="other")):
-                with patch.object(audit,"azure",side_effect=[sub,response]), self.assertRaises(audit.Unverified):
+                with patch.object(audit,"azure",return_value=response), self.assertRaises(audit.Unverified):
                     audit.key_vault_references("invoicing",stage,{key})
 
     def test_fixture_configuration_does_not_read_invoice(self):
@@ -262,13 +266,46 @@ class RegistrationReadinessTests(unittest.TestCase):
         for observed,final,expected in (((2,head),(2,head),0),((2,"b"*40),(2,"b"*40),1),((2,head),(2,"b"*40),1)):
             with ExitStack() as stack:
                 for name in ("template","sender_access","deployed_settings","provider_profile","provider_assertion",
-                             "key_vault_references"):
+                             "key_vault_references", "arm_site_and_store"):
                     stack.enter_context(patch.object(audit,name))
-                stack.enter_context(patch.object(audit,"app_settings",return_value={}))
+                stack.enter_context(patch.object(audit,"app_settings",return_value={"INVOICEMCPOAUTHOPTIONS__ENABLED":"false"}))
                 stack.enter_context(patch.object(audit,"one_identity",return_value=PRINCIPAL))
+                stack.enter_context(patch.object(audit,"selected_subscription",return_value=SUBSCRIPTION))
                 stack.enter_context(patch.object(audit.deployment_identity,"deployed_identity",side_effect=[observed,final]))
                 stack.enter_context(patch.object(audit.subprocess,"run",return_value=subprocess.CompletedProcess([],0)))
                 output=stack.enter_context(redirect_stdout(StringIO()))
                 self.assertEqual(expected,audit.main(env))
                 self.assertNotIn(APP,output.getvalue())
                 self.assertIn(observed[1],output.getvalue())
+
+    def test_selection_binds_exact_subscription_and_tenant_before_inspection(self):
+        env={"READINESS_SUBSCRIPTION_ID":SUBSCRIPTION,"READINESS_TENANT_ID":TENANT}
+        with patch.object(audit,"azure",return_value={"id":SUBSCRIPTION,"tenant":TENANT}):
+            self.assertEqual(SUBSCRIPTION,audit.selected_subscription(env))
+            with self.assertRaises(audit.Unverified):
+                audit.selected_subscription(env|{"READINESS_SUBSCRIPTION_ID":APP})
+        with patch.object(audit,"azure") as azure:
+            with self.assertRaises(audit.Unverified):
+                audit.selected_subscription({})
+            azure.assert_not_called()
+
+    def test_canonical_hostname_and_actual_ARM_table_endpoint(self):
+        for service in ("identity","invoicing"):
+            for stage in ("test","prod"):
+                group=f"rg-niobium-{service}-{stage}"
+                site=f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{group}/providers/Microsoft.Web/sites/niobium{service}-func-{stage}"
+                store=f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{group}/providers/Microsoft.Storage/storageAccounts/niobium{service}std{stage}"
+                current=("test." if stage=="test" else "")+f"api.{service}.niobium.co.nz"
+                other=("test." if stage=="prod" else "")+f"api.{service}.niobium.co.nz"
+                correct=[dict(id=site,hosts=[current]),dict(id=store,table=f"https://niobium{service}std{stage}.table.core.windows.net/")]
+                with patch.object(audit,"azure",side_effect=correct):
+                    audit.arm_site_and_store(service,stage,SUBSCRIPTION)
+                for responses in ([correct[0]|dict(hosts=[current,other]),correct[1]],
+                                  [correct[0],correct[1]|dict(table="https://wrong.table.core.windows.net/")]):
+                    with patch.object(audit,"azure",side_effect=responses), self.assertRaises(audit.Unverified):
+                        audit.arm_site_and_store(service,stage,SUBSCRIPTION)
+
+    def test_managed_identity_metadata_must_match_reviewed_dual_attachment(self):
+        self.assertTrue(audit.expected_identity_types({"type":"SystemAssigned, UserAssigned","systemPrincipal":OTHER}))
+        self.assertFalse(audit.expected_identity_types({"type":"UserAssigned","systemPrincipal":OTHER}))
+        self.assertFalse(audit.expected_identity_types({"type":"SystemAssigned","systemPrincipal":OTHER}))

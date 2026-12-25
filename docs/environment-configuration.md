@@ -279,7 +279,19 @@ its reviewed current-main diagnostic code, not code or artifacts from
 the triggering feature branch.
 
 The check prints a stage, observed source commit/wire version and a
-sanitized summary of independent phases:
+sanitized summary of independent phases. It verifies the selected Azure
+subscription and tenant, canonical Function hostname bindings and actual
+same-tier Table endpoints before evaluating route settings.
+
+The App Service list-settings API returns the complete settings response
+to Azure CLI; the CLI projects setting names and an allowlist of
+nonsecret values before Python receives them. This is **not** a truly
+metadata-only API or a read-only credential. The job uses the existing
+protected deployment identity for read operations, does not export the
+full configuration or retain secret values in reports, and never runs
+an app-settings mutation or a Key Vault secret retrieval. A genuinely
+metadata-only external configuration attestation would need a separate
+provider-owned allowlisted receipt.
 
 1. Registration inputs, RSA verification public-key format, application
    groups, exchange client/resource and existing reference-invoice
@@ -288,13 +300,18 @@ sanitized summary of independent phases:
    invoice integration checks prove the fixture's data and token.
 2. The same-tier Profile origin, Table account and SDK override, resource
    application and actual Invoicing assigned managed identity against
-   Identity's deployed Profile caller policy. An additional Entra role
+   Identity's deployed Profile caller policy. The reviewed infrastructure
+   attaches both system-assigned and user-assigned identities. TEST pins
+   its workload client explicitly, while PROD preserves its existing
+   selection; attachment/registry metadata does not prove which token
+   caller PROD uses if that selector is absent. An additional Entra role
    requirement is reported for the Identity operator to verify. It never
    reads a Profile row, signs in, or broadens access to satisfy the check.
 3. The provider's configured assertion issuer and public key, when the
    provider exposes the public key inline. For a Key Vault reference, it
    verifies reference health; it does not fetch even a public-key secret
-   or claim the metadata proves the underlying signing key pair. The
+   or claim the metadata proves the underlying signing key pair; that
+   equality is separately labeled unverified. The
    trusted deployed assertion tests remain independent runtime evidence.
 4. [Key Vault reference resolution](https://learn.microsoft.com/en-us/rest/api/appservice/web-apps/get-app-settings-key-vault-references?view=rest-appservice-2024-11-01)
    through App Service's ARM status API. Required references must be present,

@@ -51,27 +51,32 @@ def azure(*args):
         raise Unverified(f"{target}, Azure read unavailable") from None
 
 
-def sender_access(stage):
+def expected_identity_types(metadata):
+    # The reviewed Bicep enables the system-assigned identity plus precisely
+    # one tier-specific UAI. ARM proves attachment, not which credential
+    # selected a token when no explicit client selector is configured.
+    types = {value.strip() for value in metadata.get("type", "").split(",")}
+    return types == {"SystemAssigned", "UserAssigned"} and bool(UUID(metadata.get("systemPrincipal", "")).int)
+
+
+def sender_access(stage, subscription):
     identity_group = f"rg-niobium-identity-{stage}"
     namespace = f"niobiumnotify-sb-{stage}"
-    assigned = azure("functionapp", "identity", "show", "--resource-group", identity_group,
-                     "--name", f"niobiumidentity-func-{stage}", "--query", "userAssignedIdentities")
-    suffix = f"/resourcegroups/{identity_group}/providers/microsoft.managedidentity/userassignedidentities/niobiumidentity-id-{stage}"
-    users = [v.get("principalId") for k, v in (assigned or {}).items() if k.lower().endswith(suffix)]
-    if len(users) != 1 or not users[0] or not UUID(users[0]).int:
+    metadata = azure("functionapp", "identity", "show", "--resource-group", identity_group,
+                     "--name", f"niobiumidentity-func-{stage}", "--query", "{type:type,systemPrincipal:principalId,assigned:userAssignedIdentities}")
+    assigned = metadata.get("assigned")
+    expected_id = (f"/subscriptions/{subscription}/resourceGroups/{identity_group}/providers/"
+                   f"Microsoft.ManagedIdentity/userAssignedIdentities/niobiumidentity-id-{stage}").lower()
+    users = [v.get("principalId") for k, v in (assigned or {}).items() if k.lower() == expected_id]
+    if not expected_identity_types(metadata) or len(assigned or {}) != 1 or len(users) != 1 or not users[0] or not UUID(users[0]).int:
         raise Unverified("expected managed identity not attached")
     principal = str(UUID(users[0]))
-    namespaces = azure("servicebus", "namespace", "list", "--query", f"[?name=='{namespace}'].id")
-    if not namespaces or len(namespaces) != 1:
-        raise Unverified("Notification namespace not found or not visible")
-    match = re.fullmatch(r"/subscriptions/[^/]+/resourceGroups/([^/]+)/providers/Microsoft.ServiceBus/namespaces/"
-                         + namespace, namespaces[0], re.IGNORECASE)
-    if not match:
-        raise Unverified("unexpected namespace identifier")
-    queue = azure("servicebus", "queue", "show", "--resource-group", match[1],
+    group = f"rg-niobium-notify-{stage}"
+    target = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.ServiceBus/namespaces/{namespace}/queues/notifycommand"
+    queue = azure("servicebus", "queue", "show", "--resource-group", group,
                   "--namespace-name", namespace, "--name", "notifycommand", "--query", "{id:id,status:status}")
-    if queue["id"].lower() != namespaces[0].lower() + "/queues/notifycommand":
-        raise Unverified("unexpected queue identifier")
+    if queue["id"].lower() != target.lower():
+        raise Unverified("unexpected same-tier Notification queue identifier")
     if queue["status"] not in ("Active", "ReceiveDisabled"):
         raise Unverified("queue not accepting sends")
     # Query ARM only. No principal name resolution, data-plane client or test send.
@@ -157,14 +162,51 @@ def canonical(name):
     return name.upper().replace(":", "__")
 
 
+def selected_subscription(env):
+    try:
+        expected_sub = UUID(env.get("READINESS_SUBSCRIPTION_ID", ""))
+        expected_tenant = UUID(env.get("READINESS_TENANT_ID", ""))
+    except (TypeError, ValueError, AttributeError):
+        raise Unverified("missing or invalid expected Azure subscription or tenant") from None
+    value = azure("account", "show", "--query", "{id:id,tenant:tenantId}")
+    if not expected_sub.int or not expected_tenant.int or UUID(value["id"]) != expected_sub or UUID(value["tenant"]) != expected_tenant:
+        raise Unverified("Azure login subscription or tenant differs from selected environment")
+    return str(expected_sub)
+
+
+def arm_site_and_store(service, stage, subscription):
+    group = f"rg-niobium-{service}-{stage}"
+    name = f"niobium{service}-func-{stage}"
+    site = azure("functionapp", "show", "--resource-group", group, "--name", name,
+                 "--query", "{id:id,hosts:hostNames}")
+    site_id = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.Web/sites/{name}"
+    current = ("test." if stage == "test" else "") + f"api.{service}.niobium.co.nz"
+    opposite = ("test." if stage == "prod" else "") + f"api.{service}.niobium.co.nz"
+    if site["id"].lower() != site_id.lower() or current not in site["hosts"] or opposite in site["hosts"]:
+        raise Unverified("wrong Azure Function resource or canonical hostname binding")
+    account = f"niobium{service}std{stage}"
+    storage = azure("storage", "account", "show", "--resource-group", group, "--name", account,
+                    "--query", "{id:id,table:primaryEndpoints.table}")
+    storage_id = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.Storage/storageAccounts/{account}"
+    if storage["id"].lower() != storage_id.lower() or not endpoint(storage["table"], account+".table.core.windows.net"):
+        raise Unverified("wrong same-tier data storage account or Table endpoint")
+
+
 def app_settings(service, stage):
-    # Ask for names first, then only the allowlisted non-secret settings. Never
-    # return or log signing keys, access-token secret, client digest or store keys.
+    # ARM list-appsettings returns the full configuration to Azure CLI before
+    # its local JMESPath projection. Neither this script nor the report receives
+    # signing keys, access-token secret, client digest or store keys. The
+    # request is a read operation under the existing deployment identity,
+    # not a metadata-only API or a read-only Azure credential.
     target = ("--resource-group", f"rg-niobium-{service}-{stage}",
               "--name", f"niobium{service}-func-{stage}")
     allowed = INVOICING_SETTINGS if service == "invoicing" else IDENTITY_SETTINGS
     patterns = (INVOICING_APPLICATIONS, EXCHANGE_CLIENTS) if service == "invoicing" else (PROFILE_POLICY,)
     names = azure("functionapp", "config", "appsettings", "list", *target, "--query", "[].name")
+    if service == "identity" and any(
+            canonical(name).startswith(("IDENTITYAPIOPTIONS__PROFILEWORKLOADCLIENTS__", "IDENTITYAPIOPTIONS__TRUSTEDPROFILECLIENTS__"))
+            and not PROFILE_POLICY.fullmatch(canonical(name)) for name in names):
+        raise Unverified("retired or unknown Identity Profile policy setting")
     selected = [name for name in names if canonical(name) in allowed or
                 any(pattern.fullmatch(canonical(name)) for pattern in patterns)]
     # Azure and .NET accept both colon and double-underscore spellings. Do not
@@ -178,16 +220,19 @@ def app_settings(service, stage):
     return {canonical(row["name"]): row["value"] for row in rows}
 
 
-def one_identity(service, stage):
-    assigned = azure("functionapp", "identity", "show",
+def one_identity(service, stage, subscription):
+    metadata = azure("functionapp", "identity", "show",
                      "--resource-group", f"rg-niobium-{service}-{stage}",
-                     "--name", f"niobium{service}-func-{stage}", "--query", "userAssignedIdentities")
-    suffix = (f"/resourcegroups/rg-niobium-{service}-{stage}/providers/microsoft.managedidentity/"
-              f"userassignedidentities/niobium{service}-id-{stage}")
+                     "--name", f"niobium{service}-func-{stage}", "--query", "{type:type,systemPrincipal:principalId,assigned:userAssignedIdentities}")
+    if not expected_identity_types(metadata):
+        raise Unverified("unexpected managed identity types")
+    assigned = metadata.get("assigned")
+    expected_id = (f"/subscriptions/{subscription}/resourceGroups/rg-niobium-{service}-{stage}/providers/"
+                   f"Microsoft.ManagedIdentity/userAssignedIdentities/niobium{service}-id-{stage}").lower()
     if not isinstance(assigned, dict) or len(assigned) != 1:
         raise Unverified("expected one isolated assigned workload identity")
     key, value = next(iter(assigned.items()))
-    if not key.lower().endswith(suffix) or not UUID(value.get("clientId", "")).int:
+    if key.lower() != expected_id or not UUID(value.get("clientId", "")).int:
         raise Unverified("expected same-environment managed identity not attached")
     return str(UUID(value["clientId"]))
 
@@ -246,13 +291,21 @@ def deployed_settings(config, stage, settings):
 
 
 def provider_profile(stage, caller, settings, inv_settings):
-    if settings.get("AZURE_FUNCTIONS_ENVIRONMENT", stage).lower() not in (stage, "production", "development"):
+    # Production/Development are standard Functions labels in both tiers.
+    # Only an explicit TEST or PROD stamp denotes a tier; ARM site/hostname/
+    # storage and the provider's same-environment runtime guard are authoritative.
+    declared = settings.get("AZURE_FUNCTIONS_ENVIRONMENT", "").lower()
+    if declared in ("test", "prod") and declared != stage:
         raise Unverified("Identity environment stamp differs")
     table_route(settings, "identity", stage)
     if settings.get("IDENTITYAPIOPTIONS__APPLICATIONID") != PROFILE_RESOURCE:
         raise Unverified("Identity Profile resource application differs")
-    if inv_settings.get("AZURE_CLIENT_ID", caller).lower() != caller:
-        raise Unverified("wrong selected Invoicing workload client")
+    selection = inv_settings.get("AZURE_CLIENT_ID")
+    if (stage == "test" and not selection) or (selection is not None and selection.lower() != caller):
+        raise Unverified("missing or wrong selected Invoicing workload client")
+    if selection is None:
+        # PROD's reviewed Bicep intentionally preserves current identity selection.
+        print("INFO PROD has both managed identity types with no explicit client selector; actual token caller is UNVERIFIED by ARM metadata")
     clients = {}
     for name, value in settings.items():
         if PROFILE_POLICY.fullmatch(name):
@@ -289,18 +342,15 @@ def provider_assertion(config, settings, inv_settings):
     expected = public_key(inv_settings)
     actual = public_key(settings)
     if actual is None:
-        print("INFO provider key is a Key Vault reference; issuer and reference health are checked, not private-key proof")
+        print("INFO provider key is a Key Vault reference; equality of the underlying key is UNVERIFIED by metadata")
         return
     if expected is None or actual != expected:
         raise Unverified("provider public key differs from deployed verifier")
 
 
-def key_vault_references(service, stage, required):
+def key_vault_references(service, stage, required, subscription):
     # ARM only, no Key Vault secret retrieval. The list API provides setting
     # identifier, vault and resolve status; avoid secret/version/details fields.
-    subscription = azure("account", "show", "--query", "id")
-    if not UUID(subscription).int:
-        raise Unverified("invalid selected subscription")
     site = (f"/subscriptions/{subscription}/resourceGroups/rg-niobium-{service}-{stage}"
             f"/providers/Microsoft.Web/sites/niobium{service}-func-{stage}")
     prefix = site + "/config/configreferences/appsettings/"
@@ -334,6 +384,10 @@ def main(env):
         print("UNVERIFIED expected deployment revision")
         return 1
     print(f"Read-only environment readiness: {stage.upper()}")
+    target = {}
+    if not check("expected Azure login tenant and subscription", lambda: target.update(subscription=selected_subscription(env))):
+        return 1
+    subscription = target["subscription"]
     observed = deployment_identity.deployed_identity(stage)
     if observed is None:
         print("UNVERIFIED canonical Invoicing health and commit")
@@ -363,6 +417,9 @@ def main(env):
               else "Application exchange disabled (both inputs absent)")
     ready &= configured
     ready &= check("reference invoice fixture settings", lambda: fixture_settings(env))
+    for service in ("invoicing", "identity"):
+        ready &= check(f"{service.title()} ARM site, canonical host and Table account",
+                       lambda: arm_site_and_store(service, stage, subscription))
     # Use isolated phase checks so one permission-denied response does not hide
     # the other independent dependencies.
     state = {}
@@ -371,7 +428,7 @@ def main(env):
     ready &= check("Identity effective configuration metadata",
                    lambda: state.update(identity=app_settings("identity", stage)))
     ready &= check("Invoicing workload identity metadata",
-                   lambda: state.update(caller=one_identity("invoicing", stage)))
+                   lambda: state.update(caller=one_identity("invoicing", stage, subscription)))
     if "inv" in state and configured:
         ready &= check("Invoicing registered application, issuer, resource and same-tier route",
                        lambda: deployed_settings(config, stage, state["inv"]))
@@ -381,12 +438,20 @@ def main(env):
         ready &= check("Identity assertion issuer and configured public key or reference", lambda: provider_assertion(
             config, state["identity"], state["inv"]))
     required = set(REQUIRED_PROD_REFERENCES if stage == "prod" else ())
-    if state.get("inv", {}).get("INVOICEMCPOAUTHOPTIONS__ENABLED") == "true":
+    oauth = state.get("inv", {}).get("INVOICEMCPOAUTHOPTIONS__ENABLED")
+    if not isinstance(oauth, str) or oauth.lower() not in ("true", "false"):
+        print("UNVERIFIED effective MCP OAuth enable state")
+        ready = False
+    elif oauth.lower() == "true":
         required.add(SIGNING_REFERENCE)
-    ready &= check("Invoicing Key Vault reference status", lambda: key_vault_references("invoicing", stage, required))
-    ready &= check("Identity Key Vault reference status", lambda: key_vault_references(
-        "identity", stage, {"IDENTITYSERVICEOPTIONS__IDTOKENPRIVATEKEY"} | ({"IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY"} if stage == "test" else set())))
-    ready &= check("Identity sender role on Notification queue", lambda: sender_access(stage))
+    ready &= check("Invoicing Key Vault reference status", lambda: key_vault_references("invoicing", stage, required, subscription))
+    identity_required = {"IDENTITYSERVICEOPTIONS__IDTOKENPRIVATEKEY"}
+    if stage == "prod":
+        identity_required.add("IDENTITYSERVICEOPTIONS__IDTOKENPRIVATEKEYPASSCODE")
+    if stage == "test" or str(state.get("identity", {}).get("IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY", "")).startswith("@Microsoft.KeyVault("):
+        identity_required.add("IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY")
+    ready &= check("Identity Key Vault reference status", lambda: key_vault_references("identity", stage, identity_required, subscription))
+    ready &= check("Identity sender role on Notification queue", lambda: sender_access(stage, subscription))
     apps = [config.get("IDENTITY_APPLICATION_ID", "")]
     if config.get("IDENTITY_ADDITIONAL_APPLICATION_IDS"):
         apps.extend(value.strip() for value in config["IDENTITY_ADDITIONAL_APPLICATION_IDS"].split(","))

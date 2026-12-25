@@ -8,7 +8,7 @@ const names = {
 const trustedPath = ".github/workflows/azure-deploy.yml";
 const statusContext = "Test deployment verified";
 
-async function selectReadiness({github, context, pause = ms => new Promise(resolve => setTimeout(resolve, ms))}) {
+async function selectReadiness({github, context, testedRun = require('./delivery-policy.cjs').testedRun, pause = ms => new Promise(resolve => setTimeout(resolve, ms))}) {
   const repo = context.repo;
   const full = repo.owner + "/" + repo.repo;
   if (full !== "niobium-nz/Niobium.Invoicing")
@@ -36,10 +36,26 @@ async function selectReadiness({github, context, pause = ms => new Promise(resol
     const target = "https://github.com/" + full + "/actions/runs/" + run.id;
     // The independent protected status controller may complete just after the
     // deployment's completion event. Only an exact success receipt admits.
+    const trusted = jobs.filter(job => job.name === "Verify trusted deployed integration" && job.conclusion === "success");
+    const steps = trusted[0]?.steps?.flatMap(step => {
+      const match = /^Run trusted deployed integration tests at ([0-9a-f]{40})$/.exec(step.name);
+      return match && step.conclusion === "success" ? [match[1]] : [];
+    });
+    if (steps?.length !== 1) throw new Error("Missing exact trusted TEST harness.");
+    const {data: ancestry} = await github.rest.repos.compareCommits({...repo, base:steps[0], head:context.sha});
+    if (!["identical","ahead"].includes(ancestry.status))
+      throw new Error("TEST harness is not a reviewed main revision.");
     for (let attempt = 0; attempt !== 6; ++attempt) {
       const {data} = await github.rest.repos.getCombinedStatusForRef({...repo, ref:run.head_sha});
-      if (data.statuses.some(s => s.context === statusContext && s.state === "success" && s.target_url === target))
+      if (data.statuses.some(s => s.context === statusContext && s.state === "success" && s.target_url === target)) {
+        // Use the existing exact-pipeline verifier, not the status's writable label
+        // as authentication. It checks the current eligible workflow attempt and
+        // every required independently pinned test/publisher job.
+        const verified = await testedRun(github,repo.owner,repo.repo,run.head_sha,steps[0],run.id);
+        if (verified.run_attempt !== run.run_attempt)
+          throw new Error("TEST attempt was superseded.");
         return {tier, commit:run.head_sha};
+      }
       if (attempt !== 5) await pause(10000);
     }
     throw new Error("No exact protected TEST deployment receipt; use the manual check when ready.");
@@ -47,13 +63,19 @@ async function selectReadiness({github, context, pause = ms => new Promise(resol
   // The PR-closed workflow's head SHA is the branch tip, not the squash merge
   // deployed to PROD. Identify the exact merged PR; the health proof uses its
   // verified merge_commit_sha, never the feature head or guessed current main.
+  const {data: current} = await github.rest.actions.getWorkflowRun({...repo,run_id:run.id});
+  if (current.run_attempt !== run.run_attempt || current.head_sha !== run.head_sha ||
+      current.path !== trustedPath || current.event !== "pull_request" || current.conclusion !== "success" ||
+      current.head_repository?.full_name !== full)
+    throw new Error("Production deployment attempt changed or is not trusted.");
   const pulls = await github.paginate(github.rest.repos.listPullRequestsAssociatedWithCommit,
       {...repo, commit_sha:run.head_sha, per_page:100});
+  const numbers = [...new Set([...pulls,...(run.pull_requests ?? [])].map(p=>p.number))];
   const merged = [];
-  for (const pull of pulls.filter(p => p.head?.sha === run.head_sha && p.base?.ref === "main" &&
-                                    p.base?.repo?.full_name === full && p.head?.repo?.full_name === full)) {
-    const {data} = await github.rest.pulls.get({...repo, pull_number:pull.number});
-    if (data.merged && data.head.sha === run.head_sha && data.base.ref === "main" &&
+  for (const number of numbers) {
+    const {data} = await github.rest.pulls.get({...repo, pull_number:number});
+    if (data.merged && (data.head.sha === run.head_sha || data.merge_commit_sha === run.head_sha) &&
+        data.base.ref === "main" && data.base.repo?.full_name === full && data.head.repo?.full_name === full &&
         SHA.test(data.merge_commit_sha)) merged.push(data.merge_commit_sha);
   }
   if (merged.length !== 1) throw new Error("Cannot identify the exact merged PROD revision.");
