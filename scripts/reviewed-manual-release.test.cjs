@@ -26,7 +26,7 @@ function fixture(opts={}){
     workflowRef:opts.workflowRef??full+"/.github/workflows/azure-deploy.yml@refs/heads/main"};
 }
 test("normal manual deployment defaults no revocation, explicit input selects it",async()=>{
-  assert.deepEqual(await verifyManualRelease(fixture()),{tier:"test",revoke:false,commit:sha,testedHead:head,run:123,attempt:2});
+  assert.deepEqual(await verifyManualRelease(fixture()),{tier:"test",revoke:false,commit:sha,baseline:old,testedHead:head,run:123,attempt:2});
   assert.equal((await verifyManualRelease(fixture({tier:"prod",revoke:"true"}))).revoke,true);
 });
 test("never accept arbitrary branch, workflow, unknown environment or changed main",async()=>{

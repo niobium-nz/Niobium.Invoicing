@@ -13,8 +13,8 @@ SCHEMA_MAPS = {"properties", "patternProperties", "$defs", "definitions", "depen
 SCHEMA_SINGLE = {"items", "additionalProperties", "additionalItems", "contains", "propertyNames",
                  "not", "if", "then", "else", "unevaluatedProperties", "unevaluatedItems"}
 SCHEMA_ARRAYS = {"allOf", "anyOf", "oneOf", "prefixItems"}
-LOWER = {"minimum", "exclusiveMinimum", "minLength", "minItems", "minProperties", "minContains"}
-UPPER = {"maximum", "exclusiveMaximum", "maxLength", "maxItems", "maxProperties", "maxContains"}
+LOWER = {"minimum", "exclusiveMinimum", "minLength", "minItems", "minProperties"}
+UPPER = {"maximum", "exclusiveMaximum", "maxLength", "maxItems", "maxProperties"}
 ALL_TYPES = {"object", "array", "string", "integer", "noninteger-number", "boolean", "null"}
 
 
@@ -115,6 +115,21 @@ class Comparison:
                 self.relation(before is False or after is not False,
                               after is False or before is not False, path, direction, "Boolean schema")
                 return
+        # Keyword interactions can invalidate a locally monotonic change even
+        # when the complex keyword itself is byte-identical. Examples: a new
+        # explicit property is evaluated together with patternProperties;
+        # contains defaults minContains to 1, not an unconstrained lower
+        # bound. Do not claim automatic subsumption in a changed complex
+        # context (including unknown future dialect keywords). Unchanged
+        # schemas and purely descriptive edits returned above.
+        simple = {"type", "enum", "const", "required", "properties", "items", "additionalProperties"} | LOWER | UPPER
+        complex_context = (before.keys() | after.keys()) - simple
+        if complex_context:
+            for key in sorted(complex_context):
+                self.note(REVIEW, pointer(path, key),
+                          "Complex constraint or semantic metadata in a changed schema; prove directional compatibility")
+            return
+
         def types(value):
             raw = value.get("type")
             if raw is None:
@@ -184,12 +199,6 @@ class Comparison:
             else:
                 self.relation(b is None or a is not None and a <= b,
                               a is None or b is not None and b <= a, pointer(path, key), direction, key)
-        handled = {"type", "enum", "const", "required", "properties", "items", "additionalProperties"} | LOWER | UPPER
-        for key in sorted((before.keys() | after.keys()) - handled):
-            if ordered_json(before.get(key)) != ordered_json(after.get(key)) or (key in before) != (key in after):
-                # Do not solve general schema subsumption or report a false compatible
-                # result for changed references, conditionals, pattern, format or defaults.
-                self.note(REVIEW, pointer(path, key), "Complex constraint or semantic metadata changed; review required")
 
     def authorization(self, before, after, root):
         if not isinstance(before, dict) or not isinstance(after, dict):
@@ -221,6 +230,14 @@ class Comparison:
             self.note(COMPATIBLE, pointer("/scopes", name), "New optional permission; existing grants are not expanded")
         if old.get("resourcePath") != new.get("resourcePath"):
             self.note(BREAKING, "/resourcePath", "MCP resource path changed")
+        if old.get("declaredMcpRoute") != new.get("declaredMcpRoute"):
+            self.note(BREAKING, "/declaredMcpRoute", "Declared Functions MCP route changed")
+        before_methods = old.get("declaredMcpMethods", [])
+        after_methods = new.get("declaredMcpMethods", [])
+        for method in sorted(strings(before_methods, "MCP trigger methods") - strings(after_methods, "MCP trigger methods")):
+            self.note(BREAKING, pointer("/declaredMcpMethods", method), "Previously declared transport method removed")
+        for method in sorted(strings(after_methods, "MCP trigger methods") - strings(before_methods, "MCP trigger methods")):
+            self.note(REVIEW, pointer("/declaredMcpMethods", method), "Transport method added; verify behavior and client compatibility")
         self.authorization(old["authorization"], new["authorization"], "/authorization")
         before_profiles, after_profiles = old.get("registrationProfiles", {}), new.get("registrationProfiles", {})
         if not isinstance(before_profiles, dict) or not isinstance(after_profiles, dict):
@@ -238,9 +255,9 @@ class Comparison:
             tool, options = new_tools[name]
             path = pointer("/tools", name)
             self.note(COMPATIBLE, path, "New tool added")
-            if not (tool.get("annotations") or {}).get("readOnlyHint", False) and any(option <= old_scopes for option in options):
+            if any(option <= old_scopes for option in options):
                 self.note(REVIEW, pointer(path, "grantOptions"),
-                          "New mutation is available to pre-existing consent; confirm unchanged permission meaning")
+                          "New operation is available to pre-existing consent; confirm unchanged permission meaning and data/side-effect boundary")
         for name in sorted(old_tools.keys() & new_tools.keys()):
             old_tool, old_options = old_tools[name]
             new_tool, new_options = new_tools[name]

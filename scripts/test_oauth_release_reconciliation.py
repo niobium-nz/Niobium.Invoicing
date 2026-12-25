@@ -41,6 +41,9 @@ ENV=dict(AZURE_ENV_NAME="test",AZURE_RESOURCE_GROUP="rg-niobium-invoicing-test",
          AZURE_STORAGE_KEY="synthetic-never-forward",RECONCILE_INCOMPATIBLE_SESSIONS="false",
          GITHUB_RUN_ID="123",GITHUB_RUN_ATTEMPT="1")
 PROJECTED={"APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__0":APP}|audit.delivery.oauth_settings(ENV,DIGEST,KEY_REF)
+COMPAT=dict(RECONCILE_CONTRACT_CLASSIFICATION="compatible",RECONCILE_CONTRACT_SHA256="c"*64,
+            RECONCILE_CONTRACT_BASELINE="d"*40,RECONCILE_CONTRACT_SOURCE=HEAD)
+SOURCE_PROOF=dict(classification="compatible",reportSha256="c"*64,baseline="d"*40,source=HEAD)
 
 
 def result(value):
@@ -132,7 +135,10 @@ class ReleaseReconciliationTests(unittest.TestCase):
             with patch.object(audit,"prepare_policy",return_value=policy) as prepare,\
                     patch.object(audit.subprocess,"run",return_value=result(receipt(operation,revoked))) as run,\
                     patch.object(audit,"AzureCustody") as custody,redirect_stdout(StringIO()) as output:
-                self.assertEqual(audit.run(ENV|dict(RECONCILE_INCOMPATIBLE_SESSIONS=flag),operation),0)
+                environment=ENV|dict(RECONCILE_INCOMPATIBLE_SESSIONS=flag)
+                if operation=="revoke":
+                    environment|=COMPAT
+                self.assertEqual(audit.run(environment,operation),0)
                 self.assertEqual(prepare.call_count,2)
                 self.assertEqual(json.loads(run.call_args.kwargs["input"]),policy)
                 self.assertNotIn(SIGNING,repr(run.call_args.args))
@@ -141,14 +147,19 @@ class ReleaseReconciliationTests(unittest.TestCase):
                 self.assertNotIn(SIGNING,output.getvalue())
                 self.assertNotIn(DIGEST,output.getvalue())
                 private=receipt(operation,revoked)
+                if operation=="revoke":
+                    private["sourceCompatibility"]=SOURCE_PROOF
                 raw=(json.dumps(private,sort_keys=True,separators=(",",":"))+"\n").encode()
                 custody.return_value.private_container.assert_called_once()
                 written=custody.return_value.write_once.call_args.args
                 self.assertEqual(written[0],f"oauth-reconciliation/{HEAD}/123-1-{operation}.json")
                 self.assertEqual(written[2:],(len(raw),hashlib.sha256(raw).hexdigest(),"application/json"))
                 public=json.loads(output.getvalue())
-                self.assertEqual(public,dict(stage="test",operation=operation,status="completed",source=HEAD,
-                                             run=123,attempt=1,receiptSha256=hashlib.sha256(raw).hexdigest()))
+                expected=dict(stage="test",operation=operation,status="completed",source=HEAD,
+                              run=123,attempt=1,receiptSha256=hashlib.sha256(raw).hexdigest())
+                if operation=="revoke":
+                    expected["sourceCompatibility"]=SOURCE_PROOF
+                self.assertEqual(public,expected)
                 self.assertNotIn("examined",output.getvalue())
                 self.assertNotIn("revoked",output.getvalue())
 
@@ -157,8 +168,45 @@ class ReleaseReconciliationTests(unittest.TestCase):
                 patch.object(audit,"AzureCustody") as custody,patch.object(audit.subprocess,"run") as run:
             custody.return_value.private_container.side_effect=audit.CustodyError("private destination missing")
             with self.assertRaisesRegex(SystemExit,"no session operation started"):
-                audit.run(ENV|dict(RECONCILE_INCOMPATIBLE_SESSIONS="true"),"revoke")
+                audit.run(ENV|COMPAT|dict(RECONCILE_INCOMPATIBLE_SESSIONS="true"),"revoke")
             run.assert_not_called()
+
+    def test_source_compatibility_required_for_revoke_without_selecting_grants(self):
+        selected=ENV|dict(RECONCILE_INCOMPATIBLE_SESSIONS="true")
+        with patch.object(audit,"prepare_policy") as prepare,patch.object(audit.subprocess,"run") as run,\
+                patch.object(audit,"AzureCustody") as custody:
+            for invalid in ({}, COMPAT|dict(RECONCILE_CONTRACT_SOURCE="e"*40),
+                            COMPAT|dict(RECONCILE_CONTRACT_BASELINE=HEAD),
+                            COMPAT|dict(RECONCILE_CONTRACT_SHA256="invalid"),
+                            COMPAT|dict(RECONCILE_CONTRACT_CLASSIFICATION="all")):
+                with self.assertRaises(SystemExit):
+                    audit.run(selected|invalid,"revoke")
+            prepare.assert_not_called();run.assert_not_called();custody.assert_not_called()
+        policy={"stage":"test","signingKey":SIGNING,"clients":[{"clientSecretSha256":DIGEST}]}
+        for classification in ("compatible","review_required","breaking"):
+            with patch.object(audit,"prepare_policy",return_value=policy),\
+                    patch.object(audit.subprocess,"run",return_value=result(receipt("revoke",1))) as run,\
+                    patch.object(audit,"AzureCustody"),redirect_stdout(StringIO()) as output:
+                self.assertEqual(audit.run(selected|COMPAT|dict(RECONCILE_CONTRACT_CLASSIFICATION=classification),"revoke"),0)
+                self.assertEqual(json.loads(run.call_args.kwargs["input"]),policy)
+                self.assertEqual(json.loads(output.getvalue())["sourceCompatibility"]["classification"],classification)
+
+    def test_staged_manual_workflow_only_compares_for_explicit_revocation(self):
+        root=Path(__file__).resolve().parents[1]
+        stage=root/".github/reviewed-pipelines/azure-deploy.yml"
+        staged_workflow=stage if stage.is_file() else root/".github/workflows/azure-deploy.yml"
+        text=staged_workflow.read_text()
+        start=text.index("\n  manual-compatibility:")
+        import re
+        comparison=re.split(r"\n  [a-z][a-z-]+:",text[start+1:],maxsplit=1)[0]
+        self.assertIn("needs.manual-source.outputs.revoke == 'true'",comparison)
+        self.assertIn("uses: ./.github/workflows/mcp-release-compatibility.yml",comparison)
+        self.assertIn("baseline_revision: ${{ needs.manual-source.outputs.baseline }}",comparison)
+        self.assertNotIn("environment:",comparison)
+        self.assertNotIn("id-token:",comparison)
+        self.assertEqual(text.count("RECONCILE_CONTRACT_CLASSIFICATION: ${{ needs.manual-compatibility.outputs.classification }}"),2)
+        self.assertEqual(text.count("RECONCILE_CONTRACT_SHA256: ${{ needs.manual-compatibility.outputs.report_sha256 }}"),2)
+        self.assertEqual(text.count("needs.manual-compatibility.result == 'success'"),2)
 
     def test_receipt_refuses_raw_or_inconsistent_output(self):
         for data in (receipt()|dict(raw="private"),receipt("inspect",1),

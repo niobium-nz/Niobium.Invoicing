@@ -86,6 +86,12 @@ class ReleaseCompatibilityTests(unittest.TestCase):
         self.assertEqual(2, sum(change["classification"] == module.REVIEW
                                 for change in self.compare(old, new, module.REVIEW)))
 
+    def test_new_read_only_tool_available_to_existing_scope_requires_review(self):
+        old, new = contract(), contract()
+        new["tools"].append(tool("broader_read", [[READ]]))
+        result = self.compare(old, new, module.REVIEW)
+        self.assertTrue(any(change["path"] == "/tools/broader_read/grantOptions" for change in result))
+
     def test_existing_grant_requiring_new_permission_is_breaking(self):
         old, new = contract(), contract()
         new["tools"][0]["grantOptions"] = [[READ, DIRECTORY]]
@@ -122,6 +128,50 @@ class ReleaseCompatibilityTests(unittest.TestCase):
         new["tools"][0]["inputSchema"]["properties"]["nested"] = {"$ref": "#/$defs/Record2"}
         self.compare(old, new, module.REVIEW)
 
+    def test_new_explicit_property_may_overlap_unchanged_pattern_properties(self):
+        old, new = contract(), contract()
+        before = {"type": "object", "additionalProperties": False,
+                  "patternProperties": {"^x$": {"type": "string"}}}
+        old["tools"][0]["inputSchema"] = before
+        new["tools"][0]["inputSchema"] = copy.deepcopy(before)
+        new["tools"][0]["inputSchema"]["properties"] = {"x": {"type": "integer"}}
+        changes = self.compare(old, new, module.REVIEW)
+        self.assertTrue(any(change["path"].endswith("/patternProperties") for change in changes))
+
+    def test_unchanged_contains_does_not_make_min_contains_default_zero(self):
+        old, new = contract(), contract()
+        before = {"type": "array", "contains": {"type": "string"}}
+        old["tools"][0]["outputSchema"] = before
+        new["tools"][0]["outputSchema"] = copy.deepcopy(before) | {"minContains": 0}
+        changes = self.compare(old, new, module.REVIEW)
+        self.assertTrue(any(change["path"].endswith("/contains") for change in changes))
+        self.compare(new, old, module.REVIEW)
+
+    def test_unchanged_condition_or_unknown_keyword_requires_review_on_other_change(self):
+        for context in ({"dependentRequired": {"filter": ["id"]}},
+                        {"unevaluatedProperties": False},
+                        {"if": {"required": ["filter"]}, "then": {"required": ["id"]}},
+                        {"futureDialectKeyword": "unknown"}):
+            old, new = contract(), contract()
+            old["tools"][0]["inputSchema"].update(context)
+            new["tools"][0]["inputSchema"].update(context)
+            new["tools"][0]["inputSchema"]["properties"]["extra"] = {"type": "integer"}
+            self.compare(old, new, module.REVIEW)
+            self.assertEqual([], self.compare(old, copy.deepcopy(old), module.COMPATIBLE))
+
+    def test_unevaluated_keyword_interacts_with_explicit_default_and_added_output_fields(self):
+        old, new = contract(), contract()
+        before = {"type": "object", "properties": {"id": {"type": "integer"}}, "unevaluatedProperties": False}
+        old["tools"][0]["outputSchema"] = before
+        new["tools"][0]["outputSchema"] = copy.deepcopy(before)
+        new["tools"][0]["outputSchema"]["properties"]["summary"] = {"type": "string"}
+        self.compare(old, new, module.REVIEW)
+        new["tools"][0]["outputSchema"] = copy.deepcopy(before) | {"additionalProperties": True}
+        self.compare(old, new, module.REVIEW)
+        old["tools"][0]["outputSchema"] = {"type": "array", "unevaluatedItems": False}
+        new["tools"][0]["outputSchema"] = copy.deepcopy(old["tools"][0]["outputSchema"]) | {"items": True}
+        self.compare(old, new, module.REVIEW)
+
     def test_new_registration_mode_requires_review_without_inferred_revocation(self):
         old, new = contract(), contract()
         old["authorization"]["clientIdMetadataDocumentSupported"] = False
@@ -145,6 +195,16 @@ class ReleaseCompatibilityTests(unittest.TestCase):
         new["tools"][0]["inputSchema"]["properties"]["extra"] = {"type": "integer"}
         self.compare(old, new, module.REVIEW)
 
+    def test_declared_transport_route_and_methods_are_compared(self):
+        old, new = contract(), contract()
+        old.update(declaredMcpRoute="/mcp", declaredMcpMethods=["post"])
+        new.update(declaredMcpRoute="/mcp-v2", declaredMcpMethods=["get"])
+        result = self.compare(old, new, module.BREAKING)
+        self.assertTrue(any(x["path"] == "/declaredMcpRoute" for x in result))
+        self.assertTrue(any(x["path"] == "/declaredMcpMethods/post" for x in result))
+        new.update(declaredMcpRoute="/mcp", declaredMcpMethods=["get","post"])
+        self.compare(old, new, module.REVIEW)
+
     def test_endpoint_and_refresh_capability_change_breaks(self):
         old, new = contract(), contract()
         new["authorization"]["tokenEndpoint"] = "/oauth/new-token"
@@ -160,6 +220,20 @@ class ReleaseCompatibilityTests(unittest.TestCase):
         new["tools"].append(copy.deepcopy(new["tools"][0]))
         with self.assertRaises(ValueError):
             module.Comparison().compare(old, new)
+
+    def test_reusable_workflow_exports_exact_report_provenance(self):
+        workflow=(Path(__file__).resolve().parents[1]/".github/workflows/mcp-release-compatibility.yml").read_text()
+        self.assertIn("workflow_call:",workflow)
+        self.assertIn("candidate_revision:",workflow)
+        self.assertIn("baseline_revision:",workflow)
+        self.assertIn("git merge-base --is-ancestor",workflow)
+        self.assertIn("report.get('oldRevision')",workflow)
+        self.assertIn("report.get('newRevision')",workflow)
+        self.assertIn("hashlib.sha256(raw).hexdigest()",workflow)
+        self.assertIn("jobs.compare.outputs.classification",workflow)
+        self.assertIn("jobs.compare.outputs.report_sha256",workflow)
+        self.assertNotIn("secrets.",workflow)
+        self.assertNotIn("id-token:",workflow)
 
     def test_boolean_constraint_directions(self):
         old, new = contract(), contract()

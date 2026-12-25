@@ -8,11 +8,15 @@ on:
       - 'scripts/mcp-release-compatibility.py'
       - 'scripts/test_mcp_release_compatibility.py'
       - 'global.json'
+      - 'azure.yaml'
+      - 'config/**'
+      - 'infra/**'
+      - 'scripts/deployment_identity.py'
+      - '.github/workflows/azure-deploy.yml'
       - 'src/Niobium.Invoicing.Server/**'
       - 'src/Niobium.Invoicing.Core/**'
       - 'src/Niobium.Invoicing.Contracts/**'
       - 'src/Niobium.Invoicing.Integration.Tests/McpReleaseContractTests.cs'
-      - 'src/Niobium.Invoicing.Integration.Tests/InvoiceMcpHttpTests.cs'
       - 'src/Niobium.Invoicing.Integration.Tests/*.csproj'
   workflow_dispatch:
     inputs:
@@ -21,21 +25,43 @@ on:
         type: string
         required: false
 
+  workflow_call:
+    inputs:
+      candidate_revision:
+        description: Exact reviewed candidate or merged source SHA
+        required: true
+        type: string
+      baseline_revision:
+        description: Exact reviewed ancestor baseline SHA
+        required: true
+        type: string
+    outputs:
+      classification:
+        description: Source contract compatibility (not an OAuth grant decision)
+        value: ${{ jobs.compare.outputs.classification }}
+      report_sha256:
+        description: Exact public synthetic report digest
+        value: ${{ jobs.compare.outputs.report_sha256 }}
+
 permissions:
   contents: read
 
 concurrency:
-  group: mcp-release-compatibility-${{ github.event.pull_request.number || github.ref }}
+  group: mcp-release-compatibility-${{ inputs.candidate_revision && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   compare:
     name: Compare actual MCP discovery contracts
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    if: inputs.candidate_revision || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
+    outputs:
+      classification: ${{ steps.comparison.outputs.classification }}
+      report_sha256: ${{ steps.comparison.outputs.report_sha256 }}
     env:
-      CANDIDATE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      CANDIDATE_REVISION: ${{ inputs.candidate_revision || github.event.pull_request.head.sha || github.sha }}
+      CALL_CANDIDATE_REVISION: ${{ inputs.candidate_revision }}
       PR_BASE_REVISION: ${{ github.event.pull_request.base.sha }}
       MANUAL_BASE_REVISION: ${{ inputs.baseline_revision }}
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -55,7 +81,10 @@ jobs:
           [[ "$CANDIDATE_REVISION" =~ ^[a-f0-9]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$CANDIDATE_REVISION"
           base="$PR_BASE_REVISION"
-          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+          if [[ -n "$CALL_CANDIDATE_REVISION" ]]; then
+            test "$CALL_CANDIDATE_REVISION" = "$CANDIDATE_REVISION"
+            base="$MANUAL_BASE_REVISION"
+          elif [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
             base="$MANUAL_BASE_REVISION"
             if [[ -z "$base" ]]; then
               test "$GITHUB_REF" = 'refs/heads/main' || { echo 'Select main or supply an exact ancestor baseline SHA.'; exit 1; }
@@ -110,7 +139,7 @@ jobs:
           TEST_MCP_RELEASE_CONTRACT: ${{ runner.temp }}/mcp-release-contract/baseline.json
         run: |
           set -euo pipefail
-          dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --filter FullyQualifiedName=Niobium.Invoicing.Integration.Tests.McpReleaseContractTests.Export_actual_MCP_release_contract
+          dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --filter FullyQualifiedName~Niobium.Invoicing.Integration.Tests.McpReleaseContractTests
           test -s "$TEST_MCP_RELEASE_CONTRACT"
       - name: Capture candidate server discovery
         shell: bash
@@ -119,9 +148,10 @@ jobs:
           TEST_MCP_RELEASE_CONTRACT: ${{ runner.temp }}/mcp-release-contract/candidate.json
         run: |
           set -euo pipefail
-          dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --filter FullyQualifiedName=Niobium.Invoicing.Integration.Tests.McpReleaseContractTests.Export_actual_MCP_release_contract
+          dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --filter FullyQualifiedName~Niobium.Invoicing.Integration.Tests.McpReleaseContractTests
           test -s "$TEST_MCP_RELEASE_CONTRACT"
       - name: Report contract differences independently of OAuth grant revocation
+        id: comparison
         shell: bash
         env:
           BASE_REVISION: ${{ steps.revisions.outputs.base }}
@@ -131,6 +161,18 @@ jobs:
           python3 "$evidence/comparator.py" "$evidence/baseline.json" "$evidence/candidate.json" \
             --old-revision "$BASE_REVISION" --new-revision "$CANDIDATE_REVISION" \
             --report "$evidence/comparison.json" --summary "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          raw=Path(os.environ['RUNNER_TEMP'],'mcp-release-contract','comparison.json').read_bytes()
+          report=json.loads(raw)
+          allowed={'compatible','review_required','breaking'}
+          if (report.get('formatVersion')!=1 or report.get('classification') not in allowed or
+              report.get('oldRevision')!=os.environ['BASE_REVISION'] or report.get('newRevision')!=os.environ['CANDIDATE_REVISION']):
+              raise ValueError('Exact source comparison provenance not verified.')
+          with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as output:
+              output.write(f"classification={report['classification']}\nreport_sha256={hashlib.sha256(raw).hexdigest()}\n")
+          PY
       - uses: actions/upload-artifact@v4
         if: success()
         with:

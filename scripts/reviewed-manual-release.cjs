@@ -67,6 +67,6 @@ async function verifyManualRelease({github,context,workflowRef,approved=approved
     if(!jobs.find(j=>j.name===name).steps?.some(s=>s.name===step && s.status==="completed" && s.conclusion==="success"))
       throw new Error("The exact independent TEST harness receipt is missing.");
   }
-  return {tier,revoke,commit:context.sha,testedHead:head,run:run.id,attempt:run.run_attempt};
+  return {tier,revoke,commit:context.sha,baseline:predecessor,testedHead:head,run:run.id,attempt:run.run_attempt};
 }
 module.exports={verifyManualRelease};

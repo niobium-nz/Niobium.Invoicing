@@ -749,6 +749,7 @@ jobs:
       tier: ${{ steps.source.outputs.tier }}
       revoke: ${{ steps.source.outputs.revoke }}
       commit: ${{ steps.source.outputs.commit }}
+      baseline: ${{ steps.source.outputs.baseline }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -766,11 +767,26 @@ jobs:
             core.setOutput("tier",release.tier);
             core.setOutput("revoke",String(release.revoke));
             core.setOutput("commit",release.commit);
+            core.setOutput("baseline",release.baseline);
+
+  manual-compatibility:
+    name: Compare exact reviewed source contracts before optional invalidation
+    needs: manual-source
+    if: needs.manual-source.outputs.revoke == 'true'
+    uses: ./.github/workflows/mcp-release-compatibility.yml
+    permissions:
+      contents: read
+    with:
+      candidate_revision: ${{ needs.manual-source.outputs.commit }}
+      baseline_revision: ${{ needs.manual-source.outputs.baseline }}
 
   manual-test:
     name: Redeploy reviewed TEST and verify before optional OAuth invalidation
-    needs: manual-source
-    if: needs.manual-source.outputs.tier == 'test'
+    needs: [manual-source, manual-compatibility]
+    if: |
+      always() && github.event_name == 'workflow_dispatch' && needs.manual-source.result == 'success' &&
+      needs.manual-source.outputs.tier == 'test' &&
+      (needs.manual-source.outputs.revoke == 'false' || (needs.manual-source.outputs.revoke == 'true' && needs.manual-compatibility.result == 'success'))
     runs-on: ubuntu-latest
     environment: test
     permissions:
@@ -945,6 +961,10 @@ jobs:
           REVIEWED_CLIENT_DIGEST: ${{ steps.registration.outputs.digest }}
           REVIEWED_KEY_REFERENCE: ${{ steps.registration.outputs.reference }}
           RECONCILE_INCOMPATIBLE_SESSIONS: 'true'
+          RECONCILE_CONTRACT_CLASSIFICATION: ${{ needs.manual-compatibility.outputs.classification }}
+          RECONCILE_CONTRACT_SHA256: ${{ needs.manual-compatibility.outputs.report_sha256 }}
+          RECONCILE_CONTRACT_BASELINE: ${{ needs.manual-source.outputs.baseline }}
+          RECONCILE_CONTRACT_SOURCE: ${{ needs.manual-source.outputs.commit }}
         run: |
           set -o pipefail
           python3 scripts/oauth-release-reconciliation.py revoke | tee "$RUNNER_TEMP/oauth-reconciliation-public.json"
@@ -963,8 +983,11 @@ jobs:
 
   manual-prod:
     name: Redeploy reviewed PROD and verify before optional OAuth invalidation
-    needs: manual-source
-    if: needs.manual-source.outputs.tier == 'prod'
+    needs: [manual-source, manual-compatibility]
+    if: |
+      always() && github.event_name == 'workflow_dispatch' && needs.manual-source.result == 'success' &&
+      needs.manual-source.outputs.tier == 'prod' &&
+      (needs.manual-source.outputs.revoke == 'false' || (needs.manual-source.outputs.revoke == 'true' && needs.manual-compatibility.result == 'success'))
     runs-on: ubuntu-latest
     environment: prod
     env:
@@ -1097,6 +1120,10 @@ jobs:
           REVIEWED_CLIENT_DIGEST: ${{ steps.publish.outputs.reconciliation-digest }}
           REVIEWED_KEY_REFERENCE: ${{ steps.publish.outputs.reconciliation-reference }}
           RECONCILE_INCOMPATIBLE_SESSIONS: 'true'
+          RECONCILE_CONTRACT_CLASSIFICATION: ${{ needs.manual-compatibility.outputs.classification }}
+          RECONCILE_CONTRACT_SHA256: ${{ needs.manual-compatibility.outputs.report_sha256 }}
+          RECONCILE_CONTRACT_BASELINE: ${{ needs.manual-source.outputs.baseline }}
+          RECONCILE_CONTRACT_SOURCE: ${{ needs.manual-source.outputs.commit }}
         run: |
           set -o pipefail
           python3 scripts/oauth-release-reconciliation.py revoke | tee "$RUNNER_TEMP/oauth-reconciliation-public.json"

@@ -177,9 +177,27 @@ def receipt_coordinates(env, operation):
     return source,int(raw_run),int(raw_attempt),operation
 
 
-def private_receipt(custody,receipt,coordinates):
+def source_compatibility(env,operation):
+    # This public synthetic source comparison is provenance, not an OAuth
+    # grant verdict. The actual effective target policy and each stored old
+    # grant/binding are the only authority for incompatible-family selection.
+    names=("RECONCILE_CONTRACT_CLASSIFICATION","RECONCILE_CONTRACT_SHA256",
+           "RECONCILE_CONTRACT_BASELINE","RECONCILE_CONTRACT_SOURCE")
+    if operation!="revoke" and not any(env.get(name) for name in names):
+        return None
+    classification,digest,baseline,source=(env.get(name,"") for name in names)
+    require("exact reviewed source compatibility evidence",classification in {"compatible","review_required","breaking"}
+            and bool(re.fullmatch("[a-f0-9]{64}",digest))
+            and bool(re.fullmatch("[a-f0-9]{40}",baseline))
+            and bool(re.fullmatch("[a-f0-9]{40}",source))
+            and source==env.get("SourceRevisionId") and source!=baseline)
+    return dict(classification=classification,reportSha256=digest,baseline=baseline,source=source)
+
+
+def private_receipt(custody,receipt,coordinates,compatibility=None):
     source,run_id,attempt,operation=coordinates
-    raw=(json.dumps(receipt,sort_keys=True,separators=(",",":"))+"\n").encode()
+    private=receipt if compatibility is None else receipt|{"sourceCompatibility":compatibility}
+    raw=(json.dumps(private,sort_keys=True,separators=(",",":"))+"\n").encode()
     digest=hashlib.sha256(raw).hexdigest()
     # The repository is public. Customer session counts stay in the private
     # Azure custody container; Actions receives only status + provenance.
@@ -188,8 +206,11 @@ def private_receipt(custody,receipt,coordinates):
         path=Path(directory)/"receipt.json"
         path.write_bytes(raw)
         custody.write_once(name,path,len(raw),digest,"application/json")
-    return dict(stage=receipt["stage"],operation=operation,status=receipt["status"],
+    public=dict(stage=receipt["stage"],operation=operation,status=receipt["status"],
                 source=source,run=run_id,attempt=attempt,receiptSha256=digest)
+    if compatibility is not None:
+        public["sourceCompatibility"]=compatibility
+    return public
 
 
 def run(env,operation):
@@ -197,6 +218,7 @@ def run(env,operation):
     # Explicit manual dispatch input in the trusted workflow; no automatic
     # fallback to revoke on a routine deployment or failed compatibility check.
     require("explicit incompatible-session selection",operation!="revoke" or env.get("RECONCILE_INCOMPATIBLE_SESSIONS")=="true")
+    compatibility=source_compatibility(env,operation)
     policy=prepare_policy(env)
     coordinates=receipt_coordinates(env,operation)
     try:
@@ -210,7 +232,7 @@ def run(env,operation):
                               input=json.dumps(policy).encode(),env=child_environment(env),capture_output=True,timeout=660)
         receipt=sanitized_receipt(result.stdout,policy["stage"],operation)
         try:
-            public=private_receipt(custody,receipt,coordinates)
+            public=private_receipt(custody,receipt,coordinates,compatibility)
         except CustodyError:
             raise SystemExit("Session operation exited but its private receipt could not be verified; investigate before retrying.") from None
         print(json.dumps(public,separators=(",",":")))

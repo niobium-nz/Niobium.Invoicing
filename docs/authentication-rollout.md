@@ -274,10 +274,14 @@ manually disconnect or recreate their plugin.
    now compares the exact reviewed baseline and candidate server discovery on
    relevant pull requests, using the same synthetic SDK instrument on both
    revisions. It captures actual OAuth scope identifiers, the minimum sufficient
-   grants for each tool, input/output schemas and authorization capabilities.
+   grants for each tool, checking visibility remains present for every larger
+   scope grant (a non-monotone disappear/reappear fails export), input/output
+   schemas, exact issuer/endpoint identifiers,
+   authorization capabilities, declared Functions transport routes/methods and opt-in client-registration profiles. The visibility experiment observes tools/list only; real tool execution authorization and effects remain separate deployed proof. The copied instrument builds its own synthetic request, middleware and JSON/SSE parser rather than depending on each revision's other test helpers. Its direct route invocation does not replace deployed Functions routing, actual environment settings or ChatGPT client acceptance. A newly
+   supported registration mode (including a signed CIMD profile when present)
+   requires interoperability review, not automatic revocation.
    Review the linked JSON report when a breaking or not-provably-compatible
-   change is flagged; description-only and compatible additions require no
-   repeated operator maintenance. For a manual diagnosis, run the workflow on
+   change is flagged; unchanged complex schemas and description-only changes are ignored, but a change inside any complex or unknown schema context is explicitly reviewed because interacting keywords can alter previously accepted/emitted values. New operations (including reads) available to existing consent require review of data and permission meaning; additions requiring a new permission do not silently expand an existing grant. Proven compatible additions require no repeated operator maintenance. For a manual diagnosis, run the workflow on
    main (previous first-parent release automatically), or provide an explicit
    ancestor SHA to compare a particular revision. Reports are versioned by
    source commit, use fictional identities and never contain real client
@@ -331,6 +335,37 @@ manually disconnect or recreate their plugin.
 Primary references: [OpenAI MCP authentication](https://developers.openai.com/plugins/build/auth),
 [private tool metadata refresh](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata),
 and [published MCP configuration update](https://developers.openai.com/plugins/deploy/submission#update-your-mcp-server).
+
+### Optional release reconciliation (staged design)
+
+Ordinary compatible releases do not invalidate sessions. The staged current-release
+CI/CD workflow exposes a **Revoke incompatible sessions** checkbox, off by
+default. No operator script, manually chosen account, or additional workflow
+dispatch is needed. Before the explicit option can reach the deployed authority,
+the same workflow compares the current reviewed merged source and its exact
+first-parent baseline with the credential-free [MCP release compatibility job](../.github/workflows/mcp-release-compatibility.yml).
+The job captures synthetic actual discovery and emits a classified contract
+report, both revisions and a SHA-256 digest. Failure to produce exact report
+provenance refuses the opt-in path; it does not block normal deployment.
+
+After a successful deployment and its existing tier-specific verification, the
+reconciliation component independently checks the exact live release, discovery,
+effective client registry, application groups, signing reference and resource.
+It compares each stored refresh family's old grant and known client-credential
+binding with that effective policy. The public source-contract classification
+is linked to its private reconciliation receipt for traceability, **not** a
+decision to revoke any family: even a breaking source report cannot revoke a
+compatible grant; an unknown historical credential digest is not assumed
+incompatible. This distinction matters when a release only changes runtime
+configuration or when different families were originally issued under different
+policy versions. Counts remain private; the hosted log records only outcome,
+source/attempt and digest. Short-lived access JWTs still expire naturally.
+
+Ordinary deploy, compatible tool/schema refresh, and individual customer
+reauthentication remain separate. Exact hosted TEST acceptance of the staged
+release controller and a real published same-plugin client-update rehearsal
+are required before claiming the new release procedure or client experience as
+verified. The currently active deployment workflow is not this staged design.
 
 ### OAuth maintenance
 
