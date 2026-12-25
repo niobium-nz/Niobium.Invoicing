@@ -4,7 +4,7 @@ public sealed record OAuthTokenResult(InvoiceMcpAccessToken? Token, string? Erro
 
 public sealed partial class OAuthAuthorizationCodeFlow
 {
-    public bool SupportsRefresh => clients.Values.Any(client => client.SecretDigest != null);
+    public bool SupportsRefresh => clients.Values.Any(client => client.RefreshBinding != null);
 
     public async Task<OAuthTokenResult> ExchangeAsync(OAuthCodeRedemption request, InvoiceMcpOAuthTokenService tokens,
         CancellationToken cancellationToken)
@@ -14,7 +14,9 @@ public sealed partial class OAuthAuthorizationCodeFlow
             return new(null, result.Error ?? "invalid_grant");
 
         // Public clients keep the original PKCE-only, short-lived access grant.
-        byte[]? digest = clients[code.ClientId].SecretDigest;
+        // Static confidential clients preserve the same MAC binding, while
+        // signed-client bindings are stable across the provider's key rotation.
+        byte[]? digest = clients[code.ClientId].RefreshBinding;
         if (digest == null)
             return new(tokens.Issue(code), null);
 
@@ -22,29 +24,46 @@ public sealed partial class OAuthAuthorizationCodeFlow
         return new(tokens.Issue(code, refresh), null);
     }
 
-    public async Task<OAuthTokenResult> RefreshAsync(string clientId, string? secret, string token, string? target,
+    public Task<OAuthTokenResult> RefreshAsync(string clientId, string? secret, string token, string? target,
         string? scope, InvoiceMcpOAuthTokenService tokens, IBillerRegistration registration, CancellationToken cancellationToken)
+        => RefreshAsync(clientId, secret, null, null, token, target, scope, tokens, registration, cancellationToken);
+
+    public async Task<OAuthTokenResult> RefreshAsync(string clientId, string? secret, string? assertionType, string? assertion,
+        string token, string? target, string? scope, InvoiceMcpOAuthTokenService tokens, IBillerRegistration registration,
+        CancellationToken cancellationToken)
     {
-        if (!clients.TryGetValue(clientId, out RegisteredClient? client) || client.SecretDigest == null || !client.Authenticates(secret))
+        if (!clients.TryGetValue(clientId, out RegisteredClient? client) || client.RefreshBinding == null)
             return new(null, "invalid_client");
+        string? authentication = await AuthenticateAsync(clientId, client, secret, assertionType, assertion,
+            CimdAssertionEndpoint.Token, cancellationToken);
+        if (authentication != null)
+            return new(null, authentication);
         if (target != null && target != resource)
             return new(null, "invalid_target");
 
         return await transactions.RedeemRefreshAsync(clientId, client, token, scope, tokens, registration, cancellationToken);
     }
 
-    public async Task<string?> RevokeAsync(string clientId, string? secret, string token,
+    public Task<string?> RevokeAsync(string clientId, string? secret, string token,
         InvoiceMcpOAuthTokenService tokens, CancellationToken cancellationToken)
+        => RevokeAsync(clientId, secret, null, null, token, tokens, cancellationToken);
+
+    public async Task<string?> RevokeAsync(string clientId, string? secret, string? assertionType, string? assertion,
+        string token, InvoiceMcpOAuthTokenService tokens, CancellationToken cancellationToken)
     {
-        if (!clients.TryGetValue(clientId, out RegisteredClient? client) || client.SecretDigest == null || !client.Authenticates(secret))
+        if (!clients.TryGetValue(clientId, out RegisteredClient? client) || client.RefreshBinding is not { } binding)
             return "invalid_client";
+        string? authentication = await AuthenticateAsync(clientId, client, secret, assertionType, assertion,
+            CimdAssertionEndpoint.Revoke, cancellationToken);
+        if (authentication != null)
+            return authentication;
         // An untrusted token_type_hint cannot establish whether this is a live access JWT (RFC 7009 section 2.2.1).
         if (token.Count(character => character == '.') == 2)
         {
             var access = await tokens.AuthenticateAsync(token, clientId);
             return access == null ? null : "unsupported_token_type";
         }
-        return await transactions.RevokeRefreshAsync(token, clientId, client.SecretDigest, tokens, cancellationToken);
+        return await transactions.RevokeRefreshAsync(token, clientId, binding, tokens, cancellationToken);
     }
 }
 
@@ -62,7 +81,8 @@ public sealed partial class OAuthTransactionDomain
         string token, string? scope, InvoiceMcpOAuthTokenService tokens, IBillerRegistration registration,
         CancellationToken cancellationToken)
     {
-        StorageKey? key = OAuthTransaction.FindRefreshKey(token, clientId, client.SecretDigest!, tokens, out string family);
+        byte[] binding = client.RefreshBinding ?? throw new InvalidOperationException("Refresh requires an authenticated client binding.");
+        StorageKey? key = OAuthTransaction.FindRefreshKey(token, clientId, binding, tokens, out string family);
         OAuthTransaction? row = await LoadAsync(key, cancellationToken);
         if (row == null)
             return new(null, "invalid_grant");
@@ -88,7 +108,7 @@ public sealed partial class OAuthTransactionDomain
         DateTimeOffset now = clock.GetUtcNow();
         if (row.ExpiresAt <= now)
             return new(null, "invalid_grant");
-        OAuthTransaction next = row.RotateRefresh(session, family, now, tokens, client.SecretDigest!, out string replacement);
+        OAuthTransaction next = row.RotateRefresh(session, family, now, tokens, binding, out string replacement);
         bool rotated = await TryUpdateAsync(next, cancellationToken);
         // A competing redemption won the ETag. Treat the duplicate as replay and revoke its successor too.
         if (!rotated)

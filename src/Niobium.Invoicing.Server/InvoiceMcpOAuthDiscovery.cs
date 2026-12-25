@@ -72,6 +72,12 @@ public sealed class InvoiceMcpOAuthMetadata
             ["authorization_response_iss_parameter_supported"] = true,
             ["scopes_supported"] = scopes,
         };
+        if (codes.SupportsClientIdMetadataDocument)
+        {
+            metadata["client_id_metadata_document_supported"] = true;
+            metadata["token_endpoint_auth_signing_alg_values_supported"] = new[] { OAuthChatGptSignedClient.SigningAlgorithm };
+            metadata["revocation_endpoint_auth_signing_alg_values_supported"] = new[] { OAuthChatGptSignedClient.SigningAlgorithm };
+        }
         if (refresh)
         {
             metadata["revocation_endpoint"] = Url(issuerOrigin, InvoiceMcpOAuthToken.RevokeRoute);

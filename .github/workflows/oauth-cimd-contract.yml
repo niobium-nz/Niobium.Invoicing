@@ -1,0 +1,44 @@
+name: OAuth signed-client contract
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - .github/workflows/oauth-cimd-contract.yml
+      - src/Niobium.Invoicing.Core/Authentication/**
+      - src/Niobium.Invoicing.Server/InvoiceMcpOAuth*.cs
+      - src/Niobium.Invoicing.Core.Tests/CimdClientAssertionTests.cs
+      - src/Niobium.Invoicing.Integration.Tests/Cimd*.cs
+      - src/Niobium.Invoicing.Integration.Tests/InvoiceMcpOAuthCompositionTests.cs
+      - src/Niobium.Invoicing.Integration.Tests/OAuthRetentionStorageTests.cs
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    name: Build and test OAuth client contracts without cloud credentials
+    if: github.repository == 'niobium-nz/Niobium.Invoicing'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      azurite:
+        image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+        ports:
+          - 10002:10002
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - name: Build exact source with normal analyzers
+        run: dotnet build Niobium.Invoicing.slnx --configuration Release --nologo
+      - name: Verify all core contracts including isolated mock signed authentication
+        run: dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore
+      - name: Verify synthetic signed client and legacy composition against loopback storage
+        env:
+          NIOBIUM_INVOICING_TEST_TABLE_ENDPOINT: 'http://127.0.0.1:10002/devstoreaccount1'
+        run: dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~Cimd|FullyQualifiedName~InvoiceMcpOAuthCompositionTests|FullyQualifiedName~OAuthRetentionStorageTests"

@@ -34,7 +34,7 @@ public sealed class InvoiceMcpOAuthToken(OAuthAuthorizationCodeFlow? codes = nul
             return new NotFoundResult();
         if (codes.Resource != tokens.Resource)
             return new StatusCodeResult(StatusCodes.Status503ServiceUnavailable);
-        IFormCollection? form = await InvoiceMcpOAuthForm.ReadAsync(request, cancellationToken);
+        IFormCollection? form = await InvoiceMcpOAuthForm.ReadAsync(request, cancellationToken, tokenRequest: true);
         if (form == null || form.Any(parameter => parameter.Value.Count != 1)
             || form.Keys.Any(key => key.Any(Char.IsUpper) && Reserved.Contains(key)))
             return Error("invalid_request");
@@ -47,17 +47,34 @@ public sealed class InvoiceMcpOAuthToken(OAuthAuthorizationCodeFlow? codes = nul
         bool headerCredentials = request.Headers.ContainsKey("Authorization");
         string clientId;
         string? clientSecret;
+        string? assertionType = null;
+        string? assertion = null;
+        bool hasAssertion = InvoiceMcpOAuthForm.ContainsField(form, "client_assertion") ||
+            InvoiceMcpOAuthForm.ContainsField(form, "client_assertion_type");
         if (headerCredentials)
         {
-            if (InvoiceMcpOAuthForm.ContainsField(form, "client_id") || InvoiceMcpOAuthForm.ContainsField(form, "client_secret"))
+            if (hasAssertion || InvoiceMcpOAuthForm.ContainsField(form, "client_id") || InvoiceMcpOAuthForm.ContainsField(form, "client_secret"))
                 return Error("invalid_request");
             if (!TryReadBasic(request, out clientId, out clientSecret))
                 return AuthenticationError(response);
         }
         else
         {
-            if (!InvoiceMcpOAuthForm.TryField(form, "client_id", out clientId))
+            if (hasAssertion &&
+                (!InvoiceMcpOAuthForm.TryField(form, "client_assertion_type", out assertionType) ||
+                 !InvoiceMcpOAuthForm.TryField(form, "client_assertion", out assertion) ||
+                 InvoiceMcpOAuthForm.ContainsField(form, "client_secret")))
                 return Error("invalid_request");
+            if (!InvoiceMcpOAuthForm.TryField(form, "client_id", out clientId))
+            {
+                // RFC 7523 client authentication identifies the client in the
+                // signed subject and issuer. Only the exact configured CIMD
+                // identity can be selected without a form identifier. The
+                // assertion must still pass cryptographic checks.
+                if (InvoiceMcpOAuthForm.ContainsField(form, "client_id") || !hasAssertion || !codes.SupportsClientIdMetadataDocument)
+                    return Error("invalid_request");
+                clientId = OAuthChatGptSignedClient.ClientId;
+            }
             clientSecret = InvoiceMcpOAuthForm.ContainsField(form, "client_secret") ? form["client_secret"][0] : null;
         }
 
@@ -65,7 +82,7 @@ public sealed class InvoiceMcpOAuthToken(OAuthAuthorizationCodeFlow? codes = nul
         {
             if (!InvoiceMcpOAuthForm.TryField(form, "token", out string token))
                 return Error("invalid_request");
-            string? failure = await codes.RevokeAsync(clientId, clientSecret, token, tokens, cancellationToken);
+            string? failure = await codes.RevokeAsync(clientId, clientSecret, assertionType, assertion, token, tokens, cancellationToken);
             return failure == null ? new OkResult() : Failure(failure);
         }
 
@@ -77,7 +94,7 @@ public sealed class InvoiceMcpOAuthToken(OAuthAuthorizationCodeFlow? codes = nul
                 return Error("invalid_request");
             if (registration == null)
                 return Failure("temporarily_unavailable");
-            result = await codes.RefreshAsync(clientId, clientSecret, refresh, form["resource"].FirstOrDefault(),
+            result = await codes.RefreshAsync(clientId, clientSecret, assertionType, assertion, refresh, form["resource"].FirstOrDefault(),
                 form["scope"].FirstOrDefault(), tokens, registration, cancellationToken);
         }
         else
@@ -96,6 +113,8 @@ public sealed class InvoiceMcpOAuthToken(OAuthAuthorizationCodeFlow? codes = nul
                 Resource = resource,
                 CodeVerifier = verifier,
                 ClientSecret = clientSecret,
+                ClientAssertionType = assertionType,
+                ClientAssertion = assertion,
             }, tokens, cancellationToken);
         }
 
@@ -113,6 +132,7 @@ public sealed class InvoiceMcpOAuthToken(OAuthAuthorizationCodeFlow? codes = nul
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
     {
         "grant_type", "code", "redirect_uri", "resource", "code_verifier", "client_id", "client_secret", "refresh_token", "scope", "token",
+        "client_assertion_type", "client_assertion",
     };
 
     private static bool TryReadBasic(HttpRequest request, out string client, out string secret)
