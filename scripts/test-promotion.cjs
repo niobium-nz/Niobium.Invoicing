@@ -84,14 +84,20 @@ async function latestTestDeployment(github,repo) {
   if(!exactOwner(repo))throw new Error('Invalid TEST deployment repository.');
   const {data:deployments}=await github.rest.repos.listDeployments({...repo,environment:'test',per_page:20});
   if(!Array.isArray(deployments)||!deployments.length)return null;
-  const latest=deployments.filter(d=>d.environment==='test'&&positive(d.id)&&SHA.test(d.sha))
-    .sort((a,b)=>b.id-a.id)[0];
-  if(!latest)return null;
-  const {data:statuses}=await github.rest.repos.listDeploymentStatuses({...repo,deployment_id:latest.id,per_page:20});
-  if(!Array.isArray(statuses)||!statuses.length)return null;
-  const status=statuses.filter(s=>positive(s.id)).sort((a,b)=>b.id-a.id)[0];
-  if(!status||status.state!=='success'||status.environment&&status.environment!=='test')return null;
-  return {deployment:latest.id,status:status.id,sha:latest.sha};
+  const recent=deployments.filter(d=>d.environment==='test'&&positive(d.id)&&SHA.test(d.sha))
+    .sort((a,b)=>b.id-a.id);
+  for(const deployment of recent) {
+    const {data:statuses}=await github.rest.repos.listDeploymentStatuses({...repo,deployment_id:deployment.id,per_page:20});
+    if(!Array.isArray(statuses)||!statuses.length)return null;
+    const status=statuses.filter(s=>positive(s.id)).sort((a,b)=>b.id-a.id)[0];
+    if(!status||status.environment&&status.environment!=='test')return null;
+    if(status.state==='success')return {deployment:deployment.id,status:status.id,sha:deployment.sha};
+    // A later failed or inactive metadata record is not a successful
+    // replacement. A still-pending/in-progress deployment is ambiguous and
+    // must not let a previous candidate merge mid-publication.
+    if(!['failure','error','inactive'].includes(status.state))return null;
+  }
+  return null;
 }
 async function activeTestDeployment(github,repo,sha) {
   if(!SHA.test(sha))throw new Error('Invalid TEST deployment coordinates.');
@@ -188,11 +194,30 @@ async function priorPromotionReservation({github,context,trustedSha,readHealth,t
   if(!active||active.sha===context.sha)return null;
   const prior=await findCandidatePr(github,repo,active.sha);
   if(!prior)return null;
-  await exactCurrentPr({github,repo,prNumber:prior.number,sha:active.sha,main:trustedSha});
+  // A confirmed moved/deleted/behind prior PR is not a reservation.
+  // Main moving during this candidate's admission remains a failure.
+  const {data:main}=await github.rest.repos.getBranch({...repo,branch:'main'});
+  if(main.commit.sha!==trustedSha)throw new Error('Current main changed during TEST admission.');
+  let previousBranch;
+  try {({data:previousBranch}=await github.rest.repos.getBranch({...repo,branch:prior.head.ref}));}
+  catch(error){if(error.status===404)return null;throw error;}
+  if(previousBranch.commit.sha!==active.sha)return null;
+  const {data:comparison}=await github.rest.repos.compareCommits({...repo,base:trustedSha,head:active.sha});
+  if(['behind','diverged'].includes(comparison.status))return null;
+  if(!['ahead','identical'].includes(comparison.status))throw new Error('Prior candidate ancestry unavailable.');
   if(!await independentApproval(github,repo,prior)||!await noUnresolvedThreads(github,repo,prior.number))
     return null;
   const run=await exactLatestFeatureRun(github,repo,prior);
   if(!run||run.status!=='completed'||run.conclusion!=='success')return null;
+  // Distinguish a confirmed old baseline from missing API/step evidence.
+  const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+    {...repo,run_id:run.id,attempt_number:run.run_attempt,per_page:100});
+  const trusted=jobs.filter(j=>j.name==='Verify trusted deployed integration'&&j.conclusion==='success');
+  const pins=trusted.length===1?(trusted[0].steps??[]).flatMap(step=>{
+    const match=/^Run trusted deployed integration tests at ([a-f0-9]{40})$/.exec(step.name);
+    return match&&step.status==='completed'&&step.conclusion==='success'?[match[1]]:[];
+  }):[];
+  if(pins.length===1&&pins[0]!==trustedSha)return null;
   // Certifier may not have written protected status yet. Independently check
   // exact full deployment proof on current main instead of yielding the slot.
   await tested(github,repo.owner,repo.repo,active.sha,trustedSha,run.id);

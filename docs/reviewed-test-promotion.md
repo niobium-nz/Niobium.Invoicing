@@ -14,16 +14,20 @@ candidate remain in effect.
 
 ## Ordinary operation
 
-Public source verification remains automatic on exact current repository-owned
-feature pushes. With the reviewed promotion mode enabled, the trusted main
-publisher runs actual shared TEST only when an open ready PR has a distinct
-current-head approval from an eligible collaborator and review threads are
-resolved. An unreviewed public build remains valid source evidence but writes
-only an explicit protected pending status, never a green deployed status.
+The existing [independent approval handoff](pr-approval-handoff.md) requires
+actual deployed TEST evidence **before** formal approval. That rule is unchanged.
+Public source verification and ordinary full TEST verification are automatic on
+exact current repository-owned feature pushes, including a fresh unapproved PR.
+With reviewed promotion mode enabled, only a distinct previously approved
+still-current successful active candidate may temporarily reserve TEST before
+another deployment. If the new public build is deferred to preserve that slot,
+the independent controller writes only explicit protected pending status,
+never a green deployed status.
 An actual approval signal is non-privileged and carries no candidate artifacts.
 The immutable-main controller fetches the run and actual PR, review and current
-head via GitHub; on a confirmed deferred exact candidate it requests a native
-rerun of the original publisher admission job and all dependent verification.
+head via GitHub. If the exact approved candidate is active, promote it; if its
+valid earlier TEST deployment was displaced or it is explicitly deferred, request
+a native rerun of the original publisher admission job and dependent verification.
 It never loops retrying actual failed tests or a displaced completion.
 
 With independent deployed proof complete and the exact native TEST deployment
@@ -34,9 +38,11 @@ It verifies the resulting PR and exact squash tree/predecessor. A short wait
 allows the existing independent readiness controller to issue its status;
 the promotion controller does not mint successful certification or an approval.
 
-The shared TEST publisher will defer a later review-ready deployment if another
+The shared TEST publisher will defer any subsequent actual deployment if another
 distinct approved candidate still has the active successful exact TEST proof
-and its open PR is waiting for native merge. There is no endless held runner:
+and its open PR is waiting for native merge. A confirmed stale head/base or old
+pinned-main proof does not reserve TEST; genuinely unavailable native evidence
+is reported rather than guessed. There is no endless held runner:
 the job records a source-only deferred result and finishes. After the earlier
 merge, update the next feature to the new current main, then its exact revision
 requires ordinary independent review and tests. A changed base or head never
@@ -44,6 +50,27 @@ inherits an earlier review or status. A manual workflow dispatch accepts a
 repository PR number for exceptional resume, not a source SHA/run-ID guess,
 and still enforces the same review and native merge requirements. No actual
 customer/invoice operation is performed by this controller.
+
+## Preserve native deployment history
+
+GitHub's [non-deployment environment mode](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments)
+allows a job to use the same existing environment secrets/vars, branch policy,
+required reviewers and wait timer without creating a deployment record. Use
+`environment: {name: test, deployment: false}` for non-publishing preparation,
+candidate/trusted verification, synthetic recovery, diagnostics/alert operations
+and likewise for read-only PROD readiness. Real binary publication or verified
+rollback still creates its ordinary native deployment record. Existing
+environment custom deployment protection Apps are incompatible with this mode;
+do not remove or weaken a rule. The reviewed environment-no-deployment-contract
+canary uses an existing environment without credentials or Azure access and
+checks the latest native deployment records and active statuses did not change.
+Run the TEST canary through the shared lock before enabling changes; use the
+same reviewed one-click check for PROD if needed. The recovery age environment
+retains its wait timer without creating a native deployment record.
+A still in-progress later actual deployment never allows a prior candidate
+to merge. A later failed deployment does not by itself erase an older
+still-successful native record, but real running health and final native
+rules must agree.
 
 ## One-time identity, no permanent key
 

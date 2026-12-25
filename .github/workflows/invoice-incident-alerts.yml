@@ -50,7 +50,9 @@ jobs:
     if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: ${{ inputs.environment }}
+    environment:
+      name: ${{ inputs.environment }}
+      deployment: false
     concurrency:
       group: invoice-incident-alert-configuration-${{ inputs.environment }}
       cancel-in-progress: false

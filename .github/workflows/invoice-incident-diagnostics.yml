@@ -83,7 +83,9 @@ jobs:
     needs: select
     if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main' && (needs.select.outputs.tier == 'test' || needs.select.outputs.tier == 'prod')
     runs-on: ubuntu-latest
-    environment: ${{ needs.select.outputs.tier }}
+    environment:
+      name: ${{ needs.select.outputs.tier }}
+      deployment: false
     concurrency:
       group: invoice-aggregate-incident-${{ needs.select.outputs.tier }}
       cancel-in-progress: false

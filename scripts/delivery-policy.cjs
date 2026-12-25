@@ -207,7 +207,7 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
   }
   if (failure instanceof DeferredPromotionRun && eligibleRun(current, sha, `${owner}/${repo}`)) {
     await github.rest.repos.createCommitStatus({ owner, repo, sha, state: 'pending', context: 'Test deployment verified',
-      description: 'Public build passed; TEST promotion is waiting for exact review/active slot.', target_url: current.html_url });
+      description: 'Public build passed; prior approved active TEST deployment retains its slot.', target_url: current.html_url });
     core.notice('TEST deployment correctly deferred; no deployment success claimed.');
     return;
   }

@@ -87,7 +87,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: test
+    environment:
+      name: test
+      deployment: false
     permissions:
       contents: read
       actions: read
@@ -167,7 +169,9 @@ jobs:
     if: needs.reconcile-source.outputs.status == 'pending'
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    environment: test
+    environment:
+      name: test
+      deployment: false
     permissions:
       contents: read
       actions: read
@@ -278,7 +282,9 @@ jobs:
     needs: select
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: test
+    environment:
+      name: test
+      deployment: false
     permissions:
       contents: read
       id-token: write
@@ -354,7 +360,9 @@ jobs:
     timeout-minutes: 5
     # A one-time repository setting can attach a 45-minute no-runner timer
     # to this environment. No credentials or Azure permissions are used.
-    environment: test-recovery-age
+    environment:
+      name: test-recovery-age
+      deployment: false
     permissions: {}
     steps:
       - name: Verify the bounded cutoff after the environment wait
@@ -377,7 +385,9 @@ jobs:
       artifactId: ${{ steps.proof.outputs.artifact-id }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
-    environment: test
+    environment:
+      name: test
+      deployment: false
     permissions:
       contents: read
       id-token: write
@@ -447,7 +457,9 @@ jobs:
       needs.capture.outputs.run != '' && needs.capture.outputs.digest != '' && needs.capture.outputs.invoice != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: test
+    environment:
+      name: test
+      deployment: false
     permissions:
       contents: read
       id-token: write

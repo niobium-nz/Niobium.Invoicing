@@ -101,7 +101,9 @@ jobs:
     needs: select
     if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
+    environment:
+      name: ${{ inputs.environment }}
+      deployment: ${{ inputs.action == 'rollback' }}
     timeout-minutes: 45
     permissions:
       contents: read

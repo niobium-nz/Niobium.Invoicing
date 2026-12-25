@@ -48,7 +48,13 @@ TEST deployment environment. The workflow keeps its global TEST lock while
 the environment timer waits, and then checks the captured cutoff again.
 Without the timer, the existing restore-job wait remains a bounded fallback;
 a delayed, expired or changed timer never bypasses the 45–60 minute age
-requirement of the restore harness. The age job has no Azure/token permission.
+requirement of the restore harness. The age job has no Azure/token permission. All recovery jobs are non-binary
+deployment jobs and use GitHub's environment `deployment: false` option
+(see [official behavior](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments)).
+Environment access and wait timer remain in place, but a synthetic recovery or
+metadata lookup cannot replace the active native TEST app deployment needed by
+another PR (#156). Verify the existing environment has no custom deployment
+protection App that rejects non-deployment mode; preserve the environment rules.
 Reported active step time excludes scheduler/environment wait; it is not billed
 minutes. Do not split ongoing capture and restore across independent uncoordinated
 workflows, because an intervening deployment can invalidate exact runtime proof.

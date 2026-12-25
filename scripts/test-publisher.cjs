@@ -1,6 +1,6 @@
 // Executed in an isolated checkout of main before any job can update the shared TEST host.
 const { authenticatePipeline } = require('./delivery-policy.cjs');
-const { authorizedPromotionRerun, reviewReadyCandidate } = require('./test-promotion.cjs');
+const { authorizedPromotionRerun } = require('./test-promotion.cjs');
 
 // Only a confirmed absent or moved feature ref is skippable; trusted-main drift is an error.
 class SupersededFeaturePush extends Error {}
@@ -66,8 +66,6 @@ async function preflightFeaturePush(input) {
 // actual run and publisher on every runner, including reruns without a review.
 async function verifyTestRun({ github, context, triggeringActor, mode, trustedSha, promotionEnabled=false, promotionActor }) {
   await authorizePublisher({ github, context, trustedSha, triggeringActor, promotionEnabled, promotionActor });
-  if (promotionEnabled && !(await reviewReadyCandidate({github,context,trustedSha})).admitted)
-    throw new Error("The exact candidate is no longer independently review-ready.");
   if (!['', 'disabled', 'read', 'read-draft'].includes(mode)) throw new Error('Invalid TEST OAuth access policy.');
   const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: context.runId });
   if (!Number.isSafeInteger(context.runId) || run.id !== context.runId || run.head_sha !== context.sha ||

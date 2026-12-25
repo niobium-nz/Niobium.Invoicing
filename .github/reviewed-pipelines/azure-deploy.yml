@@ -147,18 +147,16 @@ jobs:
                  !process.env.REVIEWED_TEST_PROMOTION_APP_CLIENT_ID)
                 throw new Error('Configure the exact repository-scoped promotion App first.');
               const gate=require('./scripts/test-promotion.cjs');
-              const ready=await gate.reviewReadyCandidate({github,context,trustedSha});
-              promotion=ready.admitted;
-              core.notice('Review-ready TEST admission: '+ready.reason);
-              if(promotion) {
-                const readHealth=async()=>(await exec.getExecOutput('python3',['-c',
-                  "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
-                ],{silent:true})).stdout.trim();
-                const prior=await gate.priorPromotionReservation({github,context,trustedSha,readHealth});
-                if(prior) {
-                  promotion=false;
-                  core.notice('Preserving exact approved active candidate PR #'+prior.pr+' for its native merge.');
-                }
+              // The independent-review policy requires TEST evidence before
+              // formal approval. An unapproved fresh candidate may deploy.
+              // Only preserve the already approved exact prior active slot.
+              const readHealth=async()=>(await exec.getExecOutput('python3',['-c',
+                "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
+              ],{silent:true})).stdout.trim();
+              const prior=await gate.priorPromotionReservation({github,context,trustedSha,readHealth});
+              if(prior) {
+                promotion=false;
+                core.notice('Preserving exact approved active candidate PR #'+prior.pr+' for its native merge.');
               }
             }
             core.setOutput('promotion',promotion?'true':'false');
@@ -188,14 +186,16 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - run: echo 'Public build completed; exact reviewed TEST promotion is deferred. No Azure job starts.'
+      - run: echo 'Public build completed; an exact previously approved active TEST slot is preserved. No Azure job starts.'
 
   prepare:
     name: Prepare TEST OAuth on reviewed main
     needs: publisher
     if: github.event_name == 'push' && needs.publisher.outputs.promotion == 'true'
     runs-on: ubuntu-latest
-    environment: test
+    environment:
+      name: test
+      deployment: false
     permissions:
       contents: read
       actions: read
@@ -433,7 +433,9 @@ jobs:
     if: github.event_name == 'push'
     needs: [publisher, prepare, deploy-test]
     runs-on: ubuntu-latest
-    environment: test
+    environment:
+      name: test
+      deployment: false
     permissions:
       contents: read
       actions: read
@@ -524,7 +526,9 @@ jobs:
     if: github.event_name == 'push'
     needs: [publisher, prepare, test, deploy-test]
     runs-on: ubuntu-latest
-    environment: test
+    environment:
+      name: test
+      deployment: false
     permissions:
       contents: read
       actions: read

@@ -21,7 +21,7 @@ function fixture(options={}){
       listPullRequestsAssociatedWithCommit:async()=>options.assoc??[pr],
       getCombinedStatusForRef:async()=>({data:{statuses:options.statuses??[{context:'Test deployment verified',state:'success',target_url:'https://github.com/'+full+'/actions/runs/123'}]}}),
       listDeployments:async()=>({data:options.deployments??[{id:12,environment:'test',sha}]}),
-      listDeploymentStatuses:async()=>({data:options.deploymentStatuses??[{id:17,state:'success',environment:'test'}]}),
+      listDeploymentStatuses:async({deployment_id})=>({data:options.byDeployment?.[deployment_id]??options.deploymentStatuses??[{id:17,state:'success',environment:'test'}]}),
       getCommit:async({ref})=>({data:{commit:{tree:{sha:ref===merged?(options.mergedTree??tree):tree}},parents:[{sha:base}]}})},
     actions:{listWorkflowRuns:async()=>({data:{workflow_runs:options.runs??[run]}}),
       getWorkflowRun:async()=>({data:options.eventRun??run}),listJobsForWorkflowRunAttempt:async()=>options.jobs??[]}
@@ -144,4 +144,24 @@ test('only exact configured App actor on actual maintainer-initiated approved re
   }
   const bad=fixture({eventRun:{...run,run_attempt:1}});bad.context=f.context;
   assert.equal(await authorizedPromotionRerun({...bad,triggeringActor:actor,promotionActor:actor,promotionEnabled:true}),false);
+});
+
+test('confirmed old active PR or old pinned-main proof is not a reservation for a viable next candidate',async()=>{
+  for(const options of [{ancestry:'diverged'},{ancestry:'behind'},{feature:other},
+    {jobs:[{name:'Verify trusted deployed integration',conclusion:'success',
+      steps:[{name:'Run trusted deployed integration tests at '+other,status:'completed',conclusion:'success'}]}]}]){
+    const f=fixture(options);f.context.sha=other;f.context.eventName='push';f.context.ref='refs/heads/feature/new';
+    assert.equal(await priorPromotionReservation(f),null);
+  }
+  const unverifiable=fixture();unverifiable.context.sha=other;
+  unverifiable.github.rest.repos.compareCommits=async()=>{throw new Error('API unreachable');};
+  await assert.rejects(priorPromotionReservation(unverifiable),/API unreachable/);
+});
+
+test('a failed later deployment does not displace still-native-active exact success, but in-progress does',async()=>{
+  const deployments=[{id:12,environment:'test',sha},{id:13,environment:'test',sha:other}];
+  const good=fixture({deployments,byDeployment:{13:[{id:19,state:'failure'}],12:[{id:17,state:'success'}]}});
+  assert.deepEqual(await activeTestDeployment(good.github,repo,sha),{deployment:12,status:17,sha});
+  const writing=fixture({deployments,byDeployment:{13:[{id:19,state:'in_progress'}],12:[{id:17,state:'success'}]}});
+  assert.equal(await activeTestDeployment(writing.github,repo,sha),null);
 });
