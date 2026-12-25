@@ -297,6 +297,9 @@ jobs:
   capture:
     name: Capture the owned TEST invoice
     needs: select
+    # The optional reconcile branch is normally skipped. An implicit
+    # success() propagates that skip through select even when select passed.
+    if: ${{ !cancelled() && needs.select.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -389,6 +392,7 @@ jobs:
   age-wait:
     name: Age the private TEST capture without Azure access
     needs: capture
+    if: ${{ !cancelled() && needs.capture.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # A one-time repository setting can attach a 45-minute no-runner timer
@@ -414,6 +418,7 @@ jobs:
   restore:
     name: Restore and verify the aged TEST copy
     needs: [select, capture, age-wait]
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.capture.result == 'success' && needs.age-wait.result == 'success' }}
     outputs:
       artifactId: ${{ steps.proof.outputs.artifact-id }}
     runs-on: ubuntu-latest
