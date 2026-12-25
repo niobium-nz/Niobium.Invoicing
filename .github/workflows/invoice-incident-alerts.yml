@@ -1,0 +1,96 @@
+name: Invoice incident alert configuration
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Existing tier
+        type: choice
+        required: true
+        default: test
+        options: [test, prod]
+      action:
+        description: Plan enabling alerts (no changes), enable, or disable
+        type: choice
+        required: true
+        default: plan
+        options: [plan, enable, disable]
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/invoice-incident-alerts.yml
+      - infra/incident-alerts.bicep
+      - scripts/incident-alerts.py
+      - scripts/test_incident_alerts.py
+
+permissions: {}
+
+jobs:
+  contract:
+    name: Verify the two alert definitions and management contract
+    if: github.repository == 'niobium-nz/Niobium.Invoicing'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p test_incident_alerts.py
+          az bicep install --only-show-errors
+          az bicep build --file infra/incident-alerts.bicep --stdout > "$RUNNER_TEMP/incident-alerts.json"
+
+  configure:
+    name: Plan or explicitly configure invoice queue health alerts
+    needs: contract
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: ${{ inputs.environment }}
+      deployment: false
+    concurrency:
+      group: invoice-incident-alert-configuration-${{ inputs.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Recheck reviewed source
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {data:main}=await github.rest.repos.getBranch({...context.repo,branch:"main"});
+            if (main.commit.sha!==context.sha) core.setFailed("Reviewed main changed while queued.");
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Apply only the explicitly selected alert policy after exact plan
+        env:
+          ALERT_ENVIRONMENT: ${{ inputs.environment }}
+          ALERT_ACTION: ${{ inputs.action }}
+          ALERT_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          ALERT_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          set -o pipefail
+          python3 scripts/incident-alerts.py | tee "$RUNNER_TEMP/incident-alert-receipt.json"
+      - name: Summarize verified alert plan or readback
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/incident-alert-receipt.json" ]]; then
+            {
+              printf '%s\n' '### Incident alert configuration' ' ```json'
+              cat "$RUNNER_TEMP/incident-alert-receipt.json"
+              printf '%s\n' ' ```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
