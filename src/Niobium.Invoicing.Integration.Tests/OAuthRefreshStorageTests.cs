@@ -110,7 +110,8 @@ public sealed partial class OAuthTransactionStorageTests
             profile = RegistrationStatus.Unavailable;
             Assert.AreEqual("temporarily_unavailable", (await Renew(first)).Error);
             profile = RegistrationStatus.Active;
-            var renewal = (await Renew(first)).Token;
+            // A new release permits additional scopes but retains exactly the old consent.
+            var renewal = (await Renew(first, worker: expandedClient)).Token;
             Assert.IsNotNull(renewal?.RefreshToken);
             Assert.IsNotNull(await Authority().AuthenticateAsync(renewal.AccessToken));
             Assert.AreEqual(read, renewal.Scope);

@@ -270,6 +270,24 @@ manually disconnect or recreate their plugin.
    client metadata transitions for external customers, or prepare a separately
    compatible staged endpoint for a breaking change. Do not infer tool metadata
    availability from the server's deployment status.
+   The hosted [MCP release compatibility workflow](https://github.com/niobium-nz/Niobium.Invoicing/actions/workflows/mcp-release-compatibility.yml)
+   now compares the exact reviewed baseline and candidate server discovery on
+   relevant pull requests, using the same synthetic SDK instrument on both
+   revisions. It captures actual OAuth scope identifiers, the minimum sufficient
+   grants for each tool, checking visibility remains present for every larger
+   scope grant (a non-monotone disappear/reappear fails export), input/output
+   schemas, exact issuer/endpoint identifiers,
+   authorization capabilities, declared Functions transport routes/methods and opt-in client-registration profiles. The visibility experiment observes tools/list only; real tool execution authorization and effects remain separate deployed proof. The copied instrument builds its own synthetic request, middleware and JSON/SSE parser rather than depending on each revision's other test helpers. Its direct route invocation does not replace deployed Functions routing, actual environment settings or ChatGPT client acceptance. A newly
+   supported registration mode (including a signed CIMD profile when present)
+   requires interoperability review, not automatic revocation.
+   Review the linked JSON report when a breaking or not-provably-compatible
+   change is flagged; unchanged complex schemas and description-only changes are ignored, but a change inside any complex or unknown schema context is explicitly reviewed because interacting keywords can alter previously accepted/emitted values. New operations (including reads) available to existing consent require review of data and permission meaning; additions requiring a new permission do not silently expand an existing grant. Proven compatible additions require no repeated operator maintenance. For a manual diagnosis, run the workflow on
+   main (previous first-parent release automatically), or provide an explicit
+   ancestor SHA to compare a particular revision. Reports are versioned by
+   source commit, use fictional identities and never contain real client
+   credentials or records. A schema difference does not itself justify revoking
+   OAuth grants; that separately evaluates stored consent against the target
+   client configuration as specified by #134.
 2. **Private custom MCP development.** Verify the exact deployed revision and
    discovery, then open the existing connection in [ChatGPT Plugins](https://chatgpt.com/plugins).
    Refresh its tool metadata and confirm the actual tool names, descriptions,
