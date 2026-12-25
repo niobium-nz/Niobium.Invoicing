@@ -116,3 +116,16 @@ test('successful admission with all expensive jobs skipped never certifies a com
   const input = fixture();
   await assert.rejects(testedRun(input.github, 'owner', 'repo', candidateSha, trustedSha, 10, async () => {}), /no successful authenticated/);
 });
+
+test('staged publisher workflow does not enqueue non-feature push refs', () => {
+  const fs=require('node:fs'),path=require('node:path');
+  const staged=path.join(__dirname,'../.github/reviewed-pipelines/azure-deploy.yml');
+  const active=path.join(__dirname,'../.github/workflows/azure-deploy.yml');
+  const source=fs.readFileSync(fs.existsSync(staged)?staged:active,'utf8');
+  const push=source.split('\n  push:\n')[1]?.split('\n  pull_request:')[0];
+  assert.ok(push);
+  assert.match(push,/branches: \['feature\/\*\*'\]/);
+  assert.doesNotMatch(push,/branches-ignore:/);
+  assert.match(source,/pull_request:\n    branches: \[main\]\n    types: \[closed\]/);
+  assert.match(source,/workflow_dispatch:/);
+});

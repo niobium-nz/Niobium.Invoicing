@@ -15,7 +15,9 @@ on:
         required: true
         default: false
   push:
-    branches-ignore: [main]
+    # The trusted publisher admits repository-owned feature branches only.
+    # Filter other pushes before they can enter the shared TEST queue.
+    branches: ['feature/**']
   pull_request:
     branches: [main]
     types: [closed]

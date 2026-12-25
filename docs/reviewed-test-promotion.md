@@ -17,7 +17,11 @@ candidate remain in effect.
 The existing [independent approval handoff](pr-approval-handoff.md) requires
 actual deployed TEST evidence **before** formal approval. That rule is unchanged.
 Public source verification and ordinary full TEST verification are automatic on
-exact current repository-owned feature pushes, including a fresh unapproved PR.
+exact current repository-owned `feature/**` pushes, including a fresh unapproved PR.
+Other pushes (for example inactive `wip/` checkpoints) do not create an Azure
+Deployment run or enter TEST's shared queue. The trusted admission check still
+rejects superseded/replaced feature heads and validates the actual push event,
+including case, repository and maintainer authority.
 With reviewed promotion mode enabled, only a distinct previously approved
 still-current successful active candidate may temporarily reserve TEST before
 another deployment. If the new public build is deferred to preserve that slot,
