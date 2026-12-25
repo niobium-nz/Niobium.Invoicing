@@ -1,0 +1,55 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {selectReadiness} = require("./readiness-source.cjs");
+const full = "niobium-nz/Niobium.Invoicing";
+const main = "a".repeat(40), head = "b".repeat(40), merge = "c".repeat(40);
+const data = value => async () => ({data:value});
+function fixture(eventName, input = {}) {
+  const run = {path:".github/workflows/azure-deploy.yml",conclusion:"success",
+    head_repository:{full_name:full},head_sha:head,id:123,run_attempt:2,event:"push",...input.run};
+  const repo = {owner:"niobium-nz",repo:"Niobium.Invoicing"};
+  const pull = {number:1,head:{sha:head,repo:{full_name:full}},base:{ref:"main",repo:{full_name:full}}};
+  const jobs = input.jobs ?? [{name:"Deploy test and run integration",conclusion:"success"},
+    {name:"Verify trusted deployed integration",conclusion:"success"}];
+  const status = {context:"Test deployment verified",state:"success",target_url:"https://github.com/"+full+"/actions/runs/123"};
+  const calls = [];
+  const api = {
+    repos:{
+      getBranch:data({commit:{sha:input.main ?? main}}),
+      getCombinedStatusForRef:async args => {calls.push(["status",args]);return {data:{statuses:input.statuses ?? [status]}};},
+      listPullRequestsAssociatedWithCommit:async () => input.pulls ?? [pull],
+      compareCommits:data({status:input.ancestry ?? "ahead"}),
+    },
+    actions:{listJobsForWorkflowRunAttempt:async args => {calls.push(["jobs",args]);return jobs;}},
+    pulls:{get:data({...pull,merged:true,merge_commit_sha:merge,...input.pull})},
+  };
+  return {calls, github:{rest:api,paginate:async (fn,args)=>fn(args)},
+    context:{repo,sha:main,ref:input.ref??"refs/heads/main",eventName,
+      payload:{workflow_run:run,inputs:{environment:input.environment??"test"}}},
+    pause:async()=>{}};
+}
+test("manual only exact current main and explicit known tier",async()=>{
+  for(const tier of ["test","prod"]) assert.deepEqual(await selectReadiness(fixture("workflow_dispatch",{environment:tier})),{tier,commit:""});
+  await assert.rejects(selectReadiness(fixture("workflow_dispatch",{environment:"other"})),/Select TEST or PROD/);
+  await assert.rejects(selectReadiness(fixture("workflow_dispatch",{main:head})),/current main/);
+  await assert.rejects(selectReadiness(fixture("workflow_dispatch",{ref:"refs/heads/unsafe"})),/current main/);
+});
+test("TEST exact attempt, two successful suites, and exact protected status",async()=>{
+  const f=fixture("workflow_run");
+  assert.deepEqual(await selectReadiness(f),{tier:"test",commit:head});
+  assert.equal(f.calls[0][1].attempt_number,2);
+  assert.equal(f.calls[1][1].ref,head);
+  assert.equal(await selectReadiness(fixture("workflow_run",{jobs:[]})),null);
+  await assert.rejects(selectReadiness(fixture("workflow_run",{statuses:[{context:"Test deployment verified",state:"success",target_url:"other"}]})),/No exact protected TEST/);
+});
+test("PROD exact merged squash commit, not feature head", async()=>{
+  const opts={run:{event:"pull_request"},jobs:[{name:"Deploy production and run read-only integration",conclusion:"success"}]};
+  assert.deepEqual(await selectReadiness(fixture("workflow_run",opts)),{tier:"prod",commit:merge});
+  await assert.rejects(selectReadiness(fixture("workflow_run",{...opts,pull:{merged:false}})),/exact merged/);
+  await assert.rejects(selectReadiness(fixture("workflow_run",{...opts,ancestry:"diverged"})),/reviewed main/);
+});
+test("fork, wrong workflow, failed and no-op signals never authorize Azure inspection",async()=>{
+  for(const run of [{head_repository:{full_name:"foreign/repo"}},{path:"other.yml"},{conclusion:"failure"},{event:"schedule"},{run_attempt:0}]){
+    assert.equal(await selectReadiness(fixture("workflow_run",{run})),null);
+  }
+});
