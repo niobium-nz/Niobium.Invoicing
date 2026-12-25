@@ -10,7 +10,7 @@ function fixture(eventName, input = {}) {
   const repo = {owner:"niobium-nz",repo:"Niobium.Invoicing"};
   const pull = {number:1,head:{sha:head,repo:{full_name:full}},base:{ref:"main",repo:{full_name:full}}};
   const jobs = input.jobs ?? [{name:"Deploy test and run integration",conclusion:"success"},
-    {name:"Verify trusted deployed integration",conclusion:"success",steps:[{name:"Run trusted deployed integration tests at "+main,conclusion:"success"}]}];
+    {name:"Verify trusted deployed integration",conclusion:"success",steps:[{name:"Run trusted deployed integration tests at "+main,status:"completed",conclusion:"success"}]}];
   const status = {context:"Test deployment verified",state:"success",target_url:"https://github.com/"+full+"/actions/runs/123"};
   const calls = [];
   const api = {
@@ -46,7 +46,11 @@ test("TEST exact attempt, two successful suites, and exact protected status",asy
   await assert.rejects(selectReadiness(fixture("workflow_run",{statuses:[{context:"Test deployment verified",state:"success",target_url:"other"}]})),/No exact protected TEST/);
 });
 test("PROD exact merged squash commit, not feature head", async()=>{
-  const opts={run:{event:"pull_request"},jobs:[{name:"Deploy production and run read-only integration",conclusion:"success"}]};
+  const step={name:"Run production read-only integration tests",status:"completed",conclusion:"success"};
+  const prodJob={name:"Deploy production and run read-only integration",conclusion:"success",steps:[step]};
+  const opts={run:{event:"pull_request"},jobs:[prodJob]};
+  for(const steps of [[], [{...step,status:"in_progress"}], [{...step,conclusion:"skipped"}], [step,step]])
+    assert.equal(await selectReadiness(fixture("workflow_run",{...opts,jobs:[{...prodJob,steps}]})),null);
   assert.deepEqual(await selectReadiness(fixture("workflow_run",opts)),{tier:"prod",commit:merge});
   assert.deepEqual(await selectReadiness(fixture("workflow_run",{...opts,run:{event:"pull_request",head_sha:merge}})),{tier:"prod",commit:merge});
   await assert.rejects(selectReadiness(fixture("workflow_run",{...opts,current:{run_attempt:3}})),/attempt changed/);
@@ -57,4 +61,21 @@ test("fork, wrong workflow, failed and no-op signals never authorize Azure inspe
   for(const run of [{head_repository:{full_name:"foreign/repo"}},{path:"other.yml"},{conclusion:"failure"},{event:"schedule"},{run_attempt:0}]){
     assert.equal(await selectReadiness(fixture("workflow_run",{run})),null);
   }
+});
+
+test("current-main manual redeploy needs exact successful tier acceptance and immutable source",async()=>{
+ for(const [tier,job,step] of [
+  ["test","Redeploy reviewed TEST and verify before optional OAuth invalidation","Run verified current-main TEST integration"],
+  ["prod","Redeploy reviewed PROD and verify before optional OAuth invalidation","Run production read-only integration tests"],
+ ]){
+  const opts={run:{event:"workflow_dispatch",head_branch:"main"},jobs:[
+    {name:"Validate reviewed current-main redeployment source",conclusion:"success"},
+    {name:job,conclusion:"success",steps:[{name:step,status:"completed",conclusion:"success"}]}
+  ]};
+  assert.deepEqual(await selectReadiness(fixture("workflow_run",opts)),{tier,commit:head});
+  await assert.rejects(selectReadiness(fixture("workflow_run",{...opts,current:{run_attempt:3}})),/Manual deployment attempt changed/);
+  await assert.rejects(selectReadiness(fixture("workflow_run",{...opts,ancestry:"diverged"})),/reviewed main/);
+  assert.equal(await selectReadiness(fixture("workflow_run",{...opts,jobs:[opts.jobs[0]]})),null);
+  assert.equal(await selectReadiness(fixture("workflow_run",{...opts,run:{event:"workflow_dispatch",head_branch:"feature/other"}})),null);
+ }
 });

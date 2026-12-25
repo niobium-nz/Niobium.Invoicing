@@ -108,14 +108,15 @@ jobs:
           READINESS_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           READINESS_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           READINESS_EXPECTED_COMMIT: ${{ needs.select.outputs.commit }}
-          READINESS_INVOICE_BILLER: ${{ vars.TEST_INVOICE_BILLER }}
-          READINESS_INVOICE_ID: ${{ vars.TEST_INVOICE_ID }}
-          IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
-          IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS }}
-          IDENTITY_ASSERTION_ISSUER: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
-          IDENTITY_ASSERTION_PUBLIC_KEY: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
-          IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
-          IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
+          # Public Actions logs show step environment values. Only fixed boolean
+          # presence flags, never fixture coordinates or raw registration values.
+          READINESS_FIXTURE_CONFIGURED: ${{ (secrets.TEST_INVOICE_BILLER != '' && secrets.TEST_INVOICE_ID != '') || (vars.TEST_INVOICE_BILLER != '' && vars.TEST_INVOICE_ID != '') }}
+          READINESS_APPLICATION_CONFIGURED: ${{ vars.IDENTITY_APPLICATION_ID != '' }}
+          READINESS_ADDITIONAL_CONFIGURED: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS != '' }}
+          READINESS_ISSUER_CONFIGURED: ${{ vars.IDENTITY_ASSERTION_ISSUER != '' }}
+          READINESS_PUBLIC_KEY_CONFIGURED: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY != '' }}
+          READINESS_EXCHANGE_CLIENT_CONFIGURED: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID != '' }}
+          READINESS_EXCHANGE_RESOURCE_CONFIGURED: ${{ vars.IDENTITY_EXCHANGE_RESOURCE != '' }}
         run: |
           set -o pipefail
           python3 scripts/registration_readiness.py | tee "$RUNNER_TEMP/environment-readiness.txt"

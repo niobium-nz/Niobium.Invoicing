@@ -105,6 +105,40 @@ class ContractTests(unittest.TestCase):
             receipt = json.loads(report.call_args.args[0])
             self.assertTrue(all(receipt["verifiedEnabled"].values()))
 
+    def test_provider_metric_names_and_full_what_if_contract(self):
+        self.assertIn(("completion", "CompleteMessage", "LessThanOrEqual", "Total"), module.POLICY["stalled"][1])
+        template = (Path(__file__).resolve().parents[1] / "infra" / "incident-alerts.bicep").read_text()
+        self.assertIn("metricName: 'CompleteMessage'", template)
+        self.assertNotIn("metricName: 'CompletedMessages'", template)
+        changes = [{"resourceId": item, "changeType": "NoChange"} for item in RULES.values()]
+        owned = [RULES["deadletter"], RULES["stalled"]]
+        values = [{"id": SUB, "tenant": TENANT}, BROKER + "/queues/issueinvoicecommand",
+                  owned, rule("deadletter", True), rule("stalled", True), changes,
+                  owned, rule("deadletter", True), rule("stalled", True)]
+        with patch.object(module, "azure", side_effect=values) as azure, patch("builtins.print"):
+            self.assertEqual(0, module.main(dict(ENV, ALERT_ACTION="enable")))
+            what_if = next(call.args for call in azure.call_args_list if call.args[:3] == ("deployment", "group", "what-if"))
+            self.assertEqual("FullResourcePayloads", what_if[what_if.index("--result-format")+1])
+            self.assertEqual("changes[].{changeType:changeType,resourceId:resourceId}", what_if[what_if.index("--query")+1])
+            self.assertFalse(any(call.args[:3] == ("deployment", "group", "create") for call in azure.call_args_list))
+
+    def test_disable_absent_is_noop_and_partial_does_not_create_missing_alert(self):
+        with patch.object(module, "azure", side_effect=[{"id": SUB, "tenant": TENANT},
+                BROKER + "/queues/issueinvoicecommand", [], []]) as azure, patch("builtins.print"):
+            self.assertEqual(0, module.main(dict(ENV, ALERT_ACTION="disable")))
+            self.assertFalse(any(call.args[:2] == ("deployment", "group") for call in azure.call_args_list))
+        owned = [RULES["deadletter"]]
+        changes = [{"resourceId": RULES["deadletter"], "changeType": "Modify"}]
+        values = [{"id": SUB, "tenant": TENANT}, BROKER + "/queues/issueinvoicecommand",
+                  owned, rule("deadletter", True), changes, owned, rule("deadletter", True),
+                  "Succeeded", owned, rule("deadletter", False)]
+        with patch.object(module, "azure", side_effect=values) as azure, patch("builtins.print") as report:
+            self.assertEqual(0, module.main(dict(ENV, ALERT_ACTION="disable")))
+            create = next(call.args for call in azure.call_args_list if call.args[:3] == ("deployment", "group", "create"))
+            self.assertIn("deployDeadletter=true", create)
+            self.assertIn("deployStalled=false", create)
+            self.assertEqual({"deadletter": False, "stalled": None}, json.loads(report.call_args.args[0])["verifiedEnabled"])
+
     def test_changed_plan_refuses_write(self):
         changes = [{"resourceId": item, "changeType": "Create"} for item in RULES.values()]
         values = [{"id": SUB, "tenant": TENANT}, BROKER + "/queues/issueinvoicecommand",
@@ -113,6 +147,13 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(1, module.main(dict(ENV, ALERT_ACTION="enable")))
             self.assertFalse(any(call.args[:3] == ("deployment", "group", "create") for call in azure.call_args_list))
 
+    def test_diagnostic_and_alert_jobs_use_existing_environment_without_native_deployment(self):
+        root=Path(__file__).resolve().parents[1]/".github/workflows"
+        for name,selector in (("invoice-incident-alerts.yml","${{ inputs.environment }}"),
+                              ("invoice-incident-diagnostics.yml","${{ needs.select.outputs.tier }}")):
+            source=(root/name).read_text()
+            self.assertIn(f"environment:\n      name: {selector}\n      deployment: false",source)
+            self.assertNotIn("revoke_incompatible_sessions",source)
 
 if __name__ == "__main__":
     unittest.main()

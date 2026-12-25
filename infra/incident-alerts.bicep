@@ -10,6 +10,10 @@ param environmentName string
 @description('Explicit operator selection. Disabled by default; never called by ordinary application deploy.')
 param enabled bool = false
 
+@description('Disable only already-existing reviewed rules; absent rules must not be created by disable.')
+param deployDeadletter bool = true
+param deployStalled bool = true
+
 var queueName = 'issueinvoicecommand'
 var namespaceName = 'niobiuminvoicing-sb-${environmentName}'
 var rulePrefix = 'niobiuminvoicing-invoice-command-${environmentName}'
@@ -30,7 +34,7 @@ resource broker 'Microsoft.ServiceBus/namespaces@2026-01-01' existing = {
 
 // Stateful alert instances remain in the tier's Azure Monitor. No action
 // group, email, webhook, workflow dispatch or message replay is implied.
-resource deadLetter 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+resource deadLetter 'Microsoft.Insights/metricAlerts@2018-03-01' = if (deployDeadletter) {
   name: '${rulePrefix}-deadletter'
   location: 'global'
   tags: {
@@ -67,7 +71,7 @@ resource deadLetter 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   }
 }
 
-resource stalled 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+resource stalled 'Microsoft.Insights/metricAlerts@2018-03-01' = if (deployStalled) {
   name: '${rulePrefix}-stalled'
   location: 'global'
   tags: {
@@ -102,7 +106,7 @@ resource stalled 'Microsoft.Insights/metricAlerts@2018-03-01' = {
           name: 'completion'
           criterionType: 'StaticThresholdCriterion'
           metricNamespace: 'Microsoft.ServiceBus/namespaces'
-          metricName: 'CompletedMessages'
+          metricName: 'CompleteMessage'
           operator: 'LessThanOrEqual'
           threshold: 0
           timeAggregation: 'Total'
@@ -115,7 +119,7 @@ resource stalled 'Microsoft.Insights/metricAlerts@2018-03-01' = {
   }
 }
 
-output ruleNames array = [
-  deadLetter.name
-  stalled.name
-]
+output ruleNames array = concat(
+  deployDeadletter ? ['${rulePrefix}-deadletter'] : [],
+  deployStalled ? ['${rulePrefix}-stalled'] : []
+)

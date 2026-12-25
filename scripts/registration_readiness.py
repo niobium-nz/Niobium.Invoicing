@@ -59,7 +59,9 @@ def expected_identity_types(metadata):
     return types == {"SystemAssigned", "UserAssigned"} and bool(UUID(metadata.get("systemPrincipal", "")).int)
 
 
-def sender_access(stage, subscription):
+def sender_access(stage, subscription, identity_settings):
+    if stage != "prod":
+        raise Unverified("Notification sender applies only to PROD Identity")
     identity_group = f"rg-niobium-identity-{stage}"
     namespace = f"niobiumnotify-sb-{stage}"
     metadata = azure("functionapp", "identity", "show", "--resource-group", identity_group,
@@ -67,10 +69,19 @@ def sender_access(stage, subscription):
     assigned = metadata.get("assigned")
     expected_id = (f"/subscriptions/{subscription}/resourceGroups/{identity_group}/providers/"
                    f"Microsoft.ManagedIdentity/userAssignedIdentities/niobiumidentity-id-{stage}").lower()
-    users = [v.get("principalId") for k, v in (assigned or {}).items() if k.lower() == expected_id]
-    if not expected_identity_types(metadata) or len(assigned or {}) != 1 or len(users) != 1 or not users[0] or not UUID(users[0]).int:
+    users = [v for k, v in (assigned or {}).items() if k.lower() == expected_id]
+    if not expected_identity_types(metadata) or len(assigned or {}) != 1 or len(users) != 1:
         raise Unverified("expected managed identity not attached")
-    principal = str(UUID(users[0]))
+    user = users[0]
+    if not UUID(user.get("principalId", "")).int or not UUID(user.get("clientId", "")).int:
+        raise Unverified("expected managed identity not attached")
+    try:
+        selection = UUID(identity_settings.get("AZUREWEBJOBSSTORAGE__CLIENTID", ""))
+    except (TypeError, ValueError, AttributeError):
+        raise Unverified("Identity email sender client selector is missing or invalid") from None
+    if selection != UUID(user["clientId"]):
+        raise Unverified("Identity email sender client selector differs from attached identity")
+    principal = str(UUID(user["principalId"]))
     group = f"rg-niobium-notify-{stage}"
     target = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.ServiceBus/namespaces/{namespace}/queues/notifycommand"
     queue = azure("servicebus", "queue", "show", "--resource-group", group,
@@ -88,8 +99,26 @@ def sender_access(stage, subscription):
         raise Unverified("no unconditional direct or inherited sender role identified")
 
 
+def notification_store(stage, subscription):
+    if stage != "prod":
+        raise Unverified("Notification template lookup applies only to PROD Identity")
+    group = f"rg-niobium-notify-{stage}"
+    account = f"niobiumnotifystd{stage}"
+    metadata = azure("storage", "account", "show", "--resource-group", group, "--name", account,
+                     "--query", "{id:id,table:primaryEndpoints.table,blob:primaryEndpoints.blob}")
+    expected = (f"/subscriptions/{subscription}/resourceGroups/{group}/providers/"
+                f"Microsoft.Storage/storageAccounts/{account}")
+    if (metadata["id"].lower() != expected.lower() or
+            not endpoint(metadata["table"], account+".table.core.windows.net") or
+            not endpoint(metadata["blob"], account+".blob.core.windows.net")):
+        raise Unverified("wrong same-tier Notification storage account or endpoint")
+
+
 def template(app, stage):
-    # Only this app's EmailVerification template. Do not list tables or blobs.
+    # Only this app's EmailVerification template after same-tier ARM binding.
+    # TEST Identity uses Login inspection and never calls Notification.
+    if stage != "prod":
+        raise Unverified("TEST does not use an email template")
     storage = ("--account-name", f"niobiumnotifystd{stage}", "--auth-mode", "login")
     row = azure("storage", "entity", "show", *storage, "--table-name", "Template",
                 "--partition-key", app, "--row-key", "EmailVerification",
@@ -137,6 +166,7 @@ PROFILE_RESOURCE = "e514f381-77cd-4ce9-ab6c-1a960fc7d9ed"
 PROFILE_POLICY = re.compile(r"IDENTITYAPIOPTIONS__TRUSTEDPROFILECLIENTS__[0-9]+__(?:CLIENTID|CANREAD|CANWRITE|REQUIREDROLE)")
 INVOICING_APPLICATIONS = re.compile(r"INVOICEIDENTITYOPTIONS__APPLICATIONS__[0-9]+")
 EXCHANGE_CLIENTS = re.compile(r"IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__[0-9]+")
+OAUTH_CLIENT_NAMES = re.compile(r"INVOICEMCPOAUTHOPTIONS__CLIENTS__[0-9]+__(?:CLIENTID|TYPE|CLIENTSECRETSHA256|ALLOWEDSCOPES|REDIRECTURIS__[0-9]+)")
 INVOICING_SETTINGS = {
     "INVOICING_DEPLOYMENT_ENVIRONMENT", "PROFILEOPTIONS__PROFILESERVICEHOST",
     "PROFILEOPTIONS__PROFILEAPPID", "PROFILEOPTIONS__PROFILESERVICEENDPOINT",
@@ -147,7 +177,7 @@ INVOICING_SETTINGS = {
     "NOTIFICATIONQUEUEOPTIONS__FULLYQUALIFIEDNAMESPACE", "INVOICEMCPOAUTHOPTIONS__ENABLED",
 }
 IDENTITY_SETTINGS = {
-    "AZURE_FUNCTIONS_ENVIRONMENT", "AZUREWEBJOBSSTORAGE__TABLESERVICEURI",
+    "AZURE_FUNCTIONS_ENVIRONMENT", "AZUREWEBJOBSSTORAGE__TABLESERVICEURI", "AZUREWEBJOBSSTORAGE__CLIENTID",
     "STORAGETABLEOPTIONS__FULLYQUALIFIEDDOMAINNAME", "IDENTITYAPIOPTIONS__APPLICATIONID",
     "IDENTITYSERVICEOPTIONS__ACCESSTOKENISSUER", "IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY",
 }
@@ -207,6 +237,14 @@ def app_settings(service, stage):
             canonical(name).startswith(("IDENTITYAPIOPTIONS__PROFILEWORKLOADCLIENTS__", "IDENTITYAPIOPTIONS__TRUSTEDPROFILECLIENTS__"))
             and not PROFILE_POLICY.fullmatch(canonical(name)) for name in names):
         raise Unverified("retired or unknown Identity Profile policy setting")
+    if service == "invoicing":
+        owned = [canonical(name) for name in names if canonical(name).startswith((
+            "INVOICEIDENTITYOPTIONS__", "INVOICEIDENTITYBINDINGOPTIONS__",
+            "IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__", "INVOICEMCPOAUTHOPTIONS__CLIENTS__"))]
+        if len(set(owned)) != len(owned) or any(not (
+            INVOICING_APPLICATIONS.fullmatch(name) or EXCHANGE_CLIENTS.fullmatch(name) or
+            OAUTH_CLIENT_NAMES.fullmatch(name) or name == "INVOICEIDENTITYOPTIONS__EXCHANGERESOURCE") for name in owned):
+            raise Unverified("retired, ambiguous or unknown owned authorization setting name")
     selected = [name for name in names if canonical(name) in allowed or
                 any(pattern.fullmatch(canonical(name)) for pattern in patterns)]
     # Azure and .NET accept both colon and double-underscore spellings. Do not
@@ -253,15 +291,52 @@ def table_route(settings, service, stage):
 
 
 def fixture_settings(env):
+    # Public workflow provides only a fixed presence flag. The already trusted
+    # deployed integration proves the actual fixture identity and read token.
+    if env.get("READINESS_FIXTURE_CONFIGURED") != "true":
+        raise Unverified("designated reference invoice settings absent")
+
+
+def ci_registration_flags(env, stage):
+    required = ("READINESS_APPLICATION_CONFIGURED", "READINESS_ISSUER_CONFIGURED", "READINESS_PUBLIC_KEY_CONFIGURED")
+    optional = ("READINESS_ADDITIONAL_CONFIGURED", "READINESS_EXCHANGE_CLIENT_CONFIGURED", "READINESS_EXCHANGE_RESOURCE_CONFIGURED")
+    if any(env.get(name) != "true" for name in required):
+        raise Unverified("one or more required registration input presence flags are false")
+    if any(env.get(name) not in ("true", "false") for name in optional):
+        raise Unverified("optional registration input presence flags unavailable")
+    client, resource = (env[name] == "true" for name in optional[1:])
+    if client != resource or (stage == "test" and not client):
+        raise Unverified("application exchange input presence is incomplete")
+
+
+def actual_registration(stage, settings, env):
+    # The deployed publisher already verifies the exact projected groups/exchange
+    # policy. This diagnostic sees only the *current* settings privately through
+    # ARM; it never exports CI variable values or claims exact CI equality.
+    app_keys = [name for name in settings if INVOICING_APPLICATIONS.fullmatch(name)]
+    if not app_keys or set(app_keys) != {f"INVOICEIDENTITYOPTIONS__APPLICATIONS__{i}" for i in range(len(app_keys))}:
+        raise Unverified("missing or noncontiguous deployed application list")
+    apps = [settings[f"INVOICEIDENTITYOPTIONS__APPLICATIONS__{i}"] for i in range(len(app_keys))]
+    clients = [name for name in settings if EXCHANGE_CLIENTS.fullmatch(name)]
+    if clients not in ([], ["IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__0"]):
+        raise Unverified("unexpected deployed exchange client list")
+    config = dict(AZURE_ENV_NAME=stage, CUSTOM_DOMAIN_NAME=deployment_identity.HOSTS[stage],
+                  MCP_OAUTH_ACCESS="disabled", MCP_OAUTH_WORKFLOW_PERMISSIONS="",
+                  IDENTITY_APPLICATION_ID=apps[0], IDENTITY_ADDITIONAL_APPLICATION_IDS=",".join(apps[1:]),
+                  IDENTITY_ASSERTION_ISSUER=settings.get("IDENTITYSERVICEOPTIONS__IDTOKENISSUER", ""),
+                  IDENTITY_ASSERTION_PUBLIC_KEY=settings.get("IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY", ""),
+                  IDENTITY_EXCHANGE_CLIENT_ID=settings.get("IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__0", ""),
+                  IDENTITY_EXCHANGE_RESOURCE=settings.get("INVOICEIDENTITYOPTIONS__EXCHANGERESOURCE", ""))
     try:
-        valid = UUID(env.get("READINESS_INVOICE_BILLER", "")).int and re.fullmatch(
-            r"[0-9]{1,19}", env.get("READINESS_INVOICE_ID", "")) and 0 < int(
-            env["READINESS_INVOICE_ID"]) <= 9223372036854775807
-    except (ValueError, TypeError, AttributeError):
-        valid = False
-    if not valid:
-        raise Unverified("missing or invalid designated reference invoice settings")
-    # The existing deployment tests verify the fixture itself. No invoice read here.
+        deployment_identity.user_settings(config)
+    except SystemExit:
+        raise Unverified("deployed registration value format or policy is invalid") from None
+    if (bool(apps[1:]) != (env.get("READINESS_ADDITIONAL_CONFIGURED") == "true") or
+            bool(config["IDENTITY_EXCHANGE_CLIENT_ID"]) != (env.get("READINESS_EXCHANGE_CLIENT_CONFIGURED") == "true") or
+            bool(config["IDENTITY_EXCHANGE_RESOURCE"]) != (env.get("READINESS_EXCHANGE_RESOURCE_CONFIGURED") == "true")):
+        raise Unverified("deployed optional registration presence differs from CI configuration flags")
+    deployed_settings(config, stage, settings)
+    return config
 
 
 def deployed_settings(config, stage, settings):
@@ -397,46 +472,29 @@ def main(env):
     if observed and not ready:
         print("UNVERIFIED deployment has changed since the triggering release")
 
-    # Validate the same registration inputs as delivery, separately from live
-    # MCP scopes/credentials. No OAuth secret or fixture credential is read.
-    config = dict(env, AZURE_ENV_NAME=stage, CUSTOM_DOMAIN_NAME=deployment_identity.HOSTS[stage],
-                  MCP_OAUTH_ACCESS="disabled", MCP_OAUTH_WORKFLOW_PERMISSIONS="")
-    configured = True
-    for key in ("IDENTITY_APPLICATION_ID", "IDENTITY_ASSERTION_ISSUER", "IDENTITY_ASSERTION_PUBLIC_KEY"):
-        if not config.get(key):
-            print(f"UNVERIFIED {key} is missing")
-            configured = False
-    try:
-        deployment_identity.user_settings(config)
-    except SystemExit as error:
-        print(f"UNVERIFIED registration inputs ({error})")
-        configured = False
-    if configured:
-        print("PASS registration input format")
-        print("Application exchange inputs configured" if config.get("IDENTITY_EXCHANGE_CLIENT_ID")
-              else "Application exchange disabled (both inputs absent)")
-    ready &= configured
-    ready &= check("reference invoice fixture settings", lambda: fixture_settings(env))
-    for service in ("invoicing", "identity"):
-        ready &= check(f"{service.title()} ARM site, canonical host and Table account",
-                       lambda: arm_site_and_store(service, stage, subscription))
-    # Use isolated phase checks so one permission-denied response does not hide
-    # the other independent dependencies.
+    ready &= check("CI registration input presence (not exact value equality)", lambda: ci_registration_flags(env, stage))
+    ready &= check("reference invoice fixture presence (not coordinates)", lambda: fixture_settings(env))
+    print("INFO exact projected groups/exchange value readback belongs to authenticated deployment; a subsequent CI variable edit is not verified by this structural check")
     state = {}
-    ready &= check("Invoicing effective configuration metadata",
-                   lambda: state.update(inv=app_settings("invoicing", stage)))
-    ready &= check("Identity effective configuration metadata",
-                   lambda: state.update(identity=app_settings("identity", stage)))
-    ready &= check("Invoicing workload identity metadata",
-                   lambda: state.update(caller=one_identity("invoicing", stage, subscription)))
-    if "inv" in state and configured:
-        ready &= check("Invoicing registered application, issuer, resource and same-tier route",
-                       lambda: deployed_settings(config, stage, state["inv"]))
+    for service in ("invoicing", "identity"):
+        verified = check(f"{service.title()} ARM site, canonical host and Table account",
+                         lambda: arm_site_and_store(service, stage, subscription))
+        ready &= verified
+        if verified:
+            field = "inv" if service == "invoicing" else "identity"
+            ready &= check(f"{service.title()} effective configuration metadata",
+                           lambda: state.update({field: app_settings(service, stage)}))
+    if "inv" in state:
+        ready &= check("Invoicing workload identity metadata",
+                       lambda: state.update(caller=one_identity("invoicing", stage, subscription)))
+        ready &= check("deployed Invoicing registration format and same-tier route (not CI value equality)",
+                       lambda: state.update(config=actual_registration(stage, state["inv"], env)))
     if {"inv", "identity", "caller"} <= state.keys():
         ready &= check("Identity Profile same-tier storage, resource and caller policy", lambda: provider_profile(
             stage, state["caller"], state["identity"], state["inv"]))
-        ready &= check("Identity assertion issuer and configured public key or reference", lambda: provider_assertion(
-            config, state["identity"], state["inv"]))
+    if {"inv", "identity", "config"} <= state.keys():
+        ready &= check("deployed Identity assertion issuer and configured public key or reference", lambda: provider_assertion(
+            state["config"], state["identity"], state["inv"]))
     required = set(REQUIRED_PROD_REFERENCES if stage == "prod" else ())
     oauth = state.get("inv", {}).get("INVOICEMCPOAUTHOPTIONS__ENABLED")
     if not isinstance(oauth, str) or oauth.lower() not in ("true", "false"):
@@ -451,16 +509,24 @@ def main(env):
     if stage == "test" or str(state.get("identity", {}).get("IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY", "")).startswith("@Microsoft.KeyVault("):
         identity_required.add("IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY")
     ready &= check("Identity Key Vault reference status", lambda: key_vault_references("identity", stage, identity_required, subscription))
-    ready &= check("Identity sender role on Notification queue", lambda: sender_access(stage, subscription))
-    apps = [config.get("IDENTITY_APPLICATION_ID", "")]
-    if config.get("IDENTITY_ADDITIONAL_APPLICATION_IDS"):
-        apps.extend(value.strip() for value in config["IDENTITY_ADDITIONAL_APPLICATION_IDS"].split(","))
-    for index, app in enumerate(apps, 1):
-        if not re.fullmatch(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", app) or not UUID(app).int:
-            print(f"UNVERIFIED EmailVerification for app {index} (invalid application ID)")
+    if stage == "test":
+        print("N/A TEST Identity uses synthetic Login inspection, not Notification sender or EmailVerification templates.")
+    else:
+        if "identity" in state:
+            ready &= check("Identity selected sender role on PROD Notification queue",
+                           lambda: sender_access(stage, subscription, state["identity"]))
+        else:
             ready = False
-            continue
-        ready &= check(f"EmailVerification for app {index}", lambda: template(app.lower(), stage))
+        storage_verified = check("PROD Notification ARM account and canonical Table/Blob endpoints",
+                                 lambda: notification_store(stage, subscription))
+        ready &= storage_verified
+        if storage_verified and "config" in state:
+            config = state["config"]
+            apps = [config["IDENTITY_APPLICATION_ID"]]
+            if config["IDENTITY_ADDITIONAL_APPLICATION_IDS"]:
+                apps.extend(config["IDENTITY_ADDITIONAL_APPLICATION_IDS"].split(","))
+            for index, app in enumerate(apps, 1):
+                ready &= check(f"EmailVerification for app {index}", lambda: template(app.lower(), stage))
     if observed is None or deployment_identity.deployed_identity(stage) != observed:
         print("UNVERIFIED running deployment changed or was unreachable during inspection")
         ready = False

@@ -13,6 +13,7 @@ import registration_readiness as audit
 APP = str(uuid4())
 OTHER = str(uuid4())
 PRINCIPAL = str(uuid4())
+CLIENT = str(uuid4())
 SUBSCRIPTION = str(uuid4())
 TENANT = str(uuid4())
 IDENTITY = (f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-identity-prod/providers/"
@@ -24,13 +25,21 @@ ROW = dict(sender="sender@example.invalid", name="Example", subject="Verify your
 BODY = "{{VERIFICATIONCODE}} expires in {{VALIDITYMINUTES}} minutes."
 
 
+def flags(stage="prod", exchange=False, additional=False):
+    return dict(READINESS_ENVIRONMENT=stage, READINESS_FIXTURE_CONFIGURED="true",
+                READINESS_APPLICATION_CONFIGURED="true", READINESS_ISSUER_CONFIGURED="true",
+                READINESS_PUBLIC_KEY_CONFIGURED="true", READINESS_ADDITIONAL_CONFIGURED=str(additional).lower(),
+                READINESS_EXCHANGE_CLIENT_CONFIGURED=str(exchange).lower(),
+                READINESS_EXCHANGE_RESOURCE_CONFIGURED=str(exchange).lower())
+
+
 class RegistrationReadinessTests(unittest.TestCase):
     def sender(self, grants, status="Active", stage="prod"):
         queue = QUEUE.replace("-prod", "-" + stage)
-        replies = [dict(type="SystemAssigned, UserAssigned", systemPrincipal=OTHER, assigned={IDENTITY.replace("-prod", "-" + stage): {"principalId": PRINCIPAL}}),
+        replies = [dict(type="SystemAssigned, UserAssigned", systemPrincipal=OTHER, assigned={IDENTITY.replace("-prod", "-" + stage): {"principalId": PRINCIPAL, "clientId": CLIENT}}),
                    {"id": queue, "status": status}, grants]
         with patch.object(audit, "azure", side_effect=replies) as run:
-            audit.sender_access(stage,SUBSCRIPTION)
+            audit.sender_access(stage,SUBSCRIPTION,{"AZUREWEBJOBSSTORAGE__CLIENTID": CLIENT})
             self.assertEqual([args.args[:3] for args in run.call_args_list],
                              [("functionapp", "identity", "show"), ("servicebus", "queue", "show"), ("role", "assignment", "list")])
             args = run.call_args.args
@@ -40,7 +49,14 @@ class RegistrationReadinessTests(unittest.TestCase):
 
     def test_sender_requires_the_attached_production_identity_and_a_sendable_queue(self):
         self.sender([{"role": SENDER}])
-        self.sender([{"role": SENDER}], stage="test")
+        with patch.object(audit, "azure") as azure, self.assertRaises(audit.Unverified):
+            audit.sender_access("test", SUBSCRIPTION, {"AZUREWEBJOBSSTORAGE__CLIENTID": CLIENT})
+        azure.assert_not_called()
+        with patch.object(audit, "azure", return_value=dict(type="SystemAssigned, UserAssigned", systemPrincipal=OTHER,
+                          assigned={IDENTITY: {"principalId": PRINCIPAL, "clientId": CLIENT}})) as azure:
+            with self.assertRaisesRegex(audit.Unverified, "client selector"):
+                audit.sender_access("prod", SUBSCRIPTION, {"AZUREWEBJOBSSTORAGE__CLIENTID": OTHER})
+            self.assertEqual(1, azure.call_count)
         for grants in ([], [{"role": SENDER, "condition": "restricted"}], [{"role": "Reader"}]):
             with self.assertRaises(audit.Unverified):
                 self.sender(grants)
@@ -48,7 +64,7 @@ class RegistrationReadinessTests(unittest.TestCase):
             self.sender([{"role": SENDER}], "SendDisabled")
         with patch.object(audit, "azure", return_value=dict(type="SystemAssigned, UserAssigned",systemPrincipal=OTHER,assigned={IDENTITY.replace("prod", "test"): {"principalId": PRINCIPAL}})):
             with self.assertRaises(audit.Unverified):
-                audit.sender_access("prod",SUBSCRIPTION)
+                audit.sender_access("prod",SUBSCRIPTION, {"AZUREWEBJOBSSTORAGE__CLIENTID": CLIENT})
 
     def template(self, row=ROW, body=BODY, stage="prod"):
         def run(*args):
@@ -68,7 +84,9 @@ class RegistrationReadinessTests(unittest.TestCase):
 
     def test_only_the_matching_template_with_both_placeholders_passes(self):
         self.template()
-        self.template(stage="test")
+        with patch.object(audit, "azure") as azure, self.assertRaises(audit.Unverified):
+            audit.template(APP, "test")
+        azure.assert_not_called()
         for fields in (dict(subject="{{VERIFICATIONCODE}}"), dict(sender="invalid"), dict(name=""),
                        dict(blob="../other"), dict(blob="mail/%2fdata"), dict(blob="/absolute")):
             with self.assertRaises(audit.Unverified):
@@ -85,12 +103,11 @@ class RegistrationReadinessTests(unittest.TestCase):
                 patch.object(audit, "selected_subscription", return_value=SUBSCRIPTION), redirect_stdout(output):
             result = audit.main({"READINESS_ENVIRONMENT": "prod", "IDENTITY_APPLICATION_ID": APP.upper(), "IDENTITY_ADDITIONAL_APPLICATION_IDS": OTHER})
         self.assertEqual(1, result)
-        self.assertIn("IDENTITY_ASSERTION_ISSUER", output.getvalue())
-        self.assertIn("IDENTITY_ASSERTION_PUBLIC_KEY", output.getvalue())
+        self.assertIn("registration input presence", output.getvalue())
         self.assertIn("permission denied", output.getvalue())
         self.assertNotIn("private detail", output.getvalue())
         self.assertNotIn(APP, output.getvalue())
-        self.assertEqual([APP, OTHER], [call.args[0] for call in inspect.call_args_list])
+        inspect.assert_not_called()  # no template read after the ARM account fence fails
 
     def test_template_errors_distinguish_row_from_blob_without_disclosing_azure_details(self):
         cases = [
@@ -117,35 +134,61 @@ class RegistrationReadinessTests(unittest.TestCase):
             with self.assertRaisesRegex(audit.Unverified, "template row not returned"):
                 audit.template(APP, "prod")
 
-    def test_optional_exchange_is_distinct_from_billee_oauth_and_registration(self):
-        settings = dict(READINESS_ENVIRONMENT="prod", READINESS_INVOICE_BILLER=APP, READINESS_INVOICE_ID="123",
-                        IDENTITY_APPLICATION_ID=APP, IDENTITY_ASSERTION_ISSUER="issuer",
-                        IDENTITY_ASSERTION_PUBLIC_KEY="-----BEGIN PUBLIC KEY-----\nAQ==\n-----END PUBLIC KEY-----",
-                        MCP_OAUTH_ACCESS="read-draft")
-        with ExitStack() as stack:
-            for name in ("template", "sender_access", "deployed_settings", "provider_profile", "provider_assertion",
-                         "key_vault_references", "arm_site_and_store"):
-                stack.enter_context(patch.object(audit, name))
-            stack.enter_context(patch.object(audit, "app_settings", return_value={"INVOICEMCPOAUTHOPTIONS__ENABLED":"false"}))
-            stack.enter_context(patch.object(audit, "one_identity", return_value=PRINCIPAL))
-            stack.enter_context(patch.object(audit, "selected_subscription", return_value=SUBSCRIPTION))
-            stack.enter_context(patch.object(audit.deployment_identity, "deployed_identity", return_value=(2, "a"*40)))
-            stack.enter_context(patch.object(audit.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)))
-            output = stack.enter_context(redirect_stdout(StringIO()))
-            self.assertEqual(0, audit.main(settings))
-            self.assertIn("exchange disabled", output.getvalue())
-            self.assertEqual(1, audit.main(settings | dict(IDENTITY_EXCHANGE_CLIENT_ID="client")))
-            self.assertEqual(1, audit.main(settings | dict(IDENTITY_APPLICATION_ID="../bad")))
-            self.assertEqual(1, audit.main(settings | dict(IDENTITY_ADDITIONAL_APPLICATION_IDS=APP)))
-            self.assertEqual(0, audit.main(settings | dict(IDENTITY_EXCHANGE_CLIENT_ID="client",
-                                                          IDENTITY_EXCHANGE_RESOURCE="https://example.invalid/api")))
-            self.assertIn("exchange inputs configured", output.getvalue())
+    def test_presence_flags_and_actual_settings_are_distinct_from_exact_ci_values(self):
+        for stage in ("prod", "test"):
+            audit.ci_registration_flags(flags(stage, exchange=stage=="test"), stage)
+            with self.assertRaises(audit.Unverified):
+                audit.ci_registration_flags(flags(stage) | dict(READINESS_EXCHANGE_CLIENT_CONFIGURED="true"), stage)
+            with self.assertRaises(audit.Unverified):
+                audit.ci_registration_flags(flags(stage, exchange=stage=="test") | dict(READINESS_PUBLIC_KEY_CONFIGURED="false"), stage)
+        with self.assertRaises(audit.Unverified):
+            audit.ci_registration_flags(flags("test"), "test")
+
+    def test_test_never_reads_notification_and_prod_requires_verified_storage(self):
+        for stage, store_ok in (("test", True), ("prod", False), ("prod", True)):
+            with ExitStack() as stack:
+                mocks = {name: stack.enter_context(patch.object(audit, name)) for name in (
+                    "template", "sender_access", "provider_profile", "provider_assertion", "key_vault_references", "arm_site_and_store")}
+                store = stack.enter_context(patch.object(audit, "notification_store"))
+                if not store_ok:
+                    store.side_effect = audit.Unverified("wrong account")
+                stack.enter_context(patch.object(audit, "actual_registration", return_value={"IDENTITY_APPLICATION_ID": APP,
+                                             "IDENTITY_ADDITIONAL_APPLICATION_IDS": OTHER}))
+                stack.enter_context(patch.object(audit, "app_settings", return_value={"INVOICEMCPOAUTHOPTIONS__ENABLED":"false"}))
+                stack.enter_context(patch.object(audit, "one_identity", return_value=PRINCIPAL))
+                stack.enter_context(patch.object(audit, "selected_subscription", return_value=SUBSCRIPTION))
+                stack.enter_context(patch.object(audit.deployment_identity, "deployed_identity", return_value=(2,"a"*40)))
+                output = stack.enter_context(redirect_stdout(StringIO()))
+                self.assertEqual(0 if store_ok else 1, audit.main(flags(stage, exchange=stage=="test", additional=True)))
+                self.assertNotIn(APP, output.getvalue())
+                if stage=="test":
+                    mocks["sender_access"].assert_not_called()
+                    mocks["template"].assert_not_called()
+                    store.assert_not_called()
+                    self.assertIn("N/A TEST Identity", output.getvalue())
+                elif store_ok:
+                    self.assertEqual([APP, OTHER], [call.args[0] for call in mocks["template"].call_args_list])
+                else:
+                    mocks["template"].assert_not_called()
+
+    def test_notification_account_checks_exact_subscription_and_both_endpoints(self):
+        account = "niobiumnotifystdprod"
+        correct = dict(id=f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-notify-prod/providers/Microsoft.Storage/storageAccounts/{account}",
+                       table=f"https://{account}.table.core.windows.net/", blob=f"https://{account}.blob.core.windows.net/")
+        with patch.object(audit,"azure",return_value=correct) as azure:
+            audit.notification_store("prod", SUBSCRIPTION)
+            self.assertEqual(azure.call_args.args[:3],("storage","account","show"))
+        for bad in (dict(id=correct["id"].replace(SUBSCRIPTION,OTHER)),dict(table="https://wrong.table.core.windows.net"),
+                    dict(blob="https://wrong.blob.core.windows.net")):
+            with patch.object(audit,"azure",return_value=correct|bad), self.assertRaises(audit.Unverified):
+                audit.notification_store("prod",SUBSCRIPTION)
 
     def test_job_uses_current_main_only_and_no_billee_or_fixture_secrets(self):
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/registration-readiness.yml"
         text = workflow.read_text()
         self.assertIn("github.ref == 'refs/heads/main'", text)
-        self.assertIn("environment: ${{ needs.select.outputs.tier }}", text)
+        self.assertIn("name: ${{ needs.select.outputs.tier }}", text)
+        self.assertIn("deployment: false", text)
         self.assertIn("ref: ${{ github.sha }}", text)
         self.assertLess(text.index("data.commit.sha !== context.sha"), text.index("uses: azure/login@"))
         self.assertIn('workflow_run:', text)
@@ -153,6 +196,11 @@ class RegistrationReadinessTests(unittest.TestCase):
         for forbidden in ("MCP_OAUTH_CLIENT_SECRET", "MCP_OAUTH_SIGNING_KEY", "TEST_INVOICE_TOKEN",
                           "secrets.IDENTITY_", "pull_request_target", "azd ", "upload-artifact"):
             self.assertNotIn(forbidden, text)
+        import re
+        self.assertIsNone(re.search(r"\$\{\{\s*vars\.(?:TEST_INVOICE_BILLER|TEST_INVOICE_ID|IDENTITY_[A-Z_]+)\s*\}\}", text))
+        self.assertIn("READINESS_FIXTURE_CONFIGURED", text)
+        self.assertIsNone(re.search(r"\$\{\{\s*secrets\.(?:TEST_INVOICE_BILLER|TEST_INVOICE_ID)\s*\}\}",text))
+        self.assertIn("(secrets.TEST_INVOICE_BILLER != '' && secrets.TEST_INVOICE_ID != '') || (vars.TEST_INVOICE_BILLER != '' && vars.TEST_INVOICE_ID != '')",text)
 
     def test_tier_is_required_before_any_live_operation(self):
         for env in ({}, dict(READINESS_ENVIRONMENT="wrong"), dict(READINESS_ENVIRONMENT="test", READINESS_EXPECTED_COMMIT="notsha")):
@@ -175,6 +223,14 @@ class RegistrationReadinessTests(unittest.TestCase):
         with patch.object(audit, "azure", return_value=[names[0], "ProfileOptions:ProfileServiceHost"]):
             with self.assertRaisesRegex(audit.Unverified, "ambiguous"):
                 audit.app_settings("invoicing", "test")
+        for stale in ("INVOICEIDENTITYBINDINGOPTIONS__BINDINGS__0__BILLERID",
+                      "INVOICEIDENTITYOPTIONS__APPLICATIONS__oops",
+                      "IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__oops",
+                      "INVOICEMCPOAUTHOPTIONS__CLIENTS__0__SECRET"):
+            with patch.object(audit, "azure", return_value=[stale]) as azure:
+                with self.assertRaisesRegex(audit.Unverified, "unknown owned"):
+                    audit.app_settings("invoicing", "test")
+                self.assertEqual(1, azure.call_count)
 
     def test_provider_routes_and_explicit_grants_are_correct_in_both_tiers(self):
         for stage, other in (("test", "prod"), ("prod", "test")):
@@ -221,16 +277,16 @@ class RegistrationReadinessTests(unittest.TestCase):
                 self.assertIn("config/configreferences/appsettings",azure.call_args.args[4])
                 self.assertNotIn("secretName",azure.call_args.args[-1])
             for response in (dict(rows=[],next=None),dict(rows=[row|dict(status="AccessToKeyVaultDenied")],next=None),
-                             dict(rows=[row|dict(vault="wrong")],next=None),dict(rows=[row],next="other")):
+                             dict(rows=[row|dict(vault="wrong")],next=None),dict(rows=[row|dict(id=path.replace(sub,str(uuid4())))],next=None),dict(rows=[row],next="other")):
                 with patch.object(audit,"azure",return_value=response), self.assertRaises(audit.Unverified):
-                    audit.key_vault_references("invoicing",stage,{key})
+                    audit.key_vault_references("invoicing",stage,{key},sub)
 
     def test_fixture_configuration_does_not_read_invoice(self):
         with patch.object(audit,"azure") as azure:
-            audit.fixture_settings({"READINESS_INVOICE_BILLER":APP,"READINESS_INVOICE_ID":"123"})
-            for bad in ("0","-1","9223372036854775808","not-an-invoice"):
+            audit.fixture_settings({"READINESS_FIXTURE_CONFIGURED":"true"})
+            for bad in ("false", "", "raw-private-id", "1"):
                 with self.assertRaises(audit.Unverified):
-                    audit.fixture_settings({"READINESS_INVOICE_BILLER":APP,"READINESS_INVOICE_ID":bad})
+                    audit.fixture_settings({"READINESS_FIXTURE_CONFIGURED":bad})
             azure.assert_not_called()
 
     def test_effective_invoicing_registration_and_exchange_are_verified_not_inferred(self):
@@ -251,6 +307,16 @@ class RegistrationReadinessTests(unittest.TestCase):
                                 IDENTITYSERVICEOPTIONS__ACCESSTOKENISSUER=f"Niobium.Invoicing.Server.{stage.title()}",
                                 NOTIFICATIONQUEUEOPTIONS__FULLYQUALIFIEDNAMESPACE=f"niobiumnotify-sb-{stage}.servicebus.windows.net")
                 audit.deployed_settings(config,stage,settings)
+                derived = audit.actual_registration(stage, settings, flags(stage, exchange=True))
+                self.assertEqual(derived["IDENTITY_APPLICATION_ID"], APP)
+                self.assertEqual(derived["IDENTITY_EXCHANGE_CLIENT_ID"], "client")
+                for bad in (dict(INVOICEIDENTITYOPTIONS__APPLICATIONS__2=OTHER), dict(INVOICEIDENTITYOPTIONS__APPLICATIONS__1=APP),
+                            dict(IDENTITYSERVICEOPTIONS__TOKENEXCHANGECLIENTIDS__1="duplicate"),
+                            dict(IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY="bad")):
+                    with self.assertRaises(audit.Unverified):
+                        audit.actual_registration(stage, settings|bad, flags(stage, exchange=True))
+                with self.assertRaises(audit.Unverified):
+                    audit.actual_registration(stage,settings,flags(stage,exchange=False))
                 for bad in (dict(IDENTITYSERVICEOPTIONS__IDTOKENISSUER="wrong"),dict(PROFILEOPTIONS__PROFILEAPPID=OTHER),
                             dict(INVOICEIDENTITYOPTIONS__EXCHANGERESOURCE="https://other.invalid"),dict(INVOICEIDENTITYOPTIONS__APPLICATIONS__1=OTHER),
                             dict(PROFILEOPTIONS__PROFILESERVICEHOST="https://other.invalid")):
@@ -259,15 +325,13 @@ class RegistrationReadinessTests(unittest.TestCase):
 
     def test_exact_deployed_revision_and_no_stale_health_pass(self):
         head="a"*40
-        env=dict(READINESS_ENVIRONMENT="prod",READINESS_EXPECTED_COMMIT=head,
-                 READINESS_INVOICE_BILLER=APP,READINESS_INVOICE_ID="123",
-                 IDENTITY_APPLICATION_ID=APP,IDENTITY_ASSERTION_ISSUER="issuer",
-                 IDENTITY_ASSERTION_PUBLIC_KEY="-----BEGIN PUBLIC KEY-----\nAQ==\n-----END PUBLIC KEY-----")
+        env=flags() | dict(READINESS_EXPECTED_COMMIT=head)
         for observed,final,expected in (((2,head),(2,head),0),((2,"b"*40),(2,"b"*40),1),((2,head),(2,"b"*40),1)):
             with ExitStack() as stack:
                 for name in ("template","sender_access","deployed_settings","provider_profile","provider_assertion",
-                             "key_vault_references", "arm_site_and_store"):
+                             "key_vault_references", "arm_site_and_store", "notification_store"):
                     stack.enter_context(patch.object(audit,name))
+                stack.enter_context(patch.object(audit,"actual_registration",return_value={"IDENTITY_APPLICATION_ID":APP,"IDENTITY_ADDITIONAL_APPLICATION_IDS":""}))
                 stack.enter_context(patch.object(audit,"app_settings",return_value={"INVOICEMCPOAUTHOPTIONS__ENABLED":"false"}))
                 stack.enter_context(patch.object(audit,"one_identity",return_value=PRINCIPAL))
                 stack.enter_context(patch.object(audit,"selected_subscription",return_value=SUBSCRIPTION))

@@ -15,8 +15,10 @@ unrelated PR). It queries the ordinary environment OIDC identity for bounded bro
 Application Insights aggregates; no application request, storage data-plane business row, queue
 message body or notification is issued.
 
-The summary indicates current broker counts, deployed-identity observation, complete five-minute
-application metric bins, and complete one-minute broker metric coverage. It excludes the most
+The public workflow summary exposes only fixed signal labels, the public deployment revision,
+and complete/incomplete metric coverage. Actual broker counts, processing volumes and queried
+numeric telemetry stay in the tier’s Azure Monitor/Service Bus; follow the private Azure portal
+for the underlying values. A public run never displays or publishes those counts. It excludes the most
 recent ten minutes of application telemetry and five minutes of broker telemetry to allow ingestion.
 Unknown or missing series are reported as unverified rather than filled with zeros. A
 `no_configured_signal_observed` classification is not a health or delivery guarantee. Lack of
@@ -39,7 +41,9 @@ The independent **Invoice incident alert configuration** workflow accepts a tier
 reviewed main, environment account, and exact existing invoice queue. Only two specifically
 owned Azure Monitor metric alert rules may be created or modified; no application or broker
 resource, credentials, delivery path or data-plane state is changed. Existing unexpected alert
-definitions or action groups are not overwritten. The source is `infra/incident-alerts.bicep`.
+definitions or action groups are not overwritten. A disable operation never creates a missing
+rule; an already matching state is a no-op. ARM what-if uses full resource payload semantics for
+Modify/NoChange, projecting only IDs and change kinds before the script receives the result. The source is `infra/incident-alerts.bicep`.
 The rules do not run as part of ordinary deployment.
 
 The two stateful rules use the existing Azure Service Bus namespace and exact
@@ -47,7 +51,7 @@ The two stateful rules use the existing Azure Service Bus namespace and exact
 
 - Maximum dead-lettered message count above zero over five minutes.
 - Minimum active message count above zero **and** total completed messages at most zero over
-  fifteen minutes.
+  fifteen minutes (Azure REST metric name `CompleteMessage`).
 
 They auto-mitigate when the signal clears. The Azure Monitor rule window and any missing-sample
 behavior should be tested in TEST before enablement; the separate aggregate workflow checks
@@ -69,9 +73,9 @@ workflow without an ad hoc CLI. No automatic recovery or notification is implied
 
 This repository and its Actions runs are public. Never put real invoice, operation, biller,
 tenant, notification correlation, recipient, request body, token, or raw telemetry in workflow
-inputs, output, artifacts or commits. A targeted diagnostic with actual identifiers needs an
-approved **private** operator surface (for example an Azure-hosted private diagnostic endpoint
-or a separately authorized private operations repository). Its reports must stay there. It
+inputs, output, artifacts or commits. A targeted diagnostic with actual identifiers uses the proposed
+same-host, authenticated [private-access operations page](operations/invoice-incident-page.md) on the existing tier WebAPI, as agreed in #140.
+It does not require a new repository, a separate website, or a public workflow input. Its reports must stay there. It
 should correlate only the operation's existing ownership, state/ETag/fingerprint, line consistency,
 proven enqueue outcome and the downstream service's own delivery evidence; retain a bounded
 sanitized classification, exact reference, and next responsible service. A public aggregate
