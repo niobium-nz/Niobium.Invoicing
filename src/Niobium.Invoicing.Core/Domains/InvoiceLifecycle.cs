@@ -131,7 +131,7 @@ public partial class InvoiceDomain
             && (lifecycle.RecipientLink == null || NotificationLinkIsEligible(lifecycle, clock.GetUtcNow()));
     }
 
-    private static InvoiceLifecycleSnapshot Lifecycle(Invoice invoice)
+    internal static InvoiceLifecycleSnapshot Lifecycle(Invoice invoice)
     {
         InvoiceLifecycleSnapshot lifecycle;
         try

@@ -1,0 +1,109 @@
+# INACTIVE TEMPLATE: install ONLY in the owner-approved private operator repo.
+# The Invoicing source repository is public. Do not move this into its .github/workflows.
+name: Diagnose one invoice incident (read-only)
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [test, prod]
+        default: test
+        required: true
+      reference:
+        description: "invoiceID@billerGUID or issue-operation-GUID@billerGUID"
+        type: string
+        required: true
+      management_group:
+        description: "Optional management group GUID; otherwise use the environment default"
+        type: string
+        required: false
+permissions:
+  contents: read
+jobs:
+  source:
+    if: github.repository == 'niobium-nz/Niobium.Invoicing.Operations' && github.event.repository.private && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      stage: ${{ steps.release.outputs.stage }}
+      commit: ${{ steps.release.outputs.commit }}
+      package: ${{ steps.package.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: niobium-nz/Niobium.Invoicing
+          ref: refs/heads/main
+          persist-credentials: false
+          fetch-depth: 0
+      - id: release
+        name: Resolve exact deployed public source
+        run: python3 scripts/private-incident-operator.py release
+      - name: Checkout the deployed revision only if reachable from reviewed main
+        env:
+          SELECTED_COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          set -euo pipefail
+          [[ "$SELECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          git merge-base --is-ancestor "$SELECTED_COMMIT" refs/remotes/origin/main
+          git checkout --detach "$SELECTED_COMMIT"
+          test "$(git rev-parse HEAD)" = "$SELECTED_COMMIT"
+          test -f scripts/private-incident-operator.py
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - id: package
+        name: Build exact public source without Azure login
+        run: |
+          set -euo pipefail
+          dotnet restore src/Niobium.Invoicing.Operations/Niobium.Invoicing.Operations.csproj --nologo
+          dotnet publish src/Niobium.Invoicing.Operations/Niobium.Invoicing.Operations.csproj -c Release --no-restore --nologo -o "$RUNNER_TEMP/incident-command/bin"
+          cp scripts/private-incident-operator.py "$RUNNER_TEMP/incident-command/worker.py"
+          tar -C "$RUNNER_TEMP/incident-command" -czf "$RUNNER_TEMP/incident-command.tgz" bin worker.py
+          printf 'sha=%s\n' "$(sha256sum "$RUNNER_TEMP/incident-command.tgz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-incident-command-${{ steps.release.outputs.commit }}
+          path: ${{ runner.temp }}/incident-command.tgz
+          if-no-files-found: error
+          retention-days: 1
+  diagnose:
+    needs: source
+    if: github.repository == 'niobium-nz/Niobium.Invoicing.Operations' && github.event.repository.private && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: ${{ needs.source.outputs.stage }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: private-incident-command-${{ needs.source.outputs.commit }}
+          path: ${{ runner.temp }}/receipt
+      - name: Verify exact package before Azure login
+        env:
+          EXPECTED_SHA: ${{ needs.source.outputs.package }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{64}$ ]]
+          test "$(sha256sum "$RUNNER_TEMP/receipt/incident-command.tgz" | cut -d' ' -f1)" = "$EXPECTED_SHA"
+          mkdir -m 700 "$RUNNER_TEMP/verified-command"
+          tar --extract --gzip --file "$RUNNER_TEMP/receipt/incident-command.tgz" --directory "$RUNNER_TEMP/verified-command" --no-same-owner --no-same-permissions
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - name: Login as the exact same-tier read-only operator
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          allow-no-subscriptions: true
+      - name: Classify one private request without writes
+        env:
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          SELECTED_COMMIT: ${{ needs.source.outputs.commit }}
+          INCIDENT_DEFAULT_MANAGEMENT_GROUP: ${{ vars.INCIDENT_DEFAULT_MANAGEMENT_GROUP }}
+        run: |
+          set -euo pipefail
+          python3 "$RUNNER_TEMP/verified-command/worker.py" invoke --commit "$SELECTED_COMMIT" --executable "$RUNNER_TEMP/verified-command/bin/Niobium.Invoicing.Operations.dll"
+
