@@ -1,0 +1,164 @@
+name: Functions-host local smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      clean_cache:
+        description: Restore from empty isolated NuGet caches and public NuGet.org only
+        type: boolean
+        default: true
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/functions-local-smoke.yml'
+      - 'scripts/local-functions-smoke.py'
+      - 'scripts/test_local_functions_smoke.py'
+      - 'global.json'
+      - 'src/**/*.csproj'
+      - 'src/Niobium.Invoicing.Server/host.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: functions-local-smoke-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Build and exercise the real loopback Functions host
+    # No deployment environment, OIDC identity or repository secrets. A fork cannot
+    # select this repository's manually triggered diagnostic.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      # Pin the verified diagnostic toolchain without changing normal release CI.
+      SDK_VERSION: '10.0.403'
+      DOTNET_INSTALL_DIR: ${{ runner.temp }}/functions-smoke-dotnet
+      FUNCTIONS_VERSION: '4.17.0'
+      FUNCTIONS_LINUX_X64_SHA256: '39a83314502804bcfb70b5a9f280ae9a1afe7fe6a6c33386a05087a2c424ecd3'
+      AZURITE_VERSION: '3.37.0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false'
+      FUNCTIONS_CORE_TOOLS_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_REVISION }}
+          persist-credentials: false
+      - name: Verify exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+          git diff --check
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ env.SDK_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned loopback host tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_dir="$DOTNET_INSTALL_DIR"
+          test "$("$sdk_dir/dotnet" --version)" = "$SDK_VERSION"
+          printf '%s\n' "$sdk_dir" >> "$GITHUB_PATH"
+          asset="Azure.Functions.Cli.linux-x64.${FUNCTIONS_VERSION}.zip"
+          archive="$RUNNER_TEMP/$asset"
+          host_tools="$RUNNER_TEMP/functions-smoke-host"
+          mkdir -p "$host_tools"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/Azure/azure-functions-core-tools/releases/download/${FUNCTIONS_VERSION}/${asset}" \
+            --output "$archive"
+          printf '%s  %s\n' "$FUNCTIONS_LINUX_X64_SHA256" "$archive" | sha256sum --check
+          unzip -q "$archive" -d "$host_tools"
+          chmod +x "$host_tools/func"
+          npm install --prefix "$RUNNER_TEMP/functions-smoke-npm" --no-audit --no-fund "azurite@${AZURITE_VERSION}"
+          printf '%s\n' "$host_tools" "$RUNNER_TEMP/functions-smoke-npm/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Select fresh-cache or standard restore
+        shell: bash
+        env:
+          CLEAN_CACHE: ${{ github.event_name == 'pull_request' || inputs.clean_cache }}
+        run: |
+          set -euo pipefail
+          if [[ "$CLEAN_CACHE" == 'true' ]]; then
+            cache_root="$(mktemp -d "$RUNNER_TEMP/functions-smoke-nuget.XXXXXX")"
+            mkdir -p "$cache_root/packages" "$cache_root/http-cache" "$cache_root/plugin-cache" "$cache_root/scratch" "$cache_root/dotnet/.nuget/NuGet"
+            cat > "$cache_root/dotnet/.nuget/NuGet/NuGet.Config" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <packageSources>
+              <clear />
+              <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+            </packageSources>
+            <fallbackPackageFolders><clear /></fallbackPackageFolders>
+          </configuration>
+          XML
+            {
+              printf 'NUGET_PACKAGES=%s/packages\n' "$cache_root"
+              printf 'NUGET_HTTP_CACHE_PATH=%s/http-cache\n' "$cache_root"
+              printf 'NUGET_PLUGINS_CACHE_PATH=%s/plugin-cache\n' "$cache_root"
+              printf 'NUGET_SCRATCH=%s/scratch\n' "$cache_root"
+              printf 'DOTNET_CLI_HOME=%s/dotnet\n' "$cache_root"
+              printf 'SMOKE_NUGET_CONFIG=%s/dotnet/.nuget/NuGet/NuGet.Config\n' "$cache_root"
+              printf 'SMOKE_CACHE_MODE=isolated-empty\n'
+            } >> "$GITHUB_ENV"
+          else
+            printf 'SMOKE_CACHE_MODE=standard-hosted\n' >> "$GITHUB_ENV"
+          fi
+      - name: Record tool versions and exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(dotnet --version)" = "$SDK_VERSION"
+          test "$(func --version)" = "$FUNCTIONS_VERSION"
+          test "$(azurite --version)" = "$AZURITE_VERSION"
+          {
+            printf '### Loopback Functions diagnostic\n\n'
+            printf '- Source: `%s`\n' "$SOURCE_REVISION"
+            printf '- Restore: %s\n' "$SMOKE_CACHE_MODE"
+            printf '- .NET: %s\n' "$(dotnet --version)"
+            printf '- Functions Core Tools: %s\n' "$(func --version)"
+            printf '- Azurite: %s\n' "$(azurite --version)"
+            printf '- Python: %s\n\n' "$(python3 --version)"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Restore and build the exact Release worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          restore_args=()
+          build_args=()
+          if [[ -n "${SMOKE_NUGET_CONFIG:-}" ]]; then
+            restore_args+=(--configfile "$SMOKE_NUGET_CONFIG" --no-http-cache)
+            build_args+=(-p:RestoreConfigFile="$SMOKE_NUGET_CONFIG")
+          fi
+          deployed_tests=src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj
+          dotnet restore Niobium.Invoicing.slnx --nologo "${restore_args[@]}"
+          dotnet restore "$deployed_tests" --nologo "${restore_args[@]}"
+          dotnet build Niobium.Invoicing.slnx --configuration Release --no-restore --nologo -p:SourceRevisionId="$SOURCE_REVISION" "${build_args[@]}"
+          dotnet build "$deployed_tests" --configuration Release --no-restore --nologo -p:SourceRevisionId="$SOURCE_REVISION" "${build_args[@]}"
+      - name: Verify process cleanup on interrupted/failed startup
+        shell: bash
+        run: python3 -m unittest discover -s scripts -p test_local_functions_smoke.py
+      - name: Exercise synthetic HTTP and MCP cases on loopback
+        id: http_smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Client prints only fixed case labels/statuses, never bodies, tokens or host logs.
+          python3 -u scripts/local-functions-smoke.py "$SOURCE_REVISION" | tee "$RUNNER_TEMP/functions-smoke-cases.txt"
+          printf '\nAll loopback HTTP checks passed.\n' >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/- /' "$RUNNER_TEMP/functions-smoke-cases.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Attach fixed case results
+        uses: actions/upload-artifact@v4
+        if: always() && (steps.http_smoke.outcome == 'success' || steps.http_smoke.outcome == 'failure')
+        with:
+          name: functions-local-smoke-${{ env.SOURCE_REVISION }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/functions-smoke-cases.txt
+          if-no-files-found: error
+          retention-days: 7

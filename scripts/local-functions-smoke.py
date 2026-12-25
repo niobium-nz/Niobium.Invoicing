@@ -213,12 +213,25 @@ def verify_http(port, signing_key):
     expect_status("MCP without the read role", 403, request(port, "POST", "/mcp", tools_list,
                                                         token(signing_key, biller, group)))
     read_tools = {"get_invoice_status", "get_invoice_draft", "preview_invoice_draft"}
-    for roles, expected_tools in (
-        (("invoicing.mcp.read",), read_tools),
-        (("invoicing.mcp.read", "invoicing.mcp.draft"), read_tools | {"create_invoice_draft"}),
-    ):
+    draft_tools = {"create_invoice_draft"}
+    directory_tools = {"list_billees", "get_billee", "list_invoices", "get_invoice", "preview_invoice_issue"}
+    billee_tools = {"create_billee", "update_billee", "disable_billee"}
+    issue_tools = {"issue_invoice"}
+    read, draft, directory, billees, issue = ("invoicing.mcp." + role
+                                             for role in ("read", "draft", "directory", "billees", "issue"))
+    cases = (
+        ("the read role", (read,), read_tools),
+        ("read and draft roles", (read, draft), read_tools | draft_tools),
+        ("read and directory roles", (read, directory), read_tools | directory_tools),
+        ("read and Billee management roles", (read, billees), read_tools | billee_tools),
+        ("read and issue roles", (read, issue), read_tools | issue_tools),
+        ("all five current roles", (read, draft, directory, billees, issue),
+         read_tools | draft_tools | directory_tools | billee_tools | issue_tools),
+        ("a retired management role", (read, "invoicing.mcp.customers"), read_tools),
+    )
+    for description, roles, expected_tools in cases:
         bearer = token(signing_key, biller, group, *roles)
-        label = "MCP discovery with " + ("read and draft roles" if len(roles) == 2 else "the read role")
+        label = "MCP discovery with " + description
         headers, body = expect_status(label, 200, request(port, "POST", "/mcp", tools_list, bearer))
         if headers.get("content-type", "").startswith("text/event-stream"):
             body = next(line[6:] for line in body.splitlines() if line.startswith(b"data: {"))
