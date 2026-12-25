@@ -121,7 +121,9 @@ def summary(env, root, now):
         else:
             rows.append("- Unverified original capture: no fresh capture or guessed deletion.")
     elif status == "none":
-        rows.append("- Bounded prior-run search found no unresolved capture.")
+        rows.append("- No active durable recovery admission; bounded prior-run search found no unresolved historical capture.")
+    elif status == "closed":
+        rows.append("- The durable original admission was completed using exact previously verified cleanup or explicit skipped-capture proof.")
     gate = env.get("AGE_GATE_RESULT")
     if gate:
         rows.append(f"- No-Azure age gate: {outcome(gate)}.")

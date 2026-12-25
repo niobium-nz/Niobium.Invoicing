@@ -31,7 +31,8 @@ on:
       - scripts/test_report_recovery_rehearsal.py
       - scripts/read-recovery-capture.py
       - scripts/test_read_recovery_capture.py
-      - docs/recovery-rehearsal-operations.md
+      - scripts/recovery-state/**
+      - scripts/test-resources.py
 
 permissions: {}
 
@@ -49,15 +50,21 @@ env:
   TEST_RECOVERY_DRILL_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
   RECOVERY_CASE: FullyQualifiedName=Niobium.Invoicing.Deployment.Tests.DeployedInvoiceTests.Deployed_retained_blob_restores_the_committed_invoice_cutoff
   RECOVERY_PROJECT: src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj
+  RECOVERY_ADMISSION_PROJECT: scripts/recovery-state/RecoveryState.csproj
 
 jobs:
   contract:
     name: Verify recovery selection and report contract without Azure
     if: github.repository == 'niobium-nz/Niobium.Invoicing' && (github.event_name != 'schedule' || vars.TEST_RECOVERY_REHEARSAL_ENABLED == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
+    services:
+      azurite:
+        image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+        ports:
+          - 10002:10002
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,19 +73,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
       - run: |
           node --test scripts/recovery-source.test.cjs
           python3 -m unittest discover -s scripts -p 'test_*recovery*.py'
+          dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- --self-test http://127.0.0.1:10002/devstoreaccount1
 
   reconcile-source:
     name: Locate a bounded uncleaned original synthetic capture
     needs: contract
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    environment: test
     permissions:
       contents: read
       actions: read
+      id-token: write
+    env:
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
     outputs:
       status: ${{ steps.pending.outputs.status }}
       runId: ${{ steps.pending.outputs.runId }}
@@ -86,18 +101,65 @@ jobs:
       artifactId: ${{ steps.pending.outputs.artifactId }}
       digest: ${{ steps.pending.outputs.digest }}
       unresolved: ${{ steps.pending.outputs.run }}
+      original: ${{ steps.pending.outputs.original }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/github-script@v8
-        id: pending
+      - name: Require exact reviewed current main before TEST state admission
+        uses: actions/github-script@v8
         with:
           script: |
-            const pending=await require('./scripts/recovery-source.cjs').pendingRecovery({github,context});
+            const {data:main}=await github.rest.repos.getBranch({...context.repo,branch:'main'});
+            if(context.repo.owner+'/'+context.repo.repo!=='niobium-nz/Niobium.Invoicing'||
+               context.ref!=='refs/heads/main'||main.commit.sha!==context.sha)
+              throw new Error('Recovery admission requires the exact reviewed current main.');
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Prepare exact TEST admission storage access only
+        run: python scripts/test-resources.py recovery-admission
+      - name: Read the durable synthetic recovery admission
+        id: durable
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- read
+      - uses: actions/github-script@v8
+        id: pending
+        env:
+          KNOWN_CAPTURE: ${{ steps.durable.outputs.original }}
+        with:
+          script: |
+            const knownCapture=process.env.KNOWN_CAPTURE||'';
+            const isComplete=async key=>{
+              const result=(await exec.getExecOutput('dotnet',
+                ['scripts/recovery-state/bin/Release/net10.0/RecoveryState.dll','completed',key],
+                {silent:true})).stdout.trim();
+              if(!['complete','incomplete'].includes(result))throw new Error('Durable recovery completion unavailable.');
+              return result==='complete';
+            };
+            const pending=await require('./scripts/recovery-source.cjs').pendingRecovery({github,context,
+              knownCapture,currentAttempt:Number(process.env.GITHUB_RUN_ATTEMPT),isComplete});
             for(const [key,value] of Object.entries(pending)) core.setOutput(key,String(value));
-            if(pending.status==='unverified_capture') core.setFailed('A partial or expired capture needs exact original evidence; no new capture is admitted.');
+      - name: Preserve an already detected original before any reconciliation
+        if: (steps.pending.outputs.status == 'pending' || steps.pending.outputs.status == 'unverified_capture') && steps.durable.outputs.original == ''
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ steps.pending.outputs.original }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release --no-build --no-restore -- claim
+      - name: Complete a durable admission with exact prior cleanup or skipped capture proof
+        if: steps.pending.outputs.status == 'closed'
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ steps.pending.outputs.original }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release --no-build --no-restore -- release
+      - name: Signal a retained uncertain capture after persisting its admission
+        if: steps.pending.outputs.status == 'unverified_capture'
+        run: |
+          echo "::error::A partial or expired capture needs exact original evidence; no new capture is admitted."
+          exit 1
 
   reconcile:
     name: Reconcile retained TEST rehearsal fixture
@@ -149,6 +211,10 @@ jobs:
           TEST_RECOVERY_DRILL_INVOICE: ${{ steps.receipt.outputs.invoice }}
           TEST_EXPECTED_COMMIT: ${{ steps.receipt.outputs.commit }}
         run: dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter "$RECOVERY_CASE"
+      - name: Complete the exact durable synthetic recovery admission
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ steps.receipt.outputs.run }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- release
       - name: Record exact successful reconciliation
         env:
           ORIGINAL_CAPTURE_RUN: ${{ steps.receipt.outputs.run }}
@@ -176,7 +242,7 @@ jobs:
     if: |
       always() && needs.contract.result == 'success' &&
       needs.reconcile-source.result == 'success' &&
-      needs.reconcile-source.outputs.status == 'none' &&
+      (needs.reconcile-source.outputs.status == 'none' || needs.reconcile-source.outputs.status == 'closed') &&
       github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_dispatch' || inputs.mode != 'reconcile') &&
       (github.event_name != 'schedule' || github.event.schedule == '47 14 * * 0')
@@ -238,6 +304,10 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Prepare existing TEST fixture access
         run: python scripts/test-resources.py credentials
+      - name: Claim exact durable synthetic recovery admission
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- claim
       - name: Capture a private recovery copy and handoff
         env:
           RECOVERY_COMMIT: ${{ needs.select.outputs.commit }}
@@ -406,6 +476,10 @@ jobs:
           TEST_RECOVERY_DRILL_HANDOFF_DIGEST: ${{ needs.capture.outputs.digest }}
           TEST_RECOVERY_DRILL_INVOICE: ${{ needs.capture.outputs.invoice }}
         run: TEST_EXPECTED_COMMIT="$RECOVERY_COMMIT" dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter "$RECOVERY_CASE"
+      - name: Complete the exact durable synthetic recovery admission
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ needs.capture.outputs.run }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- release
 
   summary:
     name: Report recovery evidence status

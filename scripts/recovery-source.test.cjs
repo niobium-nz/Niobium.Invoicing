@@ -109,7 +109,7 @@ function pending(options={}) {
 }
 test("cancelled original with an exact successful capture receipt is reconciled",async()=>{
   const f=pending();
-  assert.deepEqual(await pendingRecovery(f),{status:"pending",runId:234,attempt:1,artifactId:98,digest:"d".repeat(64),harness:trusted});
+  assert.deepEqual(await pendingRecovery(f),{status:"pending",runId:234,attempt:1,artifactId:98,digest:"d".repeat(64),harness:trusted,original:"234-1"});
 });
 test("a cleaned original attempt or exact later successful reconciliation is not repeated",async()=>{
   assert.deepEqual(await pendingRecovery(pending({cleaned:true})),{status:"none"});
@@ -119,7 +119,7 @@ test("a cleaned original attempt or exact later successful reconciliation is not
 test("only authenticated unexpired original receipt and completed capture and cutoff stages are eligible",async()=>{
   for(const opts of [{artifacts:[]},{artifact:{expired:true}},{artifact:{digest:"bad"}},{artifact:{size_in_bytes:16385}},
     {capture:{steps:[{name:"Capture a private recovery copy and handoff",status:"completed",conclusion:"success"}]}}]){
-    assert.deepEqual(await pendingRecovery(pending(opts)),{status:"unverified_capture",run:"234-1"});
+    assert.deepEqual(await pendingRecovery(pending(opts)),{status:"unverified_capture",run:"234-1",original:"234-1"});
   }
   assert.deepEqual(await pendingRecovery(pending({capture:{steps:[]}})),{status:"none"});
 });
@@ -142,4 +142,41 @@ test("a later rerun cannot hide a previously retained original attempt",async()=
     {name:"Record the verified cutoff time",status:"completed",conclusion:"success"}
   ]}]}});
   assert.equal((await pendingRecovery(f)).attempt,1);
+});
+
+test("durable original cannot silently age out of the bounded history", async()=>{
+  const original=pending({list:[],artifacts:[]});
+  assert.deepEqual(await pendingRecovery({...original,knownCapture:"234-1"}),
+    {status:"unverified_capture",run:"234-1",original:"234-1"});
+  const absent=pending({list:[],run:{head_branch:"feature"}});
+  assert.deepEqual(await pendingRecovery({...absent,knownCapture:"234-1"}),
+    {status:"unverified_capture",run:"234-1",original:"234-1"});
+  const missing=pending({list:[],artifacts:[]});
+  missing.github.rest.actions.getWorkflowRun=async()=>{throw new Error("original no longer available");};
+  assert.equal((await pendingRecovery({...missing,knownCapture:"234-1"})).status,"unverified_capture");
+});
+test("durable terminal proof prevents repeating historical cleanup even if marker aged out",async()=>{
+  const f=pending({list:[],event:"workflow_dispatch",mode:"reconcile",input:"234-1"});
+  assert.deepEqual(await pendingRecovery({...f,isComplete:async key=>key==="234-1"}),{status:"none"});
+  const current=pending({list:[],cleaned:true});
+  assert.deepEqual(await pendingRecovery({...current,knownCapture:"234-1"}),{status:"closed",original:"234-1"});
+});
+test("known durable admission permits retirement only on explicit skipped capture, not missing steps",async()=>{
+  const noCapture=pending({capture:{steps:[]}});
+  assert.equal((await pendingRecovery({...noCapture,knownCapture:"234-1"})).status,"unverified_capture");
+  const skipped=pending({capture:{steps:[
+    {name:"Claim exact durable synthetic recovery admission",status:"completed",conclusion:"success"},
+    {name:"Capture a private recovery copy and handoff",status:"completed",conclusion:"skipped",started_at:"2026-12-23T01:02:00Z"}
+  ]}});
+  assert.deepEqual(await pendingRecovery({...skipped,knownCapture:"234-1"}),{status:"closed",original:"234-1"});
+});
+test("active original takes precedence over a request to rescue unrelated history",async()=>{
+  const f=pending({event:"workflow_dispatch",input:"999-1"});
+  await assert.rejects(pendingRecovery({...f,knownCapture:"234-1"}),/Resolve the existing durable original/);
+  await assert.rejects(pendingRecovery({...f,knownCapture:"bad"}),/Invalid durable/);
+});
+test("a previous completed attempt of the current rerun can be reconciled but never the current active attempt",async()=>{
+  const f=pending({list:[],run:{id:456,run_attempt:1}});
+  assert.equal((await pendingRecovery({...f,knownCapture:"456-1",currentAttempt:2})).status,"pending");
+  assert.equal((await pendingRecovery({...f,knownCapture:"456-1",currentAttempt:1})).status,"unverified_capture");
 });

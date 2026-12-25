@@ -38,8 +38,22 @@ def main():
                "--resource-group", os.environ["AZURE_RESOURCE_GROUP"], "--account-name", storage,
                "--query", "[0].value"), secret=True)
         return
+    if sys.argv[1] == "recovery-admission":
+        # Read only the existing dedicated TEST storage credential, not
+        # signing, Service Bus or application settings for a metadata check.
+        group = os.environ["AZURE_RESOURCE_GROUP"]
+        if (os.environ.get("GITHUB_ACTIONS") != "true" or
+                os.environ.get("GITHUB_REPOSITORY") != "niobium-nz/Niobium.Invoicing" or
+                os.environ.get("GITHUB_REF") != "refs/heads/main" or
+                group != "rg-niobium-invoicing-test" or storage != "niobiuminvoicingstdtest"):
+            raise ValueError("Recovery admission requires exact reviewed hosted TEST storage")
+        export("TEST_ENVIRONMENT", "test")
+        export("TEST_STORAGE_ACCOUNT", storage)
+        export("TEST_STORAGE_KEY", azure("storage", "account", "keys", "list",
+               "--resource-group", group, "--account-name", storage, "--query", "[0].value"), secret=True)
+        return
     if sys.argv[1] != "credentials":
-        raise ValueError("Expected configure or credentials")
+        raise ValueError("Expected configure, credentials or recovery-admission")
     group = os.environ["AZURE_RESOURCE_GROUP"]
     # Read the ARM properties explicitly; az functionapp's model projection can omit defaultHostName.
     resource = ("resource", "show", "--resource-group", group, "--name", function,

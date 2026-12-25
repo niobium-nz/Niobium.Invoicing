@@ -120,25 +120,44 @@ function completedStep(job,name) {
 // Bounded inspection of authenticated historical main-run/attempt evidence.
 // Only a dedicated synthetic capture with its actual receipt may be reconciled.
 // Cancellation before a verified handoff remains unresolved, never guessed.
-async function pendingRecovery({github,context}) {
+async function pendingRecovery({github,context,knownCapture='',currentAttempt=1,isComplete=async()=>false}) {
   const repo=context.repo,full=repo.owner+"/"+repo.repo;
   if(full!==recoveryRepo || context.ref!=="refs/heads/main" || !sha.test(context.sha)||!positive(context.runId))
     throw new Error("Recovery reconciliation requires reviewed main.");
   const {data:main}=await github.rest.repos.getBranch({...repo,branch:"main"});
   if(main.commit.sha!==context.sha)throw new Error("Reviewed main changed during recovery admission.");
   const override=context.eventName==="workflow_dispatch"?context.payload.inputs?.capture_run||"":"";
-  const coordinates=/^([1-9][0-9]{0,15})(?:-([1-9][0-9]{0,5}))?$/.exec(override);
+  const format= /^([1-9][0-9]{0,15})(?:-([1-9][0-9]{0,5}))?$/;
+  const requested=format.exec(override);
+  if(override&&(!requested||!positive(Number(requested[1]))||context.payload.inputs?.mode!=="reconcile"))
+    throw new Error("The optional exact historical capture run or run-attempt is only for cleanup reconciliation.");
+  const known=format.exec(knownCapture);
+  if(knownCapture&&(!known?.[2]||!positive(Number(known?.[1]))))
+    throw new Error("Invalid durable original recovery admission.");
+  if(known&&requested&&(requested[1]!==known[1]||requested[2]&&requested[2]!==known[2]))
+    throw new Error("Resolve the existing durable original capture before selecting another run.");
+  const coordinates=known??requested;
   const originalRun=coordinates?Number(coordinates[1]):null;
   const originalAttempt=coordinates?.[2]?Number(coordinates[2]):null;
-  if(override&&(!positive(originalRun)||context.payload.inputs?.mode!=="reconcile"))
-    throw new Error("The optional exact historical capture run or run-attempt is only for cleanup reconciliation.");
   const {data}=await github.rest.actions.listWorkflowRuns({...repo,workflow_id:"invoice-recovery-rehearsal.yml",branch:"main",status:"completed",per_page:30});
   const runs=data.workflow_runs.filter(run=>run.id!==context.runId&&trustedRecoveryRun(run,full))
     .sort((a,b)=>Date.parse(b.run_started_at??b.created_at)-Date.parse(a.run_started_at??a.created_at));
-  if(override&&!runs.some(run=>run.id===originalRun)) {
-    const {data:run}=await github.rest.actions.getWorkflowRun({...repo,run_id:originalRun});
-    if(!trustedRecoveryRun(run,full)||run.id!==originalRun||run.id===context.runId)
+  if(originalRun&&!runs.some(run=>run.id===originalRun)) {
+    // A rerun can retain a prior completed attempt of its own run ID.
+    // Never inspect or treat the current active attempt as historical.
+    let run;
+    try {
+      if(originalRun===context.runId&&positive(originalAttempt)&&originalAttempt<currentAttempt)
+        ({data:run}=await github.rest.actions.getWorkflowRunAttempt({...repo,run_id:originalRun,attempt_number:originalAttempt}));
+      else if(originalRun!==context.runId)
+        ({data:run}=await github.rest.actions.getWorkflowRun({...repo,run_id:originalRun}));
+    }catch(error){
+      if(!knownCapture)throw error;
+    }
+    if(!run||!trustedRecoveryRun(run,full)||run.id!==originalRun) {
+      if(knownCapture)return {status:"unverified_capture",run:knownCapture,original:knownCapture};
       throw new Error("The historical capture must be a completed reviewed-main recovery run.");
+    }
     runs.push(run);
   }
   const items=[];
@@ -178,7 +197,7 @@ async function pendingRecovery({github,context}) {
   }
   const unresolved=[];
   for(const {run,candidates,all} of items) {
-    if(override&&run.id!==originalRun)continue;
+    if(originalRun&&run.id!==originalRun)continue;
     // Scan up to three most recent original attempts even without a receipt,
     // so a canceled/failed capture cannot silently disappear from admission.
     const recent=Array.from({length:Math.min(3,run.run_attempt)},(_,index)=>run.run_attempt-index);
@@ -186,15 +205,33 @@ async function pendingRecovery({github,context}) {
     const attempts=originalAttempt?[originalAttempt]:[...new Set([...all.map(x=>x.attempt),...recent])].sort((a,b)=>b-a);
     for(const attempt of attempts) {
       const key=run.id+"-"+attempt;
-      if(reconciled.has(key))continue;
+      if((knownCapture===key&&await isComplete(key))||reconciled.has(key)) {
+        if(knownCapture===key)return {status:"closed",original:key};
+        continue;
+      }
       const {data:historical}=await github.rest.actions.getWorkflowRunAttempt({...repo,run_id:run.id,attempt_number:attempt});
       if(!trustedRecoveryRun(historical,full)||historical.id!==run.id||historical.run_attempt!==attempt||historical.head_sha!==run.head_sha)continue;
       const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,{...repo,run_id:run.id,attempt_number:attempt,per_page:100});
-      if(completedJob(jobs,"Reconcile and remove only the proven owned rehearsal fixture")||completedJob(jobs,"Remove the published rehearsal fixture"))continue;
+      if(completedJob(jobs,"Reconcile and remove only the proven owned rehearsal fixture")||completedJob(jobs,"Remove the published rehearsal fixture")) {
+        if(knownCapture===key)return {status:"closed",original:key};
+        continue;
+      }
       const capture=completedJob(jobs,"Capture the owned TEST invoice",false);
-      const attempted=capture?.steps?.some(step=>step.name==="Capture a private recovery copy and handoff"&&
+      const attempted=capture?.steps?.some(step=>step.name==="Capture a private recovery copy and handoff"&&step.conclusion!=="skipped"&&
         (step.started_at||["failure","cancelled","success"].includes(step.conclusion)));
-      if(!attempted)continue; // no capture code ran, no synthetic fixture inferred
+      if(!attempted) {
+        // An established capture admission can be closed without data access
+        // only when the reviewed original capture step was explicitly skipped.
+        // Absence of job/steps is not evidence after runner loss.
+        if(knownCapture===key) {
+          const step=capture?.steps?.find(s=>s.name==="Capture a private recovery copy and handoff");
+          if(completedStep(capture,"Claim exact durable synthetic recovery admission")&&step?.conclusion==="skipped")
+            return {status:"closed",original:key};
+          unresolved.push(key);
+        }
+        continue;
+      }
+      if(knownCapture!==key&&await isComplete(key))continue;
       if(!completedStep(capture,"Capture a private recovery copy and handoff")||!completedStep(capture,"Record the verified cutoff time")) {
         unresolved.push(key);continue;
       }
@@ -203,12 +240,13 @@ async function pendingRecovery({github,context}) {
         unresolved.push(key);continue;
       }
       const {artifact}=matches[0];
-      return {status:"pending",runId:run.id,attempt,artifactId:artifact.id,digest:artifact.digest.slice(7),harness:run.head_sha};
+      return {status:"pending",runId:run.id,attempt,artifactId:artifact.id,digest:artifact.digest.slice(7),harness:run.head_sha,original:key};
     }
   }
   // Runs failing before upload may retain an unverified partial fixture;
   // explicitly distinguish this from a claimed clean reconciliation.
-  if(unresolved.length)return {status:"unverified_capture",run:unresolved[0]};
+  if(unresolved.length)return {status:"unverified_capture",run:unresolved[0],original:unresolved[0]};
+  if(knownCapture)return {status:"unverified_capture",run:knownCapture,original:knownCapture};
   return {status:"none"};
 }
 module.exports={selectRecovery,previousRecovery,pendingRecovery};

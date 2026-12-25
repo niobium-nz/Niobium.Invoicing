@@ -55,14 +55,37 @@ workflows, because an intervening deployment can invalidate exact runtime proof.
 
 ## Repeat, missed-run and interrupted cleanup
 
-At each scheduled or manual main run the workflow first finds prior captures
-that actually ran but did not verify cleanup. It considers the latest 30
-completed reviewed-main workflow runs, available capture artifact and at least
-three most recent attempts per run, and checks exact original run, repository,
-workflow path, ancestry, completed capture/cutoff steps and immutable artifact
-digest. A successful original cleanup or later proven reconciliation prevents
-unnecessary repeats. A failed/cancelled job with a validated cutoff can still
-perform its own guarded cleanup even if the public artifact upload failed.
+Before any fresh synthetic capture, the workflow atomically claims one durable
+admission and an original run/attempt record in the dedicated private
+`TestRecoveryAdmission` table in the existing TEST data account. No new Azure
+role, account or user data store is required. Its only contents are synthetic
+workflow run/attempt metadata, never invoice records or credentials. A second
+original cannot be admitted while one is unresolved. At successful verified
+cleanup the workflow atomically marks that exact attempt complete and clears
+its active pointer in one ETag-conditional table transaction. This survives
+runner loss, missed schedules, arbitrarily old unresolved attempts and
+artifact expiry; an old completed attempt cannot be recaptured or cleaned
+again. Private state is not copied to GitHub. Daily enabled checks read only
+the dedicated admission state using the existing TEST workflow identity and
+storage credential; no application, signing or Service Bus secrets are
+retrieved for this metadata stage. The table is auto-created only on first
+claim, not during an idle read. Do not configure TTL or delete its custody
+records.
+
+The workflow always rechecks an active original even if it is outside the
+recent workflow history; explicit historical overrides cannot bypass an active
+original. A bounded latest-30-completed-reviewed-main/three-recent-attempt scan
+is retained for older captures predating this state and available older receipt
+artifacts; it cannot prove an unlimited pre-adoption history. Before introducing
+the first durable admission, inspect existing rehearsal history; any unknown
+original discovered by the bounded legacy scan is durably claimed before
+further work. Each exact capture checks repository, workflow path, ancestry,
+run/attempt, completed capture/cutoff steps and immutable artifact digest.
+If an admission was written but the reviewed actual capture step was explicitly
+skipped, it can be completed without guessing any private records. Missing job
+or step metadata is uncertainty, not proof of no capture. A failed/cancelled job
+with a validated cutoff can still perform its own guarded cleanup even if the
+public artifact upload failed.
 
 For a retained exact receipt, the same authenticated TEST fixture harness
 reopens its private Blob, validates the original commit, run/attempt, digest,
@@ -70,10 +93,11 @@ ownership, complete rows and ETags, and deletes only that fixture. It can
 resume an interrupted cleanup after a later compatible TEST deployment while
 still checking the exact original scope and real currently healthy TEST host.
 No old binary is deployed, and restore is not attempted across releases.
-A successful later cleanup writes a small synthetic completion receipt; no
-new capture starts in that run. A missing/expired/ambiguous receipt is
-reported as unverified and stops fresh capture instead of guessing that no
-fixture exists. Capture/job cancellation may lose public evidence after a
+A successful later cleanup writes a small public synthetic completion receipt
+in addition to its private durable terminal state; no new capture starts in
+that run. A missing/expired/ambiguous receipt is reported as unverified and
+keeps its durable admission, indefinitely stopping fresh capture instead of
+guessing that no fixture exists. Capture/job cancellation may lose public evidence after a
 private write; that uncertainty is reported explicitly with the original
 run-attempt. No blind deletion, raw evidence export or real data access.
 
@@ -94,7 +118,7 @@ hypothetical 20-minute capture start with 15-minute verification budget
 would yield 35 minutes maximum age on schedule, or 55 minutes after one
 missed start, before scheduler delay. There is no ongoing verified copy
 inventory or independent backup destination yet. The workflow offers scheduled
-weekly synthetic capture/restore and daily bounded cleanup-only reconciliation,
+weekly synthetic capture/restore and daily bounded cleanup-only reconciliation with a durable original admission,
 not the real backup cadence.
 The repeated aged restore (at least 45 minutes per run) and the proposed
 20-minute backup cadence are distinct operations; running the full locked
