@@ -43,8 +43,15 @@ class EnvironmentSettingTests(unittest.TestCase):
     def test_environment_specific_inputs_are_explicit(self):
         allowed = {"secrets.TEST_NOTIFICATION_RECIPIENT", "vars.TEST_INVOICE_BILLER",
                    "vars.TEST_INVOICE_ID", "secrets.TEST_INVOICE_TOKEN"}
+        readiness_presence = "          READINESS_FIXTURE_CONFIGURED: ${{ (secrets.TEST_INVOICE_BILLER != '' && secrets.TEST_INVOICE_ID != '') || (vars.TEST_INVOICE_BILLER != '' && vars.TEST_INVOICE_ID != '') }}"
         for path in GITHUB.glob("workflows/*.yml"):
-            scoped = set(re.findall(r"(?:vars|secrets)\.(?:TEST|PROD)_\w+", path.read_text()))
+            text = path.read_text()
+            if path.name == "registration-readiness.yml":
+                # Only this fixed same-tier Boolean presence expression is allowed:
+                # never project either fixture coordinate into the diagnostic.
+                self.assertEqual(1, text.count(readiness_presence), path)
+                text = text.replace(readiness_presence, "          READINESS_FIXTURE_CONFIGURED: false")
+            scoped = set(re.findall(r"(?:vars|secrets)\.(?:TEST|PROD)_\w+", text))
             self.assertFalse(scoped - allowed, path)
 
     def test_required_settings_fail_before_publish_without_disclosing_values(self):

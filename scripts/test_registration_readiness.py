@@ -183,11 +183,11 @@ class RegistrationReadinessTests(unittest.TestCase):
             with patch.object(audit,"azure",return_value=correct|bad), self.assertRaises(audit.Unverified):
                 audit.notification_store("prod",SUBSCRIPTION)
 
-    def test_job_uses_current_main_only_and_no_billee_or_fixture_secrets(self):
+    def test_job_uses_current_main_only_and_never_projects_billee_or_fixture_values(self):
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/registration-readiness.yml"
         text = workflow.read_text()
         self.assertIn("github.ref == 'refs/heads/main'", text)
-        self.assertIn("environment: ${{ needs.select.outputs.tier }}", text)
+        self.assertIn("    environment:\n      name: ${{ needs.select.outputs.tier }}\n      deployment: false\n", text)
         self.assertIn("ref: ${{ github.sha }}", text)
         self.assertLess(text.index("data.commit.sha !== context.sha"), text.index("uses: azure/login@"))
         self.assertIn('workflow_run:', text)
@@ -197,7 +197,11 @@ class RegistrationReadinessTests(unittest.TestCase):
             self.assertNotIn(forbidden, text)
         import re
         self.assertIsNone(re.search(r"\$\{\{\s*vars\.(?:TEST_INVOICE_BILLER|TEST_INVOICE_ID|IDENTITY_[A-Z_]+)\s*\}\}", text))
-        self.assertIn("READINESS_FIXTURE_CONFIGURED", text)
+        presence = "          READINESS_FIXTURE_CONFIGURED: ${{ (secrets.TEST_INVOICE_BILLER != '' && secrets.TEST_INVOICE_ID != '') || (vars.TEST_INVOICE_BILLER != '' && vars.TEST_INVOICE_ID != '') }}"
+        self.assertEqual(1, text.count(presence))
+        remaining = text.replace(presence, "")
+        for key in ("secrets.TEST_INVOICE_BILLER", "secrets.TEST_INVOICE_ID"):
+            self.assertNotIn(key, remaining)
 
     def test_tier_is_required_before_any_live_operation(self):
         for env in ({}, dict(READINESS_ENVIRONMENT="wrong"), dict(READINESS_ENVIRONMENT="test", READINESS_EXPECTED_COMMIT="notsha")):
