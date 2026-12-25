@@ -103,8 +103,15 @@ class EnvironmentSettingTests(unittest.TestCase):
         identity = {"IDENTITY_" + field for field in (
             "APPLICATION_ID", "ASSERTION_ISSUER", "ASSERTION_PUBLIC_KEY", "EXCHANGE_CLIENT_ID",
             "EXCHANGE_RESOURCE")}
-        for job, names in ((self.test_job, common | identity),
-                           (self.prod, common | {"TEST_INVOICE_TOKEN"})):
+        # The reviewed successor resolves the token privately from the
+        # designated Invoice row and permits the old secret only as fallback.
+        # A token is therefore no longer a required prepublish setting there.
+        prod_names = common if self.activated else common | {"TEST_INVOICE_TOKEN"}
+        if self.activated:
+            self.assertNotIn("REQUIRED_TEST_INVOICE_TOKEN", self.prod)
+            self.assertIn("READONLY_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}", self.prod)
+            self.assertIn("scripts/read-only-fixture.py", self.prod)
+        for job, names in ((self.test_job, common | identity), (self.prod, prod_names)):
             settings = {}
             for name in names:
                 key = "REQUIRED_" + name

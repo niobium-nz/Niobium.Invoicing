@@ -28,15 +28,20 @@ class ReviewedSignedPublisherTests(unittest.TestCase):
                       "REVIEWED_RELEASE_PUBLISHER_SHA":"b"*40,"MCP_OAUTH_CLIENT_SECRET":"fake","APPSETTING_KV_STORAGETABLEOPTIONS__KEY":"fake",
                       "ACTIONS_ID_TOKEN_REQUEST_TOKEN":"fake","ACTIONS_ID_TOKEN_REQUEST_URL":"fake","AZURE_CLIENT_SECRET":"fake","TEST_STORAGE_KEY":"fake",
                       "GITHUB_TOKEN":"fake","GITHUB_ENV":"fake","AZURE_ENV_NAME":"test"}
-            result=delivery.clean_build_environment(original,directory)
-            self.assertNotIn("fake",result.values())
-            self.assertEqual(original["PATH"],result["PATH"])
-            self.assertEqual(original["SourceRevisionId"],result["SourceRevisionId"])
-            self.assertEqual(original["REVIEWED_RELEASE_PUBLISHER_SHA"],result["RELEASE_PUBLISHER_SHA"])
-            self.assertNotEqual(original["HOME"],result["HOME"])
-            self.assertTrue(result["AZURE_CONFIG_DIR"].startswith(directory))
-            self.assertTrue(result["AZD_CONFIG_DIR"].startswith(directory))
-            self.assertFalse(any(key.startswith(("APPSETTING_","ACTIONS_ID_TOKEN_","MCP_OAUTH_","TEST_")) for key in result))
+            original["TESTINGPLATFORM_PIPE_DIRECTORY"]="/synthetic/ambient-pipe"
+            with delivery.clean_build_environment(original,directory) as result:
+                self.assertNotIn("fake",result.values())
+                self.assertEqual(original["PATH"],result["PATH"])
+                self.assertEqual(original["SourceRevisionId"],result["SourceRevisionId"])
+                self.assertEqual(original["REVIEWED_RELEASE_PUBLISHER_SHA"],result["RELEASE_PUBLISHER_SHA"])
+                self.assertNotEqual(original["HOME"],result["HOME"])
+                self.assertTrue(result["AZURE_CONFIG_DIR"].startswith(directory))
+                self.assertTrue(result["AZD_CONFIG_DIR"].startswith(directory))
+                self.assertFalse(any(key.startswith(("APPSETTING_","ACTIONS_ID_TOKEN_","MCP_OAUTH_","TEST_")) for key in result))
+                pipe=Path(result["TESTINGPLATFORM_PIPE_DIRECTORY"])
+                self.assertNotEqual(str(pipe),original["TESTINGPLATFORM_PIPE_DIRECTORY"])
+                self.assertTrue(pipe.is_dir())
+            self.assertFalse(pipe.exists())
 
     def test_default_off_keeps_static_client_policy_exact(self):
         before=delivery.oauth_settings(TEST,DIGEST,REFERENCE)
