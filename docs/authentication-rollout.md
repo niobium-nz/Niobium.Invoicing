@@ -270,6 +270,23 @@ manually disconnect or recreate their plugin.
    client metadata transitions for external customers, or prepare a separately
    compatible staged endpoint for a breaking change. Do not infer tool metadata
    availability from the server's deployment status.
+   The hosted [MCP release compatibility workflow](https://github.com/niobium-nz/Niobium.Invoicing/actions/workflows/mcp-release-compatibility.yml)
+   now compares the exact reviewed baseline and candidate server discovery on
+   relevant pull requests, using the same synthetic SDK instrument on both
+   revisions. It captures actual OAuth scope identifiers, the minimum sufficient
+   grants for each tool, input/output schemas, exact issuer/endpoint identifiers,
+   authorization capabilities and opt-in client-registration profiles. A newly
+   supported registration mode (including a signed CIMD profile when present)
+   requires interoperability review, not automatic revocation.
+   Review the linked JSON report when a breaking or not-provably-compatible
+   change is flagged; description-only and compatible additions require no
+   repeated operator maintenance. For a manual diagnosis, run the workflow on
+   main (previous first-parent release automatically), or provide an explicit
+   ancestor SHA to compare a particular revision. Reports are versioned by
+   source commit, use fictional identities and never contain real client
+   credentials or records. A schema difference does not itself justify revoking
+   OAuth grants; that separately evaluates stored consent against the target
+   client configuration as specified by #134.
 2. **Private custom MCP development.** Verify the exact deployed revision and
    discovery, then open the existing connection in [ChatGPT Plugins](https://chatgpt.com/plugins).
    Refresh its tool metadata and confirm the actual tool names, descriptions,
