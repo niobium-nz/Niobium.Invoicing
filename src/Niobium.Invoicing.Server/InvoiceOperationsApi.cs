@@ -70,7 +70,9 @@ internal static class InvoiceOperationsAuthorization
 
 public static class InvoiceOperationsComposition
 {
-    private sealed class OperationsRegistration { }
+    private sealed class OperationsRegistration
+    {
+    }
 
     public static IServiceCollection AddInvoiceOperations(this IServiceCollection services)
     {

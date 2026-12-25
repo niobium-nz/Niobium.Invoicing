@@ -17,7 +17,9 @@ namespace Niobium.Invoicing;
 /// </summary>
 public static class DependencyModule
 {
-    private sealed class CoreRegistration { }
+    private sealed class CoreRegistration
+    {
+    }
 
     /// <summary>Registers Core once per service collection.</summary>
     public static TBuilder AddCore<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder

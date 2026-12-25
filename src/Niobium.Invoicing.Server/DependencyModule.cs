@@ -25,9 +25,15 @@ namespace Niobium.Invoicing.Server
     /// </summary>
     public static class DependencyModule
     {
-        private sealed class InvoicingRegistration { }
-        private sealed class McpRegistration { }
-        private sealed class QueueTelemetryRegistration { }
+        private sealed class InvoicingRegistration
+        {
+        }
+        private sealed class McpRegistration
+        {
+        }
+        private sealed class QueueTelemetryRegistration
+        {
+        }
 
         /// <summary>
         /// Registers Functions, identity, profile, messaging, table support and Core services.
