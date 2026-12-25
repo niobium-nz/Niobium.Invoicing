@@ -81,7 +81,11 @@ publisher. All release-controller activations also require the exact credential-
 package-only workflow's completed actual package and synthetic provenance upload
 before any Azure-bearing job: the initial admission waits only a bounded period
 for that exact branch/source/attempt and refuses genuine failure, and subsequent
-publisher rechecks authenticate the same successful current attempt again. All imports are from the
+publisher rechecks authenticate the successful current attempt again and record
+its exact public run/attempt ID. Subsequent dedicated preparation branches
+also receive this automatic gate even while their active publisher remains
+unchanged; the very first preparation still uses the predecessor workflow
+and its exact hosted result is checked before native merge. All imports are from the
 pinned main scripts, not candidate code, before the later exact candidate
 publish. The current workflow must otherwise validate both deployed suites
 and native active TEST deployment with normal independent review. The

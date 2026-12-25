@@ -144,6 +144,7 @@ async function verifyReleasePackageProof({github,context,pause=sleep,wait=true})
     if(!exact(current)||current.id!==selected.id||current.run_attempt!==selected.run_attempt||
        current.status!=="completed"||current.conclusion!=="success")
       throw fail("Package-only attempt was superseded.");
+    console.log("Verified exact credential-free package proof run "+selected.id+" attempt "+selected.run_attempt+".");
     return selected.id;
   }
   throw fail("Exact credential-free package proof did not complete in the bounded admission window.");

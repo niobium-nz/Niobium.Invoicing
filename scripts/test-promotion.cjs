@@ -1,6 +1,6 @@
 // Reviewed-main promotion controller. The GitHub App is only used to invoke
 // the normal protected squash merge; it must not have ruleset bypass rights.
-const {testedRun, approvedHead, authenticatePipeline, isDeferredPromotion}=require('./delivery-policy.cjs');
+const {testedRun, currentTestedRun, approvedHead, authenticatePipeline, isDeferredPromotion}=require('./delivery-policy.cjs');
 class ConfirmedStaleCandidate extends Error {}
 const FULL='niobium-nz/Niobium.Invoicing';
 const SHA=/^[a-f0-9]{40}$/;
@@ -125,7 +125,7 @@ function controllerContext(context,workflowRef,trustedSha) {
     throw new Error('Only the immutable reviewed main promotion controller can act.');
 }
 
-async function verifyPromotion({github,context,workflowRef,trustedSha,sha,runId,readHealth,tested=testedRun}) {
+async function verifyPromotion({github,context,workflowRef,trustedSha,sha,runId,readHealth,tested=currentTestedRun}) {
   controllerContext(context,workflowRef,trustedSha);
   if(!SHA.test(sha)||!positive(runId))throw new Error('Exact tested candidate and workflow run required.');
   const repo=context.repo;
@@ -144,7 +144,7 @@ async function verifyPromotion({github,context,workflowRef,trustedSha,sha,runId,
 // Call only using the specifically scoped GitHub App token after the exact
 // built-in-read-token admission. Repeat all checks immediately before normal
 // native merge. No direct ref changes, review writes, or status fabrication.
-async function mergePromotion({github,appGithub,context,workflowRef,trustedSha,sha,runId,readHealth,tested=testedRun}) {
+async function mergePromotion({github,appGithub,context,workflowRef,trustedSha,sha,runId,readHealth,tested=currentTestedRun}) {
   const selected=await verifyPromotion({github,context,workflowRef,trustedSha,sha,runId,readHealth,tested});
   if(selected.status!=='eligible')return selected;
   const repo=context.repo;
@@ -329,7 +329,7 @@ async function resumeDeferredQueue({github,context,trustedSha,readHealth,tested}
   return {status:'no-exact-deferred-ordinary-test'};
 }
 
-async function planPromotion({github,context,workflowRef,trustedSha,readHealth,tested=testedRun}) {
+async function planPromotion({github,context,workflowRef,trustedSha,readHealth,tested=currentTestedRun}) {
   const selected=await selectSignalPr({github,context,workflowRef,trustedSha});
   if(!selected)return {status:'no-signal'};
   const repo=context.repo;
@@ -395,7 +395,7 @@ function rerunPlan(jobs,pr,run) {
     throw new Error('The exact complete reviewed publisher entry job is required to resume.');
   return {status:'rerun-eligible',pr:pr.number,sha:pr.head.sha,runId:run.id,attempt:run.run_attempt,jobId:candidates[0].id};
 }
-async function rerunPromotion({github,appGithub,context,workflowRef,trustedSha,readHealth,tested=testedRun,expected}) {
+async function rerunPromotion({github,appGithub,context,workflowRef,trustedSha,readHealth,tested=currentTestedRun,expected}) {
   const fresh=await planPromotion({github,context,workflowRef,trustedSha,readHealth,tested});
   if(fresh.status!=='rerun-eligible'||!expected||fresh.pr!==expected.pr||fresh.sha!==expected.sha||
      fresh.runId!==expected.runId||fresh.attempt!==expected.attempt||fresh.jobId!==expected.jobId)

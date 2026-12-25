@@ -2,7 +2,7 @@ const test=require("node:test");
 const assert=require("node:assert/strict");
 const {readFileSync,existsSync}=require("node:fs");
 const {join}=require("node:path");
-const {authenticatePipeline,PIPELINE_FILES}=require("./delivery-policy.cjs");
+const {authenticatePipeline,PIPELINE_FILES,testedRun,currentTestedRun}=require("./delivery-policy.cjs");
 const {MANIFEST,REPLACEMENTS,stagingPaths,validateManifest,verifyReleasePackageProof}=require("./reviewed-pipeline-activation.cjs");
 const {authorizePublisher,verifyTestRun,preflightFeaturePush}=require("./test-publisher.cjs");
 
@@ -42,11 +42,15 @@ function fixture(options={}) {
     getBranch:async({branch:requested})=>({data:{commit:{sha:requested==="main"?main:feature}}}),
     getCollaboratorPermissionLevel:async()=>({data:{role_name:"admin"}})
   },actions:{
-    getWorkflowRun:async({run_id})=>({data:run_id===789?{...state.packageRun,...state.packageCurrent}:{id:123,head_sha:feature,event:"push",path:".github/workflows/azure-deploy.yml",
+    getWorkflowRun:async({run_id})=>({data:run_id===789?{...state.packageRun,...state.packageCurrent}:{id:123,run_attempt:1,status:"completed",conclusion:"success",head_sha:feature,event:"push",path:".github/workflows/azure-deploy.yml",
       head_repository:{full_name:full},head_branch:state.branch??branch}}),
     listWorkflowRuns:async()=>{state.packageReads++;return {data:{workflow_runs:state.packageRuns??[state.packageRun]}};},
     getWorkflowRunAttempt:async()=>({data:{...state.packageRun,...state.packageAttempt}}),
-    listJobsForWorkflowRunAttempt:async()=>state.packageJobs??[{name:"Actual Azd package and immutable metadata without cloud credentials",status:"completed",conclusion:"success",steps:state.packageSteps}]
+    listJobsForWorkflowRunAttempt:async({run_id})=>run_id===123?[
+      {name:"Build and local tests",conclusion:"success"},
+      {name:"Deploy test and run integration",conclusion:"success",steps:[{name:"Run deployed integration tests",status:"completed",conclusion:"success"}]},
+      {name:"Verify trusted deployed integration",conclusion:"success",steps:[{name:"Run trusted deployed integration tests at "+main,status:"completed",conclusion:"success"}]}
+    ]:(state.packageJobs??[{name:"Actual Azd package and immutable metadata without cloud credentials",status:"completed",conclusion:"success",steps:state.packageSteps}])
   }},paginate:async(fn,args)=>fn(args)};
   const context={repo:{owner,repo},ref:"refs/heads/"+(state.branch??branch),sha:feature,eventName:"push",actor:"fictional-maintainer",
     runId:123,payload:{after:feature,deleted:false,repository:{full_name:full,fork:false}}};
@@ -55,7 +59,7 @@ function fixture(options={}) {
 const check=f=>authenticatePipeline(f.github,owner,repo,feature,main);
 
 test("ordinary feature exact protected files never inspect a staging manifest",async()=>{
-  const f=fixture({ordinary:true,noManifest:true});
+  const f=fixture({ordinary:true,noManifest:true,branch:"feature/ordinary"});
   assert.equal(await check(f),"active");
   assert.deepEqual(await preflightFeaturePush(f),{admitted:true,reason:"exact-current-feature"});
   assert.equal(f.state.packageReads,0);
@@ -169,6 +173,23 @@ test("package proof pending is bounded and independently revalidated before Azur
   const stale=fixture({packageCurrent:{status:"in_progress",run_attempt:2}});
   await assert.rejects(verifyReleasePackageProof({...stale,wait:false}),/superseded/);
 });
+
+test("subsequent dedicated preparation branch requires exact package proof even while active publisher remains unchanged",async()=>{
+  const f=fixture({ordinary:true,noManifest:true});
+  assert.equal(await check(f),"active");
+  assert.deepEqual(await preflightFeaturePush(f),{admitted:true,reason:"exact-current-feature"});
+  assert.equal(f.state.packageReads,1);
+  f.state.packageRun.conclusion="failure";
+  await assert.rejects(preflightFeaturePush(f),/Exact package-only proof failed/);
+});
+test("current certification and native merge gate recheck latest package proof, historic evidence stays readable",async()=>{
+  const f=fixture();
+  assert.equal((await currentTestedRun(f.github,owner,repo,feature,main,123)).id,123);
+  f.state.packageRun.conclusion="failure";
+  assert.equal((await testedRun(f.github,owner,repo,feature,main,123)).id,123);
+  await assert.rejects(currentTestedRun(f.github,owner,repo,feature,main,123),/Exact package-only proof failed/);
+});
+
 test("exact staged package workflow names its required artifact and cannot use credentials",()=>{
   const source=readFileSync(join(__dirname,"../.github/workflows/release-package-only-contract.yml"),"utf8");
   assert.match(source,/name: Run actual package-only command on this immutable source/);

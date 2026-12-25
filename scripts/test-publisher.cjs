@@ -59,7 +59,7 @@ async function preflightFeaturePush(input) {
   if (!context.ref.startsWith('refs/heads/feature/')) return { admitted: false, reason: 'not-feature' };
   try {
     const mode=await authorizePublisher(input);
-    if(mode!=='active') {
+    if(mode!=='active'||context.ref.startsWith('refs/heads/feature/reviewed-release-')) {
       await verifyReleasePackageProof({...input,wait:true});
       if(await authorizePublisher(input)!==mode)throw new Error('The reviewed activation changed during package proof.');
     }
@@ -74,7 +74,7 @@ async function preflightFeaturePush(input) {
 // actual run and publisher on every runner, including reruns without a review.
 async function verifyTestRun({ github, context, triggeringActor, mode, trustedSha, promotionEnabled=false, promotionActor }) {
   const policy=await authorizePublisher({ github, context, trustedSha, triggeringActor, promotionEnabled, promotionActor });
-  if(policy!=='active') {
+  if(policy!=='active'||context.ref.startsWith('refs/heads/feature/reviewed-release-')) {
     await verifyReleasePackageProof({github,context,wait:false});
     if(await authorizePublisher({github,context, trustedSha, triggeringActor, promotionEnabled, promotionActor})!==policy)
       throw new Error('The reviewed activation changed during package recheck.');

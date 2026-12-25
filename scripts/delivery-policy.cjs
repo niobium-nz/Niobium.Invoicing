@@ -1,6 +1,6 @@
 // Privileged entry point: only the controller loaded from the default branch may publish readiness status.
 const { setTimeout: sleep } = require('node:timers/promises');
-const { activatedPipeline } = require('./reviewed-pipeline-activation.cjs');
+const { activatedPipeline, verifyReleasePackageProof } = require('./reviewed-pipeline-activation.cjs');
 
 const WORKFLOW = 'azure-deploy.yml';
 const WORKFLOW_PATH = `.github/workflows/${WORKFLOW}`;
@@ -140,21 +140,30 @@ async function currentAttempt(github, owner, repo, sha, expected) {
   return data;
 }
 
-async function verifyRun(github, owner, repo, sha, trustedSha, run, pause = sleep) {
+async function verifyRun(github, owner, repo, sha, trustedSha, run, pause = sleep, requireCurrentPackage=false) {
   if (!eligibleRun(run, sha, `${owner}/${repo}`) || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) {
     throw new Error(NO_DEPLOYMENT_EVIDENCE);
   }
-  await authenticatePipeline(github, owner, repo, sha, trustedSha);
+  const mode=await authenticatePipeline(github, owner, repo, sha, trustedSha);
   const verified = await hasDeploymentEvidence(github, owner, repo, run, trustedSha, pause);
   if (!verified) throw new Error(NO_DEPLOYMENT_EVIDENCE);
+  // Current certification/merge gates recheck the exact package attempt. A
+  // historic acceptance reader retains the actual prior deployed evidence.
+  if(requireCurrentPackage&&(mode!=='active'||run.head_branch?.startsWith('feature/reviewed-release-'))) {
+    await verifyReleasePackageProof({github,context:{repo:{owner,repo},sha,ref:'refs/heads/'+run.head_branch},wait:false});
+  }
 }
 
-async function testedRun(github, owner, repo, sha, trustedSha, runId, pause = sleep) {
+async function testedRun(github, owner, repo, sha, trustedSha, runId, pause = sleep, requireCurrentPackage=false) {
   const run = await selectRun(github, owner, repo, sha, runId);
-  await verifyRun(github, owner, repo, sha, trustedSha, run, pause);
+  await verifyRun(github, owner, repo, sha, trustedSha, run, pause, requireCurrentPackage);
   const current = await currentAttempt(github, owner, repo, sha, run);
   if (!eligibleRun(current, sha, `${owner}/${repo}`)) throw new Error(NO_DEPLOYMENT_EVIDENCE);
   return current;
+}
+
+async function currentTestedRun(github, owner, repo, sha, trustedSha, runId, pause=sleep) {
+  return testedRun(github,owner,repo,sha,trustedSha,runId,pause,true);
 }
 
 // This is a pre-merge agent check, never a gate between a merged PR and production.
@@ -167,7 +176,7 @@ async function mergeEligibility({ github, context, pullNumber }) {
   const reviews = await github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number: pullNumber, per_page: 100 });
   if (!approvedHead(reviews, pr.head.sha)) throw new Error('Approval of the current PR head is required.');
   const { data: main } = await github.rest.repos.getBranch({ owner, repo, branch: 'main' });
-  const run = await testedRun(github, owner, repo, pr.head.sha, main.commit.sha);
+  const run = await currentTestedRun(github, owner, repo, pr.head.sha, main.commit.sha);
   const { data: comparison } = await github.rest.repos.compareCommits({ owner, repo, base: main.commit.sha, head: pr.head.sha });
   if (!['ahead', 'identical'].includes(comparison.status)) throw new Error('Update the feature branch from main and repeat deployment/tests.');
   return { pr, run };
@@ -197,7 +206,7 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
   try {
     assertCurrentAttempt(run, expected, sha, `${owner}/${repo}`);
     try {
-      await verifyRun(github, owner, repo, sha, trustedSha, run, pause);
+      await verifyRun(github, owner, repo, sha, trustedSha, run, pause, true);
     } catch (error) {
       failure = error;
     }
@@ -227,4 +236,4 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
   core.notice(`Feature commit is eligible for review: ${current.html_url}`);
 }
 
-module.exports = { isDeferredPromotion, mergeEligibility, readiness, testedRun, eligibleRun, approvedHead, authenticatePipeline, PIPELINE_FILES };
+module.exports = { isDeferredPromotion, mergeEligibility, readiness, testedRun, currentTestedRun, eligibleRun, approvedHead, authenticatePipeline, PIPELINE_FILES };
