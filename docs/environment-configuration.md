@@ -266,39 +266,80 @@ Select `disabled` and redeploy to turn off interactive access. Keep transaction
 cleanup running. [Production deployment](delivery-and-operations.md#production-mcp-oauth)
 · [ChatGPT setup](authentication-rollout.md#production-chatgpt-connection)
 
-### Production registration readiness
+### Environment readiness
 
-Run [Production registration readiness](../.github/workflows/registration-readiness.yml)
-from **Actions** on the current `main` after changing settings. It also runs
-when the reviewed check itself lands on `main`. It uses the existing Azure
-OIDC session and `prod` inputs. No new GitHub settings are needed.
+Open [Environment readiness](../.github/workflows/registration-readiness.yml)
+in **Actions**, choose **Run workflow** on current main and select TEST
+(default) or PROD. No developer computer, local script, sign-in fixture
+or secret entry is needed. A successful authenticated Azure Deployment
+also triggers the matching tier's check: TEST requires the two successful
+deployed suites and exact protected status; PROD requires the successful
+read-only production job and exact merged revision. A supported manual
+current-main redeploy also requires its reviewed-source validation and exact
+tier-specific acceptance job and current attempt. No diagnostic executes the
+triggering feature code. The workflow runs only
+its reviewed current-main diagnostic code, not code or artifacts from
+the triggering feature branch.
 
-1. Check the registration inputs and RSA public key format. Confirm the actual
-   [issuer and matching key](#choosing-the-assertion-settings) with Identity.
-   An absent exchange client and resource mean application exchange is off.
-   This check leaves the MCP access setting alone.
-2. Check that the production Identity Function has its expected managed
-   identity and a direct or inherited Service Bus Data Sender or Data Owner
-   role on Notification's `notifycommand` queue. This reads Azure resource
-   metadata only. A conditional, custom or group grant needs separate review.
-3. For each registered app in configured order, check the
-   [email verification template](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/email-registration.md#production-delivery).
-   Notification uses the **app GUID** as the `Template` partition and
-   `EmailVerification` as the row. The sender, sender name and subject must
-   be present. Keep the code out of the subject. Include both
-   `{{VERIFICATIONCODE}}` and `{{VALIDITYMINUTES}}` in the body under
-   `templates/<app GUID>/<Blob>`. Confirm the sender domain with the email
-   provider separately.
+The check prints a stage, observed source commit/wire version and a
+sanitized summary of independent phases. It verifies the selected Azure
+subscription and tenant, canonical Function hostname bindings and actual
+same-tier Table endpoints before evaluating route settings.
 
-For a failed template check, inspect the resource named in the result.
-A **template row** failure occurs before a body is selected. A **template
-body** failure concerns the file referenced by the row. For a read denial,
-verify access with the Notification operator. Check the storage network
-rules separately if Azure reports a network restriction. A denied or
-unavailable read cannot establish that the template is missing.
-The check never grants access, reads Login or invoice data, signs up a user,
-sends a message or activates OAuth. Successful configuration checks cannot
-prove email delivery or replace the deployment's read-only invoice tests.
+The App Service list-settings API returns the complete settings response
+to Azure CLI; the CLI projects setting names and an allowlist of
+nonsecret values before Python receives them. This is **not** a truly
+metadata-only API or a read-only credential. The job uses the existing
+protected deployment identity for read operations, does not export the
+full configuration or retain secret values in reports, and never runs
+an app-settings mutation or a Key Vault secret retrieval. A genuinely
+metadata-only external configuration attestation would need a separate
+provider-owned allowlisted receipt.
+
+1. Registration inputs, RSA verification public-key format, application
+   groups, exchange client/resource and existing reference-invoice
+   coordinates. It verifies the actual selected tier's app settings against
+   those inputs, never the opposite tier. The existing deployment's separate
+   invoice integration checks prove the fixture's data and token.
+2. The same-tier Profile origin, Table account and SDK override, resource
+   application and actual Invoicing assigned managed identity against
+   Identity's deployed Profile caller policy. The reviewed infrastructure
+   attaches both system-assigned and user-assigned identities. TEST pins
+   its workload client explicitly, while PROD preserves its existing
+   selection; attachment/registry metadata does not prove which token
+   caller PROD uses if that selector is absent. An additional Entra role
+   requirement is reported for the Identity operator to verify. It never
+   reads a Profile row, signs in, or broadens access to satisfy the check.
+3. The provider's configured assertion issuer and public key, when the
+   provider exposes the public key inline. For a Key Vault reference, it
+   verifies reference health; it does not fetch even a public-key secret
+   or claim the metadata proves the underlying signing key pair; that
+   equality is separately labeled unverified. The
+   trusted deployed assertion tests remain independent runtime evidence.
+4. [Key Vault reference resolution](https://learn.microsoft.com/en-us/rest/api/appservice/web-apps/get-app-settings-key-vault-references?view=rest-appservice-2024-11-01)
+   through App Service's ARM status API. Required references must be present,
+   resolved and in the correct tier. Secret values, versions, reference
+   details and signing material are never collected in the report.
+5. The selected Identity Function's direct or inherited unconditional
+   Service Bus Data Sender or Data Owner role on the selected Notification
+   `notifycommand` queue, then each registered application's existing
+   [EmailVerification template](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/email-registration.md#production-delivery).
+   The app GUID selects the `Template` row and referenced body only.
+   It checks the sender, name, safe subject and both
+   `{{VERIFICATIONCODE}}` and `{{VALIDITYMINUTES}}` placeholders without
+   sending mail or publishing a message.
+
+A permission-denied template **row** check is distinct from a **body**
+failure or missing resource. The same applies to Identity/Notification
+metadata and Key Vault reference access. Denied inspection cannot establish
+a missing dependency. If a role is really missing, grant only the
+specified same-tier read permission to the existing deployment identity;
+do not add broader roles just to make the diagnostic pass. The workflow
+does not edit settings or roles. If the running source revision changed
+during inspection, the report explicitly says it is unverified: rerun the
+same workflow for the current release. Read-only metadata and template
+checks do not replace the full tested deployment, verify actual mail
+delivery, or certify every external entitlement.
 
 ## Invoice terminology and dependency mapping
 
