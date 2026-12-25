@@ -11,6 +11,7 @@ on:
       - src/Niobium.Invoicing.Integration.Tests/Cimd*.cs
       - src/Niobium.Invoicing.Integration.Tests/InvoiceMcpOAuthCompositionTests.cs
       - src/Niobium.Invoicing.Integration.Tests/OAuthRetentionStorageTests.cs
+      - src/Niobium.Invoicing.Deployment.Tests/DeployedMcpOAuthTests.cs
 
 permissions:
   contents: read
@@ -35,10 +36,12 @@ jobs:
         with:
           dotnet-version: '10.x.x'
       - name: Build exact source with normal analyzers
-        run: dotnet build Niobium.Invoicing.slnx --configuration Release --nologo
+        run: |
+          dotnet build Niobium.Invoicing.slnx --configuration Release --nologo
+          dotnet build src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --nologo
       - name: Verify all core contracts including isolated mock signed authentication
         run: dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore
       - name: Verify synthetic signed client and legacy composition against loopback storage
         env:
           NIOBIUM_INVOICING_TEST_TABLE_ENDPOINT: 'http://127.0.0.1:10002/devstoreaccount1'
-        run: dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~Cimd|FullyQualifiedName~InvoiceMcpOAuthCompositionTests|FullyQualifiedName~OAuthRetentionStorageTests"
+        run: dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --no-build --no-restore --filter "FullyQualifiedName~OAuthTransactionStorageTests|FullyQualifiedName~InvoiceMcpOAuthCompositionTests|FullyQualifiedName~OAuthTransactionExpiryStoreTests|FullyQualifiedName~Signed_assertion_replay_row_survives_acceptance|FullyQualifiedName~OAuth_retention_removes_only_expired_rows"
