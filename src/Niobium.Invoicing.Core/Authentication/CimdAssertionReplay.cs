@@ -28,6 +28,9 @@ public sealed partial class OAuthTransaction
         return new StorageKey(digest[..2],"assertion-"+digest);
     }
 
+    internal bool IsAssertionReplay(StorageKey key) => Version == ClientAssertionVersion && Shard == key.PartitionKey
+        && HandleDigest == key.RowKey && TransactionData == "1";
+
     internal static OAuthTransaction CaptureAssertionReplay(StorageKey key,DateTimeOffset expiry) => new()
     {
         Shard=key.PartitionKey,
@@ -47,11 +50,17 @@ public sealed partial class OAuthTransactionDomain
             return CimdReplayResult.Repeated;
         DateTimeOffset now=clock.GetUtcNow();
         if (retainUntil<=now || retainUntil>now.AddSeconds(CimdClientAssertionValidator.MaximumLifetimeSeconds+
-                                                         CimdClientAssertionValidator.ClockSkewSeconds))
+                                                         CimdClientAssertionValidator.ReplayRetentionSeconds))
             return CimdReplayResult.Repeated;
         StorageKey key=OAuthTransaction.AssertionReplayKey(clientId,jti);
         try
         {
+            // A captured exact duplicate need not spend the shared admission
+            // budget. This is only a fast rejection: a missing row can never
+            // authorize an assertion; conditional create remains the decision.
+            OAuthTransaction? existing=await repository.RetrieveAsync(key.PartitionKey,key.RowKey,cancellationToken:cancellationToken);
+            if(existing is not null)
+                return existing.IsAssertionReplay(key) ? CimdReplayResult.Repeated : CimdReplayResult.Unavailable;
             // Only authenticated assertions reach this domain. Bound both
             // replay ledger growth and repeated valid-client requests.
             if (!await TryAdmitAsync("cimd-assertion:"+clientId,CimdAssertionReplayStore.MaximumAssertionsPerMinute,cancellationToken))
@@ -71,7 +80,7 @@ public sealed partial class OAuthTransactionDomain
                 return CimdReplayResult.Repeated;
             }
         }
-        catch (Exception error) when (error is RequestFailedException or HttpRequestException or IOException or TimeoutException)
+        catch (Exception error) when (error is RequestFailedException or HttpRequestException or IOException or TimeoutException or InvalidDataException)
         {
             // No retry that could accept an uncertain duplicate after a
             // committed write. Client must mint a new assertion for retry.

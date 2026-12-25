@@ -77,6 +77,7 @@ internal static class ChatGptCimd
             return b[0] is > 0 and < 224 and not 10 and not 127
                 && !(b[0] == 100 && b[1] is >= 64 and <= 127)
                 && !(b[0] == 169 && b[1] == 254)
+                && !(b[0] == 168 && b[1] == 63 && b[2] == 129 && b[3] == 16)
                 && !(b[0] == 172 && b[1] is >= 16 and <= 31)
                 && !(b[0] == 192 && (b[1] == 168 || b[1] == 0 && b[2] is 0 or 2 || b[1] == 88 && b[2] == 99))
                 && !(b[0] == 198 && (b[1] is 18 or 19 || b[1] == 51 && b[2] == 100))
@@ -157,7 +158,7 @@ internal sealed class CimdUnavailableException : Exception
 }
 
 /// <summary>Only validated same-origin public keys; bounded cache and single-flight rollover.</summary>
-internal sealed class CimdPublicKeyCache(HttpClient http, TimeProvider clock) : IDisposable
+internal sealed class CimdPublicKeyCache(HttpClient http, TimeProvider clock, TimeSpan? requestBudget = null) : IDisposable
 {
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan MinimumRefreshInterval = TimeSpan.FromSeconds(10);
@@ -177,6 +178,12 @@ internal sealed class CimdPublicKeyCache(HttpClient http, TimeProvider clock) : 
             return Copy(key);
         snapshot = await GetSnapshotAsync(true, cancellationToken);
         return snapshot.Keys.TryGetValue(kid, out key) ? Copy(key) : null;
+    }
+
+    internal async Task<RSAParameters?> RefreshAfterSignatureMismatchAsync(string kid, CancellationToken cancellationToken)
+    {
+        Snapshot snapshot = await GetSnapshotAsync(true,cancellationToken);
+        return snapshot.Keys.TryGetValue(kid,out RSAParameters key) ? Copy(key) : null;
     }
 
     internal async Task ValidateRegistrationAsync(CancellationToken cancellationToken)
@@ -208,15 +215,26 @@ internal sealed class CimdPublicKeyCache(HttpClient http, TimeProvider clock) : 
             }
             lastAttempt = now;
             lastAttemptRejected = false;
-            var registrationResult = await FetchAsync(ChatGptCimd.ClientId, 32 * 1024, cancellationToken);
+            // HttpClient.Timeout with ResponseHeadersRead does not bound body
+            // streaming. Apply one linked time budget to both requests and all
+            // DNS/connect and body reads while holding the single-flight gate.
+            using CancellationTokenSource refreshTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            TimeSpan budget = requestBudget ?? TimeSpan.FromSeconds(10);
+            if (budget <= TimeSpan.Zero || budget > TimeSpan.FromSeconds(10))
+                throw new InvalidDataException("Unapproved CIMD network budget.");
+            refreshTimeout.CancelAfter(budget);
+            var registrationResult = await FetchAsync(ChatGptCimd.ClientId, 32 * 1024, refreshTimeout.Token);
             using JsonDocument registration = registrationResult.Document;
             ValidateRegistration(registration.RootElement);
-            var jwksResult = await FetchAsync(ChatGptCimd.KeySet, 64 * 1024, cancellationToken);
+            var jwksResult = await FetchAsync(ChatGptCimd.KeySet, 64 * 1024, refreshTimeout.Token);
             using JsonDocument jwks = jwksResult.Document;
-            TimeSpan lifetime = registrationResult.MaximumAge < jwksResult.MaximumAge
-                ? registrationResult.MaximumAge : jwksResult.MaximumAge;
-            Snapshot accepted = new(clock.GetUtcNow() + lifetime, ReadKeys(jwks.RootElement));
-            Volatile.Write(ref current, lifetime > TimeSpan.Zero ? accepted : null);
+            DateTimeOffset expiry = registrationResult.Expires < jwksResult.Expires
+                ? registrationResult.Expires : jwksResult.Expires;
+            bool cacheable = registrationResult.Cacheable && jwksResult.Cacheable;
+            if (cacheable && expiry <= clock.GetUtcNow())
+                throw new HttpRequestException("Client metadata freshness elapsed during retrieval.");
+            Snapshot accepted = new(expiry,ReadKeys(jwks.RootElement));
+            Volatile.Write(ref current, cacheable ? accepted : null);
             return accepted;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -232,7 +250,7 @@ internal sealed class CimdPublicKeyCache(HttpClient http, TimeProvider clock) : 
             Volatile.Write(ref current, null);
             throw new CimdRejectedException();
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or TaskCanceledException)
+        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
         {
             // Transient fetch failure does not revoke existing grants or
             // discard the earlier snapshot; its finite freshness still applies.
@@ -241,15 +259,19 @@ internal sealed class CimdPublicKeyCache(HttpClient http, TimeProvider clock) : 
         finally { gate.Release(); }
     }
 
-    private async Task<(JsonDocument Document, TimeSpan MaximumAge)> FetchAsync(string target, int maximum, CancellationToken cancellationToken)
+    private async Task<(JsonDocument Document, DateTimeOffset Expires, bool Cacheable)> FetchAsync(string target, int maximum, CancellationToken cancellationToken)
     {
         using HttpRequestMessage query = new(HttpMethod.Get, target);
         query.Headers.Accept.ParseAdd("application/json");
         using HttpResponseMessage response = await http.SendAsync(query, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        DateTimeOffset received = clock.GetUtcNow();
         if ((int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests)
             throw new HttpRequestException("CIMD provider temporarily unavailable.");
+        string? mediaType = response.Content.Headers.ContentType?.MediaType;
+        bool json = String.Equals(mediaType,"application/json",StringComparison.OrdinalIgnoreCase) ||
+            target == ChatGptCimd.KeySet && String.Equals(mediaType,"application/jwk-set+json",StringComparison.OrdinalIgnoreCase);
         if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri?.AbsoluteUri != target
-            || !String.Equals(response.Content.Headers.ContentType?.MediaType, "application/json", StringComparison.OrdinalIgnoreCase)
+            || !json
             || response.Content.Headers.ContentLength > maximum)
             throw new InvalidDataException("Unexpected CIMD response.");
         using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -267,7 +289,8 @@ internal sealed class CimdPublicKeyCache(HttpClient http, TimeProvider clock) : 
         maxAge -= response.Headers.Age ?? TimeSpan.Zero;
         if (response.Headers.CacheControl?.NoStore == true || response.Headers.CacheControl?.NoCache == true || maxAge < TimeSpan.Zero)
             maxAge = TimeSpan.Zero;
-        return (CimdJson.Parse(buffer.AsMemory(0,count)), maxAge < Lifetime ? maxAge : Lifetime);
+        TimeSpan bounded = maxAge < Lifetime ? maxAge : Lifetime;
+        return (CimdJson.Parse(buffer.AsMemory(0,count)), received + bounded, bounded > TimeSpan.Zero);
     }
 
     private static void ValidateRegistration(JsonElement registration)
@@ -307,11 +330,18 @@ internal sealed class CimdPublicKeyCache(HttpClient http, TimeProvider clock) : 
             if (CimdJson.StringField(entry,"kty") != "RSA" || CimdJson.StringField(entry,"alg") != ChatGptCimd.Algorithm ||
                 (entry.TryGetProperty("use",out _) && CimdJson.StringField(entry,"use") != "sig"))
                 continue;
+            if (new[] {"d","p","q","dp","dq","qi","oth"}.Any(name=>entry.TryGetProperty(name,out _)) ||
+                entry.TryGetProperty("key_ops",out JsonElement operations) &&
+                (operations.ValueKind != JsonValueKind.Array || operations.GetArrayLength()!=1 ||
+                 operations[0].ValueKind!=JsonValueKind.String || operations[0].GetString()!="verify"))
+                throw new InvalidDataException("Published key does not permit unambiguous public signature verification.");
             RSAParameters key = new()
             {
                 Modulus = CimdJson.DecodeBase64Url(CimdJson.StringField(entry,"n"), 1024),
                 Exponent = CimdJson.DecodeBase64Url(CimdJson.StringField(entry,"e"), 16),
             };
+            if(key.Modulus[0]==0 || key.Exponent[0]==0)
+                throw new InvalidDataException("Noncanonical RSA key parameters.");
             using RSA verifier = RSA.Create();
             verifier.ImportParameters(key);
             if (verifier.KeySize is < 2048 or > 4096)

@@ -19,6 +19,9 @@ internal sealed class CimdClientAssertionValidator(
 {
     internal const int MaximumLifetimeSeconds = 300;
     internal const int ClockSkewSeconds = 30;
+    // Retain through the acceptance skew, two replicas' maximum assumed
+    // 30-second clock errors and a further cleanup/scheduling margin.
+    internal const int ReplayRetentionSeconds = 120;
     // Limited to the isolated TEST authority until actual interoperability and
     // the reviewed production configuration are explicitly accepted.
     internal const string TestIssuer = "https://test.api.invoicing.niobium.co.nz";
@@ -53,7 +56,7 @@ internal sealed class CimdClientAssertionValidator(
                 !AcceptAudience(p,target) || !IsValidJti(jti) || !TryNumericDate(p,"exp",out long expiry) ||
                 expiry <= now - ClockSkewSeconds || expiry > now + MaximumLifetimeSeconds ||
                 p.TryGetProperty("iat",out _) && (!TryNumericDate(p,"iat",out long issued) ||
-                    issued < now - MaximumLifetimeSeconds || issued > now + ClockSkewSeconds || issued > expiry) ||
+                    issued < now - MaximumLifetimeSeconds || issued > now + ClockSkewSeconds || issued > expiry || expiry-issued > MaximumLifetimeSeconds) ||
                 p.TryGetProperty("nbf",out _) && (!TryNumericDate(p,"nbf",out long notBefore) ||
                     notBefore > now + ClockSkewSeconds || notBefore > expiry))
                 return CimdAssertionResult.InvalidClient;
@@ -63,18 +66,23 @@ internal sealed class CimdClientAssertionValidator(
             RSAParameters? publicKey = await keys.GetKeyAsync(kid,cancellationToken);
             if (publicKey is not { } key)
                 return CimdAssertionResult.InvalidClient;
-            using RSA verifier = RSA.Create();
-            verifier.ImportParameters(key);
-            if (!verifier.VerifyData(Encoding.ASCII.GetBytes(parts[0]+"."+parts[1]),signature,
-                                     HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1))
-                return CimdAssertionResult.InvalidClient;
+            byte[] signingInput = Encoding.ASCII.GetBytes(parts[0]+"."+parts[1]);
+            if (!Verify(key,signingInput,signature))
+            {
+                // Key operators should change kid on rollover, but permit a
+                // bounded refresh even for same-kid replacement. The cache's
+                // global single-flight/minimum interval limits attacker fetches.
+                RSAParameters? refreshed = await keys.RefreshAfterSignatureMismatchAsync(kid,cancellationToken);
+                if (refreshed is not { } next || !Verify(next,signingInput,signature))
+                    return CimdAssertionResult.InvalidClient;
+            }
 
             // Recalculate wall time after bounded network discovery. Even a
             // previously valid claim cannot become an expired admitted row.
             if (expiry <= time.GetUtcNow().ToUnixTimeSeconds() - ClockSkewSeconds)
                 return CimdAssertionResult.InvalidClient;
             CimdReplayResult consumed = await replay.ConsumeAsync(clientId,jti!,
-                DateTimeOffset.FromUnixTimeSeconds(expiry+ClockSkewSeconds),cancellationToken);
+                DateTimeOffset.FromUnixTimeSeconds(expiry+ReplayRetentionSeconds),cancellationToken);
             return consumed switch
             {
                 CimdReplayResult.Consumed => CimdAssertionResult.Valid,
@@ -95,6 +103,13 @@ internal sealed class CimdClientAssertionValidator(
         {
             return CimdAssertionResult.InvalidClient;
         }
+    }
+
+    private static bool Verify(RSAParameters key, byte[] input, byte[] signature)
+    {
+        using RSA verifier=RSA.Create();
+        verifier.ImportParameters(key);
+        return verifier.VerifyData(input,signature,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
     }
 
     private static bool TryNumericDate(JsonElement value,string name,out long date)

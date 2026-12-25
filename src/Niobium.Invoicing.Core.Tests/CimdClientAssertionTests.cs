@@ -109,7 +109,7 @@ public sealed class CimdClientAssertionTests
         Assert.AreEqual(CimdAssertionResult.InvalidClient,await validator.ValidateAsync(ChatGptCimd.ClientId,ChatGptCimd.AssertionType,
             assertion,CimdAssertionEndpoint.Revoke,default));
         Assert.HasCount(1,replay.Seen);
-        Assert.AreEqual(clock.GetUtcNow().AddSeconds(150),replay.Seen["one"]);
+        Assert.AreEqual(clock.GetUtcNow().AddSeconds(240),replay.Seen["one"]);
         Assert.AreEqual(CimdAssertionResult.InvalidClient,await validator.ValidateAsync(ChatGptCimd.ClientId,null,null,CimdAssertionEndpoint.Token,default));
         Assert.AreEqual(CimdAssertionResult.InvalidClient,await validator.ValidateAsync("https://private.example.invalid",ChatGptCimd.AssertionType,
             assertion,CimdAssertionEndpoint.Token,default));
@@ -140,6 +140,7 @@ public sealed class CimdClientAssertionTests
             x=>x["exp"]=now-31,
             x=>x["exp"]=now+301,
             x=>x["iat"]=now+31,
+            x=>x["iat"]=now-181,
             x=>x["nbf"]=now+31,
             x=>x.Remove("jti"),
             x=>x["jti"]="space not accepted",
@@ -219,7 +220,7 @@ public sealed class CimdClientAssertionTests
     public void Reject_local_and_special_use_addresses_and_accept_ordinary_public_dns_results()
     {
         foreach(string invalid in new[]{"0.0.0.0","127.0.0.1","10.0.0.1","172.16.1.1","192.168.0.1",
-            "169.254.169.254","100.64.0.1","192.0.2.2","198.18.0.1","198.51.100.1","203.0.113.1","224.0.0.1",
+            "169.254.169.254","168.63.129.16","100.64.0.1","192.0.2.2","198.18.0.1","198.51.100.1","203.0.113.1","224.0.0.1",
             "::","::1","::ffff:127.0.0.1","fc00::1","fe80::1","ff02::1","2001:db8::1","2002::1"})
             Assert.IsFalse(ChatGptCimd.IsPublicAddress(IPAddress.Parse(invalid)),invalid);
         foreach(string valid in new[]{"1.1.1.1","8.8.8.8","2606:4700:4700::1111"})
