@@ -5,7 +5,7 @@ on:
   # docs-only/head-only changes. Unrelated normal application pushes use the
   # real publisher's package verification rather than a duplicate full build.
   push:
-    branches: ['wip/inv-final-release-stage-proof']
+    branches: ['wip/inv-final-release-active-proof']
   workflow_dispatch:
 
 permissions:

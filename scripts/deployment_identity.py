@@ -1,5 +1,6 @@
 """Project registered applications and optional MCP client policy, never individual billers."""
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -13,12 +14,17 @@ from urllib.parse import urlsplit
 from urllib import request, error
 from uuid import UUID
 
+from release_custody import AzureCustody, create_manifest, write_receipt
+
 HOSTS = {"test": "test.api.invoicing.niobium.co.nz", "prod": "api.invoicing.niobium.co.nz"}
 READ = "invoicing.mcp.read"
 SCOPES = {"read": READ, "read-draft": READ + " invoicing.mcp.draft"}
 WORKFLOW_PERMISSIONS = ("directory", "customers", "billees", "issue")
 WORKFLOW_SETTING = "MCP_OAUTH_WORKFLOW_PERMISSIONS"
 KEY_NAME = "INVOICEMCPOAUTHOPTIONS--SIGNINGKEY"
+SIGNED_SETTING = "MCP_OAUTH_TEST_SIGNED_CHATGPT"
+SIGNED_CLIENT = "https://chatgpt.com/oauth/client.json"
+SIGNED_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
 
 
 def require(name, valid):
@@ -71,11 +77,22 @@ def workflow_permissions(env):
     return ",".join(value for value in WORKFLOW_PERMISSIONS if value in values)
 
 
+def signed_client_enabled(env):
+    """Explicit TEST-only compatible additional client; never infer it from the static credential."""
+    raw = env.get(SIGNED_SETTING, "") or "false"
+    require(SIGNED_SETTING, raw in ("false", "true"))
+    if raw == "true":
+        require("isolated signed ChatGPT TEST registration", env.get("AZURE_ENV_NAME") == "test"
+                and access(env) in SCOPES and reviewed_version(env) == 2)
+    return raw
+
+
 def user_settings(env):
     stage = env["AZURE_ENV_NAME"]
     require("CUSTOM_DOMAIN_NAME", stage in HOSTS and env["CUSTOM_DOMAIN_NAME"] == HOSTS[stage])
     mode = access(env)
     workflow_permissions(env)
+    signed_client_enabled(env)
     settings = {"APPSETTING_BILLINGOPTIONS__GETINVOICEENDPOINT": "https://" + HOSTS[stage]}
     client, resource = env.get("IDENTITY_EXCHANGE_CLIENT_ID", ""), env.get("IDENTITY_EXCHANGE_RESOURCE", "")
     if stage == "test" or client or resource:
@@ -134,6 +151,7 @@ def digest(env):
 def oauth_settings(env, client_digest, key_reference):
     mode = access(env)
     workflow = workflow_permissions(env)
+    signed = signed_client_enabled(env)
     if mode == "disabled":
         return {}
     require("MCP client digest", re.fullmatch("[a-f0-9]{64}", client_digest))
@@ -149,6 +167,9 @@ def oauth_settings(env, client_digest, key_reference):
                "CLIENTS__0__CLIENTID": env["MCP_OAUTH_CLIENT_ID"], "CLIENTS__0__TYPE": "Confidential",
                "CLIENTS__0__REDIRECTURIS__0": env["MCP_OAUTH_CALLBACK"],
                "CLIENTS__0__CLIENTSECRETSHA256": client_digest, "CLIENTS__0__ALLOWEDSCOPES": scopes}
+    if signed == "true":
+        options.update({"CLIENTS__1__CLIENTID": SIGNED_CLIENT, "CLIENTS__1__TYPE": "ChatGptClientMetadataDocument",
+                        "CLIENTS__1__REDIRECTURIS__0": SIGNED_CALLBACK, "CLIENTS__1__ALLOWEDSCOPES": READ})
     return {prefix + key: value for key, value in options.items()}
 
 
@@ -439,14 +460,72 @@ def require_legacy_predecessor(env):
             fence_settings(env).get(FENCE, "").lower() != "true")
 
 
+def observed_package_identity(stage):
+    code, health = public_response(stage, "/health")
+    if code!=200 or not isinstance(health,dict) or health.get("status")!="ready":
+        return None
+    return (health.get("commit"),health.get("releaseRun"),health.get("releaseAttempt"),health.get("releasePublisher"))
+
+
+def verify_release_item_layout(env, manifest):
+    # Only this reviewed nonsecret layout flag is returned from the CLI's
+    # app-settings response. The Azure list call itself reads settings; never
+    # print them or claim this is a credential-free metadata API.
+    flag="BillingOptions__UseBillerScopedItemsForNewInvoices"
+    query=f"[?name=='{flag}'].{{name:name,value:value}}"
+    try:
+        rows=json.loads(app_settings_command(env,"list","--query",query,"--output","json"))
+        expected="true" if manifest.itemLayout=="biller-scoped-write" else "false"
+        require("reviewed invoice item writer mode",len(rows)==1 and rows[0]["name"]==flag and
+                rows[0]["value"].lower()==expected)
+    except (TypeError,KeyError,ValueError,AttributeError):
+        raise SystemExit("Invalid invoice item writer mode readback.") from None
+
+
+@contextmanager
+def clean_build_environment(env, directory):
+    # Local package and prepackage hook do not provision or deploy. Inherit only
+    # public toolchain locations and immutable assembly provenance; never give
+    # a build application settings, Key Vault values, OAuth/fixture credentials,
+    # GitHub OIDC request tokens, or the authorized Azure CLI/azd home.
+    allowed={"PATH","DOTNET_ROOT","DOTNET_ROOT_X64","DOTNET_INSTALL_DIR","NUGET_PACKAGES","LANG","LC_ALL","LC_CTYPE",
+             "SYSTEMROOT","SSL_CERT_FILE","REQUESTS_CA_BUNDLE","RUNNER_TOOL_CACHE","GITHUB_WORKSPACE",
+             "SourceRevisionId","GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT","BUILD_BUILDNUMBER","AZURE_ENV_NAME"}
+    result={name:value for name,value in env.items() if name in allowed}
+    if "NUGET_PACKAGES" not in result and env.get("HOME"):
+        result["NUGET_PACKAGES"]=str(Path(env["HOME"])/".nuget/packages")
+    root=Path(directory)/"build-home"
+    root.mkdir(mode=0o700)
+    for folder in ("azure","azd","dotnet","tmp"):
+        (root/folder).mkdir(mode=0o700)
+    result.update(HOME=str(root),USERPROFILE=str(root),AZURE_CONFIG_DIR=str(root/"azure"),AZD_CONFIG_DIR=str(root/"azd"),
+                  DOTNET_CLI_HOME=str(root/"dotnet"),TMPDIR=str(root/"tmp"),RUNNER_TEMP=str(root/"tmp"),
+                  DOTNET_CLI_TELEMETRY_OPTOUT="1",DOTNET_NOLOGO="1",RELEASE_PUBLISHER_SHA=env["REVIEWED_RELEASE_PUBLISHER_SHA"])
+    # Microsoft.Testing.Platform uses a Unix-domain socket for each test
+    # worker. The isolated RUNNER_TEMP/build-home path can exceed the native
+    # 103-byte socket limit. Keep only that pipe path separately short/private;
+    # never inherit a developer's pipe directory or relax the isolated homes.
+    with tempfile.TemporaryDirectory(prefix="ivp-", dir="/tmp" if os.name == "posix" else None) as pipes:
+        if os.name == "posix":
+            require("short private testing-platform pipe path",
+                    len(os.fsencode(Path(pipes) / ("0" * 32))) <= 103)
+        result["TESTINGPLATFORM_PIPE_DIRECTORY"] = pipes
+        yield result
+
+
 def publish(env):
     stage, _ = deployment_target(env)
     version = reviewed_version(env, publishing=True)
     settings = user_settings(env)
     if stage == "test":
         require("reviewed TEST policy", env.get("REVIEWED_OAUTH_ACCESS") == access(env)
-                and env.get("REVIEWED_OAUTH_WORKFLOW_PERMISSIONS", "") == workflow_permissions(env))
+                and env.get("REVIEWED_OAUTH_WORKFLOW_PERMISSIONS", "") == workflow_permissions(env)
+                and env.get("REVIEWED_OAUTH_TEST_SIGNED_CHATGPT", "false") == signed_client_enabled(env))
     expected_commit = env.get("SourceRevisionId", "")
+    capture_policy = env.get("CAPTURE_RELEASE_OAUTH_POLICY") == "true"
+    if capture_policy:
+        require("reviewed manual OAuth reconciliation context", env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+                and env.get("GITHUB_REF") == "refs/heads/main" and version == 2 and access(env) in SCOPES)
     if version == 1:
         require_legacy_predecessor(env)
     if version == 2:
@@ -459,37 +538,64 @@ def publish(env):
         hashed, reference = env.get("REVIEWED_CLIENT_DIGEST", ""), env.get("REVIEWED_KEY_REFERENCE", "")
     settings.update(oauth_settings(env, hashed, reference))
     environment = {name: value for name, value in env.items() if not name.startswith(("MCP_OAUTH_", "REVIEWED_", "TEST_"))}
-    subprocess.run(["azd", "package", "--no-prompt"], check=True, env=environment | settings)
-    cutover = False
-    if version == 1:
-        require_legacy_predecessor(env)
-    if version == 2:
-        observed = deployed_identity(stage)
-        require("existing deployed wire version", observed is not None)
-        if observed[0] == 1:
-            establish_fence(env)
-            guard_billee_cutover(env)
-            cutover = True
-        elif fence_settings(env).get(FENCE, "").lower() == "true":
-            # A failed prior activation may leave the new binary behind its fence.
-            # Keep both gates closed until this exact revision is verified.
-            require("existing MCP fence", fence_closed(env))
-            cutover = True
-    staged = dict(settings)
-    if cutover:
-        staged["APPSETTING_" + FENCE] = "true"
-        staged["APPSETTING_" + OAUTH_ENABLED] = "false"
-    for command in (["provision", "--no-state"], ["deploy"]):
-        subprocess.run(["azd", *command, "--no-prompt"], check=True, env=environment | staged)
-        if command[0] == "provision":
-            reconcile_authorization(env, staged)
-            if cutover:
-                await_evidence(lambda: fence_closed(env), "MCP fence retained through provisioning")
-    if cutover:
-        restore_fence(env, settings, expected_commit)
-    elif version == 2:
-        await_evidence(lambda: deployed_identity(stage) == (2, expected_commit),
-                       "exact deployed wire version", seconds=600)
+    require("exact release publisher", bool(re.fullmatch("[a-f0-9]{40}", env.get("REVIEWED_RELEASE_PUBLISHER_SHA", ""))))
+    with tempfile.TemporaryDirectory(prefix="release-package-", dir=env["RUNNER_TEMP"]) as directory:
+        package = Path(directory) / "niobiuminvoicing.zip"
+        with clean_build_environment(env, directory) as build_environment:
+            subprocess.run(["azd", "package", "niobiuminvoicing", "--output-path", str(package), "--no-prompt"],
+                           check=True, env=build_environment)
+        manifest = create_manifest(package, env, version)
+        cutover = False
+        if version == 1:
+            require_legacy_predecessor(env)
+        if version == 2:
+            observed = deployed_identity(stage)
+            require("existing deployed wire version", observed is not None)
+            if observed[0] == 1:
+                establish_fence(env)
+                guard_billee_cutover(env)
+                cutover = True
+            elif fence_settings(env).get(FENCE, "").lower() == "true":
+                # A failed prior activation may leave the new binary behind its fence.
+                # Keep both gates closed until this exact revision is verified.
+                require("existing MCP fence", fence_closed(env))
+                cutover = True
+        staged = dict(settings)
+        if cutover:
+            staged["APPSETTING_" + FENCE] = "true"
+            staged["APPSETTING_" + OAUTH_ENABLED] = "false"
+        subprocess.run(["azd", "provision", "--no-state", "--no-prompt"], check=True, env=environment | staged)
+        reconcile_authorization(env, staged)
+        if cutover:
+            await_evidence(lambda: fence_closed(env), "MCP fence retained through provisioning")
+        verify_release_item_layout(env, manifest)
+        # The active Flex deployment container is verified distinct. Preserve and
+        # independently re-read these exact ZIP bytes before publishing them.
+        custody = AzureCustody(stage, env)
+        custody.retain(manifest, package)
+        # Preserve the digest receipt even if the following publish/health
+        # step fails. It identifies a *retained* artifact, not an accepted
+        # release; the original run's required acceptance is separate.
+        write_receipt(manifest, env)
+        manifest.verify_file(package)
+        subprocess.run(["azd", "deploy", "niobiuminvoicing", "--from-package", str(package), "--no-prompt"],
+                       check=True, env=environment | staged)
+        manifest.verify_file(package)
+        if cutover:
+            restore_fence(env, settings, expected_commit)
+        elif version == 2:
+            await_evidence(lambda: deployed_identity(stage) == (2, expected_commit),
+                           "exact deployed wire version", seconds=600)
+        verify_release_item_layout(env, manifest)
+        await_evidence(lambda: observed_package_identity(stage)==(
+            manifest.source,str(manifest.run),str(manifest.attempt),manifest.publisher),
+            "exact deployed immutable package identity", seconds=600)
+        if capture_policy:
+            # The manual workflow will still run its normal TEST/PROD verification
+            # before the separate optional reconciliation step. No raw key in outputs.
+            require("resolved deployed OAuth client and reference", bool(hashed) and bool(reference))
+            with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                output.write(f"reconciliation-digest={hashed}\nreconciliation-reference={reference}\n")
 
 
 if __name__ == "__main__":
@@ -497,7 +603,8 @@ if __name__ == "__main__":
         hashed, reference = prepare(os.environ)
         with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
             outputs.write(f"access={access(os.environ)}\ndigest={hashed}\nreference={reference}\n"
-                          f"workflow-permissions={workflow_permissions(os.environ)}\n")
+                          f"workflow-permissions={workflow_permissions(os.environ)}\n"
+                          f"signed-chatgpt={signed_client_enabled(os.environ)}\n")
     elif sys.argv[1:] == ["publish"]:
         publish(os.environ)
     else:
