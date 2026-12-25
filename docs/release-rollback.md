@@ -45,7 +45,8 @@ The ordinary prepackage and package-producing dotnet children must both run.
 An instrumented dotnet wrapper records only command classes and booleans
 proving that prohibited settings, fictional dev coordinates and fictional
 secret sentinels did not reach those children. The real ZIP must pass the
-same structural/PE metadata and digest verification as custody. Reusing that
+same structural/PE metadata and digest verification as custody, using the
+publisher's exact source wire manifest and recording actual SDK/Azd versions. Reusing that
 ZIP with a different attempt must fail. Upload only the bounded synthetic
 proof metadata, not any ZIP or credentials. The successful proof must identify the
 exact candidate source and publisher path. Before initial activation, keep preparation and activation candidate branches

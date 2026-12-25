@@ -113,10 +113,11 @@ def main():
         require(evidence.is_file() and evidence.stat().st_size <= 256*1024, "Missing bounded actual child proof")
         observed = [json.loads(row) for row in evidence.read_text().splitlines()]
         validate_observed(observed)
-        manifest = create_manifest(package, coordinates, 2)
+        wire = module.manifest_version()
+        manifest = create_manifest(package, coordinates, wire)
         wrong = coordinates | {"GITHUB_RUN_ATTEMPT": str(int(coordinates["GITHUB_RUN_ATTEMPT"])+1)}
         try:
-            create_manifest(package, wrong, 2)
+            create_manifest(package, wrong, wire)
         except CustodyError as error:
             require(str(error) == "worker immutable assembly metadata differs from selected release",
                     "Wrong-attempt test failed for an unrelated reason")
@@ -125,8 +126,10 @@ def main():
         manifest.verify_file(package)
         version = subprocess.check_output([real_azd, "version"], env=clean, text=True, timeout=30).strip()
         require(len(version) <= 512, "Unexpected Azd version response")
+        sdk = subprocess.check_output([real_dotnet, "--version"], env=clean, text=True, timeout=30).strip()
+        require(bool(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", sdk)), "Unexpected .NET SDK version response")
         report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text(json.dumps({"source": source, "publisherPath": str(publisher_path), "azdVersion": version,
+        report.write_text(json.dumps({"source": source, "publisherPath": str(publisher_path), "azdVersion": version, "dotnetVersion": sdk,
                                       "syntheticManifest": json.loads(manifest.serialized()),
                                       "observedLocalTestAndPublish": True,
                                       "fictionalSecretsOrDeveloperSettingsInherited": False,
