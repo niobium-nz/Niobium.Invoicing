@@ -33,7 +33,7 @@ class ProcessCleanupTests(unittest.TestCase):
             with patch.object(smoke, "termination_signal", None):
                 with self.assertRaises(SystemExit) as interrupted:
                     with smoke.run_process(command, Path(temporary), {}, "host.log") as process:
-                        smoke.request_termination(signal.SIGTERM)
+                        smoke.request_termination(signal.SIGTERM, None)
                         smoke.check_for_termination()
                 self.assertEqual(interrupted.exception.code, 128 + signal.SIGTERM)
             self.assertIsNotNone(process.poll())

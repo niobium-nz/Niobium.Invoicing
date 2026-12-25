@@ -121,12 +121,12 @@ jobs:
           test "$(azurite --version)" = "$AZURITE_VERSION"
           {
             printf '### Loopback Functions diagnostic\n\n'
-            printf '- Source: `%s`\n' "$SOURCE_REVISION"
-            printf '- Restore: %s\n' "$SMOKE_CACHE_MODE"
-            printf '- .NET: %s\n' "$(dotnet --version)"
-            printf '- Functions Core Tools: %s\n' "$(func --version)"
-            printf '- Azurite: %s\n' "$(azurite --version)"
-            printf '- Python: %s\n\n' "$(python3 --version)"
+            printf -- '- Source: `%s`\n' "$SOURCE_REVISION"
+            printf -- '- Restore: %s\n' "$SMOKE_CACHE_MODE"
+            printf -- '- .NET: %s\n' "$(dotnet --version)"
+            printf -- '- Functions Core Tools: %s\n' "$(func --version)"
+            printf -- '- Azurite: %s\n' "$(azurite --version)"
+            printf -- '- Python: %s\n\n' "$(python3 --version)"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Restore and build the exact Release worker
         shell: bash
