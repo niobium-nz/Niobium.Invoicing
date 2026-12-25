@@ -63,6 +63,10 @@ public sealed partial class DeployedInvoiceTests
         http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(40) };
         string expected = Required("TEST_EXPECTED_COMMIT");
         Assert.IsTrue(expected.Length == 40 && expected.All(Char.IsAsciiHexDigit), "The exact tested commit is required.");
+        string? reconcile = Environment.GetEnvironmentVariable("TEST_RECOVERY_RECONCILE");
+        bool originalCleanup = AllowRecoveryReconciliation(recoveryDrill == RecoveryDrillPhase.Cleanup, reconcile,
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS"), Environment.GetEnvironmentVariable("GITHUB_REF"),
+            Environment.GetEnvironmentVariable("AZURE_ENV_NAME"), Environment.GetEnvironmentVariable("AZURE_RESOURCE_GROUP"), account);
         if (recoveryDrill == RecoveryDrillPhase.Inline && !rollbackOnly)
             await PrepareTelemetryAuthenticationAsync();
         await Eventually(async () =>
@@ -73,12 +77,23 @@ public sealed partial class DeployedInvoiceTests
                 if (!response.IsSuccessStatusCode)
                     return false;
                 using JsonDocument json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-                return json.RootElement.TryGetProperty("commit", out JsonElement commit) && commit.GetString() == expected;
+                if (!json.RootElement.TryGetProperty("commit", out JsonElement commit) || commit.ValueKind != JsonValueKind.String)
+                    return false;
+                string actual = commit.GetString()!;
+                // Recovery reconciliation only deletes an exact proven original
+                // synthetic fixture using its persisted version fences. No app
+                // mutation or old-binary rollback is involved. It still requires a
+                // real healthy canonical TEST endpoint and exact TEST account.
+                return actual == expected || originalCleanup && actual.Length == 40 && actual.All(Char.IsAsciiHexDigit) &&
+                    json.RootElement.TryGetProperty("status", out JsonElement status) && status.ValueKind == JsonValueKind.String && status.GetString() == "ready";
             }
             catch (HttpRequestException) { return false; }
             catch (TaskCanceledException) { return false; }
             catch (JsonException) { return false; }
         }, "The deployed binary did not report the expected commit.");
+        // For reconciliation-only cleanup, expected is the authenticated
+        // original capture commit, used by the private handoff/cleanup receipt.
+        // Do not treat it as the current running release if one has changed.
         verifiedTestCommit = expected;
         tables = new TableServiceClient(new Uri($"https://{account}.table.core.windows.net"), new TableSharedKeyCredential(account, Required("TEST_STORAGE_KEY")));
         ServiceCollection collection = new();
@@ -95,6 +110,17 @@ public sealed partial class DeployedInvoiceTests
             receiptConsumerIndexed = await IsNotificationReceiptConsumerIndexed();
             await EnsureReferenceInvoice();
         }
+    }
+
+    internal static bool AllowRecoveryReconciliation(bool cleanup, string? flag, string? hosted, string? branch,
+        string? tier, string? group, string account)
+    {
+        if (String.IsNullOrEmpty(flag))
+            return false;
+        if (flag != "true" || !cleanup || hosted != "true" || branch != "refs/heads/main" || tier != "test" ||
+            group != "rg-niobium-invoicing-test" || account != "niobiuminvoicingstdtest")
+            throw new InvalidOperationException("Only the reviewed hosted original TEST cleanup may reconcile across releases.");
+        return true;
     }
 
     public TestContext TestContext { get; set; } = null!;

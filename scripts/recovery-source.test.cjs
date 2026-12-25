@@ -1,6 +1,6 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {selectRecovery}=require("./recovery-source.cjs");
+const {selectRecovery,previousRecovery,pendingRecovery}=require("./recovery-source.cjs");
 const main="a".repeat(40), deployed="b".repeat(40), trusted="c".repeat(40);
 const full="niobium-nz/Niobium.Invoicing", base="https://github.com/"+full+"/actions/runs/";
 function fixture(changes={}){
@@ -45,4 +45,101 @@ test("reviewed install push keeps exact parent harness and running release",asyn
   assert.deepEqual(await selectRecovery(f),{commit:deployed,harness:main,runId:123});
   assert.deepEqual(f.calls,[["tested",deployed,trusted,123]]);
   await assert.rejects(selectRecovery(fixture({event:"push",health:trusted})),/eligible running TEST/);
+});
+
+function past(opts={}){
+  const run={id:234,status:"completed",conclusion:"success",path:".github/workflows/invoice-recovery-rehearsal.yml",
+    head_repository:{full_name:full},head_branch:"main",event:"workflow_dispatch",run_attempt:2,head_sha:main,
+    created_at:"2026-12-23T01:00:00Z",...opts.run};
+  const artifact={id:98,name:"test-aged-invoice-recovery-"+deployed+"-2",expired:false,size_in_bytes:480,
+    digest:"sha256:"+"d".repeat(64),...opts.artifact};
+  const jobs=(opts.jobs??["Capture the owned TEST invoice","Restore and verify the aged TEST copy",
+    "Remove the published rehearsal fixture"]).map(name=>({name,conclusion:"success"}));
+  const github={rest:{actions:{
+    listWorkflowRuns:async()=>({data:{workflow_runs:[run]}}),
+    listJobsForWorkflowRunAttempt:async()=>jobs,listWorkflowRunArtifacts:async()=>[artifact]
+  }},paginate:async(fn,args)=>fn(args)};
+  return {github,context:{repo:{owner:"niobium-nz",repo:"Niobium.Invoicing"},ref:"refs/heads/main",runId:123}};
+}
+test("previous report must belong to a successful exact main attempt that cleaned its synthetic fixture",async()=>{
+  assert.deepEqual(await previousRecovery(past()),{runId:234,artifactId:98,commit:deployed});
+  for(const options of [{run:{id:123}},{run:{head_branch:"feature"}},{run:{head_repository:{full_name:"other/repo"}}},
+    {run:{conclusion:"failure"}},{artifact:{expired:true}},{artifact:{digest:"bad"}},{artifact:{size_in_bytes:999999}},
+    {artifact:{name:"test-aged-invoice-recovery-"+deployed+"-1"}},{jobs:["Capture the owned TEST invoice","Restore and verify the aged TEST copy"]}])
+    assert.equal(await previousRecovery(past(options)),null);
+});
+
+test("scheduled capture selects the actual running verified TEST release", async()=>{
+  const f=fixture({event:"schedule"});
+  f.context.payload={schedule:"47 14 * * 0"};
+  assert.deepEqual(await selectRecovery(f),{commit:deployed,harness:main,runId:123});
+});
+
+function pending(options={}) {
+  const old={id:234,status:"completed",conclusion:"cancelled",path:".github/workflows/invoice-recovery-rehearsal.yml",
+    head_repository:{full_name:full},head_branch:"main",event:"workflow_dispatch",run_attempt:1,head_sha:trusted,
+    created_at:"2026-12-23T01:00:00Z",...options.run};
+  const marker={...old,id:345,event:"schedule",run_attempt:1,conclusion:"success",
+    created_at:"2026-12-24T01:00:00Z"};
+  const steps=names=>names.map(name=>({name,status:"completed",conclusion:"success",started_at:"2026-12-23T01:02:00Z"}));
+  const capture={name:"Capture the owned TEST invoice",status:"completed",conclusion:"success",
+    steps:steps(["Capture a private recovery copy and handoff","Record the verified cutoff time"]),...options.capture};
+  const cleanup={name:"Reconcile and remove only the proven owned rehearsal fixture",status:"completed",conclusion:"success"};
+  const reconciliation={name:"Reconcile retained TEST rehearsal fixture",status:"completed",conclusion:"success",
+    steps:steps(["Authenticate the exact original capture receipt","Verify and clean only the exact original owned TEST fixture","Record exact successful reconciliation"])};
+  const artifact={id:98,name:"test-recovery-capture-"+old.id+"-1",expired:false,size_in_bytes:440,
+    digest:"sha256:"+"d".repeat(64),...options.artifact};
+  const proof={id:99,name:"test-recovery-reconciled-234-1-1",expired:false,size_in_bytes:320,digest:"sha256:"+"f".repeat(64)};
+  const calls=[];
+  const jobs=options.jobs??[capture];
+  const data=v=>async()=>({data:v});
+  const github={rest:{repos:{getBranch:data({commit:{sha:options.main??main}}),compareCommits:data({status:options.ancestry??"ahead"})},
+    actions:{listWorkflowRuns:data({workflow_runs:options.list??(options.reconciled?[old,marker]:[old])}),
+      getWorkflowRun:async({run_id})=>({data:run_id===old.id?old:marker}),
+      getWorkflowRunAttempt:async({run_id,attempt_number})=>({data:{...(run_id===old.id?old:marker),run_attempt:attempt_number}}),
+      listJobsForWorkflowRunAttempt:async({run_id,attempt_number})=>{
+        calls.push([run_id,attempt_number]);
+        return run_id===old.id?(options.attemptJobs?.[attempt_number]??(options.cleaned?[...jobs,cleanup]:jobs)):
+          (options.reconcileJobs??[reconciliation]);},
+      listWorkflowRunArtifacts:async({run_id})=>run_id===old.id?(options.artifacts??[artifact]):[proof]}},
+    paginate:async(fn,args)=>fn(args)};
+  const context={repo:{owner:"niobium-nz",repo:"Niobium.Invoicing"},ref:"refs/heads/main",sha:main,
+    runId:456,eventName:options.event??"schedule",payload:{inputs:{mode:options.mode??"reconcile",capture_run:options.input??""}}};
+  return {github,context,calls};
+}
+test("cancelled original with an exact successful capture receipt is reconciled",async()=>{
+  const f=pending();
+  assert.deepEqual(await pendingRecovery(f),{status:"pending",runId:234,attempt:1,artifactId:98,digest:"d".repeat(64),harness:trusted});
+});
+test("a cleaned original attempt or exact later successful reconciliation is not repeated",async()=>{
+  assert.deepEqual(await pendingRecovery(pending({cleaned:true})),{status:"none"});
+  assert.deepEqual(await pendingRecovery(pending({reconciled:true})),{status:"none"});
+  assert.equal((await pendingRecovery(pending({reconciled:true,reconcileJobs:[]}))).status,"pending");
+});
+test("only authenticated unexpired original receipt and completed capture and cutoff stages are eligible",async()=>{
+  for(const opts of [{artifacts:[]},{artifact:{expired:true}},{artifact:{digest:"bad"}},{artifact:{size_in_bytes:16385}},
+    {capture:{steps:[{name:"Capture a private recovery copy and handoff",status:"completed",conclusion:"success"}]}}]){
+    assert.deepEqual(await pendingRecovery(pending(opts)),{status:"unverified_capture",run:"234-1"});
+  }
+  assert.deepEqual(await pendingRecovery(pending({capture:{steps:[]}})),{status:"none"});
+});
+test("cross-repository, non-main and divergent commits cannot admit a cleanup",async()=>{
+  for(const opts of [{run:{head_branch:"feature"}},{run:{head_repository:{full_name:"other/repo"}}},{ancestry:"diverged"}]){
+    assert.deepEqual(await pendingRecovery(pending(opts)),{status:"none"});
+  }
+  await assert.rejects(pendingRecovery(pending({main:trusted})),/Reviewed main changed/);
+});
+test("an older exact attempt may be explicitly rescued only in cleanup mode",async()=>{
+  const f=pending({event:"workflow_dispatch",input:"234-1",mode:"reconcile",list:[],run:{run_attempt:7}});
+  assert.equal((await pendingRecovery(f)).attempt,1);
+  assert.deepEqual(f.calls,[[234,1]]);
+  await assert.rejects(pendingRecovery(pending({event:"workflow_dispatch",input:"234",mode:"run"})),/only for cleanup/);
+  await assert.rejects(pendingRecovery(pending({event:"workflow_dispatch",input:"234-9"})),/does not exist/);
+});
+test("a later rerun cannot hide a previously retained original attempt",async()=>{
+  const f=pending({run:{run_attempt:2},attemptJobs:{2:[],1:[{name:"Capture the owned TEST invoice",status:"completed",steps:[
+    {name:"Capture a private recovery copy and handoff",status:"completed",conclusion:"success"},
+    {name:"Record the verified cutoff time",status:"completed",conclusion:"success"}
+  ]}]}});
+  assert.equal((await pendingRecovery(f)).attempt,1);
 });

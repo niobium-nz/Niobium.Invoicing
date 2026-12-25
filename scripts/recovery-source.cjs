@@ -1,7 +1,7 @@
 async function selectRecovery({github, context, readHealth, testedRun = require('./delivery-policy.cjs').testedRun}) {
   const repo = context.repo;
   const repository = `${repo.owner}/${repo.repo}`;
-  if (repository !== 'niobium-nz/Niobium.Invoicing' || context.ref !== 'refs/heads/main' || !['push','workflow_dispatch'].includes(context.eventName))
+  if (repository !== 'niobium-nz/Niobium.Invoicing' || context.ref !== 'refs/heads/main' || !['push','workflow_dispatch','schedule'].includes(context.eventName))
     throw new Error('An authorized current-main recovery event is required.');
   const shaFormat = /^[0-9a-f]{40}$/;
   const idFormat = /^[1-9][0-9]{0,15}$/;
@@ -17,7 +17,7 @@ async function selectRecovery({github, context, readHealth, testedRun = require(
   let runId;
   let commit;
   let trustedMain;
-  if (context.eventName === 'workflow_dispatch') {
+  if (context.eventName !== 'push') {
     runId = context.payload.inputs?.deployment_run || '';
     commit = health;
     if (runId) {
@@ -46,7 +46,7 @@ async function selectRecovery({github, context, readHealth, testedRun = require(
   if (!idFormat.test(certified) || !Number.isSafeInteger(Number(certified)) || (runId && certified !== runId))
     throw new Error('The selected deployment needs the protected TEST verification result.');
   
-  if (context.eventName === 'workflow_dispatch') {
+  if (context.eventName !== 'push') {
     const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
       ...repo, run_id: Number(certified), filter: 'latest', per_page: 100,
     });
@@ -64,4 +64,152 @@ async function selectRecovery({github, context, readHealth, testedRun = require(
   await testedRun(github, repo.owner, repo.repo, commit, trustedMain, Number(certified));
   return {commit, harness, runId:Number(certified)};
 }
-module.exports = {selectRecovery};
+
+async function previousRecovery({github,context}) {
+  const repo=context.repo, full=repo.owner+"/"+repo.repo;
+  if(full!=="niobium-nz/Niobium.Invoicing" || context.ref!=="refs/heads/main" ||
+     !Number.isSafeInteger(context.runId)) throw new Error("Use reviewed main for recovery report history.");
+  // Bounded scan only; the current run is not yet a completed recovery.
+  const {data}=await github.rest.actions.listWorkflowRuns({...repo,
+    workflow_id:"invoice-recovery-rehearsal.yml",branch:"main",status:"success",per_page:10});
+  const runs=data.workflow_runs.filter(run=>run.id!==context.runId && run.status==="completed" &&
+      run.conclusion==="success" && run.path===".github/workflows/invoice-recovery-rehearsal.yml" &&
+      run.head_repository?.full_name===full && run.head_branch==="main" &&
+      ["push","workflow_dispatch","schedule"].includes(run.event) && Number.isSafeInteger(run.id) &&
+      Number.isSafeInteger(run.run_attempt) && /^[0-9a-f]{40}$/.test(run.head_sha))
+    .sort((a,b)=>Date.parse(b.run_started_at??b.created_at)-Date.parse(a.run_started_at??a.created_at));
+  for (const run of runs) {
+    const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+      {...repo,run_id:run.id,attempt_number:run.run_attempt,per_page:100});
+    const passed=name=>jobs.filter(job=>job.name===name && job.conclusion==="success").length===1;
+    if (!passed("Capture the owned TEST invoice") || !passed("Restore and verify the aged TEST copy") ||
+        !(passed("Reconcile and remove only the proven owned rehearsal fixture") || passed("Remove the published rehearsal fixture"))) continue;
+    // Do not silently select an older report when the newest accepted proof expired.
+    const artifacts=await github.paginate(github.rest.actions.listWorkflowRunArtifacts,{...repo,run_id:run.id,per_page:100});
+    const pattern=new RegExp("^test-aged-invoice-recovery-([a-f0-9]{40})-"+run.run_attempt+"$");
+    const matches=artifacts.filter(item=>pattern.test(item.name));
+    if(matches.length!==1 || matches[0].expired || !Number.isSafeInteger(matches[0].id) ||
+       !Number.isSafeInteger(matches[0].size_in_bytes) || matches[0].size_in_bytes<=0 ||
+       matches[0].size_in_bytes>16384 || !/^sha256:[0-9a-f]{64}$/.test(matches[0].digest??"")) return null;
+    return {runId:run.id,artifactId:matches[0].id,commit:pattern.exec(matches[0].name)[1]};
+  }
+  return null;
+}
+const recoveryRepo="niobium-nz/Niobium.Invoicing";
+const recoveryPath=".github/workflows/invoice-recovery-rehearsal.yml";
+const sha=/^[a-f0-9]{40}$/;
+const receiptDigest=/^sha256:[a-f0-9]{64}$/;
+const positive=value=>Number.isSafeInteger(value)&&value>0;
+function trustedRecoveryRun(run,full) {
+  return run.status==="completed" && run.head_repository?.full_name===full &&
+    run.head_branch==="main" && run.path===recoveryPath &&
+    ["push","workflow_dispatch","schedule"].includes(run.event) && sha.test(run.head_sha) &&
+    positive(run.id) && positive(run.run_attempt);
+}
+function exactReceipt(artifact,max) {
+  return artifact.expired===false && positive(artifact.id) && positive(artifact.size_in_bytes) &&
+     artifact.size_in_bytes<=max && receiptDigest.test(artifact.digest);
+}
+function completedJob(jobs,name,success=true) {
+  const matching=jobs.filter(job=>job.name===name&&job.status==="completed"&&(!success||job.conclusion==="success"));
+  return matching.length===1?matching[0]:null;
+}
+function completedStep(job,name) {
+  return job?.steps?.filter(step=>step.name===name&&step.status==="completed"&&step.conclusion==="success").length===1;
+}
+// Bounded inspection of authenticated historical main-run/attempt evidence.
+// Only a dedicated synthetic capture with its actual receipt may be reconciled.
+// Cancellation before a verified handoff remains unresolved, never guessed.
+async function pendingRecovery({github,context}) {
+  const repo=context.repo,full=repo.owner+"/"+repo.repo;
+  if(full!==recoveryRepo || context.ref!=="refs/heads/main" || !sha.test(context.sha)||!positive(context.runId))
+    throw new Error("Recovery reconciliation requires reviewed main.");
+  const {data:main}=await github.rest.repos.getBranch({...repo,branch:"main"});
+  if(main.commit.sha!==context.sha)throw new Error("Reviewed main changed during recovery admission.");
+  const override=context.eventName==="workflow_dispatch"?context.payload.inputs?.capture_run||"":"";
+  const coordinates=/^([1-9][0-9]{0,15})(?:-([1-9][0-9]{0,5}))?$/.exec(override);
+  const originalRun=coordinates?Number(coordinates[1]):null;
+  const originalAttempt=coordinates?.[2]?Number(coordinates[2]):null;
+  if(override&&(!positive(originalRun)||context.payload.inputs?.mode!=="reconcile"))
+    throw new Error("The optional exact historical capture run or run-attempt is only for cleanup reconciliation.");
+  const {data}=await github.rest.actions.listWorkflowRuns({...repo,workflow_id:"invoice-recovery-rehearsal.yml",branch:"main",status:"completed",per_page:30});
+  const runs=data.workflow_runs.filter(run=>run.id!==context.runId&&trustedRecoveryRun(run,full))
+    .sort((a,b)=>Date.parse(b.run_started_at??b.created_at)-Date.parse(a.run_started_at??a.created_at));
+  if(override&&!runs.some(run=>run.id===originalRun)) {
+    const {data:run}=await github.rest.actions.getWorkflowRun({...repo,run_id:originalRun});
+    if(!trustedRecoveryRun(run,full)||run.id!==originalRun||run.id===context.runId)
+      throw new Error("The historical capture must be a completed reviewed-main recovery run.");
+    runs.push(run);
+  }
+  const items=[];
+  const reconciled=new Set();
+  for (const run of runs) {
+    const {data:comparison}=await github.rest.repos.compareCommits({...repo,base:run.head_sha,head:context.sha});
+    if(!["ahead","identical"].includes(comparison.status))continue;
+    const artifacts=await github.paginate(github.rest.actions.listWorkflowRunArtifacts,{...repo,run_id:run.id,per_page:100});
+    // A successful later cleanup recorded from reviewed main makes the
+    // original captured attempt complete even if its own run stayed failed.
+    const cleanupReceipts=artifacts.flatMap(item=>{
+      const match=/^test-recovery-reconciled-([1-9][0-9]{0,15}-[1-9][0-9]{0,5})-([1-9][0-9]{0,5})$/.exec(item.name);
+      return match&&exactReceipt(item,4096)&&Number(match[2])<=run.run_attempt?[{original:match[1],attempt:Number(match[2])}]:[];
+    });
+    for(const receipt of cleanupReceipts) {
+      const {data:attempt}=await github.rest.actions.getWorkflowRunAttempt({...repo,run_id:run.id,attempt_number:receipt.attempt});
+      if(!trustedRecoveryRun(attempt,full)||attempt.head_sha!==run.head_sha||attempt.id!==run.id||attempt.run_attempt!==receipt.attempt)continue;
+      const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,{...repo,run_id:run.id,attempt_number:receipt.attempt,per_page:100});
+      const cleanup=completedJob(jobs,"Reconcile retained TEST rehearsal fixture");
+      if(completedStep(cleanup,"Authenticate the exact original capture receipt")&&
+         completedStep(cleanup,"Verify and clean only the exact original owned TEST fixture")&&
+         completedStep(cleanup,"Record exact successful reconciliation")) reconciled.add(receipt.original);
+    }
+    // Artifact names include original run and attempt; older attempts may
+    // have retained fixtures even after a newer rerun completed.
+    const all=artifacts.flatMap(item=>{
+      const pattern=new RegExp("^test-recovery-capture-"+run.id+"-([1-9][0-9]{0,5})$");
+      const match=pattern.exec(item.name);
+      if(!match)return [];
+      const attempt=Number(match[1]);
+      return positive(attempt)&&attempt<=run.run_attempt?[{attempt,artifact:item}]:[];
+    });
+    const candidates=all.filter(({artifact})=>exactReceipt(artifact,16384));
+    // Also surface retained/unknown captures whose public proof was expired
+    // or lost. Cannot safely resume without exact original coordinates.
+    items.push({run,candidates,all});
+  }
+  const unresolved=[];
+  for(const {run,candidates,all} of items) {
+    if(override&&run.id!==originalRun)continue;
+    // Scan up to three most recent original attempts even without a receipt,
+    // so a canceled/failed capture cannot silently disappear from admission.
+    const recent=Array.from({length:Math.min(3,run.run_attempt)},(_,index)=>run.run_attempt-index);
+    if(originalAttempt&&originalAttempt>run.run_attempt)throw new Error("The requested capture attempt does not exist.");
+    const attempts=originalAttempt?[originalAttempt]:[...new Set([...all.map(x=>x.attempt),...recent])].sort((a,b)=>b-a);
+    for(const attempt of attempts) {
+      const key=run.id+"-"+attempt;
+      if(reconciled.has(key))continue;
+      const {data:historical}=await github.rest.actions.getWorkflowRunAttempt({...repo,run_id:run.id,attempt_number:attempt});
+      if(!trustedRecoveryRun(historical,full)||historical.id!==run.id||historical.run_attempt!==attempt||historical.head_sha!==run.head_sha)continue;
+      const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,{...repo,run_id:run.id,attempt_number:attempt,per_page:100});
+      if(completedJob(jobs,"Reconcile and remove only the proven owned rehearsal fixture")||completedJob(jobs,"Remove the published rehearsal fixture"))continue;
+      const capture=completedJob(jobs,"Capture the owned TEST invoice",false);
+      const attempted=capture?.steps?.some(step=>step.name==="Capture a private recovery copy and handoff"&&
+        (step.started_at||["failure","cancelled","success"].includes(step.conclusion)));
+      if(!attempted)continue; // no capture code ran, no synthetic fixture inferred
+      if(!completedStep(capture,"Capture a private recovery copy and handoff")||!completedStep(capture,"Record the verified cutoff time")) {
+        unresolved.push(key);continue;
+      }
+      const matches=candidates.filter(item=>item.attempt===attempt);
+      if(matches.length!==1||all.filter(item=>item.attempt===attempt).length!==1) {
+        unresolved.push(key);continue;
+      }
+      const {artifact}=matches[0];
+      return {status:"pending",runId:run.id,attempt,artifactId:artifact.id,digest:artifact.digest.slice(7),harness:run.head_sha};
+    }
+  }
+  // Runs failing before upload may retain an unverified partial fixture;
+  // explicitly distinguish this from a claimed clean reconciliation.
+  if(unresolved.length)return {status:"unverified_capture",run:unresolved[0]};
+  return {status:"none"};
+}
+module.exports={selectRecovery,previousRecovery,pendingRecovery};
+
