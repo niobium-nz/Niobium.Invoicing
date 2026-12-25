@@ -60,7 +60,7 @@ async function selectReadiness({github, context, testedRun = require('./delivery
     const trusted = jobs.filter(job => job.name === "Verify trusted deployed integration" && job.conclusion === "success");
     const steps = trusted[0]?.steps?.flatMap(step => {
       const match = /^Run trusted deployed integration tests at ([0-9a-f]{40})$/.exec(step.name);
-      return match && step.conclusion === "success" ? [match[1]] : [];
+      return match && step.status === "completed" && step.conclusion === "success" ? [match[1]] : [];
     });
     if (steps?.length !== 1) throw new Error("Missing exact trusted TEST harness.");
     const {data: ancestry} = await github.rest.repos.compareCommits({...repo, base:steps[0], head:context.sha});
@@ -84,8 +84,12 @@ async function selectReadiness({github, context, testedRun = require('./delivery
   // The PR-closed workflow's head SHA is the branch tip, not the squash merge
   // deployed to PROD. Identify the exact merged PR; the health proof uses its
   // verified merge_commit_sha, never the feature head or guessed current main.
+  const prodJob = jobs.find(job => job.name === names.prod[0] && job.conclusion === "success");
+  const prodSteps = prodJob?.steps?.filter(step => step.name === "Run production read-only integration tests") ?? [];
+  if (prodSteps.length !== 1 || prodSteps[0].status !== "completed" || prodSteps[0].conclusion !== "success")
+    return null;
   const {data: current} = await github.rest.actions.getWorkflowRun({...repo,run_id:run.id});
-  if (current.run_attempt !== run.run_attempt || current.head_sha !== run.head_sha ||
+  if (current.id !== run.id || current.run_attempt !== run.run_attempt || current.head_sha !== run.head_sha ||
       current.path !== trustedPath || current.event !== "pull_request" || current.conclusion !== "success" ||
       current.head_repository?.full_name !== full)
     throw new Error("Production deployment attempt changed or is not trusted.");

@@ -274,7 +274,7 @@ in **Actions**, choose **Run workflow** on current main and select TEST
 or secret entry is needed. A successful authenticated Azure Deployment
 also triggers the matching tier's check: TEST requires the two successful
 deployed suites and exact protected status; PROD requires the successful
-read-only production job and exact merged revision. A supported manual
+read-only production job **and its exact completed verification step**, plus the exact merged revision. A supported manual
 current-main redeploy also requires its reviewed-source validation and exact
 tier-specific acceptance job and current attempt. No diagnostic executes the
 triggering feature code. The workflow runs only
@@ -296,11 +296,18 @@ an app-settings mutation or a Key Vault secret retrieval. A genuinely
 metadata-only external configuration attestation would need a separate
 provider-owned allowlisted receipt.
 
-1. Registration inputs, RSA verification public-key format, application
-   groups, exchange client/resource and existing reference-invoice
-   coordinates. It verifies the actual selected tier's app settings against
-   those inputs, never the opposite tier. The existing deployment's separate
-   invoice integration checks prove the fixture's data and token.
+1. CI registration and reference-invoice **presence flags only**. Public
+   Actions step logs may expose environment values, so no raw fixture
+   coordinates, management-group values, issuer, public key or exchange
+   variables are passed to this diagnostic. It validates the actual selected
+   tier's deployed registration structure privately, including contiguous,
+   unique application GUIDs, exchange client/resource consistency, RSA public
+   key format, same-tier route and absence of retired authorization setting
+   names. This is not exact equality with current GitHub variable values.
+   The authenticated publisher verifies the projected groups/exchange setting
+   readback at deployment; its independent invoice integration verifies the
+   existing fixture and token. A subsequent CI variable edit must be deployed
+   and verified through that workflow, not treated as proven by readiness.
 2. The same-tier Profile origin, Table account and SDK override, resource
    application and actual Invoicing assigned managed identity against
    Identity's deployed Profile caller policy. The reviewed infrastructure
@@ -320,14 +327,19 @@ provider-owned allowlisted receipt.
    through App Service's ARM status API. Required references must be present,
    resolved and in the correct tier. Secret values, versions, reference
    details and signing material are never collected in the report.
-5. The selected Identity Function's direct or inherited unconditional
+5. **PROD only**: verify Identity's actual `AzureWebJobsStorage:clientId`
+   selects the exact attached UAI, its direct or inherited unconditional
    Service Bus Data Sender or Data Owner role on the selected Notification
-   `notifycommand` queue, then each registered application's existing
+   `notifycommand` queue, then verify the Notification ARM storage resource ID
+   in the selected subscription and its canonical Table and Blob endpoints
+   before reading each deployed registered application's existing
    [EmailVerification template](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/email-registration.md#production-delivery).
-   The app GUID selects the `Template` row and referenced body only.
+   The app GUID selects the exact `Template` row and referenced body only.
    It checks the sender, name, safe subject and both
    `{{VERIFICATIONCODE}}` and `{{VALIDITYMINUTES}}` placeholders without
-   sending mail or publishing a message.
+   sending mail or publishing a message. TEST Identity intentionally uses
+   synthetic Login inspection and never calls Notification or Resend; sender
+   and template checks are not applicable, not missing permissions.
 
 A permission-denied template **row** check is distinct from a **body**
 failure or missing resource. The same applies to Identity/Notification
