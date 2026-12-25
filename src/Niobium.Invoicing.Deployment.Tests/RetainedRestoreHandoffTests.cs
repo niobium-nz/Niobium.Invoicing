@@ -37,4 +37,26 @@ public sealed class RetainedRestoreHandoffTests
         Assert.ThrowsExactly<InvalidDataException>(() =>
             DeployedInvoiceTests.VerifyRecoverySnapshot(rows, System.Text.Encoding.UTF8.GetBytes(observed)));
     }
+    [TestMethod]
+    public void Original_cleanup_is_only_enabled_for_exact_hosted_test_scope()
+    {
+        Assert.IsFalse(DeployedInvoiceTests.AllowRecoveryReconciliation(true, null, null, null, null, null, "synthetic"));
+        Assert.IsTrue(DeployedInvoiceTests.AllowRecoveryReconciliation(true, "true", "true", "refs/heads/main",
+            "test", "rg-niobium-invoicing-test", "niobiuminvoicingstdtest"));
+    }
+
+    [TestMethod]
+    [DataRow(false, "true", "true", "refs/heads/main", "test", "rg-niobium-invoicing-test", "niobiuminvoicingstdtest")]
+    [DataRow(true, "true", "false", "refs/heads/main", "test", "rg-niobium-invoicing-test", "niobiuminvoicingstdtest")]
+    [DataRow(true, "true", "true", "refs/heads/feature", "test", "rg-niobium-invoicing-test", "niobiuminvoicingstdtest")]
+    [DataRow(true, "true", "true", "refs/heads/main", "prod", "rg-niobium-invoicing-test", "niobiuminvoicingstdtest")]
+    [DataRow(true, "true", "true", "refs/heads/main", "test", "rg-other-test", "niobiuminvoicingstdtest")]
+    [DataRow(true, "true", "true", "refs/heads/main", "test", "rg-niobium-invoicing-test", "otheraccounttest")]
+    [DataRow(true, "false", "true", "refs/heads/main", "test", "rg-niobium-invoicing-test", "niobiuminvoicingstdtest")]
+    public void Reconciliation_refuses_non_cleanup_wrong_environment_or_nonmain(bool cleanup, string flag,
+        string hosted, string branch, string tier, string group, string account)
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            DeployedInvoiceTests.AllowRecoveryReconciliation(cleanup, flag, hosted, branch, tier, group, account));
+    }
 }
