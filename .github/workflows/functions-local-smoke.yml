@@ -163,3 +163,45 @@ jobs:
           path: ${{ runner.temp }}/functions-smoke-cases.txt
           if-no-files-found: error
           retention-days: 7
+
+  # Auxiliary WIP-only proof for the already signed dependency graph. This
+  # is deliberately not the main workflow and never deploys any service.
+  local-regression:
+    name: Full isolated signed-graph local regression
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/wip/inv-157-signed-local-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      azurite:
+        image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+        ports:
+          - 10002:10002
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require proof-only exact tag
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --check
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Restore and compile all projects including deployed-test assembly
+        run: |
+          dotnet restore Niobium.Invoicing.slnx --nologo
+          dotnet restore src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --nologo
+          dotnet build Niobium.Invoicing.slnx --configuration Release --no-restore --nologo
+          dotnet build src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --no-restore --nologo
+      - name: Run all Core contracts
+        run: dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore
+      - name: Run all loopback Azurite integration contracts
+        env:
+          NIOBIUM_INVOICING_TEST_TABLE_ENDPOINT: 'http://127.0.0.1:10002/devstoreaccount1'
+        run: dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --no-build --no-restore
