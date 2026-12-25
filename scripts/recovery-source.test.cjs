@@ -233,3 +233,23 @@ test("private seal never re-admits already verified cleanup or a different origi
   const different=pending({event:"workflow_dispatch",input:"999-1"});
   await assert.rejects(pendingRecovery({...different,knownCapture:"234-1",knownSealed:true}),/Resolve the existing durable original/);
 });
+
+test("failed uncommitted private seal can use authenticated public cutoff receipt",async()=>{
+  const f=pending({capture:{conclusion:"failure",steps:goodSealSteps("failure")}});
+  assert.deepEqual(await pendingRecovery({...f,knownCapture:"234-1",knownSealed:false}),
+    {status:"pending",runId:234,attempt:1,artifactId:98,digest:"d".repeat(64),receiptSource:"public",harness:trusted,original:"234-1"});
+  const missing=pending({capture:{conclusion:"failure",steps:goodSealSteps("failure")},artifacts:[]});
+  assert.equal((await pendingRecovery({...missing,knownCapture:"234-1",knownSealed:false})).status,"unverified_capture");
+});
+
+test("workflow retains cutoff receipt after failed seal without accepting failed capture",()=>{
+  const {readFileSync}=require("node:fs");
+  const {join}=require("node:path");
+  const yaml=readFileSync(join(__dirname,"../.github/workflows/invoice-recovery-rehearsal.yml"),"utf8");
+  const capture=yaml.slice(yaml.indexOf("\n  capture:"),yaml.indexOf("\n  age-wait:"));
+  const seal=capture.indexOf("name: Seal exact private capture receipt");
+  const fallback=capture.indexOf("name: test-recovery-capture-");
+  assert.ok(seal>=0&&fallback>seal);
+  assert.match(capture.slice(seal,fallback),/if:\s+\$\{\{\s*!cancelled\(\) && steps\.cutoff\.outcome == 'success'\s*\}\}/);
+  assert.doesNotMatch(capture.slice(seal,fallback),/continue-on-error:\s*true/);
+});

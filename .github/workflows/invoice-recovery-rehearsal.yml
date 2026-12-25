@@ -371,6 +371,10 @@ jobs:
           RECOVERY_CAPTURE_CUTOFF: ${{ steps.cutoff.outputs.utc }}
         run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release --no-build --no-restore -- seal
       - uses: actions/upload-artifact@v4
+        # Preserve independently verified fallback evidence even when a
+        # transient seal write failed before commit. The capture job still
+        # fails and restore is not admitted; next cleanup can use the proof.
+        if: ${{ !cancelled() && steps.cutoff.outcome == 'success' }}
         with:
           name: test-recovery-capture-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/deployed/test-invoice-retained-capture.json

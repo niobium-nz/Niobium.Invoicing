@@ -98,6 +98,11 @@ It authenticates the exact prior completed reviewed-main run/attempt and
 validates actual completed capture/cutoff and uniquely attempted seal step,
 then reads that exact active receipt again from private storage. Unsealed
 legacy captures retain the original authenticated public artifact digest path.
+If a seal write fails before commit but the cutoff was successful, the capture
+job still fails (no aged restore) but its upload step explicitly preserves the
+independently validated public synthetic fallback unless the job was canceled.
+The next cleanup can use that exact receipt without guessing whether the seal
+committed.
 If the durable admission was written but the reviewed actual capture step was explicitly
 completed/skipped, it can be completed even if the claim acknowledgement was lost,
 without guessing any private records. Missing job
