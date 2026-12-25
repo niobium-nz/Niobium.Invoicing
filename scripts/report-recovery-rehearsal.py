@@ -98,7 +98,43 @@ def summary(env, root, now):
                      "- This cleaned historical drill is evidence, not an available current backup or achieved service-wide RPO."])
     if outcome(env.get("CAPTURE_RESULT")) == "success" and outcome(env.get("CLEANUP_RESULT")) != "success":
         rows.append("- Private handoff retained; resume only the original run/attempt and digest, no blind deletion.")
-    rows.append("- No recurring capture schedule is active. Hypothetical 20-minute cadence plus one missed start and 15-minute verification budget gives 55 minutes (before scheduler delay); this workflow does not verify ongoing capture frequency.")
+    original = env.get("ORIGINAL_CAPTURE_RUN", "")
+    run_format = r"[1-9][0-9]{0,15}-[1-9][0-9]{0,5}"
+    # A capture JOB can lose the runner or public receipt after persisting
+    # its private handoff. Never imply no fixture merely from job failure.
+    if outcome(env.get("CAPTURE_RESULT")) in ("failure", "cancelled") and outcome(env.get("CLEANUP_RESULT")) != "success":
+        if re.fullmatch(run_format, original):
+            rows.append(f"- Capture may be incomplete or privately retained: original run/attempt `{original}`. Exact receipt and private ownership must be proven before cleanup; no blind retry.")
+        else:
+            rows.append("- Capture may be incomplete or privately retained; original verified coordinates are required.")
+    status = env.get("RECONCILIATION_STATUS")
+    prior_run = env.get("RECONCILIATION_RUN", "")
+    unknown_run = env.get("UNVERIFIED_CAPTURE_RUN", "")
+    if status == "pending" and re.fullmatch(run_format, prior_run):
+        if outcome(env.get("RECONCILIATION_RESULT")) == "success":
+            rows.append(f"- Reconciled original synthetic fixture `{prior_run}`; no fresh capture in this run.")
+        else:
+            rows.append(f"- Reconciliation failed or was interrupted for `{prior_run}`; no fresh capture admitted.")
+    elif status == "unverified_capture":
+        if re.fullmatch(run_format, unknown_run):
+            rows.append(f"- Unverified or expired original capture `{unknown_run}`: no fresh capture or guessed deletion.")
+        else:
+            rows.append("- Unverified original capture: no fresh capture or guessed deletion.")
+    elif status == "none":
+        rows.append("- No active durable recovery admission; bounded prior-run search found no unresolved historical capture.")
+    elif status == "closed":
+        rows.append("- The durable original admission was completed using exact previously verified cleanup or explicit skipped-capture proof.")
+    gate = env.get("AGE_GATE_RESULT")
+    if gate:
+        rows.append(f"- No-Azure age gate: {outcome(gate)}.")
+    active = env.get("ACTIVE_SECONDS", "")
+    if re.fullmatch(r"[0-9]{1,8}", active):
+        rows.append(f"- Observed active step time in TEST capture/age/restore/cleanup jobs: {int(active)} seconds, excluding scheduler/environment wait; not billed minutes.")
+    if env.get("RECOVERY_SCHEDULE_ENABLED") == "true":
+        rows.append("- Scheduled weekly synthetic rehearsal and daily cleanup-only checks are enabled; actual starts may be delayed or missed.")
+    else:
+        rows.append("- Recurring rehearsal is disabled; no scheduled capture is active.")
+    rows.append("- Hypothetical 20-minute backup cadence plus one missed start and 15-minute verification budget gives 55 minutes (before scheduler delay). This workflow does not verify ongoing backup coverage.")
     rows.append("- Scope: one synthetic TEST invoice, not an account, cross-region or PROD recovery guarantee.")
     return "### TEST invoice recovery rehearsal\n"+"\n".join(rows)+"\n"
 

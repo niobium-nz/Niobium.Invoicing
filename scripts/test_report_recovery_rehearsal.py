@@ -92,3 +92,28 @@ class RecoveryReceiptTests(unittest.TestCase):
             write(root,"current-recovery",fixture()|dict(big="x"*9000))
             with self.assertRaises(ValueError):
                 report.summary(ENV,root,NOW)
+
+    def test_uncertain_capture_requires_original_exact_evidence(self):
+        with TemporaryDirectory() as path:
+            root=Path(path)
+            failed=dict(CAPTURE_RESULT="cancelled",CLEANUP_RESULT="skipped",ORIGINAL_CAPTURE_RUN="234-1")
+            out=report.summary(failed,root,NOW)
+            self.assertIn("privately retained",out)
+            self.assertIn("234-1",out)
+            self.assertNotIn("New completed and cleaned synthetic recovery",out)
+            cleaned=report.summary(failed|{"CLEANUP_RESULT":"success"},root,NOW)
+            self.assertNotIn("Capture may be incomplete",cleaned)
+
+    def test_reconciliation_never_claims_new_restore_and_reports_measured_occupation(self):
+        with TemporaryDirectory() as path:
+            env=dict(RECONCILIATION_STATUS="pending",RECONCILIATION_RESULT="success",
+                     RECONCILIATION_RUN="234-1",RECOVERY_SCHEDULE_ENABLED="true",ACTIVE_SECONDS="123")
+            out=report.summary(env,Path(path),NOW)
+            self.assertIn("Reconciled original synthetic fixture",out)
+            self.assertIn("123 seconds",out)
+            self.assertIn("weekly synthetic rehearsal",out)
+            self.assertNotIn("New completed and cleaned synthetic recovery",out)
+            missing=report.summary(env|dict(RECONCILIATION_STATUS="unverified_capture",UNVERIFIED_CAPTURE_RUN="345-2"),Path(path),NOW)
+            self.assertIn("Unverified or expired original capture",missing)
+            self.assertIn("345-2",missing)
+            self.assertIn("no fresh capture",missing)

@@ -38,18 +38,105 @@ The old billed-runner estimates in the [proposed schedule](delivery-and-operatio
 are therefore hypothetical; Azure storage, transactions and monitoring can
 still cost money. No actual Azure bill is implied.
 
-A separate GitHub [environment wait timer](https://docs.github.com/actions/reference/workflows-and-actions/deployments-and-environments#wait-timer)
+The workflow's secret-free age gate supports a GitHub [environment wait timer](https://docs.github.com/actions/reference/workflows-and-actions/deployments-and-environments#wait-timer)
 could free the idle runner without surrendering the workflow-level TEST lock.
-It requires one-time repository administrator configuration of a new main-only,
-secret-free wait environment, plus the remaining age check (a late start or
-changed timer must never bypass 45–60 minute verification). A scheduled
-separate restore would instead need durable private handoff, expiry/retry
-and cleanup admission, exact release revalidation and an overlap policy when
-a TEST deployment occurs during the gap. A cron cannot prove punctual start.
-This increment retains the already proven isolated single-workflow wait:
-it avoids new privileged configuration and automatic retries, and does not
-add an extra manual operator step. Revisit the no-runner wait if actual
-runner contention or private/billed hosting makes it worthwhile.
+For the no-runner wait, configure the existing workflow environment
+`test-recovery-age` once (repository Settings / Environments), with a 45-minute
+wait timer, deployment branch restricted to `main`, no required reviewers,
+no environment secrets, no Azure identity federation. This is not the existing
+TEST deployment environment. The workflow keeps its global TEST lock while
+the environment timer waits, and then checks the captured cutoff again.
+Without the timer, the existing restore-job wait remains a bounded fallback;
+a delayed, expired or changed timer never bypasses the 45–60 minute age
+requirement of the restore harness. The age job has no Azure/token permission. All recovery jobs are non-binary
+deployment jobs and use GitHub's environment `deployment: false` option
+(see [official behavior](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments)).
+Environment access and wait timer remain in place, but a synthetic recovery or
+metadata lookup cannot replace the active native TEST app deployment needed by
+another PR (#156). Verify the existing environment has no custom deployment
+protection App that rejects non-deployment mode; preserve the environment rules.
+Reported active step time excludes scheduler/environment wait; it is not billed
+minutes. Do not split ongoing capture and restore across independent uncoordinated
+workflows, because an intervening deployment can invalidate exact runtime proof.
+
+## Repeat, missed-run and interrupted cleanup
+
+Before any fresh synthetic capture, the workflow atomically claims one durable
+admission and an original run/attempt record in the dedicated private
+`TestRecoveryAdmission` table in the existing TEST data account. No new Azure
+role, account or user data store is required. Its contents are synthetic
+workflow run/attempt and bounded capture-receipt metadata (including the
+synthetic invoice identifier), never actual invoice records or credentials. A second
+original cannot be admitted while one is unresolved. At successful verified
+cleanup the workflow atomically marks that exact attempt complete and clears
+its active pointer in one ETag-conditional table transaction. This survives
+runner loss, missed schedules, arbitrarily old unresolved attempts and
+artifact expiry; an old completed attempt cannot be recaptured or cleaned
+again. Private state is not copied to GitHub. Daily enabled checks read only
+the dedicated admission state using the existing TEST workflow identity and
+storage credential through the additive reviewed `recovery-admission-resources.py`
+helper (reuse the existing masking/CLI transport without altering the protected
+Azure Deployment `test-resources.py`); no application, signing or Service Bus
+secrets are retrieved for this metadata stage. The table is auto-created only on first
+claim, not during an idle read. Do not configure TTL or delete its custody
+records.
+
+The workflow always rechecks an active original even if it is outside the
+recent workflow history; explicit historical overrides cannot bypass an active
+original. A bounded latest-30-completed-reviewed-main/three-recent-attempt scan
+is retained for older captures predating this state and available older receipt
+artifacts; it cannot prove an unlimited pre-adoption history. Before introducing
+the first durable admission, inspect existing rehearsal history; any unknown
+original discovered by the bounded legacy scan is durably claimed before
+further work. Each exact capture checks repository, workflow path, ancestry,
+run/attempt and completed capture/cutoff steps. After actual successful
+capture/cutoff, the original hosted step atomically seals the exact synthetic
+invoice identifier, accepted deployment commit, UTC cutoff and private handoff
+digest into both active and original-attempt admission rows, conditionally on
+their current ETags. The seal is immutable and both copies must agree; a lost
+acknowledgement can be read back safely. Once sealed, later cleanup no longer
+depends on retention or successful upload of the public capture artifact.
+It authenticates the exact prior completed reviewed-main run/attempt and
+validates actual completed capture/cutoff and uniquely attempted seal step,
+then reads that exact active receipt again from private storage. Unsealed
+legacy captures retain the original authenticated public artifact digest path.
+If a seal write fails before commit but the cutoff was successful, the capture
+job still fails (no aged restore) but its upload step explicitly preserves the
+independently validated public synthetic fallback unless the job was canceled.
+The next cleanup can use that exact receipt without guessing whether the seal
+committed.
+If the durable admission was written but the reviewed actual capture step was explicitly
+completed/skipped, it can be completed even if the claim acknowledgement was lost,
+without guessing any private records. Missing job
+or step metadata is uncertainty, not proof of no capture. A failed/cancelled job
+with a validated cutoff can still perform its own guarded cleanup even if the
+public artifact upload failed.
+
+For a retained exact receipt, the same authenticated TEST fixture harness
+reopens its private Blob, validates the original commit, run/attempt, digest,
+ownership, complete rows and ETags, and deletes only that fixture. It can
+resume an interrupted cleanup after a later compatible TEST deployment while
+still checking the exact original scope and real currently healthy TEST host.
+No old binary is deployed, and restore is not attempted across releases.
+A successful later cleanup writes a small public synthetic completion receipt
+in addition to its private durable terminal state; no new capture starts in
+that run. A sealed original with valid workflow history can be reconciled
+without the public receipt, even if the artifact expired or the runner lost
+its seal acknowledgement. A cancellation before a durable seal and without
+an authenticated public receipt, missing historical workflow proof, or
+inconsistent private seal is reported as unverified and keeps its admission,
+indefinitely stopping fresh capture instead of guessing that no fixture
+exists. Report the original run-attempt in that exception. No blind deletion, raw evidence export or real data access.
+
+The normal Actions workflow is the only operator entry point. Leave inputs
+blank with `mode=run` for a fresh rehearsal, or `mode=reconcile` for
+cleanup-only. If older than the bounded history, supply the exact original
+recovery workflow run ID, optionally with `-attempt` (for example
+`123456-1`), in `capture_run`. This is not a deployment run ID.
+Capture and completion receipts are retained at most 90 days (subject to
+repository retention); a complete private seal is not subject to that artifact
+expiry. Missing original workflow proof, no authenticated sealed/public receipt
+or incompatible private state is an explicit exception, not grounds for guessed deletion.
 
 ## Cadence versus proof
 
@@ -58,15 +145,24 @@ service-wide one-hour RPO or four-hour RTO engineering target. The
 hypothetical 20-minute capture start with 15-minute verification budget
 would yield 35 minutes maximum age on schedule, or 55 minutes after one
 missed start, before scheduler delay. There is no ongoing verified copy
-inventory, independent backup destination or recurring schedule yet.
+inventory or independent backup destination yet. The workflow offers scheduled
+weekly synthetic capture/restore and daily bounded cleanup-only reconciliation with a durable original admission,
+not the real backup cadence.
 The repeated aged restore (at least 45 minutes per run) and the proposed
 20-minute backup cadence are distinct operations; running the full locked
-rehearsal every 20 minutes would queue indefinitely. No repeating schedule
-or additional storage/compute was enabled. Use one bounded review-driven
-or manual rehearsal and measure its cost and timing; create a separately
-verified backup capture schedule only after destination and capacity are
-established. Track delayed/cancelled/failed captures and oldest actual
-recoverable cutoff before claiming regular coverage. #139 remains open for
-repeated hosted measurements, recovery custody/frequency and missing-run
-rehearsals rather than treating acceptance of the operator workflow as a
-production recovery guarantee.
+rehearsal every 20 minutes would queue indefinitely. The optional schedule is deliberately disabled unless the repository variable
+`TEST_RECOVERY_REHEARSAL_ENABLED=true` is set after hosted repeat and reconciliation
+proof. The weekly UTC start is Sunday 14:47 (Monday 03:47 NZDT / 02:47 NZST);
+daily cleanup-only checks run at 14:17 UTC. These are requests to a scheduler,
+not guaranteed start deadlines. A disabled schedule uses no Azure access and
+does not occupy the TEST deploy lock. The daily coordinator never creates a
+new invoice; on an interrupted or missed weekly drill it cleans only the
+exact proven original synthetic fixture, then reports no new accepted restore.
+Track actual last cutoffs, timing and incurred Azure resources before enabling
+or adjusting cadence; no actual repeating schedule or new Azure resources
+are activated by the source change. #139 remains open for hosted repeated
+capture/restore and interrupted/cancelled recovery, actual cadence proof and
+separately verified backup custody/frequency. It does not establish a production
+recovery guarantee.
+
+The credential-free contract lane also compiles the deployment test project and selects only `RetainedRestoreHandoffTests`, including exact cleanup-only environment guards. It does not enter `DeployedInvoiceTests`' actual Azure fixture initialization. A non-main manual dispatch can verify this exact public-source contract without consuming a serialized TEST deployment or accessing Azure; all actual rehearsal jobs remain current-main-only. Real capture/restore/cadence acceptance is separate.
