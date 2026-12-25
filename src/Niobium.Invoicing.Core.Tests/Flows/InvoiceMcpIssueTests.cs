@@ -40,6 +40,7 @@ public sealed class InvoiceMcpIssueTests
             DueBy = quote.DueBy.ToOffset(TimeSpan.FromHours(13))
         });
         Assert.AreEqual(quote, equivalent);
+        Assert.AreEqual(0, f.PreparationCalls);
         f.Operations.VerifyNoOtherCalls();
         f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
         f.Scenario.ItemRepo.VerifyNoOtherCalls();
@@ -214,6 +215,7 @@ public sealed class InvoiceMcpIssueTests
         f.Scenario.MissingBillee = true;
         f.HasHome = false;
         Assert.AreEqual(new InvoiceIssueReceipt(id, quote), await f.IssueAsync(quote));
+        Assert.AreEqual(0, f.PreparationCalls);
         f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
 
         ApplicationException otherGroup = await Assert.ThrowsExactlyAsync<ApplicationException>(
@@ -368,6 +370,7 @@ public sealed class InvoiceMcpIssueTests
             get; set;
         }
         internal bool HasHome { get; set; } = true;
+        internal int PreparationCalls { get; private set; }
         internal Guid Operation { get; } = Guid.NewGuid();
         internal Guid Biller => Scenario.Request.BillerID;
         internal Guid Group => Scenario.Request.Tenant;
@@ -392,7 +395,13 @@ public sealed class InvoiceMcpIssueTests
             flow = new(new InvoiceIssueOperationDomain(Operations.Object, Scenario.InvoiceRepo.Object, clock.Object),
                 Scenario.BilleeRepo.Object, Scenario.Profiles.Object,
                 new BilleeDirectoryFlow(Scenario.BilleeRepo.Object, homes.Object, clock.Object,
-                    Microsoft.Extensions.Options.Options.Create(Scenario.Options), Scenario.Disablements), Scenario.CreateFlow(), clock.Object);
+                    Microsoft.Extensions.Options.Options.Create(Scenario.Options), Scenario.Disablements), CreateIssuer, clock.Object);
+        }
+
+        private IssueFlow CreateIssuer()
+        {
+            PreparationCalls++;
+            return Scenario.CreateFlow();
         }
 
         internal Task<InvoiceIssueQuote> PreviewAsync(InvoiceIssueInput? input = null)
