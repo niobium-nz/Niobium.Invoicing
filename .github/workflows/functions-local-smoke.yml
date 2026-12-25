@@ -36,7 +36,6 @@ jobs:
       SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       # Pin the verified diagnostic toolchain without changing normal release CI.
       SDK_VERSION: '10.0.403'
-      DOTNET_INSTALL_DIR: ${{ runner.temp }}/functions-smoke-dotnet
       FUNCTIONS_VERSION: '4.17.0'
       FUNCTIONS_LINUX_X64_SHA256: '39a83314502804bcfb70b5a9f280ae9a1afe7fe6a6c33386a05087a2c424ecd3'
       AZURITE_VERSION: '3.37.0'
@@ -56,6 +55,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
           git diff --check
       - uses: actions/setup-dotnet@v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/functions-smoke-dotnet
         with:
           dotnet-version: ${{ env.SDK_VERSION }}
       - uses: actions/setup-node@v4
@@ -65,7 +66,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdk_dir="$DOTNET_INSTALL_DIR"
+          sdk_dir="$RUNNER_TEMP/functions-smoke-dotnet"
           test "$("$sdk_dir/dotnet" --version)" = "$SDK_VERSION"
           printf '%s\n' "$sdk_dir" >> "$GITHUB_PATH"
           asset="Azure.Functions.Cli.linux-x64.${FUNCTIONS_VERSION}.zip"
