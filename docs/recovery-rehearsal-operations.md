@@ -64,8 +64,9 @@ workflows, because an intervening deployment can invalidate exact runtime proof.
 Before any fresh synthetic capture, the workflow atomically claims one durable
 admission and an original run/attempt record in the dedicated private
 `TestRecoveryAdmission` table in the existing TEST data account. No new Azure
-role, account or user data store is required. Its only contents are synthetic
-workflow run/attempt metadata, never invoice records or credentials. A second
+role, account or user data store is required. Its contents are synthetic
+workflow run/attempt and bounded capture-receipt metadata (including the
+synthetic invoice identifier), never actual invoice records or credentials. A second
 original cannot be admitted while one is unresolved. At successful verified
 cleanup the workflow atomically marks that exact attempt complete and clears
 its active pointer in one ETag-conditional table transaction. This survives
@@ -86,7 +87,17 @@ artifacts; it cannot prove an unlimited pre-adoption history. Before introducing
 the first durable admission, inspect existing rehearsal history; any unknown
 original discovered by the bounded legacy scan is durably claimed before
 further work. Each exact capture checks repository, workflow path, ancestry,
-run/attempt, completed capture/cutoff steps and immutable artifact digest.
+run/attempt and completed capture/cutoff steps. After actual successful
+capture/cutoff, the original hosted step atomically seals the exact synthetic
+invoice identifier, accepted deployment commit, UTC cutoff and private handoff
+digest into both active and original-attempt admission rows, conditionally on
+their current ETags. The seal is immutable and both copies must agree; a lost
+acknowledgement can be read back safely. Once sealed, later cleanup no longer
+depends on retention or successful upload of the public capture artifact.
+It authenticates the exact prior completed reviewed-main run/attempt and
+validates actual completed capture/cutoff and uniquely attempted seal step,
+then reads that exact active receipt again from private storage. Unsealed
+legacy captures retain the original authenticated public artifact digest path.
 If the durable admission was written but the reviewed actual capture step was explicitly
 completed/skipped, it can be completed even if the claim acknowledgement was lost,
 without guessing any private records. Missing job
@@ -102,11 +113,13 @@ still checking the exact original scope and real currently healthy TEST host.
 No old binary is deployed, and restore is not attempted across releases.
 A successful later cleanup writes a small public synthetic completion receipt
 in addition to its private durable terminal state; no new capture starts in
-that run. A missing/expired/ambiguous receipt is reported as unverified and
-keeps its durable admission, indefinitely stopping fresh capture instead of
-guessing that no fixture exists. Capture/job cancellation may lose public evidence after a
-private write; that uncertainty is reported explicitly with the original
-run-attempt. No blind deletion, raw evidence export or real data access.
+that run. A sealed original with valid workflow history can be reconciled
+without the public receipt, even if the artifact expired or the runner lost
+its seal acknowledgement. A cancellation before a durable seal and without
+an authenticated public receipt, missing historical workflow proof, or
+inconsistent private seal is reported as unverified and keeps its admission,
+indefinitely stopping fresh capture instead of guessing that no fixture
+exists. Report the original run-attempt in that exception. No blind deletion, raw evidence export or real data access.
 
 The normal Actions workflow is the only operator entry point. Leave inputs
 blank with `mode=run` for a fresh rehearsal, or `mode=reconcile` for
@@ -114,8 +127,9 @@ cleanup-only. If older than the bounded history, supply the exact original
 recovery workflow run ID, optionally with `-attempt` (for example
 `123456-1`), in `capture_run`. This is not a deployment run ID.
 Capture and completion receipts are retained at most 90 days (subject to
-repository retention); a missing original proof or incompatible private
-state is an explicit exception, not grounds for guessed deletion.
+repository retention); a complete private seal is not subject to that artifact
+expiry. Missing original workflow proof, no authenticated sealed/public receipt
+or incompatible private state is an explicit exception, not grounds for guessed deletion.
 
 ## Cadence versus proof
 

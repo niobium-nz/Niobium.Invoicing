@@ -109,7 +109,7 @@ function pending(options={}) {
 }
 test("cancelled original with an exact successful capture receipt is reconciled",async()=>{
   const f=pending();
-  assert.deepEqual(await pendingRecovery(f),{status:"pending",runId:234,attempt:1,artifactId:98,digest:"d".repeat(64),harness:trusted,original:"234-1"});
+  assert.deepEqual(await pendingRecovery(f),{status:"pending",runId:234,attempt:1,artifactId:98,digest:"d".repeat(64),receiptSource:"public",harness:trusted,original:"234-1"});
 });
 test("a cleaned original attempt or exact later successful reconciliation is not repeated",async()=>{
   assert.deepEqual(await pendingRecovery(pending({cleaned:true})),{status:"none"});
@@ -189,4 +189,47 @@ test("a previous completed attempt of the current rerun can be reconciled but ne
   const f=pending({list:[],run:{id:456,run_attempt:1}});
   assert.equal((await pendingRecovery({...f,knownCapture:"456-1",currentAttempt:2})).status,"pending");
   assert.equal((await pendingRecovery({...f,knownCapture:"456-1",currentAttempt:1})).status,"unverified_capture");
+});
+
+const goodSealSteps = (conclusion="success")=>[
+  {name:"Capture a private recovery copy and handoff",status:"completed",conclusion:"success"},
+  {name:"Record the verified cutoff time",status:"completed",conclusion:"success"},
+  {name:"Seal exact private capture receipt",status:"completed",conclusion,started_at:"2026-12-23T01:03:00Z"}
+];
+test("exact sealed original can be reconciled after public artifact expiry, missing upload or lost seal acknowledgement",async()=>{
+  for(const conclusion of ["success","failure","cancelled"]) {
+    const f=pending({list:[],artifacts:[],capture:{conclusion:"failure",steps:goodSealSteps(conclusion)}});
+    f.github.rest.actions.listWorkflowRunArtifacts=async()=>{throw new Error("public artifact must not be needed for private seal");};
+    assert.deepEqual(await pendingRecovery({...f,knownCapture:"234-1",knownSealed:true}),
+      {status:"pending",runId:234,attempt:1,receiptSource:"private",harness:trusted,original:"234-1"});
+  }
+});
+test("private seal never bypasses original trusted completed capture and cutoff, unique actual seal step or ancestry",async()=>{
+  const valid=goodSealSteps();
+  const invalid=[
+    valid.slice(0,2),
+    [valid[0],valid[1],{...valid[2],conclusion:"skipped"}],
+    [valid[0],valid[1],{...valid[2],started_at:null}],
+    [valid[0],valid[1],{...valid[2],status:"in_progress",conclusion:null}],
+    [valid[0],{...valid[1],conclusion:"failure"},valid[2]],
+    [{...valid[0],conclusion:"failure"},valid[1],valid[2]],
+    [...valid,valid[2]]
+  ];
+  for(const steps of invalid) {
+    const f=pending({capture:{steps},artifacts:[]});
+    assert.deepEqual(await pendingRecovery({...f,knownCapture:"234-1",knownSealed:true}),
+      {status:"unverified_capture",run:"234-1",original:"234-1"});
+  }
+  const divergent=pending({ancestry:"diverged",capture:{steps:valid}});
+  assert.equal((await pendingRecovery({...divergent,knownCapture:"234-1",knownSealed:true})).status,"unverified_capture");
+  const f=pending({capture:{steps:valid}});
+  await assert.rejects(pendingRecovery({...f,knownSealed:true}),/exact active original/);
+  await assert.rejects(pendingRecovery({...f,knownCapture:"234-1",knownSealed:"true"}),/Invalid private/);
+});
+test("private seal never re-admits already verified cleanup or a different original",async()=>{
+  const f=pending({cleaned:true,capture:{steps:goodSealSteps()}});
+  assert.deepEqual(await pendingRecovery({...f,knownCapture:"234-1",knownSealed:true}),
+    {status:"closed",original:"234-1"});
+  const different=pending({event:"workflow_dispatch",input:"999-1"});
+  await assert.rejects(pendingRecovery({...different,knownCapture:"234-1",knownSealed:true}),/Resolve the existing durable original/);
 });

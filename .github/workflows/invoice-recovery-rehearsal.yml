@@ -102,6 +102,7 @@ jobs:
       attempt: ${{ steps.pending.outputs.attempt }}
       artifactId: ${{ steps.pending.outputs.artifactId }}
       digest: ${{ steps.pending.outputs.digest }}
+      receiptSource: ${{ steps.pending.outputs.receiptSource }}
       unresolved: ${{ steps.pending.outputs.run }}
       original: ${{ steps.pending.outputs.original }}
     steps:
@@ -134,9 +135,12 @@ jobs:
         id: pending
         env:
           KNOWN_CAPTURE: ${{ steps.durable.outputs.original }}
+          KNOWN_SEALED: ${{ steps.durable.outputs.sealed }}
         with:
           script: |
             const knownCapture=process.env.KNOWN_CAPTURE||'';
+            if(!['true','false'].includes(process.env.KNOWN_SEALED))throw new Error('Invalid durable sealed receipt state.');
+            const knownSealed=process.env.KNOWN_SEALED==='true';
             const isComplete=async key=>{
               const result=(await exec.getExecOutput('dotnet',
                 ['scripts/recovery-state/bin/Release/net10.0/RecoveryState.dll','completed',key],
@@ -145,7 +149,7 @@ jobs:
               return result==='complete';
             };
             const pending=await require('./scripts/recovery-source.cjs').pendingRecovery({github,context,
-              knownCapture,currentAttempt:Number(process.env.GITHUB_RUN_ATTEMPT),isComplete});
+              knownCapture,knownSealed,currentAttempt:Number(process.env.GITHUB_RUN_ATTEMPT),isComplete});
             for(const [key,value] of Object.entries(pending)) core.setOutput(key,String(value));
       - name: Preserve an already detected original before any reconciliation
         if: (steps.pending.outputs.status == 'pending' || steps.pending.outputs.status == 'unverified_capture') && steps.durable.outputs.original == ''
@@ -183,19 +187,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Authenticate the exact original capture receipt
-        id: receipt
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CAPTURE_ID: ${{ needs.reconcile-source.outputs.artifactId }}
-          ORIGINAL_CAPTURE_RUN: ${{ needs.reconcile-source.outputs.runId }}-${{ needs.reconcile-source.outputs.attempt }}
-          CAPTURE_RECEIPT_DIGEST: ${{ needs.reconcile-source.outputs.digest }}
-        run: |
-          set -eu
-          [[ "$CAPTURE_ID" =~ ^[1-9][0-9]{0,15}$ ]]
-          export CAPTURE_RECEIPT_ZIP="$RUNNER_TEMP/original-capture.zip"
-          gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$CAPTURE_ID/zip" > "$CAPTURE_RECEIPT_ZIP"
-          python3 scripts/read-recovery-capture.py
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.x.x'
@@ -206,6 +197,27 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Prepare existing TEST fixture access
         run: python scripts/test-resources.py credentials
+      - name: Authenticate the exact original capture receipt
+        id: receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECEIPT_SOURCE: ${{ needs.reconcile-source.outputs.receiptSource }}
+          CAPTURE_ID: ${{ needs.reconcile-source.outputs.artifactId }}
+          ORIGINAL_CAPTURE_RUN: ${{ needs.reconcile-source.outputs.runId }}-${{ needs.reconcile-source.outputs.attempt }}
+          CAPTURE_RECEIPT_DIGEST: ${{ needs.reconcile-source.outputs.digest }}
+        run: |
+          set -eu
+          if [[ "$RECEIPT_SOURCE" == private ]]; then
+            RECOVERY_ADMISSION_ORIGINAL="$ORIGINAL_CAPTURE_RUN" dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release -- read-receipt
+          elif [[ "$RECEIPT_SOURCE" == public ]]; then
+            [[ "$CAPTURE_ID" =~ ^[1-9][0-9]{0,15}$ ]]
+            export CAPTURE_RECEIPT_ZIP="$RUNNER_TEMP/original-capture.zip"
+            gh api "/repos/$GITHUB_REPOSITORY/actions/artifacts/$CAPTURE_ID/zip" > "$CAPTURE_RECEIPT_ZIP"
+            python3 scripts/read-recovery-capture.py
+          else
+            echo "::error::Missing exact authenticated capture receipt source."
+            exit 1
+          fi
       - name: Verify and clean only the exact original owned TEST fixture
         env:
           TEST_RECOVERY_RECONCILE: 'true'
@@ -321,6 +333,8 @@ jobs:
         run: TEST_EXPECTED_COMMIT="$RECOVERY_COMMIT" dotnet test --project "$RECOVERY_PROJECT" --configuration Release --filter "$RECOVERY_CASE"
       - name: Record the verified cutoff time
         id: cutoff
+        env:
+          EXPECTED_CAPTURE_COMMIT: ${{ needs.select.outputs.commit }}
         run: |
           python - <<'PY'
           from datetime import datetime, timezone
@@ -331,6 +345,8 @@ jobs:
 
           capture = json.loads(Path('artifacts/deployed/test-invoice-retained-capture.json').read_text())
           cutoff = datetime.fromisoformat(capture['cutoffUtc']).astimezone(timezone.utc)
+          if capture['commit'] != os.environ['EXPECTED_CAPTURE_COMMIT'] or re.fullmatch('[a-f0-9]{40}', capture['commit']) is None:
+              raise ValueError('The capture receipt must identify the selected verified TEST commit.')
           digest = capture['handoffDigest']
           invoice = capture['invoice']
           run = os.environ['TEST_RECOVERY_DRILL_RUN']
@@ -346,6 +362,14 @@ jobs:
               output.write(f'run={run}\n')
               output.write(f'invoice={invoice}\n')
           PY
+      - name: Seal exact private capture receipt
+        env:
+          RECOVERY_ADMISSION_ORIGINAL: ${{ steps.cutoff.outputs.run }}
+          RECOVERY_CAPTURE_COMMIT: ${{ needs.select.outputs.commit }}
+          RECOVERY_CAPTURE_DIGEST: ${{ steps.cutoff.outputs.digest }}
+          RECOVERY_CAPTURE_INVOICE: ${{ steps.cutoff.outputs.invoice }}
+          RECOVERY_CAPTURE_CUTOFF: ${{ steps.cutoff.outputs.utc }}
+        run: dotnet run --project "$RECOVERY_ADMISSION_PROJECT" -c Release --no-build --no-restore -- seal
       - uses: actions/upload-artifact@v4
         with:
           name: test-recovery-capture-${{ github.run_id }}-${{ github.run_attempt }}

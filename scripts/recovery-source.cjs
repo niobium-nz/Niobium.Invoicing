@@ -120,7 +120,7 @@ function completedStep(job,name) {
 // Bounded inspection of authenticated historical main-run/attempt evidence.
 // Only a dedicated synthetic capture with its actual receipt may be reconciled.
 // Cancellation before a verified handoff remains unresolved, never guessed.
-async function pendingRecovery({github,context,knownCapture='',currentAttempt=1,isComplete=async()=>false}) {
+async function pendingRecovery({github,context,knownCapture='',knownSealed=false,currentAttempt=1,isComplete=async()=>false}) {
   const repo=context.repo,full=repo.owner+"/"+repo.repo;
   if(full!==recoveryRepo || context.ref!=="refs/heads/main" || !sha.test(context.sha)||!positive(context.runId))
     throw new Error("Recovery reconciliation requires reviewed main.");
@@ -132,6 +132,8 @@ async function pendingRecovery({github,context,knownCapture='',currentAttempt=1,
   if(override&&(!requested||!positive(Number(requested[1]))||context.payload.inputs?.mode!=="reconcile"))
     throw new Error("The optional exact historical capture run or run-attempt is only for cleanup reconciliation.");
   const known=format.exec(knownCapture);
+  if(knownSealed!==true&&knownSealed!==false)throw new Error("Invalid private capture receipt indicator.");
+  if(knownSealed&&!knownCapture)throw new Error("A sealed private receipt requires its exact active original.");
   if(knownCapture&&(!known?.[2]||!positive(Number(known?.[1]))))
     throw new Error("Invalid durable original recovery admission.");
   if(known&&requested&&(requested[1]!==known[1]||requested[2]&&requested[2]!==known[2]))
@@ -159,6 +161,34 @@ async function pendingRecovery({github,context,knownCapture='',currentAttempt=1,
       throw new Error("The historical capture must be a completed reviewed-main recovery run.");
     }
     runs.push(run);
+  }
+  // A fully sealed exact active original is independent of GitHub's public
+  // artifact retention. Require the same authenticated reviewed-main attempt,
+  // successful capture/cutoff, and an actually attempted exact seal step.
+  // A lost seal acknowledgement is recoverable via the atomic private seal;
+  // missing, canceled-before-start or ambiguous original evidence is not.
+  if(knownSealed) {
+    const unverified={status:"unverified_capture",run:knownCapture,original:knownCapture};
+    const run=runs.find(item=>item.id===originalRun);
+    if(!run||originalAttempt>run.run_attempt)return unverified;
+    const {data:comparison}=await github.rest.repos.compareCommits({...repo,base:run.head_sha,head:context.sha});
+    if(!["ahead","identical"].includes(comparison.status))return unverified;
+    const {data:historical}=await github.rest.actions.getWorkflowRunAttempt({...repo,run_id:run.id,attempt_number:originalAttempt});
+    if(!trustedRecoveryRun(historical,full)||historical.id!==run.id||historical.run_attempt!==originalAttempt||historical.head_sha!==run.head_sha)
+      return unverified;
+    if(await isComplete(knownCapture))return {status:"closed",original:knownCapture};
+    const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+      {...repo,run_id:run.id,attempt_number:originalAttempt,per_page:100});
+    if(completedJob(jobs,"Reconcile and remove only the proven owned rehearsal fixture")||completedJob(jobs,"Remove the published rehearsal fixture"))
+      return {status:"closed",original:knownCapture};
+    const capture=completedJob(jobs,"Capture the owned TEST invoice",false);
+    const seals=capture?.steps?.filter(step=>step.name==="Seal exact private capture receipt")??[];
+    const seal=seals.length===1?seals[0]:null;
+    if(!completedStep(capture,"Capture a private recovery copy and handoff")||
+       !completedStep(capture,"Record the verified cutoff time")||
+       !seal?.started_at||!["success","failure","cancelled"].includes(seal.conclusion)||seal.status!=="completed")
+      return unverified;
+    return {status:"pending",runId:run.id,attempt:originalAttempt,receiptSource:"private",harness:run.head_sha,original:knownCapture};
   }
   const items=[];
   const reconciled=new Set();
@@ -240,7 +270,7 @@ async function pendingRecovery({github,context,knownCapture='',currentAttempt=1,
         unresolved.push(key);continue;
       }
       const {artifact}=matches[0];
-      return {status:"pending",runId:run.id,attempt,artifactId:artifact.id,digest:artifact.digest.slice(7),harness:run.head_sha,original:key};
+      return {status:"pending",runId:run.id,attempt,artifactId:artifact.id,digest:artifact.digest.slice(7),receiptSource:"public",harness:run.head_sha,original:key};
     }
   }
   // Runs failing before upload may retain an unverified partial fixture;
