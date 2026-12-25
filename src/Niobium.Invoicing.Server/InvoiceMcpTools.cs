@@ -27,6 +27,7 @@ internal sealed partial class InvoiceMcpTools
             && principal.TryGetClaim(ClaimTypes.GroupSid, out tenant) && tenant != Guid.Empty;
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Read, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "get_invoice_status", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Read the signed-in biller's invoice preparation, delivery and cancellation status.")]
     public static async Task<InvoiceLifecycleStatus> GetStatusAsync(
@@ -49,6 +50,7 @@ internal sealed partial class InvoiceMcpTools
         }
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Read, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "preview_invoice_draft", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Calculate a new invoice draft for one of the signed-in biller's billees using current tax and currency settings.")]
     public static async Task<InvoiceDraftPreview> PreviewAsync(
@@ -73,6 +75,7 @@ internal sealed partial class InvoiceMcpTools
         }
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Read, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "get_invoice_draft", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Read a saved draft owned by the signed-in biller.")]
     public static async Task<SavedInvoiceDraft> GetDraftAsync(Guid draftId, RequestContext<CallToolRequestParams> context,
@@ -90,6 +93,7 @@ internal sealed partial class InvoiceMcpTools
         }
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Draft, InvoiceMcpActorBoundary.AttributedBillerWrite)]
     [McpServerTool(Name = CreateDraftTool, ReadOnly = false, Destructive = false,
         Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Save a new invoice draft for one of the signed-in biller's billees. Retrying the same draft ID and input returns the saved draft.")]

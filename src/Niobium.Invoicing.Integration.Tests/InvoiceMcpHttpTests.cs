@@ -9,6 +9,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.Server;
 using Moq;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Billees;
@@ -402,6 +404,83 @@ public sealed class InvoiceMcpHttpTests
         using JsonDocument response = ParseMessage(body);
         Assert.IsTrue(response.RootElement.TryGetProperty("error", out _)
             || response.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
+    }
+
+    [TestMethod]
+    public void Registration_rejects_unclassified_duplicate_noncanonical_or_mismatched_methods()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => InvoiceMcpToolPermissions.BuildRules(typeof(UnclassifiedProbeTool)));
+        Assert.ThrowsExactly<InvalidOperationException>(() => InvoiceMcpToolPermissions.BuildRules(typeof(DuplicateProbeTool)));
+        Assert.ThrowsExactly<InvalidOperationException>(() => InvoiceMcpToolPermissions.BuildRules(typeof(NoncanonicalProbeTool)));
+        Assert.ThrowsExactly<InvalidOperationException>(() => InvoiceMcpToolPermissions.BuildRules(typeof(MismatchedProbeTool)));
+        string[] intended = [.. BaselineTools, "create_invoice_draft", .. DirectoryTools, .. BilleeTools, "issue_invoice"];
+        CollectionAssert.AreEquivalent(intended, InvoiceMcpToolPermissions.ClassifiedNames.ToArray());
+        Assert.IsTrue(InvoiceMcpToolPermissions.MatchesInventory(intended));
+        Assert.IsFalse(InvoiceMcpToolPermissions.MatchesInventory(intended.Append("unclassified_probe")));
+        Assert.IsFalse(InvoiceMcpToolPermissions.MatchesInventory(intended.Skip(1).Append(intended[1])));
+    }
+
+    [TestMethod]
+    public async Task Unexpected_SDK_registered_tool_is_not_discoverable_or_invocable()
+    {
+        // Even if another component adds an SDK registration outside our
+        // classifier, the actual SDK inventory and invocation filters fail closed.
+        Interlocked.Exchange(ref UnclassifiedProbeTool.Invocations, 0);
+        using IHost host = CreateHost(services => services.AddMcpServer().WithTools<UnclassifiedProbeTool>());
+        ClaimsPrincipal principal = await PrincipalAsync("role");
+        (int status, string body, IHeaderDictionary headers) = await SendAsync(host, principal, "POST", false,
+            """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
+        Assert.AreEqual(200, status);
+        Assert.IsFalse(headers.ContainsKey("WWW-Authenticate"));
+        using (JsonDocument discovery = ParseMessage(body))
+        {
+            Assert.IsTrue(discovery.RootElement.TryGetProperty("error", out _),
+                "An inconsistent registration must not advertise a partial or unclassified inventory.");
+        }
+        (status, body, headers) = await SendAsync(host, principal, "POST", false,
+            """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"unclassified_probe","arguments":{}}}""");
+        Assert.AreEqual(200, status);
+        Assert.IsFalse(headers.ContainsKey("WWW-Authenticate"));
+        using JsonDocument call = ParseMessage(body);
+        Assert.IsTrue(call.RootElement.TryGetProperty("error", out _)
+            || call.RootElement.GetProperty("result").GetProperty("isError").GetBoolean());
+        Assert.AreEqual(0, Volatile.Read(ref UnclassifiedProbeTool.Invocations));
+    }
+
+    [McpServerToolType]
+    private sealed class UnclassifiedProbeTool
+    {
+        internal static int Invocations;
+        [McpServerTool(Name = "unclassified_probe")]
+        public static string Probe()
+        {
+            Interlocked.Increment(ref Invocations);
+            return "not classified";
+        }
+    }
+
+    private sealed class DuplicateProbeTool
+    {
+        [McpServerTool(Name = "duplicate")]
+        [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Read, InvoiceMcpActorBoundary.BillerRead)]
+        public static string First() => "";
+        [McpServerTool(Name = "duplicate")]
+        [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Read, InvoiceMcpActorBoundary.BillerRead)]
+        public static string Second() => "";
+    }
+
+    private sealed class NoncanonicalProbeTool
+    {
+        [McpServerTool(Name = "NonCanonical")]
+        [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Read, InvoiceMcpActorBoundary.BillerRead)]
+        public static string Probe() => "";
+    }
+
+    private sealed class MismatchedProbeTool
+    {
+        [McpServerTool(Name = "mismatch")]
+        [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Issue, InvoiceMcpActorBoundary.BillerRead)]
+        public static string Probe() => "";
     }
 
     private static IHost CreateHostWithRetiredSettings()

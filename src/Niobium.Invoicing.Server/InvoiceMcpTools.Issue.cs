@@ -13,6 +13,7 @@ internal sealed partial class InvoiceMcpTools
     internal const string IssueRole = InvoiceMcpScopePolicy.Issue;
     internal const string IssueTool = "issue_invoice";
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Directory, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "preview_invoice_issue", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Review editable billing details and exact totals for a selected billee before issuing. Set includeHtmlLink for a temporary, clickable document preview. No invoice or draft is saved, and nothing is sent.")]
     public static async Task<InvoiceIssueQuote> PreviewIssueAsync(InvoiceIssueInput input,
@@ -36,6 +37,7 @@ internal sealed partial class InvoiceMcpTools
         }
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Issue, InvoiceMcpActorBoundary.ReviewedIssueWrite)]
     [McpServerTool(Name = IssueTool, ReadOnly = false, Destructive = true,
         Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Issue a real invoice without sending it. Ask the biller to confirm the reviewed details and amount first. Retrying the same operation ID with the same reviewed input returns its receipt.")]

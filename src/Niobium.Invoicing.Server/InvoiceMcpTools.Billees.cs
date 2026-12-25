@@ -31,6 +31,7 @@ internal sealed partial class InvoiceMcpTools
         return (biller, tenant, actor);
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Directory, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "list_billees", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Find billees of the signed-in biller by name. Returns a bounded directory page; follow nextCursor even if the filtered page is empty. Disabled billees are hidden by default.")]
     public static Task<BilleePage> ListBilleesAsync(RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken,
@@ -40,6 +41,7 @@ internal sealed partial class InvoiceMcpTools
         return WithDirectoryAsync(context, flow => flow.ListAsync(biller, tenant, limit, cursor, name, includeDisabled, cancellationToken));
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Directory, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "get_billee", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Read one billee's current profile, disabled state and edit version.")]
     public static Task<BilleeRecord> GetBilleeAsync(Guid billeeId, RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
@@ -48,6 +50,7 @@ internal sealed partial class InvoiceMcpTools
         return WithDirectoryAsync(context, flow => flow.GetAsync(biller, tenant, billeeId, cancellationToken));
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Billees, InvoiceMcpActorBoundary.AttributedBillerWrite)]
     [McpServerTool(Name = "create_billee", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Create a billee for the signed-in biller, not an Identity account. Choose a UUID once and retain it with the same details for retries.")]
     public static Task<BilleeMutationReceipt> CreateBilleeAsync(Guid billeeId, BilleeDetails details,
@@ -57,6 +60,7 @@ internal sealed partial class InvoiceMcpTools
         return WithDirectoryAsync(context, flow => flow.CreateAsync(biller, tenant, actor, billeeId, details, cancellationToken));
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Billees, InvoiceMcpActorBoundary.AttributedBillerWrite)]
     [McpServerTool(Name = "update_billee", ReadOnly = false, Destructive = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Replace one active billee's profile using its current version. Include all details to keep; omitted optional fields are cleared. Existing invoice snapshots are not edited.")]
     public static Task<BilleeMutationReceipt> UpdateBilleeAsync(Guid billeeId, string version, BilleeDetails details,
@@ -66,6 +70,7 @@ internal sealed partial class InvoiceMcpTools
         return WithDirectoryAsync(context, flow => flow.UpdateAsync(biller, tenant, actor, billeeId, version, details, cancellationToken));
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Billees, InvoiceMcpActorBoundary.AttributedBillerWrite)]
     [McpServerTool(Name = "disable_billee", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Soft-disable the selected billee using its current version. Retains the billee's record and prior invoices; no email is sent.")]
     public static Task<BilleeMutationReceipt> DisableBilleeAsync(Guid billeeId, string version,

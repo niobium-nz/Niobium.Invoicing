@@ -1,34 +1,99 @@
 using Niobium.Invoicing.Authentication;
+using ModelContextProtocol.Server;
 using System.Collections.Frozen;
+using System.Reflection;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 
 namespace Niobium.Invoicing.Server;
 
-/// <summary>The same immutable per-tool rules govern SDK discovery, invocation and OAuth HTTP admission.</summary>
+internal enum InvoiceMcpCapability
+{
+    Read,
+    Draft,
+    Directory,
+    Billees,
+    Issue,
+}
+
+// Each registered method records its own required actor/ownership policy;
+// domain flows still validate the actual biller, group, attribution and review.
+internal enum InvoiceMcpActorBoundary
+{
+    BillerRead,
+    AttributedBillerWrite,
+    ReviewedIssueWrite,
+}
+
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
+internal sealed class InvoiceMcpCapabilityAttribute(InvoiceMcpCapability capability,
+    InvoiceMcpActorBoundary actorBoundary) : Attribute
+{
+    internal InvoiceMcpCapability Capability { get; } = capability;
+    internal InvoiceMcpActorBoundary ActorBoundary { get; } = actorBoundary;
+}
+
+internal sealed record InvoiceMcpToolRule(string Role, string Message,
+    InvoiceMcpActorBoundary ActorBoundary);
+
+/// <summary>One explicitly classified method registration governs discovery, invocation and OAuth HTTP admission.</summary>
 internal static class InvoiceMcpToolPermissions
 {
     private const string Browse = "The signed-in biller needs permission to browse billee and invoice details.";
     private const string Manage = "The signed-in biller needs permission to manage billees.";
-    private static readonly FrozenDictionary<string, (string Role, string Message)> Rules =
-        new Dictionary<string, (string, string)>(StringComparer.Ordinal)
+    private const string Unknown = "Unknown Invoicing tool.";
+    private static readonly FrozenDictionary<string, InvoiceMcpToolRule> Rules = BuildRules(typeof(InvoiceMcpTools));
+
+    internal static FrozenDictionary<string, InvoiceMcpToolRule> BuildRules(Type toolType)
+    {
+        Dictionary<string, InvoiceMcpToolRule> rules = new(StringComparer.Ordinal);
+        HashSet<string> canonicalNames = new(StringComparer.OrdinalIgnoreCase);
+        foreach (MethodInfo method in toolType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic
+            | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly))
         {
-            ["get_invoice_status"] = (InvoiceMcpScopePolicy.Read, "The signed-in biller needs permission to read invoices."),
-            ["preview_invoice_draft"] = (InvoiceMcpScopePolicy.Read, "The signed-in biller needs permission to read invoices."),
-            ["get_invoice_draft"] = (InvoiceMcpScopePolicy.Read, "The signed-in biller needs permission to read invoices."),
-            [InvoiceMcpTools.CreateDraftTool] = (InvoiceMcpScopePolicy.Draft, "The signed-in biller needs permission to create drafts."),
-            ["list_billees"] = (InvoiceMcpScopePolicy.Directory, Browse),
-            ["get_billee"] = (InvoiceMcpScopePolicy.Directory, Browse),
-            ["list_invoices"] = (InvoiceMcpScopePolicy.Directory, Browse),
-            ["get_invoice"] = (InvoiceMcpScopePolicy.Directory, Browse),
-            ["preview_invoice_issue"] = (InvoiceMcpScopePolicy.Directory, Browse),
-            ["create_billee"] = (InvoiceMcpScopePolicy.Billees, Manage),
-            ["update_billee"] = (InvoiceMcpScopePolicy.Billees, Manage),
-            ["disable_billee"] = (InvoiceMcpScopePolicy.Billees, Manage),
-            ["issue_invoice"] = (InvoiceMcpScopePolicy.Issue, "The signed-in biller needs permission to issue invoices."),
-        }.ToFrozenDictionary(StringComparer.Ordinal);
+            McpServerToolAttribute? tool = method.GetCustomAttribute<McpServerToolAttribute>();
+            InvoiceMcpCapabilityAttribute? capability = method.GetCustomAttribute<InvoiceMcpCapabilityAttribute>();
+            if (tool == null && capability == null)
+                continue;
+            if (tool == null || capability == null || !method.IsPublic || String.IsNullOrWhiteSpace(tool.Name)
+                || !Regex.IsMatch(tool.Name, @"\A[a-z][a-z0-9]*(?:_[a-z0-9]+)*\z", RegexOptions.CultureInvariant)
+                || !canonicalNames.Add(tool.Name))
+                throw new InvalidOperationException("Every registered Invoicing tool needs one unique canonical name and explicit capability.");
+            var (role, message, boundary) = capability.Capability switch
+            {
+                InvoiceMcpCapability.Read => (InvoiceMcpScopePolicy.Read, "The signed-in biller needs permission to read invoices.", InvoiceMcpActorBoundary.BillerRead),
+                InvoiceMcpCapability.Draft => (InvoiceMcpScopePolicy.Draft, "The signed-in biller needs permission to create drafts.", InvoiceMcpActorBoundary.AttributedBillerWrite),
+                InvoiceMcpCapability.Directory => (InvoiceMcpScopePolicy.Directory, Browse, InvoiceMcpActorBoundary.BillerRead),
+                InvoiceMcpCapability.Billees => (InvoiceMcpScopePolicy.Billees, Manage, InvoiceMcpActorBoundary.AttributedBillerWrite),
+                InvoiceMcpCapability.Issue => (InvoiceMcpScopePolicy.Issue, "The signed-in biller needs permission to issue invoices.", InvoiceMcpActorBoundary.ReviewedIssueWrite),
+                _ => throw new InvalidOperationException("Unknown Invoicing tool capability."),
+            };
+            if (capability.ActorBoundary != boundary)
+                throw new InvalidOperationException("Invoicing tool capability and actor boundary disagree.");
+            rules.Add(tool.Name, new(role, message, boundary));
+        }
+        if (rules.Count == 0)
+            throw new InvalidOperationException("No classified Invoicing tools were registered.");
+        return rules.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
+    internal static IReadOnlyCollection<string> ClassifiedNames => Rules.Keys;
+
+    // Force registration validation before the SDK server is configured.
+    internal static void ValidateRegistration() => _ = Rules.Count;
+
+    // Compare the actual SDK list before applying a principal's scope filter.
+    // Never make an unclassified or duplicate registration discoverable.
+    internal static bool MatchesInventory(IEnumerable<string> names)
+    {
+        string[] actual = names.ToArray();
+        return actual.Length == Rules.Count
+            && actual.Distinct(StringComparer.Ordinal).Count() == actual.Length
+            && actual.All(Rules.ContainsKey);
+    }
 
     internal static (string? Role, string? Message) Requirement(string? tool)
-        => tool != null && Rules.TryGetValue(tool, out var rule) ? rule : default;
+        => tool != null && Rules.TryGetValue(tool, out var rule) ? (rule.Role, rule.Message) : default;
 
     internal static bool IsNonCanonicalKnownTool(string tool)
         => !Rules.ContainsKey(tool) && Rules.Keys.Any(name => name.Equals(tool, StringComparison.OrdinalIgnoreCase));
@@ -36,6 +101,8 @@ internal static class InvoiceMcpToolPermissions
     internal static string? MissingPermission(string? tool, ClaimsPrincipal? principal)
     {
         (string? role, string? message) = Requirement(tool);
-        return role != null && principal?.IsInRole(role) != true ? message : null;
+        // Unknown/unclassified invocation is a normal tool error, not a scope
+        // challenge. Do not dispatch an unexpected registered SDK method.
+        return role == null ? Unknown : principal?.IsInRole(role) != true ? message : null;
     }
 }

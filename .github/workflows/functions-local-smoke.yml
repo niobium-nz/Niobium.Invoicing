@@ -8,7 +8,7 @@ on:
         type: boolean
         default: true
   push:
-    branches: ['wip/inv-ops-identity-integrated-branchproof2']
+    branches: ['wip/inv-161-classified-tools-proof']
   pull_request:
     branches: [main]
     paths:
@@ -31,7 +31,7 @@ jobs:
     name: Build and exercise the real loopback Functions host
     # No deployment environment, OIDC identity or repository secrets. A fork cannot
     # select this repository's manually triggered diagnostic.
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-ops-identity-integrated-branchproof2') || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-161-classified-tools-proof') || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -170,7 +170,7 @@ jobs:
   # is deliberately not the main workflow and never deploys any service.
   local-regression:
     name: Full isolated cumulative operations and Identity regression
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-ops-identity-integrated-branchproof2'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-161-classified-tools-proof'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

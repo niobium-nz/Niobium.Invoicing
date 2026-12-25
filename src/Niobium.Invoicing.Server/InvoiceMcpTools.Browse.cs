@@ -10,6 +10,7 @@ namespace Niobium.Invoicing.Server;
 
 internal sealed partial class InvoiceMcpTools
 {
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Directory, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "list_invoices", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Find saved invoices for the signed-in biller. If a continuation is returned, keep paging with the same filters even if this page is empty.")]
     public static async Task<InvoiceBrowsePage> ListInvoicesAsync(RequestContext<CallToolRequestParams> context,
@@ -29,6 +30,7 @@ internal sealed partial class InvoiceMcpTools
         }
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Directory, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "get_invoice", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Read a saved invoice's amounts, parties, billing details and verified lines. Set includeHtmlLink for a temporary, clickable actual invoice view without notifying the billee. Unverified historical lines are not returned.")]
     public static async Task<InvoiceBrowseDetails> GetInvoiceAsync(

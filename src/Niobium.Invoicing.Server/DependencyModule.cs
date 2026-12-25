@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using ModelContextProtocol;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
 using Niobium.Invoicing.Authentication;
@@ -54,6 +55,7 @@ namespace Niobium.Invoicing.Server
         /// <summary>Registers the authenticated, stateless MCP endpoint and its tools.</summary>
         public static IServiceCollection AddInvoiceMcp(this IServiceCollection services)
         {
+            InvoiceMcpToolPermissions.ValidateRegistration();
             services.TryAddSingleton<IInvoiceVisualLinkStore, InvoiceVisualLinkTableStore>();
             services.TryAddTransient<InvoiceVisualLinkService>();
             services.AddSingleton<InvoiceMcpEndpoint>();
@@ -67,6 +69,8 @@ namespace Niobium.Invoicing.Server
                 options.Filters.Request.ListToolsFilters.Add(next => async (context, cancellationToken) =>
                 {
                     ListToolsResult result = await next(context, cancellationToken);
+                    if (result.NextCursor != null || !InvoiceMcpToolPermissions.MatchesInventory(result.Tools.Select(tool => tool.Name)))
+                        throw new McpException("Invoice tool registration is unavailable.");
                     result.Tools = [.. result.Tools.Where(tool => InvoiceMcpToolPermissions.MissingPermission(tool.Name, context.User) == null)];
                     return result;
                 });
