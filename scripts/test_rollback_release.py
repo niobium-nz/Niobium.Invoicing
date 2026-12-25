@@ -13,6 +13,13 @@ from test_release_custody import env, make_archive
 spec=importlib.util.spec_from_file_location("rollback_release",Path(__file__).with_name("rollback-release.py"))
 module=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+# Stage one tests load the exact inactive reviewed replacement, while the
+# actual active predecessor remains untouched until controlled activation.
+staged=Path(__file__).resolve().parents[1]/".github/reviewed-pipelines/deployment_identity.py"
+if staged.is_file():
+    source=importlib.util.spec_from_file_location("staged_delivery",staged)
+    module.delivery=importlib.util.module_from_spec(source)
+    source.loader.exec_module(module.delivery)
 
 
 def receipt(root,manifest,name):
