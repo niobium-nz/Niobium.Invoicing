@@ -20,6 +20,10 @@ public sealed partial class DeployedInvoiceTests
         string? client = Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_CLIENT_ID");
         string mode = Required("TEST_MCP_OAUTH_ACCESS");
         Assert.IsTrue(mode is "disabled" or "read" or "read-draft");
+        string signedSetting = Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_SIGNED_CHATGPT") ?? "false";
+        Assert.IsTrue(signedSetting is "false" or "true");
+        bool signedClient = signedSetting == "true";
+        Assert.IsFalse(signedClient && mode == "disabled");
         string[] workflow = (Environment.GetEnvironmentVariable("TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS") ?? String.Empty)
             .Split(',', StringSplitOptions.RemoveEmptyEntries);
         (string Permission, string[] Tools)[] supportedWorkflow =
@@ -78,7 +82,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsNotNull(bearerChallenge.Parameter);
         string metadata = approvedOrigin + "/.well-known/oauth-protected-resource/mcp";
         Assert.IsTrue(bearerChallenge.Parameter.Contains($"resource_metadata=\"{metadata}\"", StringComparison.Ordinal));
-        string scopes = mode == "read" ? InvoiceMcpReadRole : InvoiceMcpReadRole + " " + InvoiceMcpDraftRole;
+        string scopes = mode == "read" || signedClient ? InvoiceMcpReadRole : InvoiceMcpReadRole + " " + InvoiceMcpDraftRole;
         Assert.IsTrue(bearerChallenge.Parameter.Contains($"scope=\"{scopes}\"", StringComparison.Ordinal));
 
         using HttpResponseMessage discovery = await oauth.GetAsync("/.well-known/oauth-authorization-server");
@@ -93,6 +97,30 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(advertised.RootElement.GetProperty("code_challenge_methods_supported")
             .EnumerateArray().Any(method => method.GetString() == "S256"));
         Assert.IsTrue(advertised.RootElement.GetProperty("authorization_response_iss_parameter_supported").GetBoolean());
+        string?[] authentication = advertised.RootElement.GetProperty("token_endpoint_auth_methods_supported")
+            .EnumerateArray().Select(method => method.GetString()).ToArray();
+        Assert.IsTrue(authentication.Contains("client_secret_basic", StringComparer.Ordinal));
+        Assert.IsTrue(authentication.Contains("client_secret_post", StringComparer.Ordinal));
+        Assert.AreEqual(signedClient, advertised.RootElement.TryGetProperty("client_id_metadata_document_supported", out JsonElement cimd));
+        Assert.AreEqual(signedClient, authentication.Contains("private_key_jwt", StringComparer.Ordinal));
+        if (signedClient)
+        {
+            Assert.IsTrue(cimd.GetBoolean());
+            Assert.AreEqual("RS256", advertised.RootElement.GetProperty("token_endpoint_auth_signing_alg_values_supported")[0].GetString());
+            using FormUrlEncodedContent invalidSigned = new(new Dictionary<string, string>
+            {
+                ["grant_type"] = "refresh_token",
+                ["client_id"] = "https://chatgpt.com/oauth/client.json",
+                ["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+                ["client_assertion"] = "invalid-synthetic-assertion",
+                ["refresh_token"] = "invalid-synthetic-refresh",
+                ["resource"] = resource,
+            });
+            using HttpResponseMessage refusedSigned = await oauth.PostAsync("/oauth/token", invalidSigned);
+            Assert.AreEqual(HttpStatusCode.BadRequest, refusedSigned.StatusCode);
+            using JsonDocument refused = JsonDocument.Parse(await refusedSigned.Content.ReadAsStreamAsync());
+            Assert.AreEqual("invalid_client", refused.RootElement.GetProperty("error").GetString());
+        }
         using HttpResponseMessage protectedResource = await oauth.GetAsync("/.well-known/oauth-protected-resource/mcp");
         Assert.AreEqual(HttpStatusCode.OK, protectedResource.StatusCode);
         using JsonDocument expectedResource = JsonDocument.Parse(await protectedResource.Content.ReadAsStreamAsync());
