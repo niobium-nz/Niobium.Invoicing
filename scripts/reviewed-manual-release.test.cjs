@@ -1,0 +1,40 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const {verifyManualRelease}=require("./reviewed-manual-release.cjs");
+const full="niobium-nz/Niobium.Invoicing";
+const sha="a".repeat(40),head="b".repeat(40),old="c".repeat(40),tree="d".repeat(40);
+const data=x=>async()=>({data:x});
+function fixture(opts={}){
+  const pr={merged:true,number:1,merge_commit_sha:sha,base:{ref:"main",repo:{full_name:full}},
+    head:{sha:head,repo:{full_name:full}},...opts.pr};
+  const jobs=["Build and local tests","Verify deployment source on reviewed main",
+    "Publish the approved TEST revision","Deploy test and run integration","Verify trusted deployed integration"]
+    .map(name=>({name,conclusion:"success",steps:name.startsWith("Deploy test")?
+      [{name:"Run deployed integration tests",status:"completed",conclusion:"success"}]:
+      name.startsWith("Verify trusted")?[{name:"Run trusted deployed integration tests at "+old,status:"completed",conclusion:"success"}]:[]}));
+  const rest={repos:{getBranch:data({commit:{sha:opts.main??sha}}),
+      getCommit:async({ref})=>({data:{parents:[{sha:old}],commit:{tree:{sha:ref===head?(opts.tree??tree):tree}}}}),
+      listPullRequestsAssociatedWithCommit:async()=>[pr],
+      getCombinedStatusForRef:data({statuses:opts.statuses??[{context:"Test deployment verified",state:"success",target_url:"https://github.com/"+full+"/actions/runs/123"}]})},
+    pulls:{get:data(pr),listReviews:async()=>[]},
+    actions:{getWorkflowRun:data({id:123,head_sha:head,head_repository:{full_name:full},path:".github/workflows/azure-deploy.yml",
+      event:"push",conclusion:"success",run_attempt:2,...opts.run}),
+      listJobsForWorkflowRunAttempt:async()=>opts.jobs??jobs}};
+  return {github:{rest,paginate:async(fn,args)=>fn(args)},approved:()=>opts.approved??true,
+    context:{repo:{owner:"niobium-nz",repo:"Niobium.Invoicing"},eventName:"workflow_dispatch",sha,ref:opts.ref??"refs/heads/main",
+      payload:{inputs:{environment:opts.tier??"test",revoke_incompatible_sessions:opts.revoke??"false"}}},
+    workflowRef:opts.workflowRef??full+"/.github/workflows/azure-deploy.yml@refs/heads/main"};
+}
+test("normal manual deployment defaults no revocation, explicit input selects it",async()=>{
+  assert.deepEqual(await verifyManualRelease(fixture()),{tier:"test",revoke:false,commit:sha,testedHead:head,run:123,attempt:2});
+  assert.equal((await verifyManualRelease(fixture({tier:"prod",revoke:"true"}))).revoke,true);
+});
+test("never accept arbitrary branch, workflow, unknown environment or changed main",async()=>{
+  for(const opts of [{ref:"refs/heads/feature"},{workflowRef:"other"},{main:old},{tier:"other"},{revoke:"unknown"}])
+    await assert.rejects(verifyManualRelease(fixture(opts)));
+});
+test("exact merged reviewed tree and real independent test proof are required",async()=>{
+  for(const opts of [{approved:false},{pr:{merged:false}},{tree:old},{statuses:[]},
+                     {run:{head_sha:old}},{jobs:[]}])
+    await assert.rejects(verifyManualRelease(fixture(opts)));
+});

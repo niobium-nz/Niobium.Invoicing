@@ -1,0 +1,128 @@
+"""Mocked release reconciliation only. No live Azure or session operation."""
+import base64
+from contextlib import redirect_stdout
+import hashlib
+import importlib.util
+from io import StringIO
+import json
+from pathlib import Path
+import subprocess
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+spec=importlib.util.spec_from_file_location("release_reconciliation",Path(__file__).with_name("oauth-release-reconciliation.py"))
+audit=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(audit)
+
+SUB=str(uuid4())
+TENANT=str(uuid4())
+APP=str(uuid4())
+SECRET="synthetic-only-1234567890-1234567890"
+SIGNING=base64.b64encode(b"synthetic-key-bytes-not-a-real-key!").decode()
+STAGE="test"
+ORIGIN="https://test.api.invoicing.niobium.co.nz"
+HEAD="a"*40
+KEY_REF="https://niobiuminvoicing-kv-test.vault.azure.net/secrets/INVOICEMCPOAUTHOPTIONS--SIGNINGKEY/"+"b"*32
+DIGEST=hashlib.sha256(SECRET.encode()).hexdigest()
+ENV=dict(AZURE_ENV_NAME="test",AZURE_RESOURCE_GROUP="rg-niobium-invoicing-test",CUSTOM_DOMAIN_NAME=audit.delivery.HOSTS["test"],
+         AZURE_SUBSCRIPTION_ID=SUB,AZURE_TENANT_ID=TENANT,SourceRevisionId=HEAD,REVIEWED_MCP_WIRE_VERSION="2",
+         MCP_OAUTH_ACCESS="read",MCP_OAUTH_WORKFLOW_PERMISSIONS="",MCP_OAUTH_CLIENT_ID="synthetic-client",
+         MCP_OAUTH_CALLBACK="https://chatgpt.com/connector/synthetic",MCP_OAUTH_CLIENT_SECRET=SECRET,MCP_OAUTH_SIGNING_KEY=SIGNING,
+         REVIEWED_CLIENT_DIGEST=DIGEST,REVIEWED_KEY_REFERENCE=KEY_REF,
+         AZURE_STORAGE_KEY="synthetic-never-forward",RECONCILE_INCOMPATIBLE_SESSIONS="false")
+PROJECTED={"APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__0":APP}|audit.delivery.oauth_settings(ENV,DIGEST,KEY_REF)
+
+
+def result(value):
+    return subprocess.CompletedProcess([],0,json.dumps(value).encode())
+
+
+def receipt(operation="inspect",revoked=0):
+    return {"status":"completed","stage":"test","operation":operation,"report":{
+        "examined":3,"compatible":1,"unknownCredentialBinding":1,"incompatible":1,"revoked":revoked,
+        "inactive":0,"failed":0,"failure":"None","complete":True}}
+
+
+class ReleaseReconciliationTests(unittest.TestCase):
+    def test_policy_uses_exact_release_versioned_reference_and_current_consent(self):
+        with patch.object(audit,"selected_account",return_value=TENANT),patch.object(audit,"health_and_discovery") as health,\
+                patch.object(audit,"verify_effective_policy",return_value=300) as policy_read,\
+                patch.object(audit.delivery,"user_settings",return_value={"APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__0":APP}):
+            policy=audit.prepare_policy(ENV)
+            self.assertEqual(policy["stage"],"test")
+            self.assertEqual(policy["expectedCommit"],HEAD)
+            self.assertEqual(policy["applications"],[APP])
+            self.assertEqual(policy["clients"][0]["allowedScopes"],"invoicing.mcp.read")
+            self.assertEqual(policy["clients"][0]["clientSecretSha256"],DIGEST)
+            self.assertEqual(policy_read.call_args.args[1]["APPSETTING_INVOICEMCPOAUTHOPTIONS__SIGNINGKEY"],f"@Microsoft.KeyVault(SecretUri={KEY_REF})")
+            health.assert_called_once_with("test",HEAD)
+            with self.assertRaises(SystemExit):
+                audit.prepare_policy(ENV|dict(REVIEWED_CLIENT_DIGEST="a"*64))
+            with self.assertRaises(SystemExit):
+                audit.prepare_policy(ENV|dict(REVIEWED_KEY_REFERENCE=KEY_REF.replace("-test","-prod")))
+            with self.assertRaises(SystemExit):
+                audit.prepare_policy(ENV|dict(MCP_OAUTH_ACCESS="disabled"))
+
+    def test_effective_policy_requires_all_exact_settings_and_no_old_client(self):
+        actual={k.removeprefix("APPSETTING_"):v for k,v in PROJECTED.items()}
+        def verify(settings,names=None):
+            with patch.object(audit.subprocess,"run",side_effect=[
+                    result(names if names is not None else list(settings)),result([dict(name=k,value=v) for k,v in settings.items()])
+                ]) as run:
+                answer=audit.verify_effective_policy(ENV,PROJECTED)
+                self.assertEqual(answer,300)
+                for call in run.call_args_list:
+                    self.assertIn("niobiuminvoicing-func-test",call.args[0])
+                    self.assertNotIn("MCP_OAUTH_SIGNING_KEY",call.kwargs["env"])
+                    self.assertNotIn("AZURE_STORAGE_KEY",call.kwargs["env"])
+        verify(actual)
+        for changed in (actual|{"INVOICEMCPOAUTHOPTIONS__CLIENTS__1__CLIENTID":"retired"},
+                        actual|{"INVOICEMCPOAUTHOPTIONS__CLIENTS__0__CLIENTSECRETSHA256":"wrong"},
+                        actual|{"INVOICEMCPOAUTHOPTIONS__SIGNINGKEY":"wrong"},
+                        actual|{"INVOICEMCPOAUTHOPTIONS__ACCESSTOKENLIFETIMESECONDS":"120"},
+                        actual|{audit.delivery.FENCE:"true"}):
+            with self.assertRaises(SystemExit):
+                verify(changed)
+        with self.assertRaises(SystemExit):
+            verify(actual,list(actual)+["InvoiceIdentityOptions:Applications:0"])
+
+    def test_exact_release_health_and_refresh_discovery_required(self):
+        metadata={"issuer":ORIGIN,"token_endpoint":ORIGIN+"/oauth/token","revocation_endpoint":ORIGIN+"/oauth/revoke",
+                  "grant_types_supported":["authorization_code","refresh_token"]}
+        with patch.object(audit.delivery,"deployed_identity",return_value=(2,HEAD)),\
+                patch.object(audit.delivery,"public_response",side_effect=[(200,metadata),(401,None)]):
+            audit.health_and_discovery("test",HEAD)
+        with patch.object(audit.delivery,"deployed_identity",return_value=(2,"b"*40)):
+            with self.assertRaises(SystemExit):
+                audit.health_and_discovery("test",HEAD)
+        with patch.object(audit.delivery,"deployed_identity",return_value=(2,HEAD)),\
+                patch.object(audit.delivery,"public_response",return_value=(200,metadata|{"grant_types_supported":["authorization_code"]})):
+            with self.assertRaises(SystemExit):
+                audit.health_and_discovery("test",HEAD)
+
+    def test_explicit_revoke_flag_and_stdin_do_not_leak_or_run_when_not_selected(self):
+        policy={"stage":"test","signingKey":SIGNING,"clients":[{"clientSecretSha256":DIGEST}]}
+        with patch.object(audit,"prepare_policy") as prepare,patch.object(audit.subprocess,"run") as run:
+            with self.assertRaises(SystemExit):
+                audit.run(ENV,"revoke")
+            prepare.assert_not_called();run.assert_not_called()
+        for operation,flag,revoked in (("inspect","false",0),("revoke","true",1)):
+            with patch.object(audit,"prepare_policy",return_value=policy) as prepare,\
+                    patch.object(audit.subprocess,"run",return_value=result(receipt(operation,revoked))) as run,redirect_stdout(StringIO()) as output:
+                self.assertEqual(audit.run(ENV|dict(RECONCILE_INCOMPATIBLE_SESSIONS=flag),operation),0)
+                self.assertEqual(prepare.call_count,2)
+                self.assertEqual(json.loads(run.call_args.kwargs["input"]),policy)
+                self.assertNotIn(SIGNING,repr(run.call_args.args))
+                self.assertNotIn("MCP_OAUTH_SIGNING_KEY",run.call_args.kwargs["env"])
+                self.assertNotIn("AZURE_STORAGE_KEY",run.call_args.kwargs["env"])
+                self.assertNotIn(SIGNING,output.getvalue())
+                self.assertNotIn(DIGEST,output.getvalue())
+                self.assertEqual(json.loads(output.getvalue()),receipt(operation,revoked))
+
+    def test_receipt_refuses_raw_or_inconsistent_output(self):
+        for data in (receipt()|dict(raw="private"),receipt("inspect",1),
+                     receipt()|dict(stage="prod"),receipt()|dict(report=None)):
+            with self.assertRaises(SystemExit):
+                audit.sanitized_receipt(json.dumps(data).encode(),"test","inspect")
+        self.assertEqual(audit.sanitized_receipt(json.dumps(receipt()).encode(),"test","inspect"),receipt())
