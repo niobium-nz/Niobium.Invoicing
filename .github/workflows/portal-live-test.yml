@@ -1,0 +1,192 @@
+name: Portal live TEST browser acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_run:
+        description: Optional successful Azure Deployment run ID (blank selects the running TEST release)
+        required: false
+        default: ''
+        type: string
+
+permissions: {}
+
+# A real synthetic browser test reads the live TEST service. Never replace its
+# active deployment while it runs, or occupy the deployment lock on branch refs.
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'test-deploy' || format('portal-live-{0}', github.run_id) }}
+  cancel-in-progress: false
+  queue: max
+
+env:
+  PORTAL_COMMIT: bb425e61782dc3fa9e3680767cc3d1d00d2dec73
+  PLAYWRIGHT_VERSION: '1.66.1'
+
+jobs:
+  build:
+    name: Validate the exact active TEST and publish the pinned public Portal
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      commit: ${{ steps.deployment.outputs.commit }}
+      harness: ${{ steps.deployment.outputs.harness }}
+      runId: ${{ steps.deployment.outputs.runId }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/github-script@v8
+        id: deployment
+        with:
+          script: |
+            // Reuse the existing reviewed exact-active TEST selector; no recovery
+            // capture, configuration, or Azure access is performed here.
+            const {selectRecovery}=require('./scripts/recovery-source.cjs');
+            const readHealth=async()=> (await exec.getExecOutput('python3',['-c',
+              "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
+            ],{silent:true})).stdout.trim();
+            const selected=await selectRecovery({github,context,readHealth});
+            for(const [key,value] of Object.entries(selected))core.setOutput(key,String(value));
+      - uses: actions/checkout@v4
+        with:
+          repository: niobium-nz/Niobium.Invoicing.Portal
+          ref: ${{ env.PORTAL_COMMIT }}
+          path: portal
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: Build exact Release against signed locked public packages
+        working-directory: portal
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$PORTAL_COMMIT"
+          dotnet run --project tests/PortalSettingsCheck/PortalSettingsCheck.csproj -c Release
+          cp Niobium.Invoicing.Portal/config/appsettings.test.example.json Niobium.Invoicing.Portal/wwwroot/appsettings.json
+          dotnet restore Niobium.Invoicing.Portal/Niobium.Invoicing.Portal.csproj --locked-mode --configfile nuget.config
+          dotnet publish Niobium.Invoicing.Portal/Niobium.Invoicing.Portal.csproj -c Release --no-restore -o "$RUNNER_TEMP/portal-proof"
+          git diff --exit-code
+          cd "$RUNNER_TEMP/portal-proof"
+          test -f wwwroot/index.html
+          test -z "$(find wwwroot -type l -print -quit)"
+          find wwwroot -type f -print0 | sort -z | xargs -0 sha256sum > manifest.sha256
+          test -s manifest.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portal-live-build-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/portal-proof/wwwroot
+            ${{ runner.temp }}/portal-proof/manifest.sha256
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  browser:
+    name: Verify remembered and transient synthetic TEST browser sessions
+    needs: build
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Enable only after the real native no-deployment environment canary has
+    # passed (#156). Using this existing tier must not supersede a deployment.
+    environment:
+      name: test
+      deployment: false
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      statuses: read
+      id-token: write
+    env:
+      EXPECTED_COMMIT: ${{ needs.build.outputs.commit }}
+      EXPECTED_HARNESS: ${{ needs.build.outputs.harness }}
+      EXPECTED_RUN: ${{ needs.build.outputs.runId }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: niobium-nz/Niobium.Invoicing.Portal
+          ref: ${{ env.PORTAL_COMMIT }}
+          path: portal
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: portal-live-build-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/portal-proof
+      - name: Validate exact public source, complete artifact and TEST-only config
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C portal rev-parse HEAD)" = "$PORTAL_COMMIT"
+          cd "$RUNNER_TEMP/portal-proof"
+          test -f wwwroot/index.html
+          test -z "$(find wwwroot -type l -print -quit)"
+          find wwwroot -type f -print0 | sort -z | xargs -0 sha256sum | cmp - manifest.sha256
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          expected={"Tier":"test","Application":"5477d2db-2bdb-4488-9742-df4ea7c18225","ClientId":"niobium-invoicing-exchange-test","Resource":"https://test.api.invoicing.niobium.co.nz","AssertionIssuer":"niobium.platform","AccessTokenIssuer":"Niobium.Invoicing.Server.Test","AccessTokenAudience":"Niobium.Invoicing.Client.Test"}
+          assert json.loads(Path("wwwroot/appsettings.json").read_text(encoding="utf-8-sig"))=={"Portal":expected}, "Unexpected Portal TEST configuration"
+          PY
+      - name: Prepare browser tools before any Azure sign-in
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/portal-browser"
+          "$RUNNER_TEMP/portal-browser/bin/pip" install "playwright==$PLAYWRIGHT_VERSION"
+          google-chrome --version
+          az version --query '"azure-cli"' --output tsv
+      - name: Require the same actual current reviewed TEST deployment before Azure
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const {selectRecovery}=require('./scripts/recovery-source.cjs');
+            const readHealth=async()=> (await exec.getExecOutput('python3',['-c',
+              "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
+            ],{silent:true})).stdout.trim();
+            const result=await selectRecovery({github,context,readHealth});
+            if(result.commit!==process.env.EXPECTED_COMMIT || result.harness!==process.env.EXPECTED_HARNESS ||
+               String(result.runId)!==process.env.EXPECTED_RUN)throw new Error('The exact reviewed active TEST deployment changed.');
+      - name: Use only the existing TEST workflow Login-table reader
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Prove the two independent synthetic TEST sign-in journeys
+        shell: bash
+        env:
+          AZURE_CORE_ONLY_SHOW_ERRORS: 'true'
+        run: |
+          set -euo pipefail
+          check_deployed() {
+            actual="$(python3 -c "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')")"
+            test "$actual" = "$EXPECTED_COMMIT"
+          }
+          check_deployed
+          python3 portal/tests/browser/serve_release.py "$RUNNER_TEMP/portal-proof/wwwroot" --port 8765 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if curl --fail --silent --output /dev/null http://127.0.0.1:8765/index.html; then break; fi
+            sleep 1
+          done
+          curl --fail --silent --output /dev/null http://127.0.0.1:8765/index.html
+          proof=portal/tests/browser/verify_test_portal.py
+          "$RUNNER_TEMP/portal-browser/bin/python" "$proof" http://127.0.0.1:8765
+          check_deployed
+          "$RUNNER_TEMP/portal-browser/bin/python" "$proof" http://127.0.0.1:8765 --no-remember
+          check_deployed
+          printf 'Portal %s verified against active TEST %s (run %s): both remembered and transient synthetic browser cases passed.\n' "$PORTAL_COMMIT" "$EXPECTED_COMMIT" "$EXPECTED_RUN" >> "$GITHUB_STEP_SUMMARY"
