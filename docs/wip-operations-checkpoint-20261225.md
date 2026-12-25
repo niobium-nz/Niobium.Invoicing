@@ -138,3 +138,7 @@ WIP protected controller manifest includes the new exact helpers; it must be add
 
 
 #139 independent review confirmed private seal, historical attempt and ownership/deletion boundaries. Corrected fallback artifact upload to run on successful cutoff even when seal write failed (except cancellation); capture still fails and no aged restore. This avoids unnecessary manual/uncertain recovery when the Table seal transiently failed but valid synthetic cutoff JSON exists. Added exact unsealed failed-seal+public evidence and missing-receipt refusal plus automated workflow upload guard: 22/22 Node tests passed. Actual Azure proof pending.
+
+
+#136 initial workflow proof trigger correction: GitHub documents workflow_dispatch requires the file already on default branch. Before staged installation, all preparation/activation candidates use `feature/reviewed-release-*`; the credential-free package-only workflow triggers automatically on **every** push to those branches, including docs-only amendments, so no exact-head path-filter/manual bootstrap gap. Ordinary application releases continue actual publisher custody validation without duplicate auxiliary builds. Manual branch dispatch available after installation. No extra active run started.
+The exact branch/least-privilege trigger now has a third passing automated test.

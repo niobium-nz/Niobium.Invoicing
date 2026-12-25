@@ -33,8 +33,10 @@ metadata on its own. Private custody is not automatically deleted or made public
 
 ### Credential-free package proof
 
-The **Credential-free release package contract** GitHub workflow runs on an exact
-candidate source change or by manual workflow dispatch. It has public source
+The **Credential-free release package contract** GitHub workflow runs on every
+push to a `feature/reviewed-release-*` candidate branch, including documentation-only
+amendments, or by manual workflow dispatch after the workflow is installed on
+main. It has public source
 read access only, no environment assignment, OIDC token, Azure login, resource
 provisioning or deployment. It replaces the disposable checkout's tracked dev
 metadata with explicitly fictional values before calling the staged publisher's
@@ -46,11 +48,12 @@ secret sentinels did not reach those children. The real ZIP must pass the
 same structural/PE metadata and digest verification as custody. Reusing that
 ZIP with a different attempt must fail. Upload only the bounded synthetic
 proof metadata, not any ZIP or credentials. The successful proof must identify the
-exact candidate source and publisher path. Before initial activation, if the
-candidate head advances after a successful result (including when a narrowly
-filtered change does not automatically trigger the package-only workflow),
-obtain a fresh exact-head proof through the manual GitHub workflow dispatch;
-no operator script or development environment is needed. Subsequent active
+exact candidate source and publisher path. Before initial activation, keep preparation and activation candidate branches
+under that prefix so each exact head has its own automatically triggered proof,
+without a missing-path-filter gap. [GitHub manual dispatch requires the workflow
+file on the default branch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow),
+so it is not an installation bootstrap fallback. After installation, manual
+exact branch dispatch also works without an operator script or development environment. Subsequent active
 publishes verify the actual release ZIP on every release. The package-only
 workflow selects the staged publisher while it exists and the installed
 publisher after activation.

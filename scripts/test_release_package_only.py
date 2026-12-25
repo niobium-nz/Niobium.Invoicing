@@ -49,5 +49,17 @@ class PackageOnlyChildProofTests(unittest.TestCase):
                 package.validate_observed(self.observe([("test", {}), ("publish", {key: value})]))
 
 
+class PackageOnlyWorkflowTests(unittest.TestCase):
+    def test_each_release_candidate_head_triggers_without_installation_dispatch(self):
+        path = Path(__file__).resolve().parents[1] / ".github/workflows/release-package-only-contract.yml"
+        source = path.read_text()
+        on_push = source.split("  push:\n", 1)[1].split("  workflow_dispatch:", 1)[0]
+        self.assertIn("branches: [\'feature/reviewed-release-*\']", on_push)
+        self.assertNotIn("paths:", on_push)
+        self.assertIn("permissions:\n  contents: read", source)
+        self.assertNotIn("id-token:", source)
+        self.assertNotIn("azure/login", source)
+
+
 if __name__ == "__main__":
     unittest.main()

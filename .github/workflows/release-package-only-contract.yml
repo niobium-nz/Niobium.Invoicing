@@ -1,26 +1,11 @@
 name: Credential-free release package contract
 
 on:
+  # Every update to a release-controller candidate is certified, including
+  # docs-only/head-only changes. Unrelated normal application pushes use the
+  # real publisher's package verification rather than a duplicate full build.
   push:
-    branches: ['**']
-    paths:
-      - .github/workflows/release-package-only-contract.yml
-      - .github/reviewed-pipelines/deployment_identity.py
-      - scripts/deployment_identity.py
-      - 'src/**/*.csproj'
-      - 'src/**/packages.lock.json'
-      - 'Directory.*'
-      - 'NuGet.*'
-      - 'nuget.*'
-      - 'global.json'
-      - 'Niobium.Invoicing.slnx'
-      - '.config/**'
-      - scripts/release_custody.py
-      - scripts/release-package-metadata.cs
-      - scripts/verify-release-package-only.py
-      - scripts/test_release_package_only.py
-      - scripts/test_release_custody.py
-      - azure.yaml
+    branches: ['feature/reviewed-release-*']
   workflow_dispatch:
 
 permissions:
