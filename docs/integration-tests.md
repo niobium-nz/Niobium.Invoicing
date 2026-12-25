@@ -174,6 +174,10 @@ resources or reuse application credentials. No local settings file is required.
 
 ### Local Functions HTTP smoke test
 
+**Hosted diagnostic (preferred).** Open [Functions-host local smoke](https://github.com/niobium-nz/Niobium.Invoicing/actions/workflows/functions-local-smoke.yml), choose **Run workflow** on the reviewed branch/revision, and leave `clean_cache` enabled to reproduce from isolated empty NuGet caches with NuGet.org only. Clear that input for a standard hosted restore. The workflow runs automatically on same-repository pull requests that change its scripts, SDK/runtime configuration or project dependency files. It checks out the exact selected source commit, pins the .NET SDK 10.0.403, Functions Core Tools 4.17.0 (verified release digest) and Azurite 3.37.0, restores/builds the solution and deployed test project without deploying anything, and runs the same synthetic HTTP client below. Its job summary and short-lived artifact report exact revision, tool versions, cache mode and fixed case labels/statuses. No Azure environment, OIDC identity, repository secret, real account, profile, invoice or notification is used. Normal application delivery and its existing TEST/PROD verification remain unchanged.
+
+If the diagnostic fails, inspect the failed installation, restore/build, cleanup or HTTP case step. The host/emulator receive only synthetic loopback settings; the artifact does not retain host logs, response bodies, generated credentials or fixture data. A local execution remains optional for development:
+
 On Linux, put the .NET 10 SDK, Functions Core Tools v4, Azurite, Python 3 and
 OpenSSL on PATH. Run from a clean checkout of the commit to verify.
 
@@ -192,12 +196,15 @@ and SIGTERM cancellation wait for ongoing process startup or cleanup before
 exiting. The runner uses its own settings and excludes local settings files
 from the build copy.
 
-The 23 checks cover the build commit, public link privacy headers, Functions
+The 28 HTTP checks cover the build commit, public link privacy headers, Functions
 key enforcement, rejection of GET and JSON at the application exchange,
 registration field validation for two signed app audiences, rejection of missing,
 unknown and mismatched groups, unauthenticated enrollment and application tokens,
 resource grants, invoice issuance authorization, disabled OAuth discovery
-and MCP tool lists for the read and draft roles. Both metadata handlers must return HTTP 404
+and exact MCP tool lists for read/draft, browse, Billee management, issue,
+all five roles and denial of a retired management role. Three process-cleanup
+unit tests also check startup failure, cancellation after startup and cancellation
+before process creation. Both metadata handlers must return HTTP 404
 with `Cache-Control: no-store` so a missing route alone cannot pass.
 The deployed suites exercise application Table I/O, Service Bus and
 Notification receipts in Azure TEST.
