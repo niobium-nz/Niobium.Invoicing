@@ -10,13 +10,14 @@ function fixture(options={}){
     head:{sha,ref:'feature/candidate',repo:{full_name:full}},
     base:{ref:'main',repo:{full_name:full}},...options.pr};
   const approved={id:1,user:{login:'reviewer',type:'User'},state:'APPROVED',commit_id:sha};
-  const run={id:123,run_attempt:1,status:'completed',conclusion:'success',head_sha:sha,head_branch:pr.head.ref,
+  const run={id:123,run_attempt:1,status:'completed',conclusion:'success',actor:{login:'maintainer',type:'User'},head_sha:sha,head_branch:pr.head.ref,
     head_repository:{full_name:full},path:'.github/workflows/azure-deploy.yml',event:'push'};
   const github={rest:{
     pulls:{get:async()=>({data:{...pr,...(mergedState?{merged:true,merge_commit_sha:merged,state:'closed'}:{})}}),
-      listReviews:async()=>options.reviews??[approved]},
+      listReviews:async()=>options.reviews??[approved],list:async()=>({data:options.openPrs??[pr]})},
     repos:{getBranch:async({branch})=>({data:{commit:{sha:branch==='main'?(options.main??base):(options.feature??sha)}}}),
       compareCommits:async()=>({data:{status:options.ancestry??'ahead'}}),
+      getContent:async({path})=>({data:{type:'file',sha:'fictional-blob:'+path}}),
       getCollaboratorPermissionLevel:async()=>({data:{role_name:options.role??'maintain'}}),
       listPullRequestsAssociatedWithCommit:async()=>options.assoc??[pr],
       getCombinedStatusForRef:async()=>({data:{statuses:options.statuses??[{context:'Test deployment verified',state:'success',target_url:'https://github.com/'+full+'/actions/runs/123'}]}}),
@@ -24,7 +25,9 @@ function fixture(options={}){
       listDeploymentStatuses:async({deployment_id})=>({data:options.byDeployment?.[deployment_id]??options.deploymentStatuses??[{id:17,state:'success',environment:'test'}]}),
       getCommit:async({ref})=>({data:{commit:{tree:{sha:ref===merged?(options.mergedTree??tree):tree}},parents:[{sha:base}]}})},
     actions:{listWorkflowRuns:async()=>({data:{workflow_runs:options.runs??[run]}}),
-      getWorkflowRun:async()=>({data:options.eventRun??run}),listJobsForWorkflowRunAttempt:async()=>options.jobs??[]}
+      getWorkflowRun:async()=>({data:options.eventRun??run}),
+      getWorkflowRunAttempt:async({attempt_number})=>({data:options.previousAttempt??{...run,run_attempt:attempt_number}}),
+      listJobsForWorkflowRunAttempt:async({run_id})=>options.eventRun?.id===run_id&&options.eventRun.path==='.github/workflows/pr-promotion-signal.yml'?[{name:'Report repository feature PR lifecycle signal',conclusion:'success'}]:(options.jobs??[])}
   },paginate:async(fn,args)=>fn(args),
     graphql:async()=>({repository:{pullRequest:{reviewThreads:{nodes:options.threads??[],pageInfo:{hasNextPage:false}}}}})};
   const appGithub={rest:{actions:{reRunJobForWorkflowRun:async args=>calls.push(['rerun',args])},pulls:{merge:async args=>{calls.push(['native-merge',args]);if(options.mergeRefused)throw new Error('native rule refused');
@@ -106,7 +109,7 @@ test('actual successful exact deployment event selects active candidate, never r
   const stale=fixture({deployments:[{id:13,environment:'test',sha:other}]});
   assert.equal((await planPromotion(stale)).status,'completed-but-test-not-active');
   const deferred=fixture({jobs:deferredJobs()});
-  assert.equal((await planPromotion(deferred)).status,'deferred-awaiting-review-or-resume');
+  assert.equal((await planPromotion(deferred)).status,'deferred-awaiting-slot-release');
 });
 test('review approval signal re-runs exact completed deferred entry job once',async()=>{
   const eventRun={id:999,run_attempt:1,status:'completed',conclusion:'success',head_repository:{full_name:full},
@@ -114,7 +117,7 @@ test('review approval signal re-runs exact completed deferred entry job once',as
     pull_requests:[{number:143,head:{sha}}]};
   const f=fixture({eventRun,jobs:deferredJobs()});
   const result=await planPromotion(f);
-  assert.deepEqual(result,{status:'rerun-eligible',pr:143,sha,runId:123,attempt:1,jobId:10});
+  assert.deepEqual(result,{status:'rerun-eligible',pr:143,sha,runId:123,attempt:1,jobId:10,ordinaryTest:true});
   assert.equal((await rerunPromotion({...f,expected:result})).status,'rerun-requested');
   assert.deepEqual(f.calls.find(x=>x[0]==='rerun'),['rerun',{...repo,job_id:10}]);
   const changed=await rerunPromotion({...f,expected:{...result,attempt:2}});
@@ -164,4 +167,65 @@ test('a failed later deployment does not displace still-native-active exact succ
   assert.deepEqual(await activeTestDeployment(good.github,repo,sha),{deployment:12,status:17,sha});
   const writing=fixture({deployments,byDeployment:{13:[{id:19,state:'in_progress'}],12:[{id:17,state:'success'}]}});
   assert.equal(await activeTestDeployment(writing.github,repo,sha),null);
+});
+
+test('unapproved draft deferred ordinary TEST can resume by exact manual request, without permission to merge',async()=>{
+  const f=fixture({pr:{draft:true},reviews:[],jobs:deferredJobs(),deployments:[{id:13,environment:'test',sha:other}]});
+  f.context.eventName='workflow_dispatch';f.context.payload={inputs:{pull_request:'143'}};
+  const plan=await planPromotion(f);
+  assert.equal(plan.status,'rerun-eligible');
+  assert.equal(plan.ordinaryTest,true);
+  assert.equal((await rerunPromotion({...f,expected:plan})).status,'rerun-requested');
+  assert.equal((await verifyPromotion(f)).status,'no-ready-pr');
+});
+test('closed prior PR lifecycle signal wakes exact current unapproved deferred ordinary queue',async()=>{
+  const eventRun={id:999,run_attempt:1,status:'completed',conclusion:'success',head_repository:{full_name:full},
+    path:'.github/workflows/pr-promotion-signal.yml',event:'pull_request',head_branch:'feature/closed',
+    pull_requests:[{number:142,head:{sha:other}}]};
+  const f=fixture({eventRun,pr:{draft:true},reviews:[],jobs:deferredJobs(),deployments:[{id:13,environment:'test',sha:other}]});
+  const b=f.pr,a={...b,number:142,state:'closed',draft:false,head:{sha:other,ref:'feature/closed',repo:{full_name:full}}};
+  f.github.rest.pulls.get=async({pull_number})=>({data:pull_number===142?a:b});
+  f.github.rest.pulls.list=async()=>({data:[b]});
+  const result=await planPromotion(f);
+  assert.equal(result.status,'rerun-eligible');assert.equal(result.pr,143);assert.equal(result.ordinaryTest,true);
+});
+test('ordinary App rerun authenticates exact immediately prior deferred attempt, without formal review',async()=>{
+  const actor='niobium-promotion[bot]';
+  const original=fixture().run;
+  const current={...original,run_attempt:2,actor:{login:'maintainer',type:'User'},triggering_actor:{login:actor}};
+  const f=fixture({eventRun:current,previousAttempt:original,pr:{draft:true},reviews:[],jobs:deferredJobs()});
+  f.context.eventName='push';f.context.sha=sha;f.context.ref='refs/heads/feature/candidate';f.context.runId=123;f.context.actor='maintainer';
+  assert.equal(await authorizedPromotionRerun({...f,triggeringActor:actor,promotionActor:actor,promotionEnabled:true}),true);
+  const bad=fixture({eventRun:current,previousAttempt:original,pr:{draft:true},reviews:[],jobs:[{name:'Build and local tests',conclusion:'failure'}]});
+  bad.context=f.context;
+  assert.equal(await authorizedPromotionRerun({...bad,triggeringActor:actor,promotionActor:actor,promotionEnabled:true}),false);
+});
+
+function twoCandidateFixture(approved){
+  const eventRun={id:999,run_attempt:1,status:'completed',conclusion:'success',head_repository:{full_name:full},
+    path:'.github/workflows/pr-promotion-signal.yml',event:'pull_request_review',head_branch:'feature/earlier',
+    pull_requests:[{number:142,head:{sha:other}}]};
+  const f=fixture({eventRun,pr:{draft:true},reviews:[],jobs:deferredJobs(),deployments:[{id:13,environment:'test',sha:other}]});
+  const b=f.pr,a={...b,number:142,draft:false,head:{sha:other,ref:'feature/earlier',repo:{full_name:full}}};
+  f.readHealth=async()=>other;
+  f.github.rest.pulls.get=async({pull_number})=>({data:pull_number===142?a:b});
+  f.github.rest.pulls.list=async()=>({data:[b]});
+  f.github.rest.pulls.listReviews=async({pull_number})=>approved&&pull_number===142?[{id:1,user:{login:'reviewer',type:'User'},state:'APPROVED',commit_id:other}]:[];
+  f.github.rest.repos.getBranch=async({branch})=>({data:{commit:{sha:branch==='main'?base:branch==='feature/earlier'?other:sha}}});
+  f.github.rest.repos.listPullRequestsAssociatedWithCommit=async({commit_sha})=>commit_sha===other?[a]:[b];
+  f.github.rest.actions.listWorkflowRuns=async({head_sha})=>({data:{workflow_runs:head_sha===other?
+    [{...f.run,id:124,head_sha:other,head_branch:'feature/earlier'}]:[f.run]}});
+  f.github.rest.actions.listJobsForWorkflowRunAttempt=async({run_id})=>run_id===999?[{name:'Report repository feature PR lifecycle signal',conclusion:'success'}]:
+    run_id===124?[{name:'Verify trusted deployed integration',conclusion:'success',steps:[{name:'Run trusted deployed integration tests at '+base,status:'completed',conclusion:'success'}]}]:deferredJobs();
+  return f;
+}
+test('dismissal/relinquished prior approval wakes ordinary deferred draft B without requiring impossible prior review',async()=>{
+  const f=twoCandidateFixture(false);
+  const plan=await planPromotion(f);
+  assert.equal(plan.status,'rerun-eligible');assert.equal(plan.pr,143);assert.equal(plan.ordinaryTest,true);
+});
+test('manual resume of unapproved deferred draft cannot displace the still-current approved active A',async()=>{
+  const f=twoCandidateFixture(true);
+  f.context.eventName='workflow_dispatch';f.context.payload={inputs:{pull_request:'143'}};
+  assert.deepEqual(await planPromotion(f),{status:'prior-approved-slot-reserved'});
 });

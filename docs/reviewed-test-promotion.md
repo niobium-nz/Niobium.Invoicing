@@ -26,9 +26,18 @@ never a green deployed status.
 An actual approval signal is non-privileged and carries no candidate artifacts.
 The immutable-main controller fetches the run and actual PR, review and current
 head via GitHub. If the exact approved candidate is active, promote it; if its
-valid earlier TEST deployment was displaced or it is explicitly deferred, request
+valid earlier TEST deployment was displaced, request
 a native rerun of the original publisher admission job and dependent verification.
-It never loops retrying actual failed tests or a displaced completion.
+A **separate ordinary TEST resume lane** handles a draft/unapproved candidate
+whose successful public build was deferred due to a prior approved active slot.
+It requires the exact current original maintainer push, immutable trusted
+publisher and explicit exact previous-attempt deferral (all Azure jobs skipped),
+and checks no prior approved active slot remains; no formal review is required
+to generate its initial TEST evidence. PR close/open/ready or review dismissal
+signals wake a bounded oldest-first search of up to 50 open owned feature PRs;
+a manual exact PR number can resume an older deferred draft. No self-trigger
+loop, actual failed test retry or unreviewed merge. Formal approval remains
+required solely for promotion/merge and reviewed-candidate re-certification.
 
 With independent deployed proof complete and the exact native TEST deployment
 still active, the immutable main controller rechecks formal review, current
@@ -48,7 +57,8 @@ merge, update the next feature to the new current main, then its exact revision
 requires ordinary independent review and tests. A changed base or head never
 inherits an earlier review or status. A manual workflow dispatch accepts a
 repository PR number for exceptional resume, not a source SHA/run-ID guess,
-and still enforces the same review and native merge requirements. No actual
+and never changes the native merge approval requirements; a verified deferred
+ordinary TEST retry deliberately does not require pre-test approval. No actual
 customer/invoice operation is performed by this controller.
 
 ## Preserve native deployment history
@@ -89,7 +99,9 @@ review controller uses that App only after read-only admission, and repeats
 exact checks immediately before merge/rerun. Native GitHub still enforces all
 branch rules. Its bot account may trigger a retry only if exact configured actor,
 a distinct maintainer originally pushed it, actual GitHub retry identity matches,
-and exact current independent PR approval is still valid.
+and either exact current independent PR approval is still valid or the immediately
+preceding exact attempt was a successful authenticated public build explicitly
+deferred before any Azure job. The latter can resume ordinary TEST only.
 
 After actual reviewed staged source installation and a bounded hosted test:
 - Set repository variable `REVIEWED_TEST_PROMOTION_APP_CLIENT_ID` to the

@@ -35,7 +35,7 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-      - name: Locate exact current independent approval and candidate
+      - name: Locate exact promotion or deferred ordinary TEST resume
         id: plan
         uses: actions/github-script@v8
         with:
@@ -61,7 +61,7 @@ jobs:
           permission-pull-requests: read
           permission-deployments: read
           permission-statuses: read
-      - name: Resume only the exact verified review-ready push
+      - name: Resume only the exact verified original feature push
         if: steps.plan.outputs.status == 'rerun-eligible'
         uses: actions/github-script@v8
         env:

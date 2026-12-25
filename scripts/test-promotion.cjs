@@ -1,6 +1,7 @@
 // Reviewed-main promotion controller. The GitHub App is only used to invoke
 // the normal protected squash merge; it must not have ruleset bypass rights.
-const {testedRun, approvedHead}=require('./delivery-policy.cjs');
+const {testedRun, approvedHead, authenticatePipeline, isDeferredPromotion}=require('./delivery-policy.cjs');
+class ConfirmedStaleCandidate extends Error {}
 const FULL='niobium-nz/Niobium.Invoicing';
 const SHA=/^[a-f0-9]{40}$/;
 const positive=n=>Number.isSafeInteger(n)&&n>0;
@@ -8,25 +9,29 @@ const deploymentPath='.github/workflows/azure-deploy.yml';
 const candidateWorkflow='azure-deploy.yml';
 
 const exactOwner=(repo)=>repo.owner+'/'+repo.repo===FULL;
-function verifyPr(pr,sha,repo) {
-  if(!pr||pr.state!=='open'||pr.draft||!positive(pr.number)||pr.base.ref!=='main'||
+function verifyPr(pr,sha,repo,allowDraft=false) {
+  if(!pr||pr.state!=='open'||(!allowDraft&&pr.draft)||!positive(pr.number)||pr.base.ref!=='main'||
      pr.base.repo?.full_name!==FULL||pr.head.repo?.full_name!==FULL||
      !pr.head.ref?.startsWith('feature/')||!SHA.test(pr.head.sha)||pr.head.sha!==sha||
      !exactOwner(repo)) throw new Error('Promotion requires one exact ready repository-owned feature PR to main.');
 }
-async function exactCurrentPr({github,repo,prNumber,sha,main}) {
+async function exactCurrentPr({github,repo,prNumber,sha,main,allowDraft=false}) {
   if(!positive(prNumber)||!SHA.test(sha)||!SHA.test(main)||!exactOwner(repo))
     throw new Error('Invalid exact promotion coordinates.');
   const {data:pr}=await github.rest.pulls.get({...repo,pull_number:prNumber});
-  verifyPr(pr,sha,repo);
-  const [currentMain,currentFeature,comparison]=await Promise.all([
+  if(pr?.state!=='open'||pr.head?.sha!==sha||pr.base?.ref!=='main')throw new ConfirmedStaleCandidate('Promotion PR no longer has the original current head/base.');
+  verifyPr(pr,sha,repo,allowDraft);
+  const [currentMain,currentFeature]=await Promise.all([
     github.rest.repos.getBranch({...repo,branch:'main'}),
-    github.rest.repos.getBranch({...repo,branch:pr.head.ref}),
-    github.rest.repos.compareCommits({...repo,base:main,head:sha})
+    github.rest.repos.getBranch({...repo,branch:pr.head.ref}).catch(error=>{if(error.status===404)return null;throw error;})
   ]);
-  if(currentMain.data.commit.sha!==main||currentFeature.data.commit.sha!==sha||
-     !['ahead','identical'].includes(comparison.data.status))
-    throw new Error('Promotion candidate or current main has changed.');
+  if(currentMain.data.commit.sha!==main)throw new Error('Current main changed during promotion.');
+  if(!currentFeature||currentFeature.data.commit.sha!==sha)
+    throw new ConfirmedStaleCandidate('Promotion candidate head no longer current.');
+  const comparison=await github.rest.repos.compareCommits({...repo,base:main,head:sha});
+  if(['behind','diverged'].includes(comparison.data.status))
+    throw new ConfirmedStaleCandidate('Promotion candidate base is no longer current.');
+  if(!['ahead','identical'].includes(comparison.data.status))throw new Error('Promotion candidate ancestry unavailable.');
   return pr;
 }
 
@@ -236,7 +241,7 @@ async function selectSignalPr({github,context,workflowRef,trustedSha}) {
     if(!/^[1-9][0-9]{0,9}$/.test(raw)||!positive(Number(raw)))
       throw new Error('Provide one exact repository PR number.');
     const {data:pr}=await github.rest.pulls.get({...repo,pull_number:Number(raw)});
-    verifyPr(pr,pr.head.sha,repo);
+    verifyPr(pr,pr.head.sha,repo,true);
     return {pr,signal:'manual'};
   }
   const event=context.payload.workflow_run;
@@ -251,7 +256,10 @@ async function selectSignalPr({github,context,workflowRef,trustedSha}) {
     const pr=await findCandidatePr(github,repo,run.head_sha);
     return pr?{pr,signal:'deployment',runId:run.id}:null;
   }
-  if(run.path!=='.github/workflows/pr-promotion-signal.yml'||run.event!=='pull_request_review')return null;
+  if(run.path!=='.github/workflows/pr-promotion-signal.yml'||!['pull_request_review','pull_request'].includes(run.event))return null;
+  const signalJobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+    {...repo,run_id:run.id,attempt_number:run.run_attempt,per_page:100});
+  if(signalJobs.filter(j=>j.name==='Report repository feature PR lifecycle signal'&&j.conclusion==='success').length!==1)return null;
   const numbers=[...new Set((run.pull_requests??[]).map(pr=>pr.number).filter(positive))];
   let options=[];
   if(numbers.length===1) {
@@ -262,52 +270,106 @@ async function selectSignalPr({github,context,workflowRef,trustedSha}) {
       head:repo.owner+':'+run.head_branch,per_page:100});
   }
   const candidates=options.filter(pr=>{
-    try{verifyPr(pr,pr.head.sha,repo);return pr.head.ref===run.head_branch||numbers.length===1;}catch{return false;}
+    try{verifyPr(pr,pr.head.sha,repo,true);return pr.head.ref===run.head_branch||numbers.length===1;}catch{return false;}
   });
-  if(candidates.length!==1)return null;
+  if(candidates.length!==1) {
+    // Closed PRs may have no associated open head. A real same-repository
+    // close signal can only wake the bounded ordinary-deferred queue; every
+    // selected candidate still requires authenticated maintainer source.
+    return run.event==='pull_request'?{signal:'queue-release'}:null;
+  }
   const pr=candidates[0];
   if(numbers.length===1) {
     const linked=run.pull_requests.find(row=>row.number===pr.number);
     if(linked?.head?.sha&&linked.head.sha!==pr.head.sha)return null;
   }
-  return {pr,signal:'review'};
+  return {pr,signal:run.event==='pull_request_review'?'review':'pr-change'};
+}
+
+async function authenticatedDeferred({github,repo,pr,run,trustedSha,jobs}) {
+  if(run.status!=='completed'||run.conclusion!=='success'||!isDeferredPromotion(jobs)||
+     !run.actor?.login||run.actor.type!=='User'||run.head_sha!==pr.head.sha||
+     run.head_branch!==pr.head.ref||run.head_repository?.full_name!==FULL||run.path!==deploymentPath||run.event!=='push')
+    return false;
+  let permission;
+  try {({data:permission}=await github.rest.repos.getCollaboratorPermissionLevel({...repo,username:run.actor.login}));}
+  catch(error){if(error.status===404)return false;throw error;}
+  if(!['admin','maintain'].includes(permission.role_name))return false;
+  try {await authenticatePipeline(github,repo.owner,repo.repo,pr.head.sha,trustedSha);}
+  catch(error){if(error.message?.startsWith('Untrusted pipeline definition:'))return false;throw error;}
+  return true;
+}
+async function deferredOrdinaryPlan({github,context,trustedSha,readHealth,tested,pr,run,jobs}) {
+  const repo=context.repo;
+  if(!await authenticatedDeferred({github,repo,pr,run,trustedSha,jobs}))
+    return {status:'unverified-deferred-source'};
+  const prior=await priorPromotionReservation({github,context:{...context,sha:pr.head.sha},trustedSha,readHealth,tested});
+  if(prior)return {status:'prior-approved-slot-reserved'};
+  // This rerun is ordinary TEST, not promotion or an independent approval.
+  return {...rerunPlan(jobs,pr,run),ordinaryTest:true};
+}
+
+async function resumeDeferredQueue({github,context,trustedSha,readHealth,tested}) {
+  const repo=context.repo;
+  const {data:rows}=await github.rest.pulls.list({...repo,state:'open',base:'main',sort:'created',direction:'asc',per_page:50});
+  for(const row of rows) {
+    if(!positive(row.number)||!SHA.test(row.head?.sha)||row.head?.repo?.full_name!==FULL||
+       !row.head?.ref?.startsWith('feature/')||row.base?.repo?.full_name!==FULL)continue;
+    let pr;
+    try{pr=await exactCurrentPr({github,repo,prNumber:row.number,sha:row.head.sha,main:trustedSha,allowDraft:true});}
+    catch(error){if(error instanceof ConfirmedStaleCandidate)continue;throw error;}
+    const run=await exactLatestFeatureRun(github,repo,pr);
+    if(!run||run.status!=='completed'||run.conclusion!=='success')continue;
+    const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+      {...repo,run_id:run.id,attempt_number:run.run_attempt,per_page:100});
+    if(!isDeferredPromotion(jobs))continue;
+    const resumed=await deferredOrdinaryPlan({github,context,trustedSha,readHealth,tested,pr,run,jobs});
+    if(resumed.status==='rerun-eligible'||resumed.status==='prior-approved-slot-reserved')return resumed;
+  }
+  return {status:'no-exact-deferred-ordinary-test'};
 }
 
 async function planPromotion({github,context,workflowRef,trustedSha,readHealth,tested=testedRun}) {
   const selected=await selectSignalPr({github,context,workflowRef,trustedSha});
   if(!selected)return {status:'no-signal'};
-  const repo=context.repo,sha=selected.pr.head.sha;
-  const pr=await exactCurrentPr({github,repo,prNumber:selected.pr.number,sha,main:trustedSha});
-  if(!await independentApproval(github,repo,pr))return {status:'no-independent-approval'};
-  if(!await noUnresolvedThreads(github,repo,pr.number))return {status:'unresolved-review'};
+  const repo=context.repo;
+  if(selected.signal==='queue-release')return resumeDeferredQueue({github,context,trustedSha,readHealth,tested});
+  const sha=selected.pr.head.sha;
+  let pr;
+  try{pr=await exactCurrentPr({github,repo,prNumber:selected.pr.number,sha,main:trustedSha,allowDraft:true});}
+  catch(error){
+    if(error instanceof ConfirmedStaleCandidate&&['review','pr-change'].includes(selected.signal))
+      return resumeDeferredQueue({github,context,trustedSha,readHealth,tested});
+    throw error;
+  }
   const run=await exactLatestFeatureRun(github,repo,pr);
   if(!run)return {status:'no-exact-push'};
   if(run.status!=='completed')return {status:'exact-candidate-already-in-flight'};
   if(selected.signal==='deployment'&&run.id!==selected.runId)return {status:'superseded-completion'};
   const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
     {...repo,run_id:run.id,attempt_number:run.run_attempt,per_page:100});
-  const unique=(name)=>{const matches=jobs.filter(j=>j.name===name);return matches.length===1?matches[0]:null;};
-  const deferred=unique('Defer non-ready TEST promotion');
-  if(run.conclusion==='success'&&deferred?.conclusion==='success'&&
-     unique('Build and local tests')?.conclusion==='success'&&
-     ['Prepare TEST OAuth on reviewed main','Publish the approved TEST revision',
-      'Deploy test and run integration','Verify trusted deployed integration']
-       .every(name=>unique(name)?.conclusion==='skipped')) {
-    // The completion of a deferred run cannot rerun itself forever; only an
-    // actual independent review signal or explicit checked manual resume can.
-    if(selected.signal==='deployment')return {status:'deferred-awaiting-review-or-resume'};
-    return rerunPlan(jobs,pr,run);
+  if(run.conclusion==='success'&&isDeferredPromotion(jobs)) {
+    // A documented ordinary public build was deferred only to preserve an
+    // already approved active prior candidate. Do not require formal review
+    // to resume its initial TEST proof after the prior slot is released.
+    // Never let the resulting workflow's own completion trigger another rerun.
+    if(selected.signal==='deployment')return {status:'deferred-awaiting-slot-release'};
+    return deferredOrdinaryPlan({github,context,trustedSha,readHealth,tested,pr,run,jobs});
   }
+  if(pr.draft||!await independentApproval(github,repo,pr)) {
+    // A real close/dismissal/lifecycle signal can wake other exact deferred
+    // ordinary candidates. Formal promotion itself remains review-gated.
+    if(['review','pr-change'].includes(selected.signal))
+      return resumeDeferredQueue({github,context,trustedSha,readHealth,tested});
+    return {status:'no-independent-approval'};
+  }
+  if(!await noUnresolvedThreads(github,repo,pr.number))return {status:'unresolved-review'};
   if(run.conclusion!=='success')return {status:'candidate-tests-or-delivery-failed'};
   const active=await activeTestDeployment(github,repo,sha);
   if(active&&await readHealth()===sha) {
-    // First verify all real tests on the currently reviewed main. Protected
-    // status may still be in flight from the separate trusted certifier.
     await tested(github,repo.owner,repo.repo,sha,trustedSha,run.id);
     return {status:'candidate-active',pr:pr.number,sha,runId:run.id,attempt:run.run_attempt};
   }
-  // Never let deployment-completion notifications create a re-run loop for
-  // a displaced candidate. Review or manual resume may select it again.
   if(selected.signal==='deployment')return {status:'completed-but-test-not-active'};
   await tested(github,repo.owner,repo.repo,sha,trustedSha,run.id);
   return rerunPlan(jobs,pr,run);
@@ -335,7 +397,19 @@ async function authorizedPromotionRerun({github,context,trustedSha,triggeringAct
      run.head_sha!==context.sha||run.head_branch!==context.ref.slice('refs/heads/'.length)||
      run.head_repository?.full_name!==FULL||run.actor?.login!==context.actor||run.triggering_actor?.login!==promotionActor)
     return false;
-  return (await reviewReadyCandidate({github,context,trustedSha})).admitted;
+  if((await reviewReadyCandidate({github,context,trustedSha})).admitted)return true;
+  // An ordinary initial TEST rerun needs no formal approval. It is allowed
+  // only for the same actual maintainer push after a verified previous exact
+  // attempt whose public build passed and TEST was explicitly deferred.
+  const {data:previous}=await github.rest.actions.getWorkflowRunAttempt({...context.repo,
+    run_id:run.id,attempt_number:run.run_attempt-1});
+  if(previous.id!==run.id||previous.run_attempt!==run.run_attempt-1||previous.head_sha!==run.head_sha||
+     previous.head_branch!==run.head_branch||previous.head_repository?.full_name!==FULL||
+     previous.path!==deploymentPath||previous.event!=='push'||previous.status!=='completed'||
+     previous.conclusion!=='success')return false;
+  const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,{...context.repo,
+    run_id:previous.id,attempt_number:previous.run_attempt,per_page:100});
+  return isDeferredPromotion(jobs);
 }
 module.exports={verifyPromotion,mergePromotion,reviewReadyCandidate,exactLatestFeatureRun,activeTestDeployment,
   latestTestDeployment,priorPromotionReservation,selectSignalPr,planPromotion,rerunPromotion,authorizedPromotionRerun,
