@@ -50,18 +50,22 @@ public sealed class ReleaseOAuthOperationsTests
     }
 
     [TestMethod]
-    public async Task Operator_factory_refuses_unrelated_table_or_write_while_inspecting()
+    public async Task Destructive_executable_entry_refuses_before_policy_or_network()
+    {
+        Assert.AreEqual(2, await Ops.Main(["revoke"]));
+    }
+
+    [TestMethod]
+    public async Task Operator_factory_is_read_only_and_refuses_unrelated_tables()
     {
         TableServiceClient service = new("UseDevelopmentStorage=true");
-        Ops.ScopedFactory inspect = new(service,false);
-        Ops.ScopedFactory revoke = new(service,true);
+        Ops.ScopedFactory inspect = new(service);
         Assert.AreSame(service, await inspect.CreateClientAsync([DatabasePermissions.Query],nameof(OAuthTransaction),"AB"));
-        Assert.AreSame(service, await revoke.CreateClientAsync([DatabasePermissions.Update],nameof(OAuthTransaction)));
         Assert.ThrowsExactly<InvalidOperationException>(() => inspect.CreateClientAsync([DatabasePermissions.Update],nameof(OAuthTransaction)));
-        Assert.ThrowsExactly<InvalidOperationException>(() => revoke.CreateClientAsync([DatabasePermissions.Delete],nameof(OAuthTransaction)));
-        Assert.ThrowsExactly<InvalidOperationException>(() => revoke.CreateClientAsync([DatabasePermissions.Add],nameof(OAuthTransaction),"AB"));
-        Assert.ThrowsExactly<InvalidOperationException>(() => revoke.CreateClientAsync([DatabasePermissions.Query],"Login","AB"));
-        Assert.ThrowsExactly<InvalidOperationException>(() => revoke.CreateClientAsync([DatabasePermissions.Query],nameof(OAuthTransaction)));
-        Assert.ThrowsExactly<InvalidOperationException>(() => revoke.CreateClientAsync([DatabasePermissions.Query],nameof(OAuthTransaction),"admission"));
+        Assert.ThrowsExactly<InvalidOperationException>(() => inspect.CreateClientAsync([DatabasePermissions.Delete],nameof(OAuthTransaction)));
+        Assert.ThrowsExactly<InvalidOperationException>(() => inspect.CreateClientAsync([DatabasePermissions.Add],nameof(OAuthTransaction),"AB"));
+        Assert.ThrowsExactly<InvalidOperationException>(() => inspect.CreateClientAsync([DatabasePermissions.Query],"Login","AB"));
+        Assert.ThrowsExactly<InvalidOperationException>(() => inspect.CreateClientAsync([DatabasePermissions.Query],nameof(OAuthTransaction)));
+        Assert.ThrowsExactly<InvalidOperationException>(() => inspect.CreateClientAsync([DatabasePermissions.Query],nameof(OAuthTransaction),"admission"));
     }
 }

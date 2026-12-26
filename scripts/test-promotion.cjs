@@ -1,6 +1,6 @@
 // Reviewed-main promotion controller. The GitHub App is only used to invoke
 // the normal protected squash merge; it must not have ruleset bypass rights.
-const {testedRun, currentTestedRun, approvedHead, authenticatePipeline, isDeferredPromotion}=require('./delivery-policy.cjs');
+const {testedRun, currentTestedRun, approvedHead, DESIGNATED_REVIEWER, authenticatePipeline, isDeferredPromotion}=require('./delivery-policy.cjs');
 class ConfirmedStaleCandidate extends Error {}
 const FULL='niobium-nz/Niobium.Invoicing';
 const SHA=/^[a-f0-9]{40}$/;
@@ -38,19 +38,14 @@ async function exactCurrentPr({github,repo,prNumber,sha,main,allowDraft=false}) 
 async function independentApproval(github,repo,pr) {
   const raw=await github.paginate(github.rest.pulls.listReviews,
     {...repo,pull_number:pr.number,per_page:100});
-  // Native GitHub rules are still the final authority. Require a distinct
-  // eligible reviewer, never use the author or promotion app as approval.
-  const reviews=raw.filter(r=>r.user?.login&&r.user.login!==pr.user?.login&&r.user.type==='User');
-  if(!approvedHead(reviews,pr.head.sha))return false;
-  const last=new Map();
-  for(const review of [...reviews].sort((a,b)=>a.id-b.id))
-    if(['APPROVED','CHANGES_REQUESTED','DISMISSED'].includes(review.state))last.set(review.user.login,review);
-  for(const review of last.values()) {
-    if(review.state!=='APPROVED'||review.commit_id!==pr.head.sha)continue;
-    const {data:permission}=await github.rest.repos.getCollaboratorPermissionLevel({...repo,username:review.user.login});
-    if(['write','maintain','admin'].includes(permission.role_name)||['write','maintain','admin'].includes(permission.permission))return true;
-  }
-  return false;
+  // GitHub protection remains the final authority. The owner additionally
+  // requires the exact independent designated account on the current head,
+  // not another write collaborator, author or promotion app.
+  if(!approvedHead(raw,pr.head.sha,pr.user))return false;
+  const {data:permission}=await github.rest.repos.getCollaboratorPermissionLevel({
+    ...repo,username:DESIGNATED_REVIEWER.login});
+  return ['write','maintain','admin'].includes(permission.role_name)||
+         ['write','maintain','admin'].includes(permission.permission);
 }
 async function noUnresolvedThreads(github,repo,prNumber) {
   let cursor=null;

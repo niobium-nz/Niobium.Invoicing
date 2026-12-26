@@ -4,7 +4,11 @@ The owner restored PR-only delivery on 26 December 2026 (Pacific/Auckland)
 and selected independent agent-driven review on behalf of `5he11` rather than
 native automatic Codex as its required executor. This supersedes temporary
 direct-main/no-review allowances and the prior native-only wording. The protected
-GitHub review, TEST and CI requirements are unchanged.
+GitHub review, TEST and CI requirements are unchanged. Release controllers
+also require the recorded designated `5he11` user identity, distinct from the
+PR author; another collaborator's positive approval never substitutes for it.
+The controller cannot prove a reviewer's runtime model or review coverage from
+the username, so the independent handoff and actual evidence remain required.
 
 ## Responsibilities
 

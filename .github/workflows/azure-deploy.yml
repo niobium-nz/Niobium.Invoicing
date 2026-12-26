@@ -10,7 +10,7 @@ on:
         default: test
         options: [test, prod]
       revoke_incompatible_sessions:
-        description: After successful verified deployment, invalidate only proven incompatible OAuth refresh families
+        description: Reserved incompatible-session reconciliation (currently unavailable pending verified client reconnect readiness)
         type: boolean
         required: true
         default: false
@@ -998,12 +998,12 @@ jobs:
         run: |
           if [[ -s "$RUNNER_TEMP/oauth-reconciliation-public.json" ]]; then
             {
-              printf '%s\n' '### OAuth session reconciliation' 'Exact counts remain in the private tier release-custody container under oauth-reconciliation/<source>/<run>-<attempt>-revoke.json.' ' ```json'
+              printf '%s\n' '### OAuth session reconciliation' 'Exact counts remain in private tier custody under oauth-reconciliation/<source>/<run>-<attempt>-revoke.json; the separately verified intent uses -revoke-intent.json.' ' ```json'
               cat "$RUNNER_TEMP/oauth-reconciliation-public.json"
               printf '%s\n' ' ```'
             } >> "$GITHUB_STEP_SUMMARY"
           else
-            printf '%s\n' '### OAuth session reconciliation' 'No verified receipt. Inspect the step outcome before retrying a possibly interrupted action.' >> "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' '### OAuth session reconciliation' 'No verified outcome. If a private intent exists, outcome is indeterminate; inspect effective state and the exact private intent before retrying.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
   manual-prod:
@@ -1160,11 +1160,11 @@ jobs:
         run: |
           if [[ -s "$RUNNER_TEMP/oauth-reconciliation-public.json" ]]; then
             {
-              printf '%s\n' '### OAuth session reconciliation' 'Exact counts remain in the private tier release-custody container under oauth-reconciliation/<source>/<run>-<attempt>-revoke.json.' ' ```json'
+              printf '%s\n' '### OAuth session reconciliation' 'Exact counts remain in private tier custody under oauth-reconciliation/<source>/<run>-<attempt>-revoke.json; the separately verified intent uses -revoke-intent.json.' ' ```json'
               cat "$RUNNER_TEMP/oauth-reconciliation-public.json"
               printf '%s\n' ' ```'
             } >> "$GITHUB_STEP_SUMMARY"
           else
-            printf '%s\n' '### OAuth session reconciliation' 'No verified receipt. Inspect the step outcome before retrying a possibly interrupted action.' >> "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' '### OAuth session reconciliation' 'No verified outcome. If a private intent exists, outcome is indeterminate; inspect effective state and the exact private intent before retrying.' >> "$GITHUB_STEP_SUMMARY"
           fi
 

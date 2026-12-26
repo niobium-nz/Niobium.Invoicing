@@ -24,7 +24,7 @@ function fixture(opts={}){
    job("Deploy test and run integration",["Run deployed integration tests"]),
    job("Verify trusted deployed integration",["Run trusted deployed integration tests at "+baseline]),
  ]:[job(pubName,[upload,"Run production read-only integration tests"])];
- const pr={merged:true,head:{sha:head,repo:ownerRepo},base:{ref:"main",repo:ownerRepo},merge_commit_sha:merge,number:9};
+ const pr={merged:true,head:{sha:head,repo:ownerRepo},base:{ref:"main",repo:ownerRepo},merge_commit_sha:merge,number:9,user:{login:'author',id:42,type:'User'}};
  const github={rest:{
    repos:{
      getBranch:async()=>({data:{commit:{sha:opts.main??main}}}),
@@ -37,7 +37,7 @@ function fixture(opts={}){
    },
    pulls:{
      get:async()=>({data:pr}),
-     listReviews:async()=>opts.noReview?[]:[{id:1,user:{login:"reviewer"},state:"APPROVED",commit_id:head}],
+     listReviews:async()=>opts.reviews??(opts.noReview?[]:[{id:1,user:{login:'5he11',id:965517,type:'User'},state:'APPROVED',commit_id:head}]),
    },
    actions:{
      getWorkflowRun:async({run_id})=>({data:run(run_id)}),
@@ -101,4 +101,9 @@ test("historical green jobs cannot certify changed publisher or custody helper a
  await assert.rejects(selectRollback(fixture({missingAdmission:true})));
  await assert.rejects(selectRollback(fixture({targetRun:{head_branch:"unexpected/feature"}})));
  await assert.rejects(selectRollback(fixture({observed:{publisher:other}})));
+});
+
+test("another write collaborator's review does not admit the historical release",async()=>{
+ const f=fixture({reviews:[{id:1,user:{login:'other-writer',id:8765,type:'User'},state:'APPROVED',commit_id:head}]});
+ await assert.rejects(selectRollback(f));
 });

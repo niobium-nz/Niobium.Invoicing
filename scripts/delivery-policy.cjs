@@ -19,6 +19,8 @@ const PIPELINE_FILES = [
   'scripts/read-only-fixture.py',
   'scripts/oauth-release-reconciliation.py',
   'scripts/reviewed-manual-release.cjs',
+  '.github/workflows/release-package-only-contract.yml',
+  'scripts/verify-release-package-only.py',
 ];
 const REQUIRED_JOBS = ['Build and local tests', 'Deploy test and run integration'];
 const REQUIRED_STEP = 'Run deployed integration tests';
@@ -39,14 +41,29 @@ function eligibleRun(run, sha, repository) {
   return matchesFeatureRun(run, sha, repository) && run.conclusion === 'success';
 }
 
-function approvedHead(reviews, head) {
+// Repository-owner designated independent reviewer. GitHub's own protected
+// branch rules remain required; this is a stricter admission requirement for
+// our reviewed release controllers and does not claim authors' model metadata
+// can be established from a GitHub username alone.
+const DESIGNATED_REVIEWER = { login: '5he11', id: 965517, type: 'User' };
+function approvedHead(reviews, head, author) {
+  if (!author?.login || !Number.isSafeInteger(author.id) ||
+      author.login.toLowerCase() === DESIGNATED_REVIEWER.login ||
+      author.id === DESIGNATED_REVIEWER.id || !Array.isArray(reviews)) return false;
   const decisions = new Map();
   for (const review of [...reviews].sort((a, b) => a.id - b.id)) {
-    if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)) decisions.set(review.user.login, review);
+    if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(review.state)) continue;
+    if (!Number.isSafeInteger(review.id) || !review.user?.login || !Number.isSafeInteger(review.user.id)) return false;
+    // Preserve blocking decisions from every reviewer even though only the
+    // designated independent account can provide positive approval.
+    decisions.set(review.user.id, review);
   }
   const latest = [...decisions.values()];
+  const approval = decisions.get(DESIGNATED_REVIEWER.id);
   return !latest.some(review => review.state === 'CHANGES_REQUESTED') &&
-    latest.some(review => review.state === 'APPROVED' && review.commit_id === head);
+    approval?.user.login.toLowerCase() === DESIGNATED_REVIEWER.login &&
+    approval.user.type === DESIGNATED_REVIEWER.type &&
+    approval.state === 'APPROVED' && approval.commit_id === head;
 }
 
 async function authenticatePipeline(github, owner, repo, featureSha, trustedSha) {
@@ -174,7 +191,7 @@ async function mergeEligibility({ github, context, pullNumber }) {
     throw new Error('Merge requires an open, ready, repository-owned PR to main.');
   }
   const reviews = await github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number: pullNumber, per_page: 100 });
-  if (!approvedHead(reviews, pr.head.sha)) throw new Error('Approval of the current PR head is required.');
+  if (!approvedHead(reviews, pr.head.sha, pr.user)) throw new Error('Independent designated 5he11 approval of the current PR head is required.');
   const { data: main } = await github.rest.repos.getBranch({ owner, repo, branch: 'main' });
   const run = await currentTestedRun(github, owner, repo, pr.head.sha, main.commit.sha);
   const { data: comparison } = await github.rest.repos.compareCommits({ owner, repo, base: main.commit.sha, head: pr.head.sha });
@@ -238,4 +255,4 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
   core.notice(`Feature commit is eligible for review: ${current.html_url}`);
 }
 
-module.exports = { isDeferredPromotion, mergeEligibility, readiness, testedRun, currentTestedRun, eligibleRun, approvedHead, authenticatePipeline, PIPELINE_FILES };
+module.exports = { isDeferredPromotion, mergeEligibility, readiness, testedRun, currentTestedRun, eligibleRun, approvedHead, DESIGNATED_REVIEWER, authenticatePipeline, PIPELINE_FILES };

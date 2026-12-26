@@ -6,10 +6,10 @@ const full='niobium-nz/Niobium.Invoicing',repo={owner:'niobium-nz',repo:'Niobium
 const base='a'.repeat(40),sha='b'.repeat(40),other='c'.repeat(40),merged='d'.repeat(40),tree='e'.repeat(40);
 function fixture(options={}){
   let calls=[],mergedState=false;
-  const pr={number:143,state:'open',draft:false,user:{login:'author'},
+  const pr={number:143,state:'open',draft:false,user:{login:'author',id:42,type:'User'},
     head:{sha,ref:'feature/candidate',repo:{full_name:full}},
     base:{ref:'main',repo:{full_name:full}},...options.pr};
-  const approved={id:1,user:{login:'reviewer',type:'User'},state:'APPROVED',commit_id:sha};
+  const approved={id:1,user:{login:'5he11',id:965517,type:'User'},state:'APPROVED',commit_id:sha};
   const run={id:123,run_attempt:1,status:'completed',conclusion:'success',actor:{login:'maintainer',type:'User'},head_sha:sha,head_branch:pr.head.ref,
     head_repository:{full_name:full},path:'.github/workflows/azure-deploy.yml',event:'push'};
   const github={rest:{
@@ -18,7 +18,7 @@ function fixture(options={}){
     repos:{getBranch:async({branch})=>({data:{commit:{sha:branch==='main'?(options.main??base):(options.feature??sha)}}}),
       compareCommits:async()=>({data:{status:options.ancestry??'ahead'}}),
       getContent:async({path})=>({data:{type:'file',sha:'fictional-blob:'+path}}),
-      getCollaboratorPermissionLevel:async()=>({data:{role_name:options.role??'maintain'}}),
+      getCollaboratorPermissionLevel:async({username})=>{options.permissionCheck?.(username);return {data:{role_name:options.role??'maintain'}};},
       listPullRequestsAssociatedWithCommit:async()=>options.assoc??[pr],
       getCombinedStatusForRef:async()=>({data:{statuses:options.statuses??[{context:'Test deployment verified',state:'success',target_url:'https://github.com/'+full+'/actions/runs/123'}]}}),
       listDeployments:async()=>({data:options.deployments??[{id:12,environment:'test',sha}]}),
@@ -38,8 +38,9 @@ function fixture(options={}){
     calls,pr,run};
 }
 test('exact approved head, current main, protected certification, native TEST active and actual health required',async()=>{
-  const f=fixture();
+  const checks=[];const f=fixture({permissionCheck:username=>checks.push(username)});
   const result=await verifyPromotion(f);
+  assert.deepEqual(checks,['5he11']);
   assert.deepEqual(result,{status:'eligible',pr:143,sha,main:base,runId:123,active:{deployment:12,status:17,sha}});
   assert.deepEqual(f.calls,[['tested',sha,base,123]]);
 });
@@ -51,10 +52,13 @@ test('native historical success cannot replace exact active deployment or health
   }
 });
 test('missing, author or app approval, dismissed/current-head review, permission and thread rules',async()=>{
-  const approval=(login,type='User',commit_id=sha,state='APPROVED')=>({id:1,user:{login,type},commit_id,state});
+  const approval=(login,type='User',commit_id=sha,state='APPROVED',id=login==='5he11'?965517:login==='author'?42:8765)=>({id:1,user:{login,type,id},commit_id,state});
   for(const options of [{reviews:[]},{reviews:[approval('author')]},{reviews:[approval('app[bot]','Bot')]},
-    {reviews:[approval('reviewer','User',other)]},{role:'read'},
-    {reviews:[approval('reviewer'),{...approval('reviewer','User',sha,'DISMISSED'),id:2}]}]){
+    {reviews:[approval('other-writer')]},{reviews:[approval('5he11','User',sha,'APPROVED',8765)]},
+    {reviews:[approval('5he11','User',other)]},{role:'read'},
+    {pr:{user:{login:'5he11',id:965517,type:'User'}}},
+    {reviews:[approval('5he11'),{...approval('5he11','User',sha,'DISMISSED'),id:2}]},
+    {reviews:[approval('5he11'),{...approval('other-writer','User',sha,'CHANGES_REQUESTED'),id:2}]}]){
     assert.equal((await verifyPromotion(fixture(options))).status,'no-independent-approval');
   }
   assert.equal((await verifyPromotion(fixture({threads:[{isResolved:false}]}))).status,'unresolved-review');
@@ -210,7 +214,7 @@ function twoCandidateFixture(approved){
   f.readHealth=async()=>other;
   f.github.rest.pulls.get=async({pull_number})=>({data:pull_number===142?a:b});
   f.github.rest.pulls.list=async()=>({data:[b]});
-  f.github.rest.pulls.listReviews=async({pull_number})=>approved&&pull_number===142?[{id:1,user:{login:'reviewer',type:'User'},state:'APPROVED',commit_id:other}]:[];
+  f.github.rest.pulls.listReviews=async({pull_number})=>approved&&pull_number===142?[{id:1,user:{login:'5he11',id:965517,type:'User'},state:'APPROVED',commit_id:other}]:[];
   f.github.rest.repos.getBranch=async({branch})=>({data:{commit:{sha:branch==='main'?base:branch==='feature/earlier'?other:sha}}});
   f.github.rest.repos.listPullRequestsAssociatedWithCommit=async({commit_sha})=>commit_sha===other?[a]:[b];
   f.github.rest.actions.listWorkflowRuns=async({head_sha})=>({data:{workflow_runs:head_sha===other?

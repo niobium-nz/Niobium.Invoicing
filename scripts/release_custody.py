@@ -345,6 +345,17 @@ class AzureCustody:
         with tempfile.TemporaryDirectory() as directory:
             self.readback(name,Path(directory)/"proof",size,digest)
 
+    def create_once(self,name,path,size,digest,content_type):
+        # A mutation intent must be a freshly acknowledged conditional create,
+        # not a prior byte-identical intent: a previous attempt may have
+        # started an operation and lost its terminal outcome.
+        require(path.is_file() and path.stat().st_size==size and sha_file(path)==digest,
+                "custody source changed before intent upload")
+        self.call("storage","blob","upload",*self.blob_args(name),"--file",str(path),"--overwrite","false",
+                  "--type","block","--if-none-match","*","--content-type",content_type)
+        with tempfile.TemporaryDirectory() as directory:
+            self.readback(name,Path(directory)/"proof",size,digest)
+
     def retain(self,manifest,path):
         manifest.validate()
         require(manifest.environment==self.stage,"wrong package manifest tier")

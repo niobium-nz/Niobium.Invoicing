@@ -44,6 +44,11 @@ PROJECTED={"APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__0":APP}|audit.deliv
 COMPAT=dict(RECONCILE_CONTRACT_CLASSIFICATION="compatible",RECONCILE_CONTRACT_SHA256="c"*64,
             RECONCILE_CONTRACT_BASELINE="d"*40,RECONCILE_CONTRACT_SOURCE=HEAD)
 SOURCE_PROOF=dict(classification="compatible",reportSha256="c"*64,baseline="d"*40,source=HEAD)
+CLIENT_PROOF="e"*64
+INTENT=dict(stage="test",operation="revoke",status="intent",source=HEAD,run=123,attempt=1,
+            sourceCompatibility=SOURCE_PROOF,representativeClientProofSha256=CLIENT_PROOF)
+INTENT_BYTES=(json.dumps(INTENT,sort_keys=True,separators=(",",":"))+"\n").encode()
+INTENT_DIGEST=hashlib.sha256(INTENT_BYTES).hexdigest()
 
 
 def result(value):
@@ -132,7 +137,8 @@ class ReleaseReconciliationTests(unittest.TestCase):
                 audit.run(ENV,"revoke")
             prepare.assert_not_called();run.assert_not_called()
         for operation,flag,revoked in (("inspect","false",0),("revoke","true",1)):
-            with patch.object(audit,"prepare_policy",return_value=policy) as prepare,\
+            with patch.object(audit,"require_verified_client_reconnect",return_value=CLIENT_PROOF),\
+                    patch.object(audit,"prepare_policy",return_value=policy) as prepare,\
                     patch.object(audit.subprocess,"run",return_value=result(receipt(operation,revoked))) as run,\
                     patch.object(audit,"AzureCustody") as custody,redirect_stdout(StringIO()) as output:
                 environment=ENV|dict(RECONCILE_INCOMPATIBLE_SESSIONS=flag)
@@ -149,6 +155,12 @@ class ReleaseReconciliationTests(unittest.TestCase):
                 private=receipt(operation,revoked)
                 if operation=="revoke":
                     private["sourceCompatibility"]=SOURCE_PROOF
+                    private["intentSha256"]=INTENT_DIGEST
+                    intent=custody.return_value.create_once.call_args.args
+                    self.assertEqual(intent[0],f"oauth-reconciliation/{HEAD}/123-1-revoke-intent.json")
+                    self.assertEqual(intent[2:],(len(INTENT_BYTES),INTENT_DIGEST,"application/json"))
+                else:
+                    custody.return_value.create_once.assert_not_called()
                 raw=(json.dumps(private,sort_keys=True,separators=(",",":"))+"\n").encode()
                 custody.return_value.private_container.assert_called_once()
                 written=custody.return_value.write_once.call_args.args
@@ -159,17 +171,62 @@ class ReleaseReconciliationTests(unittest.TestCase):
                               run=123,attempt=1,receiptSha256=hashlib.sha256(raw).hexdigest())
                 if operation=="revoke":
                     expected["sourceCompatibility"]=SOURCE_PROOF
+                    expected["intentSha256"]=INTENT_DIGEST
                 self.assertEqual(public,expected)
                 self.assertNotIn("examined",output.getvalue())
                 self.assertNotIn("revoked",output.getvalue())
 
     def test_unverified_private_destination_blocks_session_operation(self):
-        with patch.object(audit,"prepare_policy",return_value={"stage":"test"}),\
+        with patch.object(audit,"require_verified_client_reconnect",return_value=CLIENT_PROOF),\
+                patch.object(audit,"prepare_policy",return_value={"stage":"test"}),\
                 patch.object(audit,"AzureCustody") as custody,patch.object(audit.subprocess,"run") as run:
             custody.return_value.private_container.side_effect=audit.CustodyError("private destination missing")
             with self.assertRaisesRegex(SystemExit,"no session operation started"):
                 audit.run(ENV|COMPAT|dict(RECONCILE_INCOMPATIBLE_SESSIONS="true"),"revoke")
             run.assert_not_called()
+
+    def test_unverified_client_reconnect_refuses_before_azure_or_session_access(self):
+        with patch.object(audit,"prepare_policy") as prepare,patch.object(audit,"AzureCustody") as custody,\
+                patch.object(audit.subprocess,"run") as run:
+            with self.assertRaisesRegex(SystemExit,"Reconnect readiness unverified"):
+                audit.run(ENV|COMPAT|dict(RECONCILE_INCOMPATIBLE_SESSIONS="true"),"revoke")
+            prepare.assert_not_called();custody.assert_not_called();run.assert_not_called()
+
+    def test_readable_private_container_but_intent_write_denied_refuses_all_mutation(self):
+        with patch.object(audit,"require_verified_client_reconnect",return_value=CLIENT_PROOF),\
+                patch.object(audit,"prepare_policy",return_value={"stage":"test"}),\
+                patch.object(audit,"AzureCustody") as custody,patch.object(audit.subprocess,"run") as run:
+            custody.return_value.create_once.side_effect=audit.CustodyError("synthetic blocked write")
+            with self.assertRaisesRegex(SystemExit,"no session operation started"):
+                audit.run(ENV|COMPAT|dict(RECONCILE_INCOMPATIBLE_SESSIONS="true"),"revoke")
+            custody.return_value.private_container.assert_called_once()
+            custody.return_value.create_once.assert_called_once()
+            custody.return_value.write_once.assert_not_called();run.assert_not_called()
+
+    def test_lost_process_outcome_after_verified_intent_records_indeterminate_result(self):
+        sequences=[]
+        with patch.object(audit,"require_verified_client_reconnect",return_value=CLIENT_PROOF),\
+                patch.object(audit,"prepare_policy",return_value={"stage":"test"}),\
+                patch.object(audit,"AzureCustody") as custody,patch.object(audit.subprocess,"run") as run,\
+                redirect_stdout(StringIO()) as output:
+            custody.return_value.create_once.side_effect=lambda *a:sequences.append("intent-readback")
+            def lost(*args,**kwargs):
+                sequences.append("process-interrupted")
+                raise subprocess.TimeoutExpired("synthetic",660)
+            run.side_effect=lost
+            def outcome(*args):
+                sequences.append("outcome-readback")
+                recorded=json.loads(args[1].read_text())
+                self.assertEqual(recorded["status"],"interrupted")
+                self.assertIsNone(recorded["report"])
+                self.assertEqual(recorded["intentSha256"],INTENT_DIGEST)
+            custody.return_value.write_once.side_effect=outcome
+            self.assertEqual(audit.run(ENV|COMPAT|dict(RECONCILE_INCOMPATIBLE_SESSIONS="true"),"revoke"),1)
+            self.assertEqual(sequences,["intent-readback","process-interrupted","outcome-readback"])
+            self.assertEqual(json.loads(output.getvalue())["status"],"interrupted")
+            custody.return_value.write_once.side_effect=audit.CustodyError("synthetic failed outcome write")
+            with self.assertRaisesRegex(SystemExit,"outcome could not be verified"):
+                audit.run(ENV|COMPAT|dict(RECONCILE_INCOMPATIBLE_SESSIONS="true"),"revoke")
 
     def test_source_compatibility_required_for_revoke_without_selecting_grants(self):
         selected=ENV|dict(RECONCILE_INCOMPATIBLE_SESSIONS="true")
@@ -184,7 +241,8 @@ class ReleaseReconciliationTests(unittest.TestCase):
             prepare.assert_not_called();run.assert_not_called();custody.assert_not_called()
         policy={"stage":"test","signingKey":SIGNING,"clients":[{"clientSecretSha256":DIGEST}]}
         for classification in ("compatible","review_required","breaking"):
-            with patch.object(audit,"prepare_policy",return_value=policy),\
+            with patch.object(audit,"require_verified_client_reconnect",return_value=CLIENT_PROOF),\
+                    patch.object(audit,"prepare_policy",return_value=policy),\
                     patch.object(audit.subprocess,"run",return_value=result(receipt("revoke",1))) as run,\
                     patch.object(audit,"AzureCustody"),redirect_stdout(StringIO()) as output:
                 self.assertEqual(audit.run(selected|COMPAT|dict(RECONCILE_CONTRACT_CLASSIFICATION=classification),"revoke"),0)

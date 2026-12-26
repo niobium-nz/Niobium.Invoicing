@@ -8,7 +8,7 @@ const prefix="https://github.com/"+full+"/actions/runs/";
 const jobNames=["Build and local tests","Verify deployment source on reviewed main",
   "Publish the approved TEST revision","Deploy test and run integration","Verify trusted deployed integration"];
 
-async function verifyManualRelease({github,context,workflowRef,approved=approvedHead}) {
+async function verifyManualRelease({github,context,workflowRef}) {
   const repo=context.repo;
   if(repo.owner+"/"+repo.repo!==full || context.eventName!=="workflow_dispatch" ||
      context.ref!=="refs/heads/main" || workflowRef!==full+"/.github/workflows/azure-deploy.yml@refs/heads/main" ||
@@ -19,6 +19,10 @@ async function verifyManualRelease({github,context,workflowRef,approved=approved
   if(!["test","prod"].includes(tier) || !["true","false",true,false].includes(raw))
     throw new Error("Select an existing deployment environment and explicit optional session policy.");
   const revoke=raw==="true" || raw===true;
+  // This selector is reserved until supported same-tier external client
+  // acceptance can be verified by the workflow for the exact new policy.
+  // A server discovery response or an operator assertion is not that proof.
+  if(revoke)throw new Error("Reconnect readiness unverified; incompatible-session invalidation is unavailable. Select ordinary deployment. No families were modified.");
   const {data:main}=await github.rest.repos.getBranch({...repo,branch:"main"});
   if(main.commit.sha!==context.sha)
     throw new Error("Main changed; rerun the reviewed current revision.");
@@ -38,8 +42,8 @@ async function verifyManualRelease({github,context,workflowRef,approved=approved
     throw new Error("Current main must identify one reviewed merged pull request.");
   const pr=merged[0], head=pr.head.sha;
   const reviews=await github.paginate(github.rest.pulls.listReviews,{...repo,pull_number:pr.number,per_page:100});
-  if(!approved(reviews,head))
-    throw new Error("Current main needs the exact head's recorded independent approval.");
+  if(!approvedHead(reviews,head,pr.user))
+    throw new Error("Current main needs the exact head's recorded independent 5he11 approval.");
   // Verify the candidate's protected status and real workflow/job receipt.
   // Do not re-run a newer policy against a historic, already-reviewed staged
   // publisher activation: that could reject its explicitly reviewed predecessor.

@@ -16,6 +16,11 @@ candidate remain in effect.
 
 The existing [independent approval handoff](pr-approval-handoff.md) requires
 actual deployed TEST evidence **before** formal approval. That rule is unchanged.
+Every admission/auto-merge decision requires the designated independent `5he11`
+account on the exact current non-author head, not another write collaborator;
+all unresolved change requests and native thread/check requirements still apply.
+The review agent must separately document actual model, effort and exhaustive
+code/security coverage on every pushed candidate.
 Public source verification and ordinary full TEST verification are automatic on
 exact current repository-owned `feature/**` pushes, including a fresh unapproved PR.
 Other pushes (for example inactive `wip/` checkpoints) do not create an Azure

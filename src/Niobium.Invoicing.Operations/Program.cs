@@ -13,8 +13,8 @@ using Niobium.Invoicing.Authentication;
 namespace Niobium.Invoicing.Operations;
 
 /// <summary>
-/// Internal hosted deployment helper. It is not an HTTP endpoint or a
-/// general-purpose table tool. The exact policy arrives through standard
+/// Internal read-only hosted deployment helper. It is not an HTTP endpoint
+/// or a general-purpose table tool. The exact policy arrives through standard
 /// input after the trusted deployment workflow verifies its settings.
 /// Authenticated Azure CLI credentials, not a storage key, are used.
 /// </summary>
@@ -28,14 +28,21 @@ internal static class Program
         Converters = { new JsonStringEnumConverter() },
     };
 
-    private static async Task<int> Main(string[] args)
+    internal static async Task<int> Main(string[] args)
     {
-        if (args is not ["inspect"] && args is not ["revoke"])
+        // The executable has no supported trusted external client-readiness
+        // proof yet. Refuse mutation at this entry boundary before stdin,
+        // any network call or Azure CLI credential construction.
+        if (args is ["revoke"])
+        {
+            Console.WriteLine("{\"status\":\"reconnect_readiness_unverified\"}");
+            return 2;
+        }
+        if (args is not ["inspect"])
         {
             Console.WriteLine("{\"status\":\"invalid_operation\"}");
             return 2;
         }
-        bool revoke = args[0] == "revoke";
         using CancellationTokenSource stop = new(TimeSpan.FromMinutes(10));
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
         OAuthRefreshReconciliationReport? report = null;
@@ -45,9 +52,8 @@ internal static class Program
             Policy policy = await ReadPolicyAsync(stop.Token);
             policy.Validate();
             stage = policy.Stage;
-            // This is an additional release-identity fence. The trusted workflow
-            // separately verifies the complete effective client and signing-key
-            // reference policy. A health result alone is not permission to revoke.
+            // This is an additional release-identity fence for read-only inspection.
+            // The trusted workflow also verifies its exact effective client policy.
             await RequireDeployedRevision(policy, stop.Token);
             byte[] signingKey = Convert.FromBase64String(policy.SigningKey);
             InvoiceMcpOAuthTokenService tokens;
@@ -63,17 +69,16 @@ internal static class Program
             options.Retry.MaxRetries = 2;
             AzureCliCredential credential = new(new AzureCliCredentialOptions { TenantId = policy.TenantId.ToString("D") });
             TableServiceClient table = new(new Uri($"https://niobiuminvoicingstd{policy.Stage}.table.core.windows.net"), credential, options);
-            ScopedFactory factory = new(table, revoke);
+            ScopedFactory factory = new(table);
             CloudTableRepository<OAuthTransaction> repository = new(factory,
                 NullLogger<CloudTableRepository<OAuthTransaction>>.Instance) { TableName = nameof(OAuthTransaction) };
             OAuthTransactionDomain domain = new(repository, TimeProvider.System);
             using OAuthChatGptSignedClient? signed = policy.Clients.Any(client => client.Type == OAuthClientType.ChatGptClientMetadataDocument)
                 ? new OAuthChatGptSignedClient(policy.Issuer, domain, TimeProvider.System) : null;
             OAuthAuthorizationCodeFlow flow = new(domain, policy.Resource, policy.Clients, policy.MaximumStartsPerMinute, signed);
-            report = await flow.ReconcileRefreshFamiliesAsync(new OAuthRefreshFamilyTableInventory(factory), tokens, revoke, stop.Token);
+            report = await flow.ReconcileRefreshFamiliesAsync(new OAuthRefreshFamilyTableInventory(factory), tokens, false, stop.Token);
             // A concurrent non-workflow settings or deployment edit invalidates
-            // the overall result; any already committed conditional revocations
-            // are reflected by the aggregate report instead of hidden.
+            // the read-only result.
             await RequireDeployedRevision(policy, stop.Token);
             bool complete = report.Complete && report.Failed == 0;
             Console.WriteLine(JsonSerializer.Serialize(new {
@@ -100,7 +105,7 @@ internal static class Program
                                    IOException or HttpRequestException or InvalidOperationException or KeyNotFoundException or NullReferenceException)
         {
             // Never serialize an exception, policy, token, key, URI, row or
-            // provider response; only the aggregate if a partial run occurred.
+            // provider response; only the aggregate if a partial read occurred.
             Console.WriteLine(JsonSerializer.Serialize(new {status="policy_or_release_unverified",stage,operation=args[0],report},Json));
         }
         return 1;
@@ -220,7 +225,7 @@ internal static class Program
         }
     }
 
-    internal sealed class ScopedFactory(TableServiceClient service,bool allowWrite) : IAzureTableClientFactory
+    internal sealed class ScopedFactory(TableServiceClient service) : IAzureTableClientFactory
     {
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table,
             string? partition=null,CancellationToken cancellationToken=default)
@@ -228,9 +233,9 @@ internal static class Program
             cancellationToken.ThrowIfCancellationRequested();
             DatabasePermissions[] requested=permissions.ToArray();
             if(table!=nameof(OAuthTransaction) || requested.Length!=1 ||
-               (requested[0]!=DatabasePermissions.Query && !(allowWrite && requested[0]==DatabasePermissions.Update)) ||
+               requested[0]!=DatabasePermissions.Query ||
                (partition is not null && !Regex.IsMatch(partition,"^[0-9A-F]{2}$",RegexOptions.CultureInvariant)) ||
-               requested[0]==DatabasePermissions.Query && partition is null)
+               partition is null)
                 throw new InvalidOperationException("Unapproved table operation.");
             return Task.FromResult(service);
         }
