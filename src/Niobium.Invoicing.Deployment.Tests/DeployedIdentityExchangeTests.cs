@@ -6,6 +6,7 @@ using System.Text.Json;
 using Azure.Data.Tables;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Niobium.Invoicing.Items;
+using Niobium.Invoicing.History;
 using Niobium.Invoicing.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Identity;
@@ -124,7 +125,7 @@ public sealed partial class DeployedInvoiceTests
 
         // Issue a new invoice with no previous snapshot, so the service has to load
         // the newly saved Profile in this app. A seeded invoice could hide a failed lookup.
-        await VerifyFirstIssueAsync(owner, app, token, business);
+        await VerifyFirstIssueAsync(owner, app, token, business, invoice);
 
         async Task<HttpResponseMessage> RegisterAsync(string name, Guid selected)
         {
@@ -173,7 +174,7 @@ public sealed partial class DeployedInvoiceTests
         return token;
     }
 
-    private static async Task VerifyFirstIssueAsync(Guid owner, Guid app, string token, string business)
+    private static async Task VerifyFirstIssueAsync(Guid owner, Guid app, string token, string business, long? historicalFixture = null)
     {
         long id = Invoice.ParseID(DateTimeOffset.UtcNow.AddMilliseconds(invoices.Count));
         string seller = Invoice.BuildPartitionKey(owner);
@@ -193,6 +194,7 @@ public sealed partial class DeployedInvoiceTests
         Assert.IsTrue(created.Biller == owner && created.ID == target.ID && created.Name == marker
             && !String.IsNullOrWhiteSpace(created.ETag) && created.ETag != "*");
         HttpStatusCode? outcome = null;
+        bool historicalUnresolved = false;
         try
         {
             IssueInvoiceRequest request = Request(id);
@@ -232,6 +234,12 @@ public sealed partial class DeployedInvoiceTests
             Assert.AreEqual(persisted.ETag, (await Read(id, owner)).ETag,
                 "The normal owned query must not mutate the existing synthetic invoice.");
             await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table), seller, key);
+
+            // The earlier status probe is an existing, unprepared legacy-layout
+            // fixture with the same real application owner. Do not change the
+            // configured ordinary new-invoice placement or use another tier.
+            if (historicalFixture is long existingLegacy)
+                await VerifyHistoricalOwnedReadAsync(existingLegacy);
         }
         finally
         {
@@ -256,10 +264,78 @@ public sealed partial class DeployedInvoiceTests
                     removeBillee = true;
                 }
             }
-            if (removeBillee)
+            if (removeBillee && !historicalUnresolved)
                 await billees.DeleteAsync([created], preconditionCheck: true, successIfNotExist: false);
             else
-                Assert.Fail($"Retained uncertain TEST issuance {id} and its synthetic billee for reconciliation.");
+                Assert.Fail($"Retained uncertain TEST issuance or historical fixture {id}/{historicalFixture} and its synthetic billee for reconciliation.");
+        }
+
+        async Task VerifyHistoricalOwnedReadAsync(long historicalId)
+        {
+            Assert.AreNotEqual(id, historicalId);
+            TableEntity seeded = await Read(historicalId, owner);
+            Assert.IsTrue(ValidETag(seeded) && seeded.GetGuid(nameof(Invoice.Tenant)) == app
+                && seeded.GetGuid(nameof(Invoice.Billee)) == target.ID
+                && !InvoiceCheckpoint.HasBillerScopedItems(seeded));
+            await RequireUnsharedFixtureParent(owner, historicalId, seeded.ETag);
+            await AssertEmptyItemPartition(nameof(InvoiceItem), InvoiceItem.BuildPartitionKey(historicalId));
+            await AssertEmptyItemPartition(nameof(BillerInvoiceItem), BillerInvoiceItem.BuildPartitionKey(owner, historicalId));
+            await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+                seller, Invoice.BuildRowKey(historicalId));
+
+            // The existing class cleanup may remove unprepared seeds. Once
+            // this exact historical fixture enters the normal issue endpoint,
+            // retain it and its Billee on any uncertain response or proof.
+            Assert.IsTrue(invoices.Remove((owner, historicalId)));
+            historicalUnresolved = true;
+            IssueInvoiceRequest historical = Request(historicalId);
+            historical.BillerID = owner;
+            historical.Tenant = app;
+            historical.BilleeID = target.ID;
+            historical.Terms = marker + " historical";
+            historical.NotifyBillee = false;
+            foreach (InvoiceItem expectedLine in historical.InvoiceItems)
+                expectedLine.LineTotalCents = expectedLine.FigureLineTotalCents();
+            using HttpResponseMessage prepared = await Post(historical, token);
+            Assert.AreEqual(HttpStatusCode.OK, prepared.StatusCode);
+            TableEntity committed = await Read(historicalId, owner);
+            Assert.IsTrue(ValidETag(committed) && !InvoiceCheckpoint.HasBillerScopedItems(committed)
+                && committed.GetGuid(nameof(Invoice.Tenant)) == app
+                && committed.GetGuid(nameof(Invoice.Billee)) == target.ID
+                && committed.GetString(nameof(Invoice.Terms)) == historical.Terms);
+            var history = await ReadHistory(historicalId, owner);
+            Assert.AreEqual(InvoiceLineEvidence.Verified, history[0].Snapshot.LineEvidence);
+            Assert.IsTrue(InvoiceRevision.MatchesLines(history[0].Snapshot.Lines, historical.InvoiceItems));
+
+            using HttpRequestMessage lookup = new(HttpMethod.Post, "/invoices/get")
+            {
+                Content = JsonContent.Create(new { invoiceId = historicalId })
+            };
+            lookup.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using HttpResponseMessage response = await http.SendAsync(lookup);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.IsTrue(response.Headers.CacheControl?.NoStore == true);
+            JsonElement result = await response.Content.ReadFromJsonAsync<JsonElement>();
+            JsonElement detail = result.GetProperty("details");
+            JsonElement summary = detail.GetProperty("summary");
+            Assert.AreEqual(historicalId, summary.GetProperty("invoiceId").GetInt64());
+            Assert.AreEqual(target.ID, summary.GetProperty("billeeId").GetGuid());
+            Assert.AreEqual("Verified", detail.GetProperty("lineStatus").GetString());
+            JsonElement line = detail.GetProperty("lines").EnumerateArray().Single();
+            Assert.AreEqual(historical.InvoiceItems[0].Subject, line.GetProperty("subject").GetString());
+            Assert.AreEqual(historical.InvoiceItems[0].Quantity, line.GetProperty("quantity").GetInt32());
+            Assert.AreEqual(historical.InvoiceItems[0].UnitPriceCents, line.GetProperty("unitPriceCents").GetInt64());
+            Assert.IsFalse(detail.TryGetProperty("htmlView", out _));
+            Assert.IsFalse(detail.TryGetProperty("partitionKey", out _));
+            Assert.AreEqual(committed.ETag, (await Read(historicalId, owner)).ETag);
+            var unchanged = await ReadHistory(historicalId, owner);
+            CollectionAssert.AreEqual(history.Select(entry => (entry.Revision.ID, entry.Revision.ETag)).ToArray(),
+                unchanged.Select(entry => (entry.Revision.ID, entry.Revision.ETag)).ToArray());
+            Assert.IsTrue(InvoiceRevision.MatchesLines(unchanged[0].Snapshot.Lines, historical.InvoiceItems));
+            await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+                seller, Invoice.BuildRowKey(historicalId));
+            await DeleteOwnedInvoice(owner, historicalId);
+            historicalUnresolved = false;
         }
     }
 
