@@ -21,6 +21,14 @@
     <EmbeddedResource Include="OperationsPage/page.js" LogicalName="Niobium.Invoicing.OperationsPage.js" />
     <EmbeddedResource Include="OperationsPage/page.css" LogicalName="Niobium.Invoicing.OperationsPage.css" />
     <EmbeddedResource Include="profile-environments.json" LogicalName="Niobium.Invoicing.ProfileEnvironments" />
+    <!-- Normal credential-free packaging generates this compiled contract evidence.
+         The old active publisher remains usable during the reviewed preparation. -->
+    <None Include="$(BaseIntermediateOutputPath)application-release-contract.json"
+          Condition="Exists('$(BaseIntermediateOutputPath)application-release-contract.json')">
+      <Link>application-release-contract.json</Link>
+      <TargetPath>application-release-contract.json</TargetPath>
+      <CopyToPublishDirectory>Always</CopyToPublishDirectory>
+    </None>
     <None Update="host.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
