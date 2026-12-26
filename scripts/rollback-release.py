@@ -349,6 +349,17 @@ def compatible_configuration(env,current,target):
     return selected
 
 
+def run_rollback_azd(env,args,step):
+    # The selected step names are fixed constants. Never emit raw Azure/AZD
+    # output, request tokens, environment contents or exception arguments.
+    try:
+        subprocess.run(args,check=True,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError as error:
+        raise custody.CustodyError(f"rollback AZD {step} failed (exit {error.returncode})") from None
+    except OSError:
+        raise custody.CustodyError(f"rollback AZD {step} could not start") from None
+
+
 def deploy_exact(env,stage,path,manifest):
     require(env.get("GITHUB_ACTIONS")=="true" and env.get("GITHUB_REF")=="refs/heads/main",
             "rollback deployment is restricted to reviewed hosted CI")
@@ -360,18 +371,23 @@ def deploy_exact(env,stage,path,manifest):
         raise custody.CustodyError("invalid rollback subscription") from None
     location=env.get("AZURE_LOCATION","")
     require(re.fullmatch(r"[a-z0-9]+",location),"invalid rollback Azure location")
+    # The existing GitHub-federated AZD login recreates its credential in
+    # each CLI process. No new identity, grant or application credential.
+    require(all(isinstance(env.get(name),str) and env[name].strip() for name in
+                ("ACTIONS_ID_TOKEN_REQUEST_TOKEN","ACTIONS_ID_TOKEN_REQUEST_URL")),
+            "reviewed hosted AZD OIDC request context is unavailable")
     # AZD local environment only. No provision, up, package, app setting
     # mutation, backup, or historical workflow execution is performed.
-    subprocess.run(["azd","env","new",stage,"--subscription",subscription,"--location",location,"--no-prompt"],
-                   check=True,env=env)
-    subprocess.run(["azd","env","set","AZURE_RESOURCE_GROUP",group,"--environment",stage,"--no-prompt"],
-                   check=True,env=env)
+    run_rollback_azd(env,["azd","env","new",stage,"--subscription",subscription,"--location",location,"--no-prompt"],"environment creation")
+    run_rollback_azd(env,["azd","env","set","AZURE_RESOURCE_GROUP",group,"--environment",stage,"--no-prompt"],"resource group binding")
     manifest.verify_file(path)
-    subprocess.run(["azd","deploy","niobiuminvoicing","--from-package",str(path),"--environment",stage,"--no-prompt"],
-                   check=True,env=env)
+    run_rollback_azd(env,["azd","deploy","niobiuminvoicing","--from-package",str(path),"--environment",stage,"--no-prompt"],"package deployment")
     manifest.verify_file(path)
-    delivery.await_evidence(lambda: observed_release(stage,manifest),
-                            "exact rollback package identity",seconds=600)
+    try:
+        delivery.await_evidence(lambda: observed_release(stage,manifest),
+                                "exact rollback package identity",seconds=600)
+    except (SystemExit,OSError,TypeError,ValueError,KeyError,AttributeError):
+        raise custody.CustodyError("rollback deployed package identity could not be verified") from None
 
 
 def main(env,current_archive,target_archive,report,force_check):

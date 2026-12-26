@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -293,6 +294,66 @@ class RollbackContractTests(unittest.TestCase):
                 self.assertEqual(1,module.main(settings,p,q,report,False))
                 deploy.assert_called_once()
             self.assertIn("changed",json.loads(report.read_text())["reason"])
+
+
+class RollbackAzdBoundaryTests(unittest.TestCase):
+    @staticmethod
+    def fixture():
+        return {"GITHUB_ACTIONS":"true","GITHUB_REF":"refs/heads/main",
+                "AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-test",
+                "AZURE_SUBSCRIPTION_ID":"11111111-1111-4111-8111-111111111111",
+                "AZURE_LOCATION":"westus2","ACTIONS_ID_TOKEN_REQUEST_TOKEN":"fictional-context",
+                "ACTIONS_ID_TOKEN_REQUEST_URL":"https://fictional.example.invalid/request"}
+
+    def test_missing_federation_context_refuses_before_any_azd_invocation(self):
+        for name in ("ACTIONS_ID_TOKEN_REQUEST_TOKEN","ACTIONS_ID_TOKEN_REQUEST_URL"):
+            with self.subTest(name=name),patch.object(module.subprocess,"run") as run:
+                values=self.fixture()
+                del values[name]
+                with self.assertRaisesRegex(custody.CustodyError,"^reviewed hosted AZD OIDC request context is unavailable$"):
+                    module.deploy_exact(values,"test",Path("fictional.zip"),Mock())
+                run.assert_not_called()
+
+    def test_exact_commands_and_raw_output_suppression(self):
+        values=self.fixture()
+        path=Path("fictional.zip")
+        manifest=Mock()
+        with patch.object(module.subprocess,"run") as run,patch.object(module.delivery,"await_evidence") as health:
+            module.deploy_exact(values,"test",path,manifest)
+        self.assertEqual(3,len(run.call_args_list))
+        self.assertEqual([
+            ["azd","env","new","test","--subscription",values["AZURE_SUBSCRIPTION_ID"],"--location","westus2","--no-prompt"],
+            ["azd","env","set","AZURE_RESOURCE_GROUP",values["AZURE_RESOURCE_GROUP"],"--environment","test","--no-prompt"],
+            ["azd","deploy","niobiuminvoicing","--from-package",str(path),"--environment","test","--no-prompt"]
+        ],[call.args[0] for call in run.call_args_list])
+        for call in run.call_args_list:
+            self.assertEqual(dict(check=True,env=values,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL),call.kwargs)
+        self.assertEqual(2,manifest.verify_file.call_count)
+        health.assert_called_once()
+
+    def test_fixed_step_errors_never_include_raw_cli_content_and_stop(self):
+        values=self.fixture()
+        for index,step in enumerate(("environment creation","resource group binding","package deployment")):
+            with self.subTest(step=step):
+                error=subprocess.CalledProcessError(7,["fictional-command"],output="private fixture",stderr="private fixture")
+                with patch.object(module.subprocess,"run",side_effect=[None]*index+[error]) as run, \
+                     patch.object(module.delivery,"await_evidence") as health:
+                    with self.assertRaises(custody.CustodyError) as rejected:
+                        module.deploy_exact(values,"test",Path("fictional.zip"),Mock())
+                    self.assertEqual(f"rollback AZD {step} failed (exit 7)",str(rejected.exception))
+                    self.assertEqual(index+1,run.call_count)
+                    health.assert_not_called()
+        with patch.object(module.subprocess,"run",side_effect=OSError("private fixture")), \
+             patch.object(module.delivery,"await_evidence") as health:
+            with self.assertRaisesRegex(custody.CustodyError,"^rollback AZD environment creation could not start$"):
+                module.deploy_exact(values,"test",Path("fictional.zip"),Mock())
+            health.assert_not_called()
+
+    def test_post_deployment_identity_failure_is_distinct_not_success(self):
+        with patch.object(module.subprocess,"run"),patch.object(module.delivery,"await_evidence",side_effect=SystemExit("private fixture")):
+            with self.assertRaisesRegex(custody.CustodyError,"^rollback deployed package identity could not be verified$"):
+                module.deploy_exact(self.fixture(),"test",Path("fictional.zip"),Mock())
+
 
 if __name__=="__main__":
     unittest.main()

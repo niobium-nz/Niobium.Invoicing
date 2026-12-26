@@ -29,6 +29,8 @@ on:
       - scripts/test_rollback_release.py
       - scripts/release_custody.py
       - scripts/release-package-metadata.cs
+      - src/Niobium.Invoicing.Deployment.Tests/DeployedRollbackDrill.cs
+      - src/Niobium.Invoicing.Deployment.Tests/ReviewedRollbackEnvironmentTests.cs
 
 permissions: {}
 
@@ -62,6 +64,10 @@ jobs:
           node --test scripts/rollback-source.test.cjs
           python3 -m unittest discover -s scripts -p test_rollback_release.py
           python3 -m unittest discover -s scripts -p test_release_custody.py
+      - name: Verify actual rollback child environment with fictional credentials only
+        run: |
+          dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj \
+            --configuration Release --filter FullyQualifiedName~Niobium.Invoicing.Deployment.Tests.ReviewedRollbackEnvironmentTests
 
   select:
     name: Identify the exact running package and independently accepted prior release
