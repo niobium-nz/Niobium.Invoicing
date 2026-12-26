@@ -14,6 +14,8 @@ namespace Niobium.Invoicing.Integration.Tests;
 
 public sealed partial class StorageFlowTests
 {
+    private const string OwnedQueryExchangeResource = "https://invoicing.synthetic.invalid";
+
     [TestMethod]
     public async Task Application_queries_share_owned_directory_and_invoice_browse_without_storage_writes()
     {
@@ -24,7 +26,8 @@ public sealed partial class StorageFlowTests
         var provider = host!.Services;
         var directory = provider.GetRequiredService<BilleeDirectoryFlow>();
         var browse = provider.GetRequiredService<InvoiceBrowseFlow>();
-        var handler = new OwnedInvoicingQueries(directory, browse);
+        Guid registeredOtherGroup = Guid.NewGuid();
+        var handler = OwnedQueryHandler(provider, one.Tenant, two.Tenant, registeredOtherGroup);
         var issue = provider.GetRequiredService<IssueFlow>();
 
         Guid same = Guid.NewGuid();
@@ -96,6 +99,14 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual("en-NZ", invoiceCard.Culture);
         Assert.AreEqual("Pacific/Auckland", invoiceCard.TimeZone);
         Assert.AreEqual("NZD", invoiceCard.TaxCurrency);
+        // The normal owned query must read the verified historical/legacy
+        // snapshot even with another biller's scoped invoice at the same ID.
+        var historical = (InvoiceApplicationDetails)((JsonResult)await handler.LookupOwnedInvoice(
+            await OwnedQueryRequestAsync(one.BillerID, one.Tenant, JsonSerializer.Serialize(new { invoiceId = one.InvoiceID })), default)).Value!;
+        Assert.AreEqual(InvoiceBrowseLineStatus.Verified, historical.Details.LineStatus);
+        Assert.AreEqual("Owner one logical line", historical.Details.Lines!.Single().Subject);
+        Assert.AreEqual("Owner one profile", historical.Details.Summary.BilleeName);
+
         JsonResult lookup = (JsonResult)await handler.LookupOwnedInvoice(
             await OwnedQueryRequestAsync(two.BillerID, two.Tenant, JsonSerializer.Serialize(new { invoiceId = one.InvoiceID })), default);
         InvoiceApplicationDetails application = (InvoiceApplicationDetails)lookup.Value!;
@@ -115,11 +126,11 @@ public sealed partial class StorageFlowTests
         Assert.IsFalse(json.RootElement.GetProperty("details").TryGetProperty("htmlView", out _));
 
         Assert.IsInstanceOfType<NotFoundResult>(await handler.LookupOwnedBillee(
-            await OwnedQueryRequestAsync(one.BillerID, Guid.NewGuid(), JsonSerializer.Serialize(new { billeeId = same })), default));
+            await OwnedQueryRequestAsync(one.BillerID, registeredOtherGroup, JsonSerializer.Serialize(new { billeeId = same })), default));
         Assert.IsInstanceOfType<NotFoundResult>(await handler.LookupOwnedInvoice(
-            await OwnedQueryRequestAsync(two.BillerID, Guid.NewGuid(), JsonSerializer.Serialize(new { invoiceId = one.InvoiceID })), default));
+            await OwnedQueryRequestAsync(two.BillerID, registeredOtherGroup, JsonSerializer.Serialize(new { invoiceId = one.InvoiceID })), default));
         JsonResult deniedList = (JsonResult)await handler.QueryOwnedInvoices(
-            await OwnedQueryRequestAsync(two.BillerID, Guid.NewGuid(), "{}"), default);
+            await OwnedQueryRequestAsync(two.BillerID, registeredOtherGroup, "{}"), default);
         Assert.IsEmpty(((InvoiceApplicationPage)deniedList.Value!).Invoices);
         Assert.AreEqual(versionOne, (await invoiceRepository.RetrieveAsync(ownerOne, invoiceKey))!.ETag);
         Assert.AreEqual(versionTwo, (await invoiceRepository.RetrieveAsync(ownerTwo, invoiceKey))!.ETag);
@@ -134,23 +145,41 @@ public sealed partial class StorageFlowTests
         IssueInvoiceRequest fixture = await NewRequest();
         await ReserveHome(fixture.BillerID, fixture.Tenant);
         var provider = host!.Services;
-        var handler = new OwnedInvoicingQueries(provider.GetRequiredService<BilleeDirectoryFlow>(),
-            provider.GetRequiredService<InvoiceBrowseFlow>());
+        var handler = OwnedQueryHandler(provider, fixture.Tenant);
 
         HttpRequest anonymous = new DefaultHttpContext().Request;
         Assert.IsInstanceOfType<UnauthorizedResult>(await handler.QueryOwnedInvoices(anonymous, default));
         Assert.AreEqual("no-store", anonymous.HttpContext.Response.Headers.CacheControl.ToString());
 
+        // A host principal alone is not verified application bearer provenance.
+        HttpRequest hostOnly = await OwnedQueryRequestAsync(fixture.BillerID, fixture.Tenant, "{}");
+        hostOnly.Headers.Remove("Authorization");
+        Assert.IsInstanceOfType<UnauthorizedResult>(await handler.QueryOwnedBillees(hostOnly, default));
+        HttpRequest invalidCredential = await OwnedQueryRequestAsync(fixture.BillerID, fixture.Tenant, "{}", invalid: "signature");
+        Assert.IsInstanceOfType<UnauthorizedResult>(await handler.QueryOwnedBillees(invalidCredential, default));
+
         HttpRequest mcp = await OwnedQueryRequestAsync(fixture.BillerID, fixture.Tenant, "{}");
+        mcp.Headers.Remove("Authorization");
         mcp.HttpContext.User = new(new ClaimsIdentity(
             [new(ClaimTypes.Sid, fixture.BillerID.ToString("D")),
              new(ClaimTypes.GroupSid, fixture.Tenant.ToString("D"))],
             InvoiceMcpOAuthTokenService.AuthenticationScheme));
         Assert.IsInstanceOfType<UnauthorizedResult>(await handler.QueryOwnedBillees(mcp, default));
 
-        HttpRequest ambiguous = await OwnedQueryRequestAsync(fixture.BillerID, fixture.Tenant, "{}");
-        ((ClaimsIdentity)ambiguous.HttpContext.User.Identity!).AddClaim(new(ClaimTypes.Sid, Guid.NewGuid().ToString("D")));
-        Assert.IsInstanceOfType<UnauthorizedResult>(await handler.QueryOwnedBillees(ambiguous, default));
+        HttpRequest ambiguous = await OwnedQueryRequestAsync(fixture.BillerID, fixture.Tenant, "{}",
+            additionalClaim: new(ClaimTypes.Sid, Guid.NewGuid().ToString("D")));
+        Assert.AreEqual(StatusCodes.Status403Forbidden,
+            ((StatusCodeResult)await handler.QueryOwnedBillees(ambiguous, default)).StatusCode);
+        HttpRequest wrongResource = await OwnedQueryRequestAsync(fixture.BillerID, fixture.Tenant, "{}",
+            resource: "https://unrelated.synthetic.invalid");
+        Assert.AreEqual(StatusCodes.Status403Forbidden,
+            ((StatusCodeResult)await handler.QueryOwnedBillees(wrongResource, default)).StatusCode);
+        HttpRequest unregistered = await OwnedQueryRequestAsync(fixture.BillerID, Guid.NewGuid(), "{}");
+        Assert.AreEqual(StatusCodes.Status403Forbidden,
+            ((StatusCodeResult)await handler.QueryOwnedBillees(unregistered, default)).StatusCode);
+        HttpRequest admitted = await OwnedQueryRequestAsync(fixture.BillerID, fixture.Tenant, "{}");
+        admitted.HttpContext.User = new ClaimsPrincipal();
+        Assert.IsInstanceOfType<JsonResult>(await handler.QueryOwnedBillees(admitted, default));
 
         foreach (string invalid in new[]
         {
@@ -173,9 +202,27 @@ public sealed partial class StorageFlowTests
         Assert.IsEmpty(messages);
     }
 
-    private static async Task<HttpRequest> OwnedQueryRequestAsync(Guid owner, Guid group, string json)
+    private static OwnedInvoicingQueries OwnedQueryHandler(IServiceProvider provider, params Guid[] groups)
+        => new(provider.GetRequiredService<BilleeDirectoryFlow>(), provider.GetRequiredService<InvoiceBrowseFlow>(),
+            HttpBoundaryTests.Parser(), Microsoft.Extensions.Options.Options.Create(new InvoiceIdentityOptions
+            {
+                Applications = groups.Distinct().ToArray(),
+                ExchangeResource = OwnedQueryExchangeResource,
+            }));
+
+    private static async Task<HttpRequest> OwnedQueryRequestAsync(Guid owner, Guid group, string json,
+        string resource = OwnedQueryExchangeResource, string? invalid = null, Claim? additionalClaim = null)
     {
         HttpRequest request = await ItemRequestAsync(owner, group);
+        List<Claim> claims =
+        [
+            new(ClaimTypes.Sid, owner.ToString("D")),
+            new(ClaimTypes.GroupSid, group.ToString("D")),
+            new(Niobium.Identity.Constants.ApplicationExchangeResourceClaim, resource),
+        ];
+        if (additionalClaim != null)
+            claims.Add(additionalClaim);
+        request.Headers.Authorization = "Bearer " + HttpBoundaryTests.Token(claims, invalid);
         request.ContentType = "application/json";
         request.Body = new MemoryStream(Encoding.UTF8.GetBytes(json));
         return request;

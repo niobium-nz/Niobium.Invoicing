@@ -41,21 +41,37 @@ public sealed class InvoiceOperationsEntitlementDescriptor : IEntitlementDescrip
         => $"{Niobium.Constants.CustomClaimPrefix}{(int)ResourceType.Custom}://{Resource}/{group:D}";
 }
 
+/// <summary>Product-specific binding for principals already verified by the shared application bearer parser.</summary>
+internal static class InvoiceApplicationAuthorization
+{
+    internal static int Resolve(ClaimsPrincipal? principal, InvoiceIdentityOptions configured, out Guid actor, out Guid group)
+    {
+        actor = group = Guid.Empty;
+        if (principal?.Identity?.IsAuthenticated != true)
+            return StatusCodes.Status401Unauthorized;
+        Claim[] subjects = principal.FindAll(ClaimTypes.Sid).Take(2).ToArray();
+        Claim[] groups = principal.FindAll(ClaimTypes.GroupSid).Take(2).ToArray();
+        Claim[] resources = principal.FindAll(Niobium.Identity.Constants.ApplicationExchangeResourceClaim).Take(2).ToArray();
+        if (subjects.Length != 1 || groups.Length != 1 || !Guid.TryParse(subjects[0].Value, out Guid subject) ||
+            subject == Guid.Empty || !Guid.TryParse(groups[0].Value, out Guid tenant) || tenant == Guid.Empty ||
+            resources.Length != 1 || String.IsNullOrWhiteSpace(configured.ExchangeResource) ||
+            resources[0].Value != configured.ExchangeResource || !configured.IsValid() || !configured.Applications.Contains(tenant))
+            return StatusCodes.Status403Forbidden;
+
+        actor = subject;
+        group = tenant;
+        return StatusCodes.Status200OK;
+    }
+}
+
 internal static class InvoiceOperationsAuthorization
 {
     internal static int Authorize(ClaimsPrincipal principal, InvoiceIdentityOptions configured, out Guid group)
     {
         group = Guid.Empty;
-        if (principal.Identity?.IsAuthenticated != true)
-            return StatusCodes.Status401Unauthorized;
-        Claim[] subjects = principal.FindAll(ClaimTypes.Sid).Take(2).ToArray();
-        Claim[] groups = principal.FindAll(ClaimTypes.GroupSid).Take(2).ToArray();
-        Claim[] resources = principal.FindAll(Niobium.Identity.Constants.ApplicationExchangeResourceClaim).Take(2).ToArray();
-        if (subjects.Length != 1 || groups.Length != 1 || !Guid.TryParse(subjects[0].Value, out Guid actor) ||
-            actor == Guid.Empty || !Guid.TryParse(groups[0].Value, out Guid tenant) || tenant == Guid.Empty ||
-            resources.Length != 1 || String.IsNullOrWhiteSpace(configured.ExchangeResource) ||
-            resources[0].Value != configured.ExchangeResource || !configured.IsValid() || !configured.Applications.Contains(tenant))
-            return StatusCodes.Status403Forbidden;
+        int status = InvoiceApplicationAuthorization.Resolve(principal, configured, out _, out Guid tenant);
+        if (status != StatusCodes.Status200OK)
+            return status;
 
         Claim[] grants = principal.FindAll(InvoiceOperationsEntitlementDescriptor.ClaimType(tenant)).Take(2).ToArray();
         if (!principal.IsInRole(InvoiceOperationsEntitlementDescriptor.Role) || grants.Length != 1 ||

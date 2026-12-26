@@ -33,7 +33,6 @@ public static class DependencyModule
         // Never mutate it from Core or enable it implicitly for development.
         builder.Services.Configure<BillingOptions>(builder.Configuration.GetSection(nameof(BillingOptions)).Bind);
         builder.Services.TryAddSingleton(TimeProvider.System);
-        builder.Services.TryAddSingleton(InvoiceItemPlacementPolicy.LegacyOrdinary);
         builder.Services.TryAddTransient<InvoiceItemStore>();
         builder.Services.TryAddTransient<BilleeDisablementStore>();
         builder.Services.TryAddTransient<InvoiceIssueOperationDomain>();

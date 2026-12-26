@@ -19,17 +19,19 @@ namespace Niobium.Invoicing.Integration.Tests;
 public sealed class ContainerCompositionTests
 {
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task Independent_development_and_production_like_containers_register_each_module_once(bool developmentFirst)
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task Independent_development_and_production_like_containers_register_each_module_once(bool developmentFirst, bool firstCoreFirst)
     {
         // No host is started and no external provider is called. Each graph
         // uses separate fictional service coordinates and its own options.
         bool sensitiveLoggingBefore = IdentityModelEventSource.ShowPII;
         HostApplicationBuilder first = Builder(developmentFirst, "first");
         HostApplicationBuilder second = Builder(!developmentFirst, "second");
-        await using ServiceProvider firstProvider = await Compose(first, developmentFirst, "first");
-        await using ServiceProvider secondProvider = await Compose(second, !developmentFirst, "second");
+        await using ServiceProvider firstProvider = await Compose(first, developmentFirst, "first", firstCoreFirst);
+        await using ServiceProvider secondProvider = await Compose(second, !developmentFirst, "second", !firstCoreFirst);
 
         Assert.AreNotSame(firstProvider.GetRequiredService<IOptions<BillingOptions>>().Value,
             secondProvider.GetRequiredService<IOptions<BillingOptions>>().Value);
@@ -41,6 +43,20 @@ public sealed class ContainerCompositionTests
             secondProvider.GetRequiredService<InvoiceMcpEndpoint>());
         Assert.AreEqual(sensitiveLoggingBefore, IdentityModelEventSource.ShowPII,
             "Host composition must not change process-wide IdentityModel logging policy.");
+    }
+
+    [TestMethod]
+    public async Task Core_before_server_preserves_an_explicit_caller_placement_policy()
+    {
+        HostApplicationBuilder builder = Builder(true, "explicit");
+        var policy = new InvoiceItemPlacementPolicy(() => false);
+        builder.Services.AddSingleton(policy);
+        builder.AddCore();
+        builder.AddInvoicing();
+        await using ServiceProvider provider = builder.Services.BuildServiceProvider();
+        Assert.AreSame(policy, provider.GetRequiredService<InvoiceItemPlacementPolicy>());
+        Assert.AreEqual(InvoiceItemLayout.Legacy,
+            provider.GetRequiredService<InvoiceItemStore>().LayoutForNewInvoice(InvoiceItemCreationIntent.Ordinary));
     }
 
     private static HostApplicationBuilder Builder(bool development, string label)
@@ -64,8 +80,10 @@ public sealed class ContainerCompositionTests
         return builder;
     }
 
-    private static async Task<ServiceProvider> Compose(HostApplicationBuilder builder, bool development, string label)
+    private static async Task<ServiceProvider> Compose(HostApplicationBuilder builder, bool development, string label, bool coreFirst)
     {
+        if (coreFirst)
+            builder.AddCore();
         builder.AddInvoicing();
         int count = builder.Services.Count;
         builder.AddInvoicing();

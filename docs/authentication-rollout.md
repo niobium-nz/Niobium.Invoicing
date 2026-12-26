@@ -341,10 +341,10 @@ Primary references: [OpenAI MCP authentication](https://developers.openai.com/pl
 [private tool metadata refresh](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata),
 and [published MCP configuration update](https://developers.openai.com/plugins/deploy/submission#update-your-mcp-server).
 
-### Optional release reconciliation (staged design)
+### Optional release reconciliation (installed workflow, execution not qualified)
 
-Ordinary compatible releases do not invalidate sessions. The staged current-release
-CI/CD workflow exposes a **Revoke incompatible sessions** checkbox, off by
+Ordinary compatible releases do not invalidate sessions. The reviewed current-release
+CI/CD workflow installed by #169 exposes a **Revoke incompatible sessions** checkbox, off by
 default. The optional destructive selector is currently unavailable because the
 workflow has no supported trusted proof of external ChatGPT reconnect/renewal for
 the exact intended same-tier registration and OAuth policy. Selecting it fails

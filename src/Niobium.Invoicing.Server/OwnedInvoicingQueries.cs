@@ -4,6 +4,8 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Azure.Functions.Worker;
+using Microsoft.Extensions.Options;
+using Niobium.Platform.Identity;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Billees;
 using Niobium.Invoicing.Browsing;
@@ -16,7 +18,8 @@ namespace Niobium.Invoicing.Server;
 /// caller-selected owner or raw repository entities are returned. POST keeps
 /// filter values and opaque continuation tokens out of URLs.
 /// </summary>
-public sealed class OwnedInvoicingQueries(BilleeDirectoryFlow billees, InvoiceBrowseFlow invoices)
+public sealed class OwnedInvoicingQueries(BilleeDirectoryFlow billees, InvoiceBrowseFlow invoices,
+    PrincipalParser parser, IOptions<InvoiceIdentityOptions> identity)
 {
     private const int MaximumBodyBytes = 4096;
     private static readonly JsonSerializerOptions QueryJson = new(JsonSerializerDefaults.Web)
@@ -63,21 +66,24 @@ public sealed class OwnedInvoicingQueries(BilleeDirectoryFlow billees, InvoiceBr
             (owner, group, query) => invoices.GetApplicationAsync(owner, group, query.InvoiceId, cancellationToken),
             cancellationToken);
 
-    private static async Task<IActionResult> ExecuteAsync<TQuery, TResult>(HttpRequest request,
+    private async Task<IActionResult> ExecuteAsync<TQuery, TResult>(HttpRequest request,
         Func<Guid, Guid, TQuery, Task<TResult>> action, CancellationToken cancellationToken)
         where TQuery : class
     {
         request.HttpContext.Response.Headers.CacheControl = "no-store";
-        // Application middleware is responsible for authenticating the signed
-        // token. MCP-only permissions never authorize a different channel.
-        ClaimsPrincipal principal = request.HttpContext.User;
-        ClaimsIdentity[] authenticated = principal.Identities.Where(identity => identity.IsAuthenticated).Take(2).ToArray();
-        if (authenticated.Length != 1
-            || String.Equals(authenticated[0].AuthenticationType,
-                InvoiceMcpOAuthTokenService.AuthenticationScheme, StringComparison.Ordinal)
-            || !ReadSingleGuid(authenticated[0], ClaimTypes.Sid, out Guid biller)
-            || !ReadSingleGuid(authenticated[0], ClaimTypes.GroupSid, out Guid tenant))
+        // This channel requires the actual shared verified application bearer,
+        // not a pre-existing host principal or an MCP grant. Reuse the shared
+        // parser and the same registered application/resource boundary as the
+        // normal exchange, without requiring an operator entitlement.
+        ClaimsPrincipal? principal = await parser.TryParseAsync(request, cancellationToken);
+        if (principal == null || principal.Identities.Count(value => value.IsAuthenticated) != 1
+            || String.Equals(principal.Identity?.AuthenticationType,
+                InvoiceMcpOAuthTokenService.AuthenticationScheme, StringComparison.Ordinal))
             return new UnauthorizedResult();
+
+        int authorization = InvoiceApplicationAuthorization.Resolve(principal, identity.Value, out Guid biller, out Guid tenant);
+        if (authorization != StatusCodes.Status200OK)
+            return new StatusCodeResult(authorization);
 
         TQuery? query = await ReadQueryAsync<TQuery>(request, cancellationToken);
         if (query == null)
@@ -99,13 +105,6 @@ public sealed class OwnedInvoicingQueries(BilleeDirectoryFlow billees, InvoiceBr
                 return new StatusCodeResult(StatusCodes.Status503ServiceUnavailable);
             throw;
         }
-    }
-
-    private static bool ReadSingleGuid(ClaimsIdentity identity, string claimType, out Guid value)
-    {
-        Claim[] claims = identity.FindAll(claimType).Take(2).ToArray();
-        value = Guid.Empty;
-        return claims.Length == 1 && Guid.TryParse(claims[0].Value, out value) && value != Guid.Empty;
     }
 
     private static async Task<TQuery?> ReadQueryAsync<TQuery>(HttpRequest request, CancellationToken cancellationToken)
