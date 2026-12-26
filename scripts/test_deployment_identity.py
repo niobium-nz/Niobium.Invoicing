@@ -646,8 +646,34 @@ class ApplicationSettingsTests(unittest.TestCase):
         candidate, trusted = rest.split("\n  trusted-test:")
         trusted = trusted.split("\n  prod:")[0]
         prepared = before.split("\n  prepare:")[1]
-        self.assertEqual({"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "IDENTITY_EXCHANGE_RESOURCE"},
-                         set(re.findall(r"vars\.(\w+)", deploy + candidate + trusted)))
+        shared_inputs = {"AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID", "IDENTITY_EXCHANGE_RESOURCE"}
+        item_layout = "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES"
+        if hasattr(policy, "ITEM_LAYOUT_INPUT"):
+            self.assertEqual(item_layout, policy.ITEM_LAYOUT_INPUT)
+            # The layout setting alone also needs a fresh explicit lookup in
+            # deployment preflight: a changed value must refuse publication,
+            # rather than silently reusing the previously prepared value.
+            self.assertEqual(shared_inputs | {item_layout}, set(re.findall(r"vars\.(\w+)", deploy)))
+            self.assertEqual(shared_inputs, set(re.findall(r"vars\.(\w+)", candidate + trusted)))
+            variable = "vars." + item_layout
+            declared = "DECLARED_ITEM_LAYOUT: ${{ " + variable + " }}"
+            for job in (prepared, deploy):
+                self.assertEqual(1, job.count(variable))
+                self.assertIn(declared, job)
+                self.assertLess(job.index(declared), job.index("azure/login@"))
+            self.assertIn('if value not in ("true", "false") or (expected is not None and expected != value):', prepared)
+            self.assertIn("run: &validate_item_layout_value |", prepared)
+            self.assertIn("run: *validate_item_layout_value", deploy)
+            self.assertIn("item-layout: ${{ steps.registration.outputs.item-layout }}", prepared)
+            expected = "EXPECTED_PREPARED_ITEM_LAYOUT: ${{ needs.prepare.outputs.item-layout }}"
+            self.assertIn(expected, deploy)
+            self.assertLess(deploy.index(expected), deploy.index("azure/login@"))
+            publish = deploy.split("- name: Publish\n", 1)[1].split("run: python3 scripts/deployment_identity.py publish", 1)[0]
+            self.assertNotIn(variable, publish)
+            self.assertIn(item_layout + ": ${{ steps.item-layout.outputs.value }}", publish)
+            self.assertIn("REVIEWED_ITEM_LAYOUT_VALUE: ${{ needs.prepare.outputs.item-layout }}", publish)
+        else:
+            self.assertEqual(shared_inputs, set(re.findall(r"vars\.(\w+)", deploy + candidate + trusted)))
         sources = dict(re.findall(r"^      ([a-z-]+): \$\{\{ vars\.(\w+) \}\}", prepared, re.M))
         self.assertEqual(set(self.inputs) - {"MCP_OAUTH_ACCESS", "MCP_OAUTH_WORKFLOW_PERMISSIONS", "MCP_OAUTH_TEST_SIGNED_CHATGPT", "IDENTITY_EXCHANGE_RESOURCE"} |
                          {"TEST_INVOICE_BILLER", "TEST_INVOICE_ID", "AZURE_LOCATION", "AZURE_RESOURCE_GROUP"},
