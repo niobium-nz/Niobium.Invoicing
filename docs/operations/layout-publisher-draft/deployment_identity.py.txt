@@ -475,19 +475,24 @@ def establish_fence(env):
     print("The MCP-only fence remained closed for the bounded access/invocation drain.")
 
 
-def restore_fence(env, settings, expected_commit):
+def restore_fence(env, settings, expected_commit, manifest):
     stage, _ = deployment_target(env)
     expected = (2, expected_commit)
     await_evidence(lambda: deployed_identity(stage) == expected and fence_closed(env),
                    "exact renamed binary behind the verified MCP fence", seconds=600)
     enabled = settings.get("APPSETTING_" + OAUTH_ENABLED, "false")
+    # The preceding binary/fence wait may be long. Read the selected layout
+    # immediately before this existing reopening, and immediately afterward.
+    verify_release_item_layout(env, manifest)
     app_settings_command(env, "set", "--settings", FENCE + "=false", OAUTH_ENABLED + "=" + enabled, "--output", "none")
+    verify_release_item_layout(env, manifest)
     def reopened():
         observed = fence_settings(env)
         return (observed.get(FENCE, "").lower() == "false" and observed.get(OAUTH_ENABLED, "").lower() == enabled
                 and deployed_identity(stage) == expected and public_response(stage, "/mcp")[0] == 401
                 and public_response(stage, "/.well-known/oauth-authorization-server")[0] == (200 if enabled == "true" else 404))
     await_evidence(reopened, "renamed MCP endpoint restored exactly", seconds=600)
+    verify_release_item_layout(env, manifest)
     print("Verified the exact renamed binary and restored the selected MCP policy.")
 
 def guard_billee_cutover(env):
@@ -720,11 +725,15 @@ def publish(env):
         # release; the original run's required acceptance is separate.
         write_receipt(manifest, env)
         manifest.verify_file(package)
+        # Retaining and proving immutable custody may be slow. A newly
+        # observed mismatch must refuse before releasing these bytes.
+        verify_release_item_layout(env, manifest)
         subprocess.run(["azd", "deploy", "niobiuminvoicing", "--from-package", str(package), "--no-prompt"],
                        check=True, env=environment | staged)
         manifest.verify_file(package)
+        verify_release_item_layout(env, manifest)
         if cutover:
-            restore_fence(env, settings, expected_commit)
+            restore_fence(env, settings, expected_commit, manifest)
         elif version == 2:
             await_evidence(lambda: deployed_identity(stage) == (2, expected_commit),
                            "exact deployed wire version", seconds=600)
@@ -732,6 +741,9 @@ def publish(env):
         await_evidence(lambda: observed_package_identity(stage)==(
             manifest.source,str(manifest.run),str(manifest.attempt),manifest.publisher),
             "exact deployed immutable package identity", seconds=600)
+        # A lengthy health observation does not prove the setting stayed
+        # unchanged. Preserve uncertainty rather than certifying drift.
+        verify_release_item_layout(env, manifest)
         if capture_policy:
             # The manual workflow will still run its normal TEST/PROD verification
             # before the separate optional reconciliation step. No raw key in outputs.

@@ -82,12 +82,19 @@ class ItemLayoutContractTests(unittest.TestCase):
             read.assert_not_called()
 
     def test_readback_uses_one_value_projection_and_exact_boolean(self):
-        for value in ("true","false"):
-            env = {INPUT:value}
-            with patch.object(self.policy,"app_settings_command", return_value=self.rows(value)) as read:
-                self.assertEqual(value,self.policy.require_current_item_layout(env))
-                read.assert_called_once_with(env,"list","--query",
-                    "[].{name:name,value:(name=='"+SETTING+"' && value)}","--output","json")
+        for stage in ("test","prod"):
+            for value in ("true","false"):
+                env={INPUT:value,"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-"+stage,
+                     "CUSTOM_DOMAIN_NAME":self.policy.HOSTS[stage]}
+                # Exercise actual pinned target and command construction with
+                # entirely fictional projected output; no Azure operation.
+                with patch.object(self.policy.subprocess,"run",return_value=
+                                  subprocess.CompletedProcess([],0,stdout=self.rows(value))) as command:
+                    self.assertEqual(value,self.policy.require_current_item_layout(env))
+                    command.assert_called_once_with(["az","functionapp","config","appsettings","list",
+                        "--resource-group",env["AZURE_RESOURCE_GROUP"],"--name","niobiuminvoicing-func-"+stage,
+                        "--only-show-errors","--query","[].{name:name,value:(name=='"+SETTING+"' && value)}",
+                        "--output","json"],capture_output=True,text=True,timeout=90)
 
     def test_invalid_readback_does_not_admit_aliases_or_show_provider_values(self):
         for invalid in (self.rows("true",[{"name":SETTING,"value":"true"}]),
@@ -134,6 +141,26 @@ class ItemLayoutContractTests(unittest.TestCase):
             digest.assert_not_called()
             signing.assert_not_called()
             oauth.assert_not_called()
+
+    def test_actual_prod_publisher_refuses_opposite_layout_before_signing_and_package(self):
+        p=self.policy
+        env={INPUT:"true","AZURE_ENV_NAME":"prod","AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-prod",
+             "CUSTOM_DOMAIN_NAME":p.HOSTS["prod"],"SourceRevisionId":"a"*40}
+        with (patch.object(p,"reviewed_version",return_value=2),
+              patch.object(p,"user_settings",return_value={}),
+              patch.object(p,"access",return_value="read"),
+              patch.object(p,"read_existing_item_layout",return_value="false") as read,
+              patch.object(p,"digest") as digest,
+              patch.object(p,"signing_reference") as signing,
+              patch.object(p,"oauth_settings") as oauth,
+              patch.object(p.subprocess,"run") as command):
+            with self.assertRaisesRegex(SystemExit,"no cutover"):
+                p.publish(env)
+            read.assert_called_once()
+            digest.assert_not_called()
+            signing.assert_not_called()
+            oauth.assert_not_called()
+            command.assert_not_called()
 
     def test_legacy_rollback_readback_does_not_require_new_publish_input(self):
         for raw, label in (("true","biller-scoped-write"),("false","legacy-write")):
@@ -219,11 +246,47 @@ class ItemLayoutContractTests(unittest.TestCase):
         self.assertEqual(3,reads)
         self.assertEqual([0,0,0,0,0],rest)
 
+    def test_publish_stops_after_retained_custody_before_deploy_on_drift(self):
+        refusal,commands,reads,*rest=self._test_publish(["true"]*4+["false"])
+        self.assertIn("reviewed invoice item writer mode",refusal)
+        self.assertEqual([["azd","package"],["azd","provision"]],commands)
+        self.assertEqual(5,reads)
+        # Custody and its retained receipt are not an accepted release.
+        self.assertEqual([0,0,1,1,1],rest)
+
+    def test_publish_postdeploy_or_final_health_drift_never_declares_success(self):
+        for count in (5,7):
+            refusal,commands,reads,*rest=self._test_publish(["true"]*count+["false"])
+            self.assertIn("reviewed invoice item writer mode",refusal)
+            self.assertEqual([["azd","package"],["azd","provision"],["azd","deploy"]],commands)
+            self.assertEqual(count+1,reads)
+            self.assertEqual([0,0,1,1,1],rest)
+
+    def test_wire_reopening_checks_after_wait_immediately_before_and_after_setting(self):
+        p=self.policy
+        env={INPUT:"true"}
+        manifest=SimpleNamespace(itemLayout="biller-scoped-write")
+        for readbacks,sets,waits in ((["false"],0,1),(["true","false"],1,1),
+                                    (["true","true","false"],1,2)):
+            with (patch.object(p,"deployment_target",return_value=("test","fixture")),
+                  patch.object(p,"await_evidence") as wait,
+                  patch.object(p,"read_existing_item_layout",side_effect=readbacks),
+                  patch.object(p,"app_settings_command") as command,
+                  patch("builtins.print") as success):
+                with self.assertRaisesRegex(SystemExit,"reviewed invoice item writer mode"):
+                    p.restore_fence(env,{},"a"*40,manifest)
+                self.assertEqual(sets,command.call_count)
+                self.assertEqual(waits,wait.call_count)
+                success.assert_not_called()
+                if sets:
+                    command.assert_called_once_with(env,"set","--settings",p.FENCE+"=false",
+                                                    p.OAUTH_ENABLED+"=false","--output","none")
+
     def test_publish_matching_observations_preserve_existing_ordinary_order(self):
-        refusal,commands,reads,*rest=self._test_publish(["true"]*5)
+        refusal,commands,reads,*rest=self._test_publish(["true"]*8)
         self.assertIsNone(refusal)
         self.assertEqual([["azd","package"],["azd","provision"],["azd","deploy"]],commands)
-        self.assertEqual(5,reads)
+        self.assertEqual(8,reads)
         self.assertEqual([0,0,1,1,1],rest)
 
     def test_manifest_explicit_writer_independent_of_tier(self):
