@@ -216,3 +216,31 @@ jobs:
         run: |
           dotnet run --project scripts/recovery-state/RecoveryState.csproj -c Release -- --self-test http://127.0.0.1:10002/devstoreaccount1
           dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --no-build --no-restore --filter FullyQualifiedName~Niobium.Invoicing.Deployment.Tests.RetainedRestoreHandoffTests
+
+  contracts-readback-proof:
+    name: Verify actual official Contracts release using new readback code
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-161-classified-tools-proof'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - run: python3 -m unittest discover -s scripts -p test_verify_published_contracts.py
+      - name: Read exact independently accepted signed release
+        run: |
+          python3 scripts/verify-published-contracts.py \
+            --version 2.0.133 --commit 204fa39b310819d7e30866e13d2a54c996ec8279 \
+            --project src/Niobium.Invoicing.Contracts/Niobium.Invoicing.Contracts.csproj \
+            --report "$RUNNER_TEMP/published-contracts-verification.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-contracts-readback-proof-${{ github.sha }}
+          path: ${{ runner.temp }}/published-contracts-verification.json
+          if-no-files-found: error
