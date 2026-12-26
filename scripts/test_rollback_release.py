@@ -212,7 +212,9 @@ class RollbackContractTests(unittest.TestCase):
                 configured=settings|{"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":f"rg-niobium-invoicing-{stage}","CUSTOM_DOMAIN_NAME":delivery.HOSTS[stage]}
                 with patch.object(delivery,"public_response",side_effect=public),patch.object(delivery,"app_settings_command",side_effect=appsettings):
                     if valid:
-                        self.assertEqual(signed,module.compatible_configuration(configured,selected,other)["__signed_client__"])
+                        snapshot=module.compatible_configuration(configured,selected,other)
+                        self.assertEqual(signed,snapshot["__signed_client__"])
+                        return snapshot
                     else:
                         with self.assertRaises(custody.CustodyError): module.compatible_configuration(configured,selected,other)
             exercise()
@@ -228,6 +230,22 @@ class RollbackContractTests(unittest.TestCase):
             exercise(metadata_change=lambda x:x.update(client_id_metadata_document_supported=False),valid=False)
             exercise(signed=True,resource_change=lambda x:x.update(resource="https://other.example.invalid/mcp"),valid=False)
             exercise(change=lambda x:x.update({"InvoiceMcpOAuthOptions:Enabled":"true"}),valid=False)
+            known={"AzureFunctionsJobHost__extensions__serviceBus__autoCompleteMessages":"true",
+                   "AzureFunctionsJobHost__extensions__serviceBus__prefetchCount":"5",
+                   "AzureWebJobs.FictionalCleanup.Disabled":"false",
+                   "NotificationQueueOptions__fullyQualifiedNamespace":"fictional.servicebus.windows.net",
+                   "NotificationQueueOptions__credential":"managedidentity",
+                   "NotificationQueueOptions__clientId":"11111111-1111-4111-8111-111111111111"}
+            snapshot=exercise(change=lambda x:x.update(known))
+            for name,value in known.items():
+                self.assertEqual(value,snapshot[module.setting_key(name)])
+            exercise(change=lambda x:x.update({"AzureFunctionsJobHost__extensions__serviceBus__unclassified":"x"}),valid=False)
+            exercise(change=lambda x:x.update({"AzureWebJobsServiceBus":"fictional-unclassified-connection"}),valid=False)
+            exercise(change=lambda x:x.update({"NotificationQueueOptions__fullyQualifiedNamespace":"not-a-namespace"}),valid=False)
+            exercise(change=lambda x:x.update({"AzureFunctionsJobHost__extensions__serviceBus__autoCompleteMessages":"invalid"}),valid=False)
+            exercise(change=lambda x:x.update({"AzureWebJobs.InvoiceMcp.Disabled":"true"}),valid=False)
+            exercise(change=lambda x:x.update({"AzureWebJobs.FictionalCleanup.Disabled":"false",
+                                               "AzureWebJobs_FictionalCleanup_Disabled":"false"}),valid=False)
 
     def test_changed_configuration_after_restore_is_not_reported_as_success(self):
         with TemporaryDirectory() as root:

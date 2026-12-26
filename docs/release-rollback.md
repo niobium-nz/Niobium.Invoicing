@@ -100,11 +100,19 @@ strictly readable and original receipts remain byte-identical, but it has no
 verified application descriptor and is **not** an eligible restoration target,
 even if the older MCP/storage fields match. The exact separately activated
 publisher produces schema-2 custody only after the normal credential-free
-package hook emits the compiled application/model descriptor. The actual
+package hook emits the compiled application/model descriptor. The preparation's
+ordinary package-only proof still exercises only the active schema-1 predecessor;
+it does not claim staged v2 package acceptance. The exact activation candidate's
+normal credential-free package-only admission must prove the newly active hook,
+actual descriptor and v2 custody before any Azure-bearing step. The actual
 package's generated Functions metadata (route/verb/host-auth, bindings and
-queue/timer declarations) and the typed JSON schemas, serializer options and
-explicit semantic classifications from the normal compiled integration test
-are canonicalized and bound together. Manual/non-JSON/MCP/OAuth/document
+queue/timer declarations), packaged host configuration (including binding/settlement settings) and the typed JSON schemas, serializer options and
+explicit actor/authority and semantic classifications from the normal compiled integration test
+are canonicalized and bound together. This includes actual bound parameter names/types,
+request/query/form/header policy and manual version markers, known actual serializer
+assembly identities/versions and the downstream published NotifyCommand shape,
+shared broker type/queue/content-envelope contract and a fixed fictional serialization
+fingerprint (no send). Manual/non-JSON/MCP/OAuth/document
 semantics retain their existing separately reviewed contracts and explicit
 semantic classification. Update that classification/revision for a changed
 manual, converter-specific or business wire meaning; a JSON schema alone does
@@ -118,7 +126,11 @@ Missing, unknown, incomplete or different application/queue/serializer
 contracts cause check-only and restoration to refuse before deployment.
 Initial equivalence is intentionally conservative: equal verified canonical
 contract, plus all existing configuration, storage, OAuth, MCP and exact
-deployment/receipt checks. Broader compatibility needs independently reviewed
+deployment/receipt checks. The rollback helper also inventories effective non-sensitive
+Functions host overrides, per-function disabled flags, and existing managed Service Bus
+namespace/identity/options, compares exact supported configuration before/after and refuses
+unknown or ambiguous relevant settings before deployment. It does not read connection strings
+or key values, print selected setting values or change settings. Broader compatibility needs independently reviewed
 consumer evidence, not runtime health alone or a manual bypass. No previously
 retained package is retroactively given descriptor evidence. Until two
 distinct accepted compatible schema-2 releases exist and actual controlled TEST

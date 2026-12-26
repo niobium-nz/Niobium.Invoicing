@@ -27,7 +27,7 @@
     {
       "path": "scripts/release_custody.py",
       "staged": ".github/reviewed-pipelines/protected/scripts/release_custody.py",
-      "sha": "5770cc4d030c29133e2f77a5332aa2c4206668ab"
+      "sha": "b28bfc38d15926689d547a3fafc637ee91fe132f"
     }
   ]
 }

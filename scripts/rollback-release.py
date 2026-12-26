@@ -112,6 +112,61 @@ def setting_key(name):
     return name.casefold().replace(":","__")
 
 
+# Known non-sensitive effective Functions host overrides. Compare exact
+# values before/after; do not report them or query unfamiliar override values.
+# Full packaged host.json is independently covered by the v2 contract digest.
+HOST_PREFIX="azurefunctionsjobhost__"
+HOST_BOOL={
+    "extensions__servicebus__autocompletemessages",
+    "extensions__http__dynamicthrottlesenabled",
+    "concurrency__dynamicconcurrencyenabled","concurrency__snapshotpersistenceenabled",
+}
+HOST_INT={"extensions__servicebus__"+name for name in
+    ("prefetchcount","maxconcurrentcalls","maxconcurrentsessions","maxmessagebatchsize","minmessagebatchsize","clientretryoptions__maxretries")
+}|{"extensions__http__maxconcurrentrequests","extensions__http__maxoutstandingrequests"}
+HOST_TIME={"extensions__servicebus__"+name for name in
+    ("maxautolockrenewalduration","maxbatchwaittime","sessionidletimeout","clientretryoptions__trytimeout",
+     "clientretryoptions__delay","clientretryoptions__maxdelay")
+}|{"functiontimeout"}
+DISABLED_FLAG=re.compile(r"azurewebjobs[._]([a-z0-9_-]{1,127})[._]disabled")
+QUEUE_SETTING_KINDS={
+    "fullyqualifiednamespace":"namespace","credential":"managedidentity","clientid":"guid",
+    "usewebsocket":"bool","enableinteractiveidentity":"bool","maxretries":"int",
+    "maxdelay":"time","connectionidletimeout":"time",
+}
+QUEUE_PREFIXES=("notificationqueueoptions__","servicebusoptions__","azurewebjobsservicebus__")
+def queue_setting_kind(key):
+    prefix=next((p for p in QUEUE_PREFIXES if key.startswith(p)),None)
+    return QUEUE_SETTING_KINDS.get(key[len(prefix):]) if prefix else None
+def host_override_kind(key):
+    if not key.startswith(HOST_PREFIX):
+        return None
+    suffix=key[len(HOST_PREFIX):]
+    if suffix in HOST_BOOL:return "bool"
+    if suffix in HOST_INT:return "int"
+    if suffix in HOST_TIME:return "time"
+    if suffix=="extensions__http__routeprefix":return "route"
+    if suffix=="extensions__servicebus__clientretryoptions__mode":return "retry"
+    if re.fullmatch(r"logging__loglevel__[a-z0-9_.-]{1,128}",suffix):return "log"
+    return None
+
+
+def supported_host_value(kind,value):
+    if not isinstance(value,str) or len(value)>256:return False
+    if kind=="bool":return value.casefold() in ("true","false")
+    if kind=="int":return re.fullmatch(r"-?[0-9]{1,10}",value) is not None and -1<=int(value)<=2147483647
+    if kind=="time":return re.fullmatch(r"(?:-1|(?:[0-9]{1,3}\.)?[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?)",value) is not None
+    if kind=="route":return re.fullmatch(r"[A-Za-z0-9_/-]{0,128}",value) is not None
+    if kind=="retry":return value.casefold() in ("fixed","exponential")
+    if kind=="log":return value.casefold() in ("trace","debug","information","warning","error","critical","none")
+    if kind=="namespace":return re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}\.servicebus\.windows\.net",value,re.IGNORECASE) is not None
+    if kind=="managedidentity":return value.casefold()=="managedidentity"
+    if kind=="guid":
+        try:return UUID(value).int!=0
+        except ValueError:return False
+    return False
+
+
 def exact_scope_words(value):
     words=value.split(" ")
     allowed={delivery.READ,"invoicing.mcp.draft","invoicing.mcp.directory","invoicing.mcp.billees","invoicing.mcp.issue"}
@@ -176,14 +231,39 @@ def compatible_configuration(env,current,target):
         "invoiceidentityoptions__exchangeresource","identityserviceoptions__accesstokenendpoint",
         "identityserviceoptions__accesstokenissuer","identityserviceoptions__accesstokenaudience",
         "identityserviceoptions__idtokenissuer","profileoptions__profileservicehost",
+        "functions_worker_runtime","functions_extension_version","functions_worker_runtime_version",
     }
     pattern=re.compile(r"invoicemcpoauthoptions__clients__[0-9]+__(clientid|type|redirecturis__[0-9]+|allowedscopes|clientsecretsha256)"
                        r"|invoiceidentityoptions__applications__[0-9]+|identityserviceoptions__tokenexchangeclientids__[0-9]+")
     keys={}
+    host_keys={}
+    queue_keys={}
+    disabled_flags={}
     for name in names:
         key=setting_key(name)
         canonical=key.removeprefix("kv_")
-        if canonical in fixed or pattern.fullmatch(canonical):
+        disabled=DISABLED_FLAG.fullmatch(canonical)
+        if disabled:
+            function=disabled.group(1)
+            require(key==canonical and key not in keys and function not in disabled_flags,
+                    "ambiguous current function-disabled setting aliases")
+            keys[key]=name
+            disabled_flags[function]=key
+        elif canonical.startswith("azurefunctionsjobhost"):
+            kind=host_override_kind(canonical)
+            require(key==canonical and key not in keys and kind is not None,
+                    "unrecognized or ambiguous current Functions host override")
+            keys[key]=name
+            host_keys[key]=kind
+        elif canonical=="azurewebjobsservicebus" or canonical.startswith(QUEUE_PREFIXES):
+            kind=queue_setting_kind(canonical)
+            # A bare connection string or Keys configuration is never read
+            # or emitted by this compatibility check.
+            require(key==canonical and key not in keys and kind is not None,
+                    "unclassified effective queue connection configuration")
+            keys[key]=name
+            queue_keys[key]=kind
+        elif canonical in fixed or pattern.fullmatch(canonical):
             require(key==canonical and key not in keys,"ambiguous current OAuth, identity or item setting aliases")
             keys[key]=name
         elif canonical.startswith(("invoicemcpoauthoptions__","invoiceidentityoptions__","invoiceidentitybindingoptions__")):
@@ -196,8 +276,13 @@ def compatible_configuration(env,current,target):
             "incomplete rollback compatibility settings")
     selected={setting_key(row["name"]):row["value"] for row in rows}
     require(set(selected)==set(keys),"ambiguous rollback compatibility values")
-    require(all(selected.get(name,"false").lower()=="false" for name in
-                (delivery.FENCE.casefold(),"azurewebjobs_invoicemcp_disabled")),"current MCP cutover fence is not open")
+    require(all(supported_host_value(kind,selected[key]) for key,kind in host_keys.items()) and
+            all(supported_host_value("bool",selected[key]) for key in disabled_flags.values()) and
+            all(supported_host_value(kind,selected[key]) for key,kind in queue_keys.items()),
+            "invalid effective Functions host, queue connection or disabled-function setting")
+    mcp_disabled=selected.get(disabled_flags.get("invoicemcp",""),"false")
+    require(selected.get(delivery.FENCE.casefold(),"false").lower()=="false" and mcp_disabled.casefold()=="false",
+            "current MCP cutover fence is not open")
     enabled=selected.get(delivery.OAUTH_ENABLED.casefold(),"").lower()
     require(enabled in ("true","false"),"unknown current OAuth configuration")
     signed,scopes=configured_clients(selected,stage,enabled=="true")

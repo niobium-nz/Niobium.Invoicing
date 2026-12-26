@@ -38,24 +38,41 @@ class Tests(unittest.TestCase):
 
 
 def desc():
-    def fn(n,c,q=[],r=[]):return {"name":n,"classification":c,"semanticsVersion":1,"request":q,"response":r}
-    return {"schema":1,"functions":[fn("Health","health"),fn("OwnedQuery","application-json",["Query:web"],["Result:web"]),fn("Receive","queue",["Work:default"]),fn("Cleanup","timer")],"models":[{"id":"Query:web","serializer":"mvc-web","options":{"caseInsensitive":True},"shape":{"type":"object","properties":{"limit":{"type":"integer"}}}},{"id":"Result:web","serializer":"mvc-web","options":{"caseInsensitive":True},"shape":{"type":"array"}},{"id":"Work:default","serializer":"queue-shared","options":{"caseInsensitive":True},"shape":{"type":"object","required":["id"]}}]}
-def contract(m,d):return canonical_contract(json.dumps(m).encode(),json.dumps(d).encode())
+    def fn(n,c,q=[],r=[]):return {"name":n,"classification":c,"authority":"synthetic","semanticsVersion":1,"manualContract":"fictional behavior","parameterBindings":[],"request":q,"response":r}
+    return {"schema":1,"functions":[fn("Health","health"),fn("OwnedQuery","application-json",["Query:web"],["Result:web"]),fn("Receive","queue",["Work:default"]),fn("Cleanup","timer")],"models":[{"id":"Query:web","serializer":"mvc-web","options":{"caseInsensitive":True},"shape":{"type":"object","properties":{"limit":{"type":"integer"}}}},{"id":"Result:web","serializer":"mvc-web","options":{"caseInsensitive":True},"shape":{"type":"array"}},{"id":"Work:default","serializer":"queue-shared","options":{"caseInsensitive":True},"shape":{"type":"object","required":["id"]}},
+            {"id":"Fictional:queue-published","serializer":"queue-published","options":{"caseInsensitive":True},"shape":{"type":"object"}}],
+            "outbound":[{"name":"FictionalNotification","authority":"synthetic","semanticsVersion":1,"model":"Fictional:queue-published","queue":"fictional","contentType":"application/json","messageType":"Fictional, Synthetic","identityMapping":"fictional ID","destinationPolicy":"fictional destination","channel":"fictional","envelope":{"body":"fictional JSON"},"representativeSha256":"a"*64}],"dependencies":[{"name":"Synthetic.Shared","version":"1.0","informationalVersion":"1.0"}]}
+def contract(m,d,host=None):
+    if host is None:host={"version":"2.0","extensions":{"http":{"routePrefix":""},"serviceBus":{"autoCompleteMessages":True}}}
+    return canonical_contract(json.dumps(m).encode(),json.dumps(d).encode(),json.dumps(host).encode())
 class DescriptorTests(unittest.TestCase):
     def test_stable_order(self):
         a=desc();b=copy.deepcopy(a);b["functions"].reverse();b["models"].reverse()
         self.assertEqual(contract(fixture(),a),contract(list(reversed(fixture())),b))
     def test_model_and_semantic_changes_change_digest(self):
         a=desc()
-        for edit in ("shape","revision","serializer","options"):
+        for edit in ("shape","revision","serializer","options","authority","manual","parameter","outbound","dependency"):
             b=copy.deepcopy(a)
             if edit=="shape": b["models"][0]["shape"]["properties"]["limit"]["type"]="string"
             elif edit=="revision": b["functions"][1]["semanticsVersion"]=2
             elif edit=="serializer":b["models"][0]["serializer"]="owned-query"
-            else:b["models"][0]["options"]["caseInsensitive"]=False
+            elif edit=="options":b["models"][0]["options"]["caseInsensitive"]=False
+            elif edit=="authority":b["functions"][1]["authority"]="another-authority"
+            elif edit=="manual":b["functions"][1]["manualContract"]="changed fictional binding"
+            elif edit=="parameter":b["functions"][1]["parameterBindings"]=[{"name":"cursor","type":"System.String","binding":"from-query","alias":"cursor","nullable":"Nullable","hasDefault":False}]
+            elif edit=="outbound":b["outbound"][0]["queue"]="another-fictional"
+            else:b["dependencies"][0]["version"]="2.0"
             with self.subTest(edit=edit):self.assertNotEqual(contract(fixture(),a),contract(fixture(),b))
+    def test_packaged_host_settlement_configuration_changes_digest(self):
+        first={"version":"2.0","extensions":{"http":{"routePrefix":""},"serviceBus":{"autoCompleteMessages":True}}}
+        second=copy.deepcopy(first)
+        second["extensions"]["serviceBus"]["autoCompleteMessages"]=False
+        self.assertNotEqual(contract(fixture(),desc(),first),contract(fixture(),desc(),second))
+        second["extensions"]["http"]["routePrefix"]="api"
+        with self.assertRaises(ApplicationContractError):contract(fixture(),desc(),second)
+
     def test_compiled_inventory_and_models_fail_closed(self):
-        for edit in ("missingFunction","newFunction","duplicateModel","badRef","missingQueue","unknownSchema","unclassified","unused","boolRevision","unknownSerializer","missingOptions"):
+        for edit in ("missingFunction","newFunction","duplicateModel","badRef","missingQueue","unknownSchema","unclassified","unused","boolRevision","unknownSerializer","missingOptions","missingAuthority","unclassifiedBinding","missingOutbound","missingDependency"):
             m=fixture(); d=desc()
             if edit=="missingFunction": d["functions"].pop()
             elif edit=="newFunction": m.append(row("New",{"type":"httpTrigger","route":"new","methods":["post"],"authLevel":"Function"}))
@@ -68,5 +85,9 @@ class DescriptorTests(unittest.TestCase):
             elif edit=="boolRevision":d["functions"][0]["semanticsVersion"]=True
             elif edit=="unknownSerializer":d["models"][0]["serializer"]="unknown"
             elif edit=="missingOptions":d["models"][0]["options"]={}
+            elif edit=="missingAuthority":d["functions"][1]["authority"]=""
+            elif edit=="unclassifiedBinding":d["functions"][1]["parameterBindings"]=[{"name":"x","type":"System.String","binding":"unknown","alias":None,"nullable":"Unknown","hasDefault":False}]
+            elif edit=="missingOutbound":d["outbound"]=[]
+            elif edit=="missingDependency":d["dependencies"]=[]
             with self.subTest(edit=edit),self.assertRaises(ApplicationContractError):contract(m,d)
 if __name__=="__main__":unittest.main(verbosity=2)

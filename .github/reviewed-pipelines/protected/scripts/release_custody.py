@@ -97,31 +97,66 @@ def canonical_surface(raw, worker="Niobium.Invoicing.Server.dll"):
     except (ValueError,TypeError,KeyError,AttributeError,RecursionError,UnicodeError):
         raise CustodyError("invalid application metadata") from None
 
-def canonical_contract(function_raw, descriptor_raw):
+def canonical_contract(function_raw, descriptor_raw, host_raw):
     surface=canonical_surface(function_raw)
+    require(isinstance(host_raw,bytes) and 0<len(host_raw)<=8*1024*1024,"invalid packaged host contract size")
     require(isinstance(descriptor_raw,bytes) and 0<len(descriptor_raw)<=4*1024*1024,"invalid descriptor size")
     def identifier(value):
         return isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,200}",value)
     try:
+        # Host binding configuration can alter dispatch or settlement without
+        # a generated trigger change. Retain conservative exact canonical
+        # host configuration (including future supported extension settings).
+        host=json.loads(host_raw,object_pairs_hook=_unique_application_fields,parse_constant=_reject_application_constant)
+        require(isinstance(host,dict) and host.get("version")=="2.0" and
+                host.get("extensions",{}).get("http",{}).get("routePrefix")=="",
+                "invalid packaged application host contract")
+        host_digest=hashlib.sha256(json.dumps(host,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")).hexdigest()
         metadata=json.loads(function_raw,object_pairs_hook=_unique_application_fields,parse_constant=_reject_application_constant)
         trigger_types={row["name"]:next(b["type"].casefold() for b in row["bindings"] if b["type"].casefold().endswith("trigger")) for row in metadata}
         doc=json.loads(descriptor_raw,object_pairs_hook=_unique_application_fields,parse_constant=_reject_application_constant)
-        require(isinstance(doc,dict) and set(doc)=={"schema","functions","models"} and type(doc["schema"]) is int and doc["schema"]==1,"unknown application descriptor schema")
-        require(isinstance(doc["functions"],list) and 0<len(doc["functions"])<=512 and isinstance(doc["models"],list) and len(doc["models"])<=256,"invalid application descriptor inventory")
+        require(isinstance(doc,dict) and set(doc)=={"schema","functions","models","outbound","dependencies"} and type(doc["schema"]) is int and doc["schema"]==1,"unknown application descriptor schema")
+        require(isinstance(doc["functions"],list) and 0<len(doc["functions"])<=512 and isinstance(doc["models"],list) and len(doc["models"])<=256 and
+                isinstance(doc["outbound"],list) and 0<len(doc["outbound"])<=64 and
+                isinstance(doc["dependencies"],list) and 0<len(doc["dependencies"])<=128,
+                "invalid application descriptor inventory")
+        def text_field(value,limit=512):
+            return isinstance(value,str) and 0<len(value)<=limit and not any(ord(c)<32 for c in value)
+        dependencies={}
+        for dependency in doc["dependencies"]:
+            require(isinstance(dependency,dict) and set(dependency)=={"name","version","informationalVersion"} and
+                    identifier(dependency["name"]) and dependency["name"] not in dependencies and
+                    text_field(dependency["version"],80) and text_field(dependency["informationalVersion"],256),
+                    "unknown or duplicate serializer dependency identity")
+            dependencies[dependency["name"]]=dependency
         models={}
         for model in doc["models"]:
             require(isinstance(model,dict) and set(model)=={"id","serializer","options","shape"} and identifier(model["id"]) and model["id"] not in models,"invalid or duplicate model descriptor")
-            require(model["serializer"] in ("mvc-web","queue-shared","registration","item-response","owned-query","owned-response","operations"),"unknown application serializer contract")
+            require(model["serializer"] in ("mvc-web","queue-shared","queue-published","registration","item-response","owned-query","owned-response","operations"),"unknown application serializer contract")
             require(isinstance(model["options"],dict) and model["options"],"serializer settings contract missing")
             require(isinstance(model["shape"],dict) and model["shape"],"unclassified serialized model shape")
             models[model["id"]]=model
         functions={}
         used=set()
         for fn in doc["functions"]:
-            require(isinstance(fn,dict) and set(fn)=={"name","classification","semanticsVersion","request","response"},"invalid application capability declaration")
+            require(isinstance(fn,dict) and set(fn)=={"name","classification","authority","semanticsVersion","manualContract","parameterBindings","request","response"},"invalid application capability declaration")
             name=fn["name"]
             require(isinstance(name,str) and name in trigger_types and name not in functions,"application descriptor does not match compiled function")
-            require(type(fn["semanticsVersion"]) is int and 0<fn["semanticsVersion"]<=2147483647,"invalid application semantic contract revision")
+            require(type(fn["semanticsVersion"]) is int and 0<fn["semanticsVersion"]<=2147483647 and
+                    identifier(fn["authority"]) and text_field(fn["manualContract"]),
+                    "unclassified application authority or semantic contract")
+            parameters=fn["parameterBindings"]
+            require(isinstance(parameters,list) and len(parameters)<=32,"invalid compiled parameter inventory")
+            parameter_names=set()
+            for parameter in parameters:
+                require(isinstance(parameter,dict) and set(parameter)=={"name","type","binding","alias","nullable","hasDefault"} and
+                        identifier(parameter["name"]) and parameter["name"] not in parameter_names and
+                        text_field(parameter["type"],2048) and
+                        parameter["binding"] in ("from-body","from-query","http-request","servicebus-envelope","timer-trigger","context","cancellation","implicit-host") and
+                        (parameter["alias"] is None or text_field(parameter["alias"],128)) and
+                        parameter["nullable"] in ("Unknown","NotNull","Nullable") and type(parameter["hasDefault"]) is bool,
+                        "invalid or ambiguous compiled parameter binding")
+                parameter_names.add(parameter["name"])
             for key in ("request","response"):
                 refs=fn[key]
                 require(isinstance(refs,list) and all(identifier(ref) and ref in models for ref in refs) and len(set(refs))==len(refs),"invalid application model reference")
@@ -137,8 +172,23 @@ def canonical_contract(function_raw, descriptor_raw):
                 if kind=="application-json":
                     require(fn["request"] or fn["response"],"typed application payload contract missing")
             functions[name]=fn
+        outbound={}
+        for output in doc["outbound"]:
+            require(isinstance(output,dict) and set(output)=={"name","authority","semanticsVersion","model","queue","contentType","messageType","identityMapping","destinationPolicy","channel","envelope","representativeSha256"} and
+                    identifier(output["name"]) and output["name"] not in outbound and
+                    identifier(output["authority"]) and type(output["semanticsVersion"]) is int and 0<output["semanticsVersion"]<=2147483647 and
+                    identifier(output["model"]) and output["model"] in models and
+                    all(text_field(output[key]) for key in ("queue","contentType","messageType","identityMapping","destinationPolicy","channel")) and
+                    isinstance(output["envelope"],dict) and output["envelope"] and
+                    isinstance(output["representativeSha256"],str) and DIGESTS.fullmatch(output["representativeSha256"]),
+                    "missing or invalid outbound message compatibility contract")
+            require(models[output["model"]]["serializer"]=="queue-published","outbound model serializer not classified")
+            used.add(output["model"])
+            outbound[output["name"]]=output
         require(set(functions)==set(trigger_types) and used==set(models),"incomplete compiled application or model coverage")
-        canonical={"schema":1,"functionSurfaceSha256":surface,"functions":[functions[k] for k in sorted(functions)],"models":[models[k] for k in sorted(models)]}
+        canonical={"schema":1,"functionSurfaceSha256":surface,"hostConfigurationSha256":host_digest,
+                   "functions":[functions[k] for k in sorted(functions)],"models":[models[k] for k in sorted(models)],
+                   "outbound":[outbound[k] for k in sorted(outbound)],"dependencies":[dependencies[k] for k in sorted(dependencies)]}
         return hashlib.sha256(json.dumps(canonical,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")).hexdigest()
     except CustodyError:
         raise
@@ -156,10 +206,12 @@ def read_application_contract(path):
         with ZipFile(path) as package:
             metadata = package.getinfo("functions.metadata")
             descriptor = package.getinfo(APPLICATION_DESCRIPTOR)
+            host = package.getinfo("host.json")
             require(0 < metadata.file_size <= 8*1024*1024 and
+                    0 < host.file_size <= 8*1024*1024 and
                     0 < descriptor.file_size <= 4*1024*1024,
                     "application contract descriptor missing or outside release limit")
-            return canonical_contract(package.read(metadata), package.read(descriptor))
+            return canonical_contract(package.read(metadata), package.read(descriptor), package.read(host))
     except CustodyError:
         raise
     except (BadZipFile, OSError, KeyError, ValueError, RuntimeError, NotImplementedError):

@@ -22,7 +22,10 @@ def make_archive(path,extra=(),required=True,include_application=True):
                 "entryPoint":c.WORKER+".DeploymentInfo.Run","bindings":[{"type":"httpTrigger","route":"health","methods":["get"],"authLevel":"Anonymous","direction":"In"}]}]))
             if include_application:
                 archive.writestr("application-release-contract.json",json.dumps({"schema":1,"functions":[{
-                    "name":"DeploymentInfo","classification":"health","semanticsVersion":1,"request":[],"response":[]}],"models":[]}))
+                    "name":"DeploymentInfo","classification":"health","authority":"public-health","semanticsVersion":1,"manualContract":"fictional health","parameterBindings":[],"request":[],"response":[]}],
+                    "models":[{"id":"Fictional:queue-published","serializer":"queue-published","options":{"caseInsensitive":True},"shape":{"type":"object"}}],
+                    "outbound":[{"name":"FictionalNotification","authority":"synthetic","semanticsVersion":1,"model":"Fictional:queue-published","queue":"fictional","contentType":"application/json","messageType":"Fictional, Synthetic","identityMapping":"fictional ID","destinationPolicy":"fictional destination","channel":"fictional","envelope":{"body":"fictional JSON"},"representativeSha256":"a"*64}],
+                    "dependencies":[{"name":"Synthetic.Shared","version":"1.0","informationalVersion":"1.0"}]}))
             archive.writestr("worker.config.json",json.dumps({"description":{"language":"dotnet-isolated","defaultExecutablePath":"dotnet","defaultWorkerPath":c.WORKER_DLL}}))
             archive.writestr(c.WORKER+".runtimeconfig.json",json.dumps({"runtimeOptions":{"tfm":"net10.0"}}))
             archive.writestr(c.WORKER+".deps.json",json.dumps({"runtimeTarget":{"name":".NETCoreApp,Version=v10.0/linux-x64"}}))
