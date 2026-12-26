@@ -12,6 +12,8 @@ import re
 import subprocess
 import stat
 import tempfile
+import time
+from enum import Enum
 from zipfile import ZipFile, BadZipFile
 from uuid import UUID
 from urllib.parse import urlsplit
@@ -100,12 +102,87 @@ def identity(manifest):
     return (manifest.source,str(manifest.run),str(manifest.attempt),manifest.publisher)
 
 
-def observed_release(stage,manifest):
+class ReleaseObservation(Enum):
+    TARGET_READY="target_ready"
+    PREDECESSOR_READY="predecessor_ready"
+    UNAVAILABLE="unavailable_or_unparseable"
+    NOT_READY="not_ready"
+    INVALID="invalid_health"
+    UNEXPECTED="unexpected_release"
+    CONTRACT_MISMATCH="contract_mismatch"
+
+
+def classify_release_health(status,health,target,predecessor=None):
+    """A fixed category only; never copy a health response into a receipt."""
+    if status is None:
+        # public_response deliberately drops transport errors and JSON bodies
+        # it cannot safely parse, so do not claim to distinguish those causes.
+        return ReleaseObservation.UNAVAILABLE
+    if type(status) is not int:
+        return ReleaseObservation.INVALID
+    if status!=200:
+        return ReleaseObservation.NOT_READY if status in (408,429,502,503,504) else ReleaseObservation.INVALID
+    if not isinstance(health,dict) or not isinstance(health.get("status"),str):
+        return ReleaseObservation.INVALID
+    if health["status"]!="ready":
+        # The current DeploymentInfo endpoint has exactly one valid 200
+        # representation (ready); a different 200 body is not authoritative.
+        return ReleaseObservation.INVALID
+    observed=tuple(health.get(key) for key in ("commit","releaseRun","releaseAttempt","releasePublisher"))
+    if (not isinstance(observed[0],str) or not custody.SOURCES.fullmatch(observed[0]) or
+            not isinstance(observed[3],str) or not custody.SOURCES.fullmatch(observed[3]) or
+            not isinstance(observed[1],str) or not re.fullmatch(r"[1-9][0-9]{0,15}",observed[1]) or
+            not isinstance(observed[2],str) or not re.fullmatch(r"[1-9][0-9]{0,3}",observed[2])):
+        return ReleaseObservation.INVALID
+    if observed==identity(target):
+        expected=target
+        category=ReleaseObservation.TARGET_READY
+    elif predecessor is not None and observed==identity(predecessor):
+        expected=predecessor
+        category=ReleaseObservation.PREDECESSOR_READY
+    else:
+        return ReleaseObservation.UNEXPECTED
+    values=(health.get("billeeWireVersion"),health.get("privatePersistenceVersion"),
+            health.get("mcpOAuthChallengeVersion"))
+    if any(type(value) is not int for value in values) or values!=(expected.wire,expected.privatePersistence,1):
+        return ReleaseObservation.CONTRACT_MISMATCH
+    return category
+
+
+def observe_release(stage,target,predecessor=None):
     status,health=delivery.public_response(stage,"/health")
-    return (status==200 and isinstance(health,dict) and health.get("status")=="ready" and
-            (health.get("commit"),health.get("releaseRun"),health.get("releaseAttempt"),health.get("releasePublisher"))==identity(manifest) and
-            health.get("billeeWireVersion")==manifest.wire and health.get("privatePersistenceVersion")==manifest.privatePersistence and
-            health.get("mcpOAuthChallengeVersion")==1)
+    return classify_release_health(status,health,target,predecessor)
+
+
+def require_observed_release(stage,manifest):
+    category=observe_release(stage,manifest)
+    require(category is ReleaseObservation.TARGET_READY,
+            f"running package verification failed ({category.value})")
+
+
+def await_restored_release(stage,target,predecessor):
+    """Bound the post-deploy handoff, not the independent final verification.
+
+    Only the exact already selected predecessor or transient unavailable/not
+    ready observations can reset the target readiness streak. An unrelated
+    ready package, malformed ready response or incompatible contract refuses
+    immediately. No additional deployment, retry or setting operation.
+    """
+    deadline=time.monotonic()+600
+    consecutive=0
+    category=ReleaseObservation.UNAVAILABLE
+    while time.monotonic()<deadline:
+        category=observe_release(stage,target,predecessor)
+        if category in (ReleaseObservation.INVALID,ReleaseObservation.UNEXPECTED,ReleaseObservation.CONTRACT_MISMATCH):
+            raise custody.CustodyError(f"rollback target readiness refused ({category.value})")
+        consecutive=consecutive+1 if category is ReleaseObservation.TARGET_READY else 0
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            break
+        if consecutive>=3:
+            return
+        time.sleep(min(5,remaining))
+    raise custody.CustodyError(f"rollback target stable readiness timed out ({category.value})")
 
 
 def setting_key(name):
@@ -221,7 +298,7 @@ def compatible_configuration(env,current,target):
             current.configurationContract==custody.CONFIGURATION_CONTRACT,
             "rollback helper does not understand the running release compatibility contract")
     stage=current.environment
-    require(observed_release(stage,current),"running package or wire contract changed after selection")
+    require_observed_release(stage,current)
     delivery.verify_release_item_layout(env,current)
     # Compare exact applicable settings, not raw keys or arbitrary unrelated
     # configuration. Azure CLI receives the app settings before projection;
@@ -360,7 +437,7 @@ def run_rollback_azd(env,args,step):
         raise custody.CustodyError(f"rollback AZD {step} could not start") from None
 
 
-def deploy_exact(env,stage,path,manifest):
+def deploy_exact(env,stage,path,manifest,predecessor):
     require(env.get("GITHUB_ACTIONS")=="true" and env.get("GITHUB_REF")=="refs/heads/main",
             "rollback deployment is restricted to reviewed hosted CI")
     group=f"rg-niobium-invoicing-{stage}"
@@ -384,8 +461,7 @@ def deploy_exact(env,stage,path,manifest):
     run_rollback_azd(env,["azd","deploy","niobiuminvoicing","--from-package",str(path),"--environment",stage,"--no-prompt"],"package deployment")
     manifest.verify_file(path)
     try:
-        delivery.await_evidence(lambda: observed_release(stage,manifest),
-                                "exact rollback package identity",seconds=600)
+        await_restored_release(stage,manifest,predecessor)
     except (SystemExit,OSError,TypeError,ValueError,KeyError,AttributeError):
         raise custody.CustodyError("rollback deployed package identity could not be verified") from None
 
@@ -426,7 +502,7 @@ def main(env,current_archive,target_archive,report,force_check):
                 result["status"]="already_running"
             else:
                 result["phase"]="deployment"
-                deploy_exact(env,stage,downloaded,target)
+                deploy_exact(env,stage,downloaded,target,current)
                 result["status"]="package_deployed"
             if action=="rollback":
                 result["phase"]="restored_identity_and_configuration"
