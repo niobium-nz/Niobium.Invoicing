@@ -232,7 +232,6 @@ public sealed partial class DeployedInvoiceTests
             Assert.AreEqual(persisted.ETag, (await Read(id, owner)).ETag,
                 "The normal owned query must not mutate the existing synthetic invoice.");
             await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table), seller, key);
-            TestContext.WriteLine("Actual normal application bearer verified the owned scoped first-issue snapshot, without mutation or notification.");
         }
         finally
         {
