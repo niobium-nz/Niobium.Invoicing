@@ -1,4 +1,3 @@
-using Azure;
 using Moq;
 using Niobium.Invoicing.Payments;
 
@@ -55,7 +54,7 @@ internal sealed class PaymentScenario
                 typeof(T).GetProperty("ETag")!.SetValue(saved, (++version).ToString(System.Globalization.CultureInfo.InvariantCulture));
                 bool created = stored.TryAdd((identity.PartitionKey, identity.RowKey), saved);
                 if (!created)
-                    throw new RequestFailedException(409, "Synthetic duplicate immutable payment record");
+                    throw new RepositoryFailureException(RepositoryFailureKind.AlreadyExists, RepositoryWriteOutcome.NotCommitted);
                 if (loseResponse())
                     throw new TimeoutException("Synthetic uncertain immutable payment write");
                 // The pinned adapter can omit write-response ETags. A domain

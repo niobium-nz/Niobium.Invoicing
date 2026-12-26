@@ -84,14 +84,20 @@ public sealed partial class StorageFlowTests
         // their copied prior-version domain with a separate legacy adapter,
         // while the actual current service and its tests use semantic failures.
         LocalFactory legacyFactory = new(scopedClient, semantic: false);
-        RegisterLegacy<Legacy.Invoice>();
-        RegisterLegacy<LegacyLifecycleV1.Invoice>();
-        RegisterLegacy<LegacyLifecycleV2.Invoice>();
-        RegisterLegacy<LegacyLifecycleV2.History.InvoiceRevision>();
-        RegisterLegacy<LegacyLifecycleV2.History.InvoiceRevisionPart>();
-        void RegisterLegacy<T>() where T : class, new()
-            => builder.Services.AddTransient<IRepository<T>>(_ =>
-                new CloudTableRepository<T>(legacyFactory, Microsoft.Extensions.Logging.Abstractions.NullLogger<CloudTableRepository<T>>.Instance));
+        RegisterLegacy(typeof(Legacy.Invoice));
+        RegisterLegacy(typeof(LegacyLifecycleV1.Invoice));
+        RegisterLegacy(typeof(LegacyLifecycleV2.Invoice));
+        RegisterLegacy(typeof(LegacyLifecycleV2.History.InvoiceRevision));
+        RegisterLegacy(typeof(LegacyLifecycleV2.History.InvoiceRevisionPart));
+        void RegisterLegacy(Type model)
+        {
+            // Historical model constructors predate the current C# required
+            // members annotation, just as the open generic runtime DI path did.
+            Type abstraction = typeof(IRepository<>).MakeGenericType(model);
+            Type implementation = typeof(CloudTableRepository<>).MakeGenericType(model);
+            builder.Services.AddTransient(abstraction,
+                provider => ActivatorUtilities.CreateInstance(provider, implementation, legacyFactory));
+        }
         Mock<IProfileService<Biller>> profile = new(MockBehavior.Strict);
         profile.Setup(p => p.RetrieveAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Guid tenant, Guid biller, bool _, CancellationToken cancellation) =>
