@@ -31,6 +31,9 @@ param enableNotificationSubmissionFailures bool = false
 @description('Names of storage tables, separated by comma.')
 param storageTableNames string = ''
 
+@description('Select biller-scoped items for ordinary new invoices; no environment-name default.')
+param useBillerScopedItemsForNewInvoices bool = false
+
 @description('Continue expiring stored MCP transactions while the OAuth authority is off.')
 param maintainMcpOAuthTransactions bool = false
 
@@ -229,7 +232,7 @@ var scopedItemPilotSetting = 'BillingOptions__UseBillerScopedItemsForNewInvoices
 var scopedItemPilotSettings = [
   {
     name: scopedItemPilotSetting
-    value: environmentName == 'test' ? 'true' : 'false'
+    value: useBillerScopedItemsForNewInvoices ? 'true' : 'false'
   }
 ]
 // Both the worker and the infrastructure use this same reviewed map. A raw workflow

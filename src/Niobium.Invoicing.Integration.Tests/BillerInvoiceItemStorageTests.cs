@@ -165,13 +165,13 @@ public sealed partial class StorageFlowTests
         scoped.InvoiceItems[0].Subject = "Pilot scoped line";
         IServiceProvider services = host!.Services;
         IssueFlow issue = services.GetRequiredService<IssueFlow>();
-        await RunWithScopedPilot("prod", () => issue.RunAsync(legacy, null, default));
+        await RunWithOrdinaryPlacement("test", false, () => issue.RunAsync(legacy, null, default));
         string invoiceKey = Invoice.BuildRowKey(legacy.InvoiceID);
         string lineKey = InvoiceItem.BuildRowKey(1);
         TableClient legacyLines = tableService!.GetTableClient(prefix + nameof(InvoiceItem));
         TableEntity first = (await legacyLines.GetEntityAsync<TableEntity>(invoiceKey, lineKey)).Value;
 
-        await RunWithScopedPilot("test", () => issue.RunAsync(scoped, null, default));
+        await RunWithOrdinaryPlacement("prod", true, () => issue.RunAsync(scoped, null, default));
 
         IRepository<Invoice> invoices = services.GetRequiredService<IRepository<Invoice>>();
         Invoice saved = (await invoices.RetrieveAsync(Invoice.BuildPartitionKey(scoped.BillerID), invoiceKey))!;
@@ -189,6 +189,42 @@ public sealed partial class StorageFlowTests
     }
 
     [TestMethod]
+    [DataRow("test", false)]
+    [DataRow("test", true)]
+    [DataRow("prod", false)]
+    [DataRow("prod", true)]
+    [DataRow("Development", false)]
+    [DataRow("Development", true)]
+    [DataRow(null, false)]
+    [DataRow(null, true)]
+    public async Task Ordinary_first_write_follows_configured_layout_not_environment(string? environment, bool useScoped)
+    {
+        IssueInvoiceRequest request = await NewRequest();
+        IServiceProvider services = host!.Services;
+        // This shared loopback fixture has no configured flag by default.
+        Assert.IsFalse(services.GetRequiredService<IOptions<BillingOptions>>().Value.UseBillerScopedItemsForNewInvoices);
+        IssueFlow issue = services.GetRequiredService<IssueFlow>();
+        await RunWithOrdinaryPlacement(environment, useScoped, () => issue.RunAsync(request, null, default));
+
+        string ownerKey = Invoice.BuildPartitionKey(request.BillerID);
+        string invoiceKey = Invoice.BuildRowKey(request.InvoiceID);
+        Invoice saved = (await services.GetRequiredService<IRepository<Invoice>>().RetrieveAsync(ownerKey, invoiceKey))!;
+        Assert.AreEqual(useScoped ? InvoiceItemLayout.BillerScoped : InvoiceItemLayout.Legacy, saved.GetItemLayout());
+        Assert.AreEqual(InvoicePreparationStage.Ready, saved.GetPreparationStage());
+
+        string lineKey = InvoiceItem.BuildRowKey(1);
+        string scopedKey = BillerInvoiceItem.BuildPartitionKey(request.BillerID, request.InvoiceID);
+        var legacyClient = tableService!.GetTableClient(prefix + nameof(InvoiceItem));
+        var scopedClient = tableService.GetTableClient(prefix + nameof(BillerInvoiceItem));
+        var legacy = await legacyClient.GetEntityIfExistsAsync<TableEntity>(invoiceKey, lineKey);
+        var scoped = await scopedClient.GetEntityIfExistsAsync<TableEntity>(scopedKey, lineKey);
+        Assert.AreEqual(!useScoped, legacy.HasValue);
+        Assert.AreEqual(useScoped, scoped.HasValue);
+        TableEntity line = useScoped ? scoped.Value! : legacy.Value!;
+        Assert.AreEqual(request.InvoiceItems[0].Subject, line.GetString(nameof(InvoiceItem.Subject)));
+    }
+
+    [TestMethod]
     public async Task New_pilot_invoice_rejects_unclaimed_scoped_lines_before_recording_preparation()
     {
         IssueInvoiceRequest request = await NewRequest();
@@ -203,7 +239,7 @@ public sealed partial class StorageFlowTests
         string lineKey = InvoiceItem.BuildRowKey(1);
         string? version = (await items.RetrieveAsync(partition, lineKey))!.ETag;
 
-        await RunWithScopedPilot("test", async () =>
+        await RunWithOrdinaryPlacement("test", true, async () =>
         {
             IssueFlow issue = services.GetRequiredService<IssueFlow>();
             ApplicationException conflict = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
@@ -253,7 +289,7 @@ public sealed partial class StorageFlowTests
         UpsertFlow upsert = new(services.GetRequiredService<IDomainRepository<InvoiceDomain, Invoice>>(),
             itemStore, billees, services.GetRequiredService<IProfileService<Biller>>(), services.GetRequiredService<BilleeDisablementStore>());
 
-        await RunWithScopedPilot("test", async () =>
+        await RunWithOrdinaryPlacement("test", true, async () =>
         {
             RequestFailedException collision = await Assert.ThrowsAsync<RequestFailedException>(() =>
                 upsert.RunAsync(request, null, default));
@@ -336,7 +372,7 @@ public sealed partial class StorageFlowTests
         await services.GetRequiredService<IRepository<Invoice>>().CreateAsync([parent]);
     }
 
-    private static async Task RunWithScopedPilot(string environment, Func<Task> run)
+    private static async Task RunWithOrdinaryPlacement(string? environment, bool useScoped, Func<Task> run)
     {
         IServiceProvider services = host!.Services;
         IConfiguration configuration = services.GetRequiredService<IConfiguration>();
@@ -346,7 +382,7 @@ public sealed partial class StorageFlowTests
         try
         {
             configuration["AZURE_FUNCTIONS_ENVIRONMENT"] = environment;
-            options.UseBillerScopedItemsForNewInvoices = true;
+            options.UseBillerScopedItemsForNewInvoices = useScoped;
             await run();
         }
         finally

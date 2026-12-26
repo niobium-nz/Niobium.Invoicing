@@ -16,3 +16,5 @@ param customDomainName = readEnvironmentVariable('CUSTOM_DOMAIN_NAME', '')
 param serviceBusQueueNames = readEnvironmentVariable('SERVICE_BUS_QUEUE_NAMES', 'issueinvoicecommand')
 param storageTableNames = readEnvironmentVariable('STORAGE_TABLE_NAMES', 'Invoice,InvoiceItem,Billee,Billable,InvoiceRevision,InvoiceRevisionPart,InvoicePayment,InvoicePaymentPosting,InvoicePaymentIndex,InvoiceNotificationDelivery')
 param isInteractiveDeployer = bool(readEnvironmentVariable('IS_INTERACTIVE_DEPLOYER', 'true'))
+// The protected hosted publisher must explicitly validate this same variable before provisioning.
+param useBillerScopedItemsForNewInvoices = bool(readEnvironmentVariable('USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES', 'false'))
