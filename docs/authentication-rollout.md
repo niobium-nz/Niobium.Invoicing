@@ -361,10 +361,14 @@ acceptance bound to its precise intended registration/policy is required before
 revocation; #134 stays open pending this qualification. Source-only #135 and a
 healthy server cannot substitute for it. A future admitted operation must write
 and independently read back a new immutable private intent using exact source,
-run/attempt and client-proof provenance before changing any family. A prior
-intent or unreadable/unwritable destination cannot admit another attempt. The
-outcome is kept separately; intent without a verified terminal outcome is
-indeterminate, never success or proof of zero changes. It compares each stored refresh family's old grant and known client-credential
+run/attempt and client-proof provenance before changing any family. A prior intent at the same exact run/attempt coordinate or an
+unreadable/unwritable destination cannot admit that coordinate again. A future
+attempt has different coordinates, so unresolved earlier intent/outcome recovery
+must be established before enabling the destructive selector (#134). The outcome
+is kept separately; intent without a verified terminal outcome is indeterminate,
+never success or proof of zero changes. The internal executable also refuses
+mutation before reading inputs, constructing a credential or making any network
+request, and its table factory is read-only while the qualification is unavailable. It compares each stored refresh family's old grant and known client-credential
 binding with that effective policy. The public source-contract classification
 is linked to its private reconciliation receipt for traceability, **not** a
 decision to revoke any family: even a breaking source report cannot revoke a
