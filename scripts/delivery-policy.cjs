@@ -1,5 +1,6 @@
 // Privileged entry point: only the controller loaded from the default branch may publish readiness status.
 const { setTimeout: sleep } = require('node:timers/promises');
+const { activatedPipeline, verifyReleasePackageProof } = require('./reviewed-pipeline-activation.cjs');
 
 const WORKFLOW = 'azure-deploy.yml';
 const WORKFLOW_PATH = `.github/workflows/${WORKFLOW}`;
@@ -10,6 +11,14 @@ const PIPELINE_FILES = [
   'scripts/test-resources.py',
   'scripts/report-storage-recovery.py',
   'scripts/deployment_identity.py',
+  'scripts/test-publisher.cjs',
+  'scripts/test-promotion.cjs',
+  'scripts/reviewed-pipeline-activation.cjs',
+  'scripts/release_custody.py',
+  'scripts/release-package-metadata.cs',
+  'scripts/read-only-fixture.py',
+  'scripts/oauth-release-reconciliation.py',
+  'scripts/reviewed-manual-release.cjs',
 ];
 const REQUIRED_JOBS = ['Build and local tests', 'Deploy test and run integration'];
 const REQUIRED_STEP = 'Run deployed integration tests';
@@ -19,6 +28,7 @@ const TEST_EVIDENCE_DELAYS = [0, 15_000, 30_000, 60_000, 120_000, 180_000, 240_0
 const NO_DEPLOYMENT_EVIDENCE = 'This feature commit has no successful authenticated build, test deployment and deployed integration run.';
 
 class SupersededWorkflowAttempt extends Error {}
+class DeferredPromotionRun extends Error {}
 
 function matchesFeatureRun(run, sha, repository) {
   return run != null && run.head_sha === sha && run.event === 'push' && run.head_branch !== 'main' &&
@@ -41,17 +51,20 @@ function approvedHead(reviews, head) {
 
 async function authenticatePipeline(github, owner, repo, featureSha, trustedSha) {
   if (!/^[0-9a-f]{40}$/.test(trustedSha ?? '')) throw new Error('An immutable trusted main commit is required.');
+  const observed=new Map();
   for (const path of PIPELINE_FILES) {
     // Read Git blob identities through the API. Never download or execute feature policy code.
     const [feature, trusted] = await Promise.all([
       github.rest.repos.getContent({ owner, repo, path, ref: featureSha }),
       github.rest.repos.getContent({ owner, repo, path, ref: trustedSha }),
     ]);
-    if (feature.data.type !== 'file' || trusted.data.type !== 'file' ||
-        !feature.data.sha || feature.data.sha !== trusted.data.sha) {
-      throw new Error(`Untrusted pipeline definition: ${path}. Pipeline changes require reviewed activation on main before automatic certification.`);
-    }
+    if (feature.data.type !== 'file' || trusted.data.type !== 'file' || !feature.data.sha || !trusted.data.sha)
+      throw new Error('Untrusted pipeline definition: '+path+'. Pipeline changes require reviewed activation on main before automatic certification.');
+    observed.set(path,{feature:feature.data.sha,trusted:trusted.data.sha});
   }
+  const changed=PIPELINE_FILES.filter(path=>observed.get(path).feature!==observed.get(path).trusted);
+  if(!changed.length)return "active";
+  return activatedPipeline({github,owner,repo,featureSha,trustedSha,paths:PIPELINE_FILES,observed,changed});
 }
 
 function testStepEvidence(job, name) {
@@ -65,12 +78,21 @@ function testStepEvidence(job, name) {
   return step.conclusion === 'success' && step.status === 'completed' ? 'verified' : 'incomplete';
 }
 
+// A reviewed intentional source-only review deferral is not failed code
+// or successful deployment. Inspect the same exact-attempt job response.
+function isDeferredPromotion(jobs) {
+  const exact = (name, conclusion) => { const matching=jobs.filter(job=>job.name===name); return matching.length===1&&matching[0].conclusion===conclusion; };
+  return exact('Defer non-ready TEST promotion', 'success') && exact('Build and local tests', 'success') &&
+    ['Prepare TEST OAuth on reviewed main', 'Publish the approved TEST revision', 'Deploy test and run integration',
+      'Verify trusted deployed integration'].every(name => exact(name, 'skipped'));
+}
 async function hasDeploymentEvidence(github, owner, repo, run, trustedSha, pause) {
   for (const delay of TEST_EVIDENCE_DELAYS) {
     if (delay) await pause(delay);
     const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
       owner, repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
     });
+    if (isDeferredPromotion(jobs)) throw new DeferredPromotionRun("The public build passed; TEST promotion is deferred.");
     const [build, deployment] = REQUIRED_JOBS.map(name => jobs.find(job => job.name === name));
     const trusted = jobs.find(job => job.name === TRUSTED_TEST_JOB);
     if (![build, deployment, trusted].every(job => job?.conclusion === 'success')) return false;
@@ -118,21 +140,30 @@ async function currentAttempt(github, owner, repo, sha, expected) {
   return data;
 }
 
-async function verifyRun(github, owner, repo, sha, trustedSha, run, pause = sleep) {
+async function verifyRun(github, owner, repo, sha, trustedSha, run, pause = sleep, requireCurrentPackage=false) {
   if (!eligibleRun(run, sha, `${owner}/${repo}`) || !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1) {
     throw new Error(NO_DEPLOYMENT_EVIDENCE);
   }
-  await authenticatePipeline(github, owner, repo, sha, trustedSha);
+  const mode=await authenticatePipeline(github, owner, repo, sha, trustedSha);
   const verified = await hasDeploymentEvidence(github, owner, repo, run, trustedSha, pause);
   if (!verified) throw new Error(NO_DEPLOYMENT_EVIDENCE);
+  // Current certification/merge gates recheck the exact package attempt. A
+  // historic acceptance reader retains the actual prior deployed evidence.
+  if(requireCurrentPackage&&(mode!=='active'||run.head_branch?.startsWith('feature/reviewed-release-'))) {
+    await verifyReleasePackageProof({github,context:{repo:{owner,repo},sha,ref:'refs/heads/'+run.head_branch},wait:false});
+  }
 }
 
-async function testedRun(github, owner, repo, sha, trustedSha, runId, pause = sleep) {
+async function testedRun(github, owner, repo, sha, trustedSha, runId, pause = sleep, requireCurrentPackage=false) {
   const run = await selectRun(github, owner, repo, sha, runId);
-  await verifyRun(github, owner, repo, sha, trustedSha, run, pause);
+  await verifyRun(github, owner, repo, sha, trustedSha, run, pause, requireCurrentPackage);
   const current = await currentAttempt(github, owner, repo, sha, run);
   if (!eligibleRun(current, sha, `${owner}/${repo}`)) throw new Error(NO_DEPLOYMENT_EVIDENCE);
   return current;
+}
+
+async function currentTestedRun(github, owner, repo, sha, trustedSha, runId, pause=sleep) {
+  return testedRun(github,owner,repo,sha,trustedSha,runId,pause,true);
 }
 
 // This is a pre-merge agent check, never a gate between a merged PR and production.
@@ -145,7 +176,7 @@ async function mergeEligibility({ github, context, pullNumber }) {
   const reviews = await github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number: pullNumber, per_page: 100 });
   if (!approvedHead(reviews, pr.head.sha)) throw new Error('Approval of the current PR head is required.');
   const { data: main } = await github.rest.repos.getBranch({ owner, repo, branch: 'main' });
-  const run = await testedRun(github, owner, repo, pr.head.sha, main.commit.sha);
+  const run = await currentTestedRun(github, owner, repo, pr.head.sha, main.commit.sha);
   const { data: comparison } = await github.rest.repos.compareCommits({ owner, repo, base: main.commit.sha, head: pr.head.sha });
   if (!['ahead', 'identical'].includes(comparison.status)) throw new Error('Update the feature branch from main and repeat deployment/tests.');
   return { pr, run };
@@ -159,9 +190,11 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
       workflowRef !== `${owner}/${repo}/.github/workflows/pr-readiness.yml@${mainRef}`) {
     throw new Error('Repository writes require the controller defined by the immutable main workflow commit.');
   }
-  const eventRun = context.payload.workflow_run;
   // Only the actual deployment-completion event can publish the immutable
   // feature SHA's status. Opening/reopening a PR cannot mint or refresh it.
+  const eventRun = context.payload.workflow_run;
+  // Only the authenticated deployment-completion event publishes the immutable
+  // feature SHA status. Opening/reopening a PR cannot mint or refresh it.
   if (!eventRun || eventRun.head_repository?.full_name !== `${owner}/${repo}` ||
       eventRun.event !== 'push' || eventRun.head_branch === 'main') return;
   const sha = eventRun.head_sha;
@@ -175,7 +208,7 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
   try {
     assertCurrentAttempt(run, expected, sha, `${owner}/${repo}`);
     try {
-      await verifyRun(github, owner, repo, sha, trustedSha, run, pause);
+      await verifyRun(github, owner, repo, sha, trustedSha, run, pause, true);
     } catch (error) {
       failure = error;
     }
@@ -189,6 +222,12 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
     }
     throw error;
   }
+  if (failure instanceof DeferredPromotionRun && eligibleRun(current, sha, `${owner}/${repo}`)) {
+    await github.rest.repos.createCommitStatus({ owner, repo, sha, state: 'pending', context: 'Test deployment verified',
+      description: 'Public build passed; prior approved active TEST deployment retains its slot.', target_url: current.html_url });
+    core.notice('TEST deployment correctly deferred; no deployment success claimed.');
+    return;
+  }
   if (failure) {
     await github.rest.repos.createCommitStatus({ owner, repo, sha, state: 'failure', context: 'Test deployment verified',
       description: 'A successful run with the trusted main pipeline definition is required.' });
@@ -199,4 +238,4 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
   core.notice(`Feature commit is eligible for review: ${current.html_url}`);
 }
 
-module.exports = { mergeEligibility, readiness, testedRun, eligibleRun, approvedHead, authenticatePipeline, PIPELINE_FILES };
+module.exports = { isDeferredPromotion, mergeEligibility, readiness, testedRun, currentTestedRun, eligibleRun, approvedHead, authenticatePipeline, PIPELINE_FILES };

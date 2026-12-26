@@ -41,12 +41,18 @@ class ProfileEnvironmentTests(unittest.TestCase):
         # Independent Bicep filtering below also protects against historical/raw overrides.
         text = (ROOT / ".github/workflows/azure-deploy.yml").read_text()
         deploy_steps = re.findall(r"^          AZURE_ENV_NAME: '(test|prod)'\n(.*?)^        run: ", text, re.MULTILINE | re.DOTALL)
-        self.assertEqual(["test", "prod"], [stage for stage, _ in deploy_steps])
+        successor = "\n  manual-prod:\n" in text
+        expected = ["test", "prod", "test", "prod"] if successor else ["test", "prod"]
+        self.assertEqual(expected, [stage for stage, _ in deploy_steps])
+        if successor:
+            self.assertIn("\n  manual-test:\n", text)
+            self.assertIn("\n  manual-source:\n", text)
+            self.assertIn("\n  manual-compatibility:\n", text)
         for stage, raw in deploy_steps:
             supplied = re.findall(r"^          APPSETTING_PROFILEOPTIONS__PROFILESERVICEHOST: '([^']+)'$", raw, re.MULTILINE)
             if supplied:
                 self.assertEqual([EXPECTED[stage]], supplied)
-        self.assertEqual(2, text.count("run: python3 scripts/deployment_identity.py publish"))
+        self.assertEqual(len(expected), text.count("run: python3 scripts/deployment_identity.py publish"))
         source = (ROOT / "infra/main.bicep").read_text()
         self.assertRegex(source, r"name: 'ProfileOptions__ProfileServiceHost'\s+value: effectiveProfileOrigin")
         self.assertRegex(source, r"name: 'INVOICING_DEPLOYMENT_ENVIRONMENT'\s+value: environmentName")

@@ -1,0 +1,121 @@
+# Verified release restoration
+
+Use a current reviewed release to fix or apply configuration; the normal **Azure Deployment**
+workflow remains the release path. Its manual current-main redeploy is the supported way to
+apply target-environment settings (see [#134](https://github.com/niobium-nz/Niobium.Invoicing/issues/134)).
+Do not rerun an old workflow to roll back code: that rerun may provision historical infrastructure
+and overwrite current configuration.
+
+## Release identity and private custody
+
+The reviewed publisher builds the single Functions ZIP once with the ordinary package hook,
+records its exact SHA-256, byte length, source, build, environment, publisher baseline,
+GitHub run/attempt and explicit compatibility contracts. It retains both ZIP and manifest in the
+existing tier's private `release-custody` container in its package storage account, independently
+checks actual net10.0 Linux x64 ReadyToRun isolated worker manifests, exact health entrypoint, ZIP CRC and exact assembly source/run/attempt/publisher using PEReader without running the application, then checks the account, login and container, and proves it is separate from the active Flex app-package
+container. Retention uses login-only, create-only conditional block-blob writes, exact ETag/length/digest readback. This is application-level write-once custody, not a guarantee against deletion by an existing broadly privileged storage administrator.
+The same verified ZIP is then deployed, not rebuilt. The running health endpoint must report its
+immutable build source, publisher SHA and run/attempt; it is not enough that a host reports the
+same source commit. Configuration and application data are not embedded in this archive. The package/prepackage process receives an allowlist of public toolchain/provenance variables and isolated CLI homes; the normal secret-bearing provision/deploy settings do not enter it. This is prevention of accidental inheritance, not an OS sandbox against intentionally hostile checkout code. No actual Azure-hosted package/release rollback acceptance is inferred from the local synthetic proof.
+
+This repository is public. The actual ZIP and manifest **never** become GitHub artifacts. The
+workflow uploads only a bounded digest receipt identifying the exact run/attempt and private
+manifest digest. A receipt can exist for a package retained before a failed deployment; receipt
+existence is not acceptance. The previous restore target must be a successful original deployment
+with required independently pinned TEST evidence, or exact reviewed merged PROD deployment and
+read-only acceptance. The current running package may belong to a failed later acceptance run;
+its independently verified immutable marker, reviewed publisher admission and exact custody
+receipt identify it without calling it an accepted target.
+
+The initial public digest receipts expire after 90 days under GitHub retention. After expiry,
+choose a newer verified release or reviewed roll-forward; do not trust orphaned private package
+metadata on its own. Private custody is not automatically deleted or made public.
+
+### Credential-free package proof
+
+The **Credential-free release package contract** GitHub workflow runs on every
+push to a `feature/reviewed-release-*` candidate branch, including documentation-only
+amendments, or by manual workflow dispatch after the workflow is installed on
+main. It has public source
+read access only, no environment assignment, OIDC token, Azure login, resource
+provisioning or deployment. It replaces the disposable checkout's tracked dev
+metadata with explicitly fictional values before calling the staged publisher's
+same clean environment helper and actual `azd package niobiuminvoicing` command.
+The ordinary prepackage and package-producing dotnet children must both run.
+An instrumented dotnet wrapper records only command classes and booleans
+proving that prohibited settings, fictional dev coordinates and fictional
+secret sentinels did not reach those children. The real ZIP must pass the
+same structural/PE metadata and digest verification as custody, using the
+publisher's exact source wire manifest and recording actual SDK/Azd versions. Reusing that
+ZIP with a different attempt must fail. Upload only the bounded synthetic
+proof metadata, not any ZIP or credentials. The successful proof must identify the
+exact candidate source and publisher path. The authenticated release-controller
+activation admission requires that exact hosted package/provenance job and its
+current successful attempt before starting any Azure work, and rechecks it on
+subsequent protected publisher steps. Before initial activation, keep preparation and activation candidate branches
+under that prefix so each exact head has its own automatically triggered proof,
+without a missing-path-filter gap. [GitHub manual dispatch requires the workflow
+file on the default branch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow),
+so it is not an installation bootstrap fallback. After installation, manual
+exact branch dispatch also works without an operator script or development environment. Subsequent active
+publishes verify the actual release ZIP on every release. The package-only
+workflow selects the staged publisher while it exists and the installed
+publisher after activation.
+
+Local isolation proved the archive validator against an actual .NET publish
+ZIP and observed Azd 1.41.0 select the fictional `test` environment without
+inheriting tracked dev settings. The actual Azd package was not completed
+in the small isolated cloud (build/capacity constraints); the hosted exact
+candidate proof is therefore required before activating the new publisher.
+Neither local nor hosted package-only proof is evidence of actual Azure
+custody, same-tier compatible accepted history or the TEST restore drill.
+
+## One operator workflow
+
+Run **Verified invoice release rollback** from current reviewed main and select:
+
+- Existing environment, TEST or PROD.
+- Previous accepted Azure Deployment run ID (the numeric identifier in its `/actions/runs/<id>` URL, latest accepted exact attempt, not a
+  source branch, arbitrary ZIP, package feed or hand-built artifact).
+- `check` (default, read-only) or explicitly `rollback`.
+
+The workflow acquires the same environment lock as deployment. It automatically identifies the
+current running package from immutable health provenance, authenticates its and the selected
+release's original workflow/job/review evidence, including exact immutable historical publisher/controller files, successful publisher recheck, exact attempt and separate pinned harness, downloads the two digest receipts, compares
+their authenticated private manifests and reopens exact package bytes. A missing/expired receipt,
+wrong environment, unreviewed code, changed main or running deployment, or incompatible contract
+stops before Azure deployment.
+
+A compatible target needs equal public MCP wire version, private persisted ABI, logical
+item/receipt/history storage contract, OAuth contract, configuration contract and item write
+layout. The tool verifies the actual current writer flag and supported authentication metadata
+and that the current cutover fence is not closed. It checks actual registered static/signed TEST client settings, exact tier issuer/resource and versioned signing reference, and matching authorization/protected-resource metadata (including signed-algorithm fields iff enabled). It rechecks the current complete applicable snapshot immediately after package download and again after restoration. The shared deployment lock serializes reviewed workflows; an independently changing external administrator is not made transactional by these checks. The staged v2 OAuth/configuration ABI includes the optional typed signed TEST client, stable signed refresh binding and version-4 assertion replay rows; activation must follow the signed-client source merge. Earlier packages lacking that capability are not eligible rollback targets of this publisher. Changing these ABI identifiers is required
+when a release changes the corresponding contract incompatibly. Equal source SHA or successful
+health alone is not evidence of schema or session compatibility.
+
+The explicitly selected rollback deploys only the exact retained package with azd's
+[`deploy --from-package`](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/reference#azd-deploy).
+It neither provisions infrastructure nor rebuilds, publishes NuGet, rotates credentials, restores
+or reverses business data, changes environment settings, or revokes current users' sessions.
+It verifies the restored exact package marker and relevant current configuration. A retry when
+the same verified package is already running leaves it in place and performs post-checks.
+
+In TEST, the dedicated static confidential synthetic continuity drill establishes a read-scope grant and exact
+owned test invoice status *before* restore, retains only that synthetic refresh credential
+in the test process across the deployment, renews it on the restored binary without another
+sign-in, verifies the original biller/group scope and the same invoice status, and revokes just
+the synthetic family afterward. Normal fixture cleanup remains scoped. The drill must have
+interactive TEST OAuth configured; otherwise use check-only until that proof is possible.
+It does not use the persistent notification-fixture setup, post an invoice, notify a real recipient, or use production data. Signed-client TEST metadata is verified if enabled using the actual selected configuration, and malformed signed assertions must fail; the retained successful bearer and refresh family are the static confidential synthetic client's. This is not a claim that a genuine ChatGPT-signed refresh family has passed a deployed rollback. The signed-binding offline harness remains separate.
+
+PROD verification remains the existing five read-only HTTP checks, using the chosen exact
+release and designated fixture credential obtained without an operator manually copying it. Its coordinates must be provisioned as the existing environment's masked secret inputs `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID`, not raw public Actions variables; the optional existing token stays secret, or the exact known row is resolved with prior scoped login access. The same five read-only checks prove this fixture before any PROD restore; absent or invalid setup stops before deployment.
+A PROD rollback is a separately explicitly selected protected operation; implementing or
+testing this workflow does not authorize executing it. If compatibility cannot be established
+or a restore proof fails, report the exact stage and use the current-main reviewed roll-forward
+path rather than automatically trying further packages.
+
+This is a separate mechanism from backup/restore of persisted invoice records. See
+[invoice recovery](invoice-recovery.md) for domain-level conditional recovery and [#136](https://github.com/niobium-nz/Niobium.Invoicing/issues/136).
+
+The initial actual hosted credential-free Azd package rehearsal identified a real prepackage toolchain constraint: the deliberately isolated nested build home's Microsoft.Testing.Platform Unix socket path reached 107 bytes (native maximum 103), so tests could not start. The shared staged publisher now creates a separately short private per-build pipe directory through `TESTINGPLATFORM_PIPE_DIRECTORY`, scoped to the package command and removed even on failure. It continues to isolate all CLI homes and temporary paths, does not inherit a developer's pipe directory or credentials, and does not skip/disable any prepackage tests. The actual child-process proof asserts that both test and publish commands inherited the short private pipe directory; the final real package proof is required again after this fix.

@@ -336,6 +336,37 @@ Primary references: [OpenAI MCP authentication](https://developers.openai.com/pl
 [private tool metadata refresh](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata),
 and [published MCP configuration update](https://developers.openai.com/plugins/deploy/submission#update-your-mcp-server).
 
+### Optional release reconciliation (staged design)
+
+Ordinary compatible releases do not invalidate sessions. The staged current-release
+CI/CD workflow exposes a **Revoke incompatible sessions** checkbox, off by
+default. No operator script, manually chosen account, or additional workflow
+dispatch is needed. Before the explicit option can reach the deployed authority,
+the same workflow compares the current reviewed merged source and its exact
+first-parent baseline with the credential-free [MCP release compatibility job](../.github/workflows/mcp-release-compatibility.yml).
+The job captures synthetic actual discovery and emits a classified contract
+report, both revisions and a SHA-256 digest. Failure to produce exact report
+provenance refuses the opt-in path; it does not block normal deployment.
+
+After a successful deployment and its existing tier-specific verification, the
+reconciliation component independently checks the exact live release, discovery,
+effective client registry, application groups, signing reference and resource.
+It compares each stored refresh family's old grant and known client-credential
+binding with that effective policy. The public source-contract classification
+is linked to its private reconciliation receipt for traceability, **not** a
+decision to revoke any family: even a breaking source report cannot revoke a
+compatible grant; an unknown historical credential digest is not assumed
+incompatible. A previously verified older rollback binary may accept the optional v3 binding fingerprint but drop it when rotating the same session. The next forward release must treat that family's binding as Unknown and preserve it, not infer incompatibility or revoke the grant. This distinction matters when a release only changes runtime
+configuration or when different families were originally issued under different
+policy versions. Counts remain private; the hosted log records only outcome,
+source/attempt and digest. Short-lived access JWTs still expire naturally.
+
+Ordinary deploy, compatible tool/schema refresh, and individual customer
+reauthentication remain separate. Exact hosted TEST acceptance of the staged
+release controller and a real published same-plugin client-update rehearsal
+are required before claiming the new release procedure or client experience as
+verified. The currently active deployment workflow is not this staged design.
+
 ### OAuth maintenance
 
 If the confidential client secret is lost, generate a replacement and save
