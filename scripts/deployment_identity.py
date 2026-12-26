@@ -1,10 +1,14 @@
 """Project registered applications and optional MCP client policy, never individual billers."""
 import base64
 from contextlib import contextmanager
+from enum import Enum
+import errno
+import http.client
 import hashlib
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -12,6 +16,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib import request, error
+from typing import NamedTuple
 from uuid import UUID
 
 from release_custody import AzureCustody, create_manifest, write_receipt
@@ -286,7 +291,44 @@ def reconcile_authorization(env, settings):
     print("Verified the deployed Invoicing group, exchange and OAuth client settings.")
 
 
-def public_response(stage, path):
+class PublicResponseKind(Enum):
+    HTTP = "http"
+    UNAVAILABLE = "unavailable"
+    INVALID = "invalid"
+
+
+class PublicObservation(NamedTuple):
+    kind: PublicResponseKind
+    status: int | None = None
+    body: object = None
+
+
+def _strict_public_json(body):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("ambiguous public response")
+            result[key] = value
+        return result
+
+    def reject_nonstandard(_):
+        raise ValueError("nonstandard public response")
+
+    return json.loads(body, object_pairs_hook=unique, parse_constant=reject_nonstandard)
+
+
+def _transient_public_transport(failure):
+    reason = failure.reason if isinstance(failure, error.URLError) else failure
+    if isinstance(reason, socket.gaierror):
+        return reason.errno == socket.EAI_AGAIN
+    return isinstance(reason, (TimeoutError, ConnectionError)) or (
+        isinstance(reason, OSError) and reason.errno in {
+            errno.ETIMEDOUT, errno.ECONNRESET, errno.ECONNREFUSED,
+            errno.ECONNABORTED, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EPIPE})
+
+
+def _observe_public_response(stage, path, *, strict, timeout):
     """Only this tier's exact HTTPS origin; redirects cannot serve fence evidence."""
     class NoRedirect(request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -295,18 +337,50 @@ def public_response(stage, path):
     target = "https://" + HOSTS[stage] + path
     try:
         opener = request.build_opener(NoRedirect())
-        with opener.open(request.Request(target, headers={"Accept": "application/json", "Cache-Control": "no-cache"}), timeout=10) as response:
+        with opener.open(request.Request(target, headers={"Accept": "application/json", "Cache-Control": "no-cache"}), timeout=timeout) as response:
             if response.geturl() != target:
-                return None, None
+                return PublicObservation(PublicResponseKind.INVALID)
             body = response.read(4097)
             if len(body) > 4096:
-                return None, None
-            return response.status, json.loads(body)
+                return PublicObservation(PublicResponseKind.INVALID)
+            if strict and response.status == 200 and response.headers.get_content_type() != "application/json":
+                return PublicObservation(PublicResponseKind.INVALID)
+            parsed = _strict_public_json(body) if strict else json.loads(body)
+            if strict and not isinstance(parsed, dict):
+                return PublicObservation(PublicResponseKind.INVALID)
+            return PublicObservation(PublicResponseKind.HTTP, response.status, parsed)
     except error.HTTPError as response:
-        return (response.code, None) if response.geturl() == target else (None, None)
-    except (error.URLError, OSError, ValueError, TypeError):
-        return None, None
+        # The ordinary public_response contract historically returns the error
+        # status without interpreting the body. Strict callers also close it.
+        result = (PublicObservation(PublicResponseKind.HTTP, response.code)
+                  if response.geturl() == target else PublicObservation(PublicResponseKind.INVALID))
+        if strict:
+            response.close()
+        return result
+    except (error.URLError, OSError, ValueError, TypeError) as failure:
+        if not strict or _transient_public_transport(failure):
+            return PublicObservation(PublicResponseKind.UNAVAILABLE)
+        return PublicObservation(PublicResponseKind.INVALID)
+    except (http.client.HTTPException, RecursionError):
+        if not strict:
+            raise
+        return PublicObservation(PublicResponseKind.INVALID)
 
+
+def public_response(stage, path):
+    """Existing callers retain the original status/body or (None, None) contract."""
+    observed = _observe_public_response(stage, path, strict=False, timeout=10)
+    return observed.status, observed.body
+
+
+def strict_public_response(stage, path, *, timeout=10):
+    """Typed sanitized transport state for rollback only; no response body is logged.
+
+    timeout is the admitted per-socket timeout, not a whole-response wall clock.
+    The caller independently rejects observations completing past its deadline.
+    """
+    require("strict public observation timeout", type(timeout) in (int, float) and 0 < timeout <= 10)
+    return _observe_public_response(stage, path, strict=True, timeout=timeout)
 
 def deployed_identity(stage):
     status_code, status = public_response(stage, "/health")

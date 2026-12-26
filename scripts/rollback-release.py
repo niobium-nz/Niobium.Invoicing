@@ -105,7 +105,7 @@ def identity(manifest):
 class ReleaseObservation(Enum):
     TARGET_READY="target_ready"
     PREDECESSOR_READY="predecessor_ready"
-    UNAVAILABLE="unavailable_or_unparseable"
+    UNAVAILABLE="transport_unavailable"
     NOT_READY="not_ready"
     INVALID="invalid_health"
     UNEXPECTED="unexpected_release"
@@ -114,10 +114,6 @@ class ReleaseObservation(Enum):
 
 def classify_release_health(status,health,target,predecessor=None):
     """A fixed category only; never copy a health response into a receipt."""
-    if status is None:
-        # public_response deliberately drops transport errors and JSON bodies
-        # it cannot safely parse, so do not claim to distinguish those causes.
-        return ReleaseObservation.UNAVAILABLE
     if type(status) is not int:
         return ReleaseObservation.INVALID
     if status!=200:
@@ -149,9 +145,13 @@ def classify_release_health(status,health,target,predecessor=None):
     return category
 
 
-def observe_release(stage,target,predecessor=None):
-    status,health=delivery.public_response(stage,"/health")
-    return classify_release_health(status,health,target,predecessor)
+def observe_release(stage,target,predecessor=None,*,timeout=10):
+    observed=delivery.strict_public_response(stage,"/health",timeout=timeout)
+    if observed.kind is delivery.PublicResponseKind.UNAVAILABLE:
+        return ReleaseObservation.UNAVAILABLE
+    if observed.kind is not delivery.PublicResponseKind.HTTP:
+        return ReleaseObservation.INVALID
+    return classify_release_health(observed.status,observed.body,target,predecessor)
 
 
 def require_observed_release(stage,manifest):
@@ -166,13 +166,17 @@ def await_restored_release(stage,target,predecessor):
     Only the exact already selected predecessor or transient unavailable/not
     ready observations can reset the target readiness streak. An unrelated
     ready package, malformed ready response or incompatible contract refuses
-    immediately. No additional deployment, retry or setting operation.
+    immediately. The 600s deadline is a strict acceptance/admission budget;
+    each admitted public observation receives the smaller remaining socket
+    timeout, and any late return is rejected. urllib's socket timeout is not
+    a hard whole-response duration; the existing workflow job limit remains
+    the outer bound. No additional deployment, retry or setting operation.
     """
     deadline=time.monotonic()+600
     consecutive=0
     category=ReleaseObservation.UNAVAILABLE
-    while time.monotonic()<deadline:
-        category=observe_release(stage,target,predecessor)
+    while (remaining:=deadline-time.monotonic())>0:
+        category=observe_release(stage,target,predecessor,timeout=min(10,remaining))
         if category in (ReleaseObservation.INVALID,ReleaseObservation.UNEXPECTED,ReleaseObservation.CONTRACT_MISMATCH):
             raise custody.CustodyError(f"rollback target readiness refused ({category.value})")
         consecutive=consecutive+1 if category is ReleaseObservation.TARGET_READY else 0

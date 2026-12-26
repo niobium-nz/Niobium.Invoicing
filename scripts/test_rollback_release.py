@@ -1,12 +1,18 @@
 import importlib.util
+import errno
+import http.client
+import io
 import json
 import re
+import socket
+import ssl
 import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
+from urllib import error
 from zipfile import ZipFile
 import unittest
 
@@ -215,7 +221,10 @@ class RollbackContractTests(unittest.TestCase):
                         return json.dumps([dict(name=flag,value=values[flag])])
                     return json.dumps([dict(name=k,value=v) for k,v in values.items()])
                 configured=settings|{"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":f"rg-niobium-invoicing-{stage}","CUSTOM_DOMAIN_NAME":delivery.HOSTS[stage]}
-                with patch.object(delivery,"public_response",side_effect=public),patch.object(delivery,"app_settings_command",side_effect=appsettings):
+                with patch.object(delivery,"public_response",side_effect=public), \
+                     patch.object(delivery,"strict_public_response",side_effect=lambda tier,path,**kwargs:
+                         delivery.PublicObservation(delivery.PublicResponseKind.HTTP,*public(tier,path))), \
+                     patch.object(delivery,"app_settings_command",side_effect=appsettings):
                     if valid:
                         snapshot=module.compatible_configuration(configured,selected,other)
                         self.assertEqual(signed,snapshot["__signed_client__"])
@@ -364,10 +373,22 @@ class RestoredReadinessTests(unittest.TestCase):
 
     @staticmethod
     def ready(manifest,**updates):
-        return (200,{"status":"ready","commit":manifest.source,"releaseRun":str(manifest.run),
+        return module.delivery.PublicObservation(module.delivery.PublicResponseKind.HTTP,200,{"status":"ready","commit":manifest.source,"releaseRun":str(manifest.run),
                      "releaseAttempt":str(manifest.attempt),"releasePublisher":manifest.publisher,
                      "billeeWireVersion":manifest.wire,"privatePersistenceVersion":manifest.privatePersistence,
                      "mcpOAuthChallengeVersion":1}|updates)
+
+    @staticmethod
+    def http(status,body=None):
+        return module.delivery.PublicObservation(module.delivery.PublicResponseKind.HTTP,status,body)
+
+    @staticmethod
+    def unavailable():
+        return module.delivery.PublicObservation(module.delivery.PublicResponseKind.UNAVAILABLE)
+
+    @staticmethod
+    def invalid():
+        return module.delivery.PublicObservation(module.delivery.PublicResponseKind.INVALID)
 
     def fake_clock(self):
         elapsed=[0]
@@ -379,13 +400,13 @@ class RestoredReadinessTests(unittest.TestCase):
     def test_only_three_consecutive_target_ready_after_exact_predecessor_or_transient(self):
         target=self.ready(self.target)
         predecessor=self.ready(self.predecessor)
-        samples=[target,predecessor,target,(503,None),target,(None,None),target,target,target]
+        samples=[target,predecessor,target,self.http(503),target,self.unavailable(),target,target,target]
         clock,elapsed=self.fake_clock()
-        with patch.object(module,"time",clock),patch.object(module.delivery,"public_response",side_effect=samples) as observe:
+        with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",side_effect=samples) as observe:
             module.await_restored_release("test",self.target,self.predecessor)
         self.assertEqual(9,observe.call_count)
         self.assertEqual(40,elapsed[0])
-        self.assertTrue(all(call.args==("test","/health") for call in observe.call_args_list))
+        self.assertTrue(all(call.args==("test","/health") and call.kwargs=={"timeout":10} for call in observe.call_args_list))
 
     def test_wrong_identity_or_contract_is_immediate_refusal_not_retry(self):
         cases=(
@@ -395,24 +416,25 @@ class RestoredReadinessTests(unittest.TestCase):
             (self.ready(self.target,privatePersistenceVersion=True),"contract_mismatch"),
             (self.ready(self.predecessor,mcpOAuthChallengeVersion=2),"contract_mismatch"),
             (self.ready(self.target,releasePublisher="PRIVATE BODY"),"invalid_health"),
-            ((200,{"status":"ready"}),"invalid_health"),
-            ((200,{"status":"unexpected","commit":"PRIVATE BODY"}),"invalid_health"),
-            ((403,None),"invalid_health"),
-            ((302,None),"invalid_health"),
+            (self.http(200,{"status":"ready"}),"invalid_health"),
+            (self.http(200,{"status":"unexpected","commit":"PRIVATE BODY"}),"invalid_health"),
+            (self.http(403),"invalid_health"),
+            (self.http(302),"invalid_health"),
+            (self.invalid(),"invalid_health"),
         )
         for sample,category in cases:
             with self.subTest(category=category):
                 clock,_=self.fake_clock()
-                with patch.object(module,"time",clock),patch.object(module.delivery,"public_response",return_value=sample) as observe:
+                with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",return_value=sample) as observe:
                     with self.assertRaisesRegex(custody.CustodyError,("^"+re.escape(f"rollback target readiness refused ({category})")+"$")):
                         module.await_restored_release("test",self.target,self.predecessor)
-                observe.assert_called_once_with("test","/health")
+                observe.assert_called_once_with("test","/health",timeout=10)
                 clock.sleep.assert_not_called()
 
     def test_timeout_stops_even_if_never_ready_and_reports_fixed_category(self):
         clock,elapsed=self.fake_clock()
-        with patch.object(module,"time",clock),patch.object(module.delivery,"public_response",return_value=(None,None)) as observe:
-            with self.assertRaisesRegex(custody.CustodyError,"^rollback target stable readiness timed out \\(unavailable_or_unparseable\\)$"):
+        with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",return_value=self.unavailable()) as observe:
+            with self.assertRaisesRegex(custody.CustodyError,"^rollback target stable readiness timed out \\(transport_unavailable\\)$"):
                 module.await_restored_release("test",self.target,self.predecessor)
         self.assertEqual(600,elapsed[0])
         self.assertEqual(120,observe.call_count)
@@ -420,24 +442,136 @@ class RestoredReadinessTests(unittest.TestCase):
     def test_sample_completing_after_deadline_does_not_accept(self):
         clock,elapsed=self.fake_clock()
         target=self.ready(self.target)
-        def delayed(*args):
+        def delayed(*args,**kwargs):
             elapsed[0]+=200
             return target
-        with patch.object(module,"time",clock),patch.object(module.delivery,"public_response",side_effect=delayed):
+        with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",side_effect=delayed):
             with self.assertRaisesRegex(custody.CustodyError,"^rollback target stable readiness timed out \\(target_ready\\)$"):
                 module.await_restored_release("test",self.target,self.predecessor)
 
     def test_final_independent_read_never_accepts_predecessor_or_stale_contract(self):
         for sample,category in ((self.ready(self.predecessor),"unexpected_release"),
                                 (self.ready(self.target,privatePersistenceVersion=2),"contract_mismatch"),
-                                ((None,None),"unavailable_or_unparseable")):
-            with self.subTest(category=category),patch.object(module.delivery,"public_response",return_value=sample) as observe:
+                                (self.unavailable(),"transport_unavailable"),(self.invalid(),"invalid_health")):
+            with self.subTest(category=category),patch.object(module.delivery,"strict_public_response",return_value=sample) as observe:
                 with self.assertRaisesRegex(custody.CustodyError,("^"+re.escape(f"running package verification failed ({category})")+"$")):
                     module.require_observed_release("test",self.target)
-                observe.assert_called_once_with("test","/health")
-        with patch.object(module.delivery,"public_response",return_value=self.ready(self.target)) as observe:
+                observe.assert_called_once_with("test","/health",timeout=10)
+        with patch.object(module.delivery,"strict_public_response",return_value=self.ready(self.target)) as observe:
             module.require_observed_release("test",self.target)
-            observe.assert_called_once_with("test","/health")
+            observe.assert_called_once_with("test","/health",timeout=10)
+
+    def test_last_admitted_socket_timeout_uses_remaining_budget(self):
+        clock,elapsed=self.fake_clock()
+        seen=[]
+        def late_predecessor(*args,timeout):
+            seen.append(timeout)
+            if len(seen)==1:
+                elapsed[0]+=593
+            else:
+                elapsed[0]+=2
+            return self.ready(self.predecessor)
+        with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",side_effect=late_predecessor):
+            with self.assertRaisesRegex(custody.CustodyError,r"^rollback target stable readiness timed out \(predecessor_ready\)$"):
+                module.await_restored_release("test",self.target,self.predecessor)
+        self.assertEqual([10,2],seen)
+        self.assertEqual(600,elapsed[0])
+
+
+class PublicTransportObservationTests(unittest.TestCase):
+    # Actual shared parser and request boundary; wholly mocked opener.
+    def setUp(self):
+        self.delivery=module.delivery
+        self.url="https://"+self.delivery.HOSTS["test"]+"/health"
+
+    def response(self,body,*,url=None,status=200,content_type="application/json"):
+        response=MagicMock()
+        response.__enter__.return_value=response
+        response.geturl.return_value=url or self.url
+        response.status=status
+        response.read.return_value=body
+        response.headers.get_content_type.return_value=content_type
+        opener=Mock()
+        opener.open.return_value=response
+        return opener,response
+
+    def test_strict_http_success_exact_transport_and_bounded_read(self):
+        opener,response=self.response(b'{"status":"ready"}')
+        with patch.object(self.delivery.request,"build_opener",return_value=opener):
+            observed=self.delivery.strict_public_response("test","/health",timeout=2.5)
+        self.assertEqual(self.delivery.PublicObservation(self.delivery.PublicResponseKind.HTTP,200,{"status":"ready"}),observed)
+        response.read.assert_called_once_with(4097)
+        sent=opener.open.call_args.args[0]
+        self.assertEqual(self.url,sent.full_url)
+        self.assertEqual("application/json",sent.get_header("Accept"))
+        self.assertEqual("no-cache",sent.get_header("Cache-control"))
+        self.assertEqual({"timeout":2.5},opener.open.call_args.kwargs)
+
+    def test_malformed_success_and_off_origin_are_invalid_not_unavailable(self):
+        specimens=(
+            (b'{broken',{}),
+            (b'{"status":"ready","status":"ready"}',{}),
+            (b'{"a":{"k":1,"k":2}}',{}),
+            (b'{"commit":NaN}',{}),
+            (b'['*1600+b']'*1600,{}),
+            (b' '*4097,{}),
+            (b'{"status":"ready"}',{"url":"https://fictional.example.invalid/health"}),
+            (b'{"status":"ready"}',{"content_type":"text/html"}),
+        )
+        for body,options in specimens:
+            with self.subTest(options=options,bytes=len(body)):
+                opener,_=self.response(body,**options)
+                with patch.object(self.delivery.request,"build_opener",return_value=opener):
+                    observed=self.delivery.strict_public_response("test","/health")
+                self.assertEqual(self.delivery.PublicObservation(self.delivery.PublicResponseKind.INVALID),observed)
+        opener,_=self.response(b'null')
+        with patch.object(self.delivery.request,"build_opener",return_value=opener):
+            selected=Mock(source="a"*40,publisher="b"*40,run=1,attempt=1,wire=2,privatePersistence=1)
+            self.assertIs(module.ReleaseObservation.INVALID,module.observe_release("test",selected))
+
+    def test_only_classified_transient_transport_is_unavailable(self):
+        transient=(TimeoutError("private"),ConnectionResetError("private"),
+                   error.URLError(socket.gaierror(socket.EAI_AGAIN,"private")),
+                   error.URLError(OSError(errno.EHOSTUNREACH,"private")))
+        invalid=(error.URLError(ssl.SSLCertVerificationError("private")),
+                 error.URLError(socket.gaierror(socket.EAI_NONAME,"private")),
+                 error.URLError("unknown private failure"),
+                 http.client.IncompleteRead(b"private"), ValueError("private"))
+        for symptoms,kind in ((transient,self.delivery.PublicResponseKind.UNAVAILABLE),
+                              (invalid,self.delivery.PublicResponseKind.INVALID)):
+            for failure in symptoms:
+                with self.subTest(failure=type(failure).__name__):
+                    opener=Mock()
+                    opener.open.side_effect=failure
+                    with patch.object(self.delivery.request,"build_opener",return_value=opener):
+                        observed=self.delivery.strict_public_response("test","/health")
+                    self.assertEqual(self.delivery.PublicObservation(kind),observed)
+
+    def test_exact_http_error_keeps_status_without_reading_body(self):
+        for url,kind,status in ((self.url,self.delivery.PublicResponseKind.HTTP,503),
+                                ("https://fictional.example.invalid/health",self.delivery.PublicResponseKind.INVALID,None)):
+            payload=io.BytesIO(b"private")
+            opener=Mock()
+            opener.open.side_effect=error.HTTPError(url,503,"private",{},payload)
+            with patch.object(self.delivery.request,"build_opener",return_value=opener):
+                observed=self.delivery.strict_public_response("test","/health")
+            self.assertEqual(self.delivery.PublicObservation(kind,status),observed)
+            self.assertTrue(payload.closed)
+
+    def test_legacy_public_response_remains_compatible(self):
+        for body,options,expected in ((b'{"a":1,"a":2}',{},(200,{"a":2})),
+                                      (b'{broken',{},(None,None)),
+                                      (b' '*4097,{},(None,None)),
+                                      (b'{}',{"url":"https://fictional.example.invalid/health"},(None,None))):
+            opener,_=self.response(body,**options)
+            with patch.object(self.delivery.request,"build_opener",return_value=opener):
+                self.assertEqual(expected,self.delivery.public_response("test","/health"))
+            self.assertEqual({"timeout":10},opener.open.call_args.kwargs)
+        with patch.object(self.delivery.request,"build_opener") as opener:
+            for timeout in (0,11,True):
+                with self.assertRaises(SystemExit):
+                    self.delivery.strict_public_response("test","/health",timeout=timeout)
+            opener.assert_not_called()
 
 
 if __name__=="__main__":
