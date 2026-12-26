@@ -107,6 +107,20 @@ new bytes as data in a separate PR. The main controller can then verify the
 exact replacement against its immutable predecessor. After activation,
 retire the one-time allowance and verify equality with main.
 
+The release custody classifier is also a protected pipeline component. When a
+new application descriptor uses a new codec, retain the existing default
+refusal until its exact classifier successor has passed this preparation
+process. For the typed registered-application-owned Billee command (#164),
+credential-free tests compare the old and staged canonical contract on the
+existing schema, prove the new request-only descriptor classification, and
+reject unsupported methods, authority, model direction and serializer options.
+Preparation adds neither the product endpoints nor an active classifier. Only
+a later separate reviewed activation may install the exact staged blob and
+remove its one-use manifest; only subsequent reviewed product work may publish
+the new application descriptor. Never represent a new command as an existing
+query merely to pass custody checks. Application config and migration remain
+separate from these preparation/activation steps.
+
 #### Review and activate the MCP workflow publisher pair
 
 The reviewed staging PR kept the exact blobs from publisher proposal
