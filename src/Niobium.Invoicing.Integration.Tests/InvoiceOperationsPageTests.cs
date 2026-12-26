@@ -13,6 +13,7 @@ using Microsoft.IdentityModel.Tokens;
 using Moq;
 using Niobium.Identity;
 using Niobium.Invoicing.Server;
+using Niobium.Invoicing.Operations;
 using Niobium.Platform.Identity;
 
 namespace Niobium.Invoicing.Integration.Tests;
@@ -55,13 +56,13 @@ public sealed class InvoiceOperationsPageTests
         return context.Request;
     }
     private static InvoiceOperationsPage Page(IHttpClientFactory factory, IConfiguration? configuration = null,
-        InvoiceIdentityOptions? bindings = null, IdentityServiceOptions? shared = null)
+        InvoiceIdentityOptions? bindings = null, IdentityServiceOptions? shared = null, bool administrationEnabled = false)
     {
         var identity = Microsoft.Extensions.Options.Options.Create(shared ?? SharedSettings());
         return new(configuration ?? Configuration(), Microsoft.Extensions.Options.Options.Create(bindings ?? InvoiceSettings()),
-            identity, factory, new PrincipalParser(identity));
+            identity, factory, new PrincipalParser(identity), new InvoiceOperatorAdministrationMode(administrationEnabled));
     }
-    private static string Bearer(bool role = true, Guid? group = null)
+    private static string Bearer(bool role = true, Guid? group = null, bool admin = false)
     {
         IdentityServiceOptions settings = SharedSettings();
         Guid bound = group ?? App;
@@ -69,10 +70,10 @@ public sealed class InvoiceOperationsPageTests
         [
             new(ClaimTypes.Sid, Operator.ToString("D")),
             new(ClaimTypes.GroupSid, bound.ToString("D")),
-            new(ClaimTypes.Role, role ? InvoiceOperationsEntitlementDescriptor.Role : "User"),
+            new(ClaimTypes.Role, admin ? InvoiceOperationsRoles.Admin : role ? InvoiceOperationsEntitlementDescriptor.Role : "User"),
             new(Niobium.Identity.Constants.ApplicationExchangeResourceClaim, Resource)
         ];
-        if (role)
+        if (role && !admin)
             claims.Add(new(InvoiceOperationsEntitlementDescriptor.ClaimType(bound), "READ"));
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {
@@ -282,6 +283,69 @@ public sealed class InvoiceOperationsPageTests
         configuration = Configuration();
         configuration["InvoiceOperations:PublicClientId"] = Client;
         Assert.IsInstanceOfType<JsonResult>(Page(transport.Object, configuration, shared: ambiguous).InvoiceOperationsPageConfiguration(context.Request));
+        transport.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public async Task Administration_session_requires_separate_role_and_does_not_imply_read_only_incident_access(
+        bool read, bool admin)
+    {
+        int calls = 0;
+        string bearer = Bearer(read, admin: admin);
+        InvoiceOperationsPage page = Page(Factory(_ =>
+        {
+            if (++calls % 2 == 1)
+            {
+                HttpResponseMessage assertion = new(HttpStatusCode.OK);
+                assertion.Headers.TryAddWithoutValidation("Authorization", "Bearer " + Assertion);
+                return Task.FromResult(assertion);
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new
+                {
+                    access_token = bearer,
+                    token_type = "Bearer",
+                    issued_token_type = "urn:ietf:params:oauth:token-type:access_token",
+                    expires_in = 600
+                })
+            });
+        }), administrationEnabled: true);
+        var input = new OperationsVerification(App, Email, Challenge, Code);
+        IActionResult adminSession = await page.InvoiceEntitlementsPageSession(Request(input), default);
+        IActionResult incidentSession = await page.InvoiceOperationsPageSession(Request(input), default);
+        if (admin)
+            Assert.IsInstanceOfType<JsonResult>(adminSession);
+        else
+            Assert.AreEqual(403, ((StatusCodeResult)adminSession).StatusCode);
+        if (read)
+            Assert.IsInstanceOfType<JsonResult>(incidentSession);
+        else
+            Assert.AreEqual(403, ((StatusCodeResult)incidentSession).StatusCode);
+        Assert.AreEqual(4, calls);
+        var context = new DefaultHttpContext();
+        ContentResult html = (ContentResult)page.InvoiceEntitlementsPageHtml(context.Request);
+        StringAssert.Contains(html.Content, "Operator access");
+        StringAssert.Contains(html.Content, "/operations/page.js");
+        StringAssert.Contains(html.Content, "id=\"entitlement-admin\"");
+        Assert.IsFalse(html.Content!.Contains("https://", StringComparison.Ordinal));
+        Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
+        StringAssert.Contains(context.Response.Headers["Content-Security-Policy"].ToString(), "form-action 'none'");
+    }
+
+    [TestMethod]
+    public async Task Disabled_administration_page_and_session_never_exchange_credentials()
+    {
+        Mock<IHttpClientFactory> transport = new(MockBehavior.Strict);
+        InvoiceOperationsPage page = Page(transport.Object);
+        var context = new DefaultHttpContext();
+        Assert.IsInstanceOfType<NotFoundResult>(page.InvoiceEntitlementsPageHtml(context.Request));
+        Assert.AreEqual("no-store", context.Response.Headers.CacheControl.ToString());
+        Assert.IsInstanceOfType<NotFoundResult>(await page.InvoiceEntitlementsPageSession(
+            Request(new OperationsVerification(App, Email, Challenge, Code)), default));
         transport.VerifyNoOtherCalls();
     }
 }

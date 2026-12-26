@@ -20,6 +20,7 @@
     <EmbeddedResource Include="OperationsPage/index.html" LogicalName="Niobium.Invoicing.OperationsPage.html" />
     <EmbeddedResource Include="OperationsPage/page.js" LogicalName="Niobium.Invoicing.OperationsPage.js" />
     <EmbeddedResource Include="OperationsPage/page.css" LogicalName="Niobium.Invoicing.OperationsPage.css" />
+    <EmbeddedResource Include="EntitlementsPage/index.html" LogicalName="Niobium.Invoicing.EntitlementsPage.html" />
     <EmbeddedResource Include="profile-environments.json" LogicalName="Niobium.Invoicing.ProfileEnvironments" />
     <!-- Normal credential-free packaging generates this compiled contract evidence.
          The old active publisher remains usable during the reviewed preparation. -->

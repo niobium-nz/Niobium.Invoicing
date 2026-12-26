@@ -9,11 +9,14 @@ using Azure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Azure.Functions.Worker;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
 using Niobium.Identity;
+using Niobium.Invoicing.Authentication;
+using Niobium.Platform.Identity;
 using Niobium.Invoicing.Operations;
 using OpenTelemetry;
 
@@ -25,7 +28,7 @@ namespace Niobium.Invoicing.Server;
 /// </summary>
 public sealed class InvoiceOperationsEntitlementDescriptor : IEntitlementDescriptor
 {
-    public const string Role = "INVOICING.OPERATIONS.READ";
+    public const string Role = InvoiceOperationsRoles.Read;
     internal const string Resource = "invoicing-operations";
     internal const string Permission = "READ";
 
@@ -66,6 +69,13 @@ internal static class InvoiceApplicationAuthorization
 
 internal static class InvoiceOperationsAuthorization
 {
+    internal static int IdentifyApplicationActor(ClaimsPrincipal principal, InvoiceIdentityOptions configured, out EntitlementProvisioningActor? actor)
+    {
+        int status = InvoiceApplicationAuthorization.Resolve(principal, configured, out Guid subject, out Guid group);
+        actor = status == StatusCodes.Status200OK ? new EntitlementProvisioningActor(group, subject) : null;
+        return status;
+    }
+
     internal static int Authorize(ClaimsPrincipal principal, InvoiceIdentityOptions configured, out Guid group)
     {
         group = Guid.Empty;
@@ -84,17 +94,40 @@ internal static class InvoiceOperationsAuthorization
     }
 }
 
+/// <summary>Immutable per-host optional operator administration; read-only operations are independent.</summary>
+public sealed record InvoiceOperatorAdministrationMode(bool Enabled)
+{
+    public const string ConfigurationKey = "InvoiceOperations:OperatorAdministrationEnabled";
+
+    internal static InvoiceOperatorAdministrationMode Read(IConfiguration? configuration)
+    {
+        string? raw = configuration?[ConfigurationKey];
+        if (raw == null || String.Equals(raw, "false", StringComparison.OrdinalIgnoreCase))
+            return new(false);
+        if (String.Equals(raw, "true", StringComparison.OrdinalIgnoreCase))
+            return new(true);
+        throw new InvalidOperationException("Invalid operator administration configuration.");
+    }
+}
+
 public static class InvoiceOperationsComposition
 {
     private sealed class OperationsRegistration
     {
     }
 
-    public static IServiceCollection AddInvoiceOperations(this IServiceCollection services)
+    public static IServiceCollection AddInvoiceOperations(this IServiceCollection services, IConfiguration? configuration = null)
     {
+        InvoiceOperatorAdministrationMode mode = InvoiceOperatorAdministrationMode.Read(configuration);
         if (!services.TryBeginModuleRegistration<OperationsRegistration>())
+        {
+            var previous = services.SingleOrDefault(item => item.ServiceType == typeof(InvoiceOperatorAdministrationMode))?.ImplementationInstance;
+            if (previous is not InvoiceOperatorAdministrationMode registered || registered != mode)
+                throw new InvalidOperationException("Conflicting operator administration composition.");
             return services;
+        }
 
+        services.AddSingleton(mode);
         services.TryAddTransient<IInvoiceIncidentReader, InvoiceIncidentReader>();
         services.AddHttpClient(InvoiceOperationsPage.HttpClientName, client =>
         {
@@ -102,6 +135,13 @@ public static class InvoiceOperationsComposition
             client.MaxResponseContentBufferSize = 65536;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         services.TryAddEnumerable(ServiceDescriptor.Transient<IEntitlementDescriptor, InvoiceOperationsEntitlementDescriptor>());
+        if (mode.Enabled)
+        {
+            services.AddTransient<IEntitlementProvisioningPolicy>(provider => new InvoiceOperationsRolePolicy(
+                provider.GetRequiredService<ICurrentActorStoredRoleMembership>(), provider.GetRequiredService<IRepository<BillerHome>>(),
+                provider.GetRequiredService<IBillingProfiles>(), provider.GetRequiredService<IOptions<InvoiceIdentityOptions>>().Value.Applications));
+            services.AddEntitlementProvisioning([InvoiceOperationsRoles.Read], [InvoiceOperationsRoles.Admin]);
+        }
         return services;
     }
 }

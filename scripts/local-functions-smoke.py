@@ -27,6 +27,8 @@ HTTP_FUNCTIONS = (
     "DeploymentInfo", "GetHTMLInvoice", "NewInvoice", "DebugInvoice",
     "RegisterBiller", "InvoiceMcp", "InvoiceMcpProtectedResource", "InvoiceMcpOAuthAuthorizationServer", "Auth", "RSAS",
     "QueryOwnedBillees", "LookupOwnedBillee", "QueryOwnedInvoices", "LookupOwnedInvoice",
+    "InvoiceOperationsPageHtml", "InvoiceEntitlementsPageHtml", "InvoiceEntitlementsPageSession",
+    "ReadInvoiceOperatorEntitlement", "ChangeInvoiceOperatorEntitlement", "ReconcileInvoiceOperatorEntitlement",
 )
 termination_signal = None
 
@@ -51,11 +53,11 @@ def local_ports(count):
 
 
 @contextmanager
-def run_process(command, directory, settings, log_name):
+def run_process(command, directory, settings, log_name, working_directory=None):
     check_for_termination()
     with (directory / log_name).open("wb") as log:
         process = subprocess.Popen(
-            command, cwd=directory, env=settings, stdin=subprocess.DEVNULL,
+            command, cwd=working_directory or directory, env=settings, stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
         )
         try:
@@ -231,6 +233,26 @@ def verify_http(port, signing_key, applications):
             if bearer == application and headers.get("cache-control") != "no-store":
                 raise RuntimeError("Owned query invalid-input response must not be cached.")
 
+    # The new operator-administration capability is absent/false by default
+    # in this ordinary credential-free host. Even a synthetic administrator
+    # application bearer must not reach its shared provisioning service.
+    # The existing READ-only operations HTML remains available independently.
+    expect_status("Existing operations page in default configuration", 200,
+                  request(port, "GET", "/operations"))
+    admin = token(signing_key, biller, applications[0], "INVOICING.OPERATIONS.ADMIN",
+                  application_resource=application_resource)
+    for method, route, payload, bearer in (
+        ("GET", "/operations/entitlements", None, None),
+        ("POST", "/operations/entitlements/session", {}, None),
+        ("POST", "/operations/entitlements/read", {}, admin),
+        ("POST", "/operations/entitlements/change", {}, admin),
+        ("POST", "/operations/entitlements/reconcile", {}, admin),
+    ):
+        headers, _ = expect_status(f"Default-disabled operator administration {method} {route}", 404,
+                                   request(port, method, route, payload, bearer))
+        if headers.get("cache-control") != "no-store":
+            raise RuntimeError("Disabled operator administration must refuse without caching.")
+
     tools_list = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     headers, _ = expect_status("MCP without a bearer", 401, request(port, "POST", "/mcp", tools_list))
     if headers.get("www-authenticate") != "Bearer":
@@ -343,6 +365,76 @@ def smoke(root, func, azurite, expected_commit):
             verify_registration(host_port, root, key.stdout, applications)
 
 
+def verify_operator_storage_fixture(root, azurite):
+    """Run the actual shared role/receipt integration against a disposable default Azurite account."""
+    root.mkdir()
+    blob_port, queue_port, table_port = local_ports(3)
+    environment = {name: os.environ[name] for name in ("PATH", "DOTNET_ROOT", "DOTNET_ROOT_X64", "NUGET_PACKAGES")
+                   if name in os.environ}
+    environment.update({
+        "LANG": "C.UTF-8",
+        "DOTNET_CLI_HOME": str(root / "dotnet"),
+        "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        "DOTNET_GENERATE_ASPNET_CERTIFICATE": "false",
+        # This is the fixture's explicit local emulator boundary, never a host setting.
+        "NIOBIUM_INVOICING_TEST_TABLE_ENDPOINT": f"http://127.0.0.1:{table_port}/devstoreaccount1",
+    })
+    public_config = root / "NuGet.Config"
+    public_config.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<configuration><packageSources><clear />'
+        '<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />'
+        '</packageSources><fallbackPackageFolders><clear /></fallbackPackageFolders></configuration>',
+        encoding="utf-8")
+    project = Path(__file__).resolve().parents[1] / "src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj"
+    test_name = ("Niobium.Invoicing.Integration.Tests.StorageFlowTests."
+                 "Operator_authority_uses_actual_shared_storage_policy_and_fresh_exchange_receipt")
+    dotnet = shutil.which("dotnet")
+    if dotnet is None:
+        raise RuntimeError("Pinned .NET diagnostic tool is unavailable.")
+
+    def checked(command, log_name):
+        # The repository's global.json selects Microsoft.Testing.Platform.
+        # Use that actual source root as cwd, keeping the fixture/emulator and logs private.
+        with run_process(command, root, environment, log_name, working_directory=project.parents[2]) as process:
+            deadline = time.monotonic() + 240
+            while process.poll() is None and time.monotonic() < deadline:
+                check_for_termination()
+                time.sleep(0.25)
+            check_for_termination()
+            if process.poll() != 0:
+                # Print bounded source/test status only (never fixture credentials or raw messages).
+                output = re.sub(r"\x1b\[[0-9;]*m", "", (root / log_name).read_text(encoding="utf-8", errors="replace"))
+                for line in output.splitlines():
+                    match = re.search(r"\b(?:error (?:CS|NU|MSB)\d+|MSBUILD : error|Unknown switch|Assertion failed|Test run summary: (?:Failed!|Passed!)|(?:total|failed|succeeded|skipped):\s*\d+)\b", line)
+                    if match:
+                        print("Local fixture diagnostic:", match.group())
+                    if re.search(r"\bat Niobium\.Invoicing\.Integration\.Tests\.", line):
+                        print("Local fixture stack:", line.split(" in ")[0].strip()[:180])
+                raise RuntimeError(f"Local operator storage fixture {log_name} failed or timed out.")
+        return (root / log_name).read_text(encoding="utf-8", errors="replace")
+
+    # No AZURITE_ACCOUNTS override, cloud credential, or real service endpoint:
+    # the published development account matches StorageFlowTests' own guard.
+    emulator = [azurite, "--location", str(root / "azurite"), "--disableTelemetry",
+                "--blobHost", "127.0.0.1", "--blobPort", str(blob_port),
+                "--queueHost", "127.0.0.1", "--queuePort", str(queue_port),
+                "--tableHost", "127.0.0.1", "--tablePort", str(table_port)]
+    with run_process(emulator, root, environment, "role-azurite.log") as storage:
+        wait_for_start(storage, lambda: all(listening(port) for port in (blob_port, queue_port, table_port)),
+                       "Role fixture Azurite")
+        checked([dotnet, "restore", str(project), "--configfile", str(public_config)], "role-restore.log")
+        result = checked([dotnet, "test", "--project", str(project), "--configuration", "Release",
+                          "--no-restore", "--filter", "FullyQualifiedName=" + test_name], "role-test.log")
+        # Require actual execution of exactly one fixture, not a filtered-out or inconclusive proof.
+        result = re.sub(r"\x1b\[[0-9;]*m", "", result)
+        counts = {name: re.findall(rf"(?m)^\s*{name}:\s*(\d+)\s*$", result)
+                  for name in ("total", "failed", "succeeded", "skipped")}
+        if counts != {"total":["1"], "failed":["0"], "succeeded":["1"], "skipped":["0"]}:
+            raise RuntimeError("The actual local operator storage fixture did not execute one successful case.")
+        print("Actual local shared operator storage/role/receipt integration: 1/1, no failures or skips.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("commit", help="full commit SHA of the Release build")
@@ -354,6 +446,7 @@ def main():
         parser.error("Put Azure Functions Core Tools, Azurite and OpenSSL on PATH.")
     with TemporaryDirectory(prefix="invoicing-local-smoke-") as temporary:
         smoke(Path(temporary), func, azurite, args.commit)
+        verify_operator_storage_fixture(Path(temporary) / "operator-storage", azurite)
     check_for_termination()
 
 

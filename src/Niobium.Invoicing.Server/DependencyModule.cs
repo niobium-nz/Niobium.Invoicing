@@ -67,7 +67,7 @@ namespace Niobium.Invoicing.Server
             builder.AddCore();
             builder.Services.AddInvoiceMcp();
             builder.Services.AddInvoiceQueueTelemetry(builder.Configuration);
-            builder.Services.AddInvoiceOperations();
+            builder.Services.AddInvoiceOperations(builder.Configuration);
             RegisterResourceAuthorityAndNotification(builder);
             return builder;
         }
