@@ -35,7 +35,7 @@ function fixture(options={}) {
         return {data:{type:"file",sha:state.badStaged?"d".repeat(40):staged.sha}};
       }
       const replacement=state.replacements.find(x=>x.path===path);
-      const hash=ref===feature&&replacement&&!state.ordinary?replacement.sha:state.base[path];
+      const hash=ref===feature&&path===state.tamperedProof?'f'.repeat(40):ref===feature&&replacement&&!state.ordinary?replacement.sha:state.base[path];
       return {data:{type:"file",sha:hash}};
     },
     compareCommits:async()=>({data:{status:"ahead",files:state.files}}),
@@ -181,6 +181,15 @@ test("subsequent dedicated preparation branch requires exact package proof even 
   assert.equal(f.state.packageReads,1);
   f.state.packageRun.conclusion="failure";
   await assert.rejects(preflightFeaturePush(f),/Exact package-only proof failed/);
+});
+test("changed unreviewed package verifier or workflow refuses ordinary preparation despite successful named package jobs",async()=>{
+  for(const tamperedProof of [".github/workflows/release-package-only-contract.yml","scripts/verify-release-package-only.py"]){
+    const f=fixture({ordinary:true,noManifest:true,tamperedProof});
+    assert.equal(f.state.packageRun.conclusion,"success");
+    await assert.rejects(preflightFeaturePush(f),/Untrusted pipeline definition/);
+    await assert.rejects(currentTestedRun(f.github,owner,repo,feature,main,123),/Untrusted pipeline definition/);
+    assert.equal(f.state.packageReads,0,"do not trust matching successful job labels before immutable source proof");
+  }
 });
 test("current certification and native merge gate recheck latest package proof, historic evidence stays readable",async()=>{
   const f=fixture();

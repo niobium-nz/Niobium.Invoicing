@@ -340,8 +340,12 @@ and [published MCP configuration update](https://developers.openai.com/plugins/d
 
 Ordinary compatible releases do not invalidate sessions. The staged current-release
 CI/CD workflow exposes a **Revoke incompatible sessions** checkbox, off by
-default. No operator script, manually chosen account, or additional workflow
-dispatch is needed. Before the explicit option can reach the deployed authority,
+default. The optional destructive selector is currently unavailable because the
+workflow has no supported trusted proof of external ChatGPT reconnect/renewal for
+the exact intended same-tier registration and OAuth policy. Selecting it fails
+before deployment or session mutation; ordinary manual deployment works without
+it. The goal is a single CI/CD selection, not an operator script or manual grant
+selection. Before the explicit option can eventually reach the deployed authority,
 the same workflow compares the current reviewed merged source and its exact
 first-parent baseline with the credential-free [MCP release compatibility job](../.github/workflows/mcp-release-compatibility.yml).
 The job captures synthetic actual discovery and emits a classified contract
@@ -351,7 +355,16 @@ provenance refuses the opt-in path; it does not block normal deployment.
 After a successful deployment and its existing tier-specific verification, the
 reconciliation component independently checks the exact live release, discovery,
 effective client registry, application groups, signing reference and resource.
-It compares each stored refresh family's old grant and known client-credential
+This is server evidence, not proof that an external existing/replacement client
+can request the new registration. A trusted same-tier representative-client
+acceptance bound to its precise intended registration/policy is required before
+revocation; #134 stays open pending this qualification. Source-only #135 and a
+healthy server cannot substitute for it. A future admitted operation must write
+and independently read back a new immutable private intent using exact source,
+run/attempt and client-proof provenance before changing any family. A prior
+intent or unreadable/unwritable destination cannot admit another attempt. The
+outcome is kept separately; intent without a verified terminal outcome is
+indeterminate, never success or proof of zero changes. It compares each stored refresh family's old grant and known client-credential
 binding with that effective policy. The public source-contract classification
 is linked to its private reconciliation receipt for traceability, **not** a
 decision to revoke any family: even a breaking source report cannot revoke a

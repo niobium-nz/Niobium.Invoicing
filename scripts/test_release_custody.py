@@ -150,6 +150,13 @@ class ReleaseCustodyTests(unittest.TestCase):
                     return subprocess.CompletedProcess(command,0,b"{}")
                 self.fail("unexpected Azure operation")
             custody=c.AzureCustody("test",env(),run=run)
+            intent_path=Path(root)/"intent.json";intent_path.write_bytes(b'{"status":"intent"}')
+            intent_name="synthetic/intent.json"
+            intent_digest=c.sha_file(intent_path)
+            custody.create_once(intent_name,intent_path,intent_path.stat().st_size,intent_digest,"application/json")
+            with self.assertRaisesRegex(c.CustodyError,"operation failed"):
+                custody.create_once(intent_name,intent_path,intent_path.stat().st_size,intent_digest,"application/json")
+            self.assertEqual(blobs.pop(intent_name),intent_path.read_bytes())
             custody.retain(saved,path)
             custody.retain(saved,path)
             self.assertEqual({saved.blob,saved.manifest_blob},blobs.keys())

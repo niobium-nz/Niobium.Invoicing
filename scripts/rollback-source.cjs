@@ -48,8 +48,8 @@ async function mergedProof(github,repo,sha,main) {
    github.rest.repos.getCommit({...repo,ref:pr.head.sha}),
    github.paginate(github.rest.pulls.listReviews,{...repo,pull_number:pr.number,per_page:100}),
  ]);
- if(merged.data.commit.tree.sha!==head.data.commit.tree.sha||!approvedHead(reviews,pr.head.sha))
-    throw new Error("The previous release does not match its independently approved exact tree.");
+ if(merged.data.commit.tree.sha!==head.data.commit.tree.sha||!approvedHead(reviews,pr.head.sha,pr.user))
+    throw new Error("The previous release does not match its independently 5he11-approved exact tree.");
  return {merge:pr.merge_commit_sha,head:pr.head.sha};
 }
 

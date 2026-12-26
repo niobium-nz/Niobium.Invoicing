@@ -8,19 +8,21 @@
     "scripts/report-storage-recovery.py": "20b2714270420a13eab9ecb35063dedb73ebbe9e",
     "scripts/deployment_identity.py": "5e386aa2774f00996f5cb889a364f8b80d0cfa76",
     "scripts/test-publisher.cjs": "73f64043e639b286f1f45de8bd2da93437044ea0",
-    "scripts/test-promotion.cjs": "a55a810cacfbc6d82b6e928478c5a8da118a9e50",
+    "scripts/test-promotion.cjs": "536606f9d649b44c5142cdf2748519b82f054b52",
     "scripts/reviewed-pipeline-activation.cjs": "a7a14b90febc9b66f3e974aadbf7fec3a0e9fc0e",
-    "scripts/release_custody.py": "3d356c1a46220d0e6aa47e74e9b811b2053fde29",
+    "scripts/release_custody.py": "bf66829e077bd13221767cc12fd9e75dc7289fa0",
     "scripts/release-package-metadata.cs": "404f0ff59f2fd5e05dccef583f9ea9923f2687ee",
     "scripts/read-only-fixture.py": "c930b0bc19b4bc103283aba97c79cb1463ca0e42",
-    "scripts/oauth-release-reconciliation.py": "e07a5d65a1ee2e3bdfbeee0fd544a7a797323b3c",
-    "scripts/reviewed-manual-release.cjs": "29369e83ee80547f17dd43032d05fc61d3b9d5eb"
+    "scripts/oauth-release-reconciliation.py": "2adf1fe7bdc3a7a7ec8bbcf01d8a0eee703a1fd7",
+    "scripts/reviewed-manual-release.cjs": "cae506bc4a59905827da492def2358aa044e60ba",
+    ".github/workflows/release-package-only-contract.yml": "d093fc7be2abb96dd08d116c374df184af4568f8",
+    "scripts/verify-release-package-only.py": "a4e24b461a7466170296b4f5f912ba3e0b264ddd"
   },
   "replacements": [
     {
       "path": ".github/workflows/azure-deploy.yml",
       "staged": ".github/reviewed-pipelines/azure-deploy.yml",
-      "sha": "ef323256736cf334760af81095fff8b4929bc44d"
+      "sha": "c5c7cdc56c5614a45b5b232a804d79bf0cf76561"
     },
     {
       "path": "scripts/deployment_identity.py",

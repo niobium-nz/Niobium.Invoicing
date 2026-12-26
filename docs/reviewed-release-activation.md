@@ -44,7 +44,11 @@ is tested in GitHub Actions; partial staging, missing manifest and stale
 protected blob identities fail. The credential-free package-only workflow
 also runs automatically on every exact release-controller candidate push;
 reviewers verify its exact-head result during this first preparation because
-the predecessor remains active.
+the predecessor remains active. The updated immutable `PIPELINE_FILES`
+registry includes both the credential-free package workflow and the actual
+package-only proof program; subsequent ordinary preparations must match these
+reviewed bytes, or use the exact reviewed staged replacement mechanism. Matching
+successful job/step labels cannot substitute for immutable source provenance.
 The existing active publisher certifies the preparation with its normal
 candidate and independent pinned-main TEST tests; obtain real independent
 approval and a successful active native TEST deployment and merge normally.

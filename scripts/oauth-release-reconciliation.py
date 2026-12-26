@@ -194,9 +194,35 @@ def source_compatibility(env,operation):
     return dict(classification=classification,reportSha256=digest,baseline=baseline,source=source)
 
 
-def private_receipt(custody,receipt,coordinates,compatibility=None):
+def require_verified_client_reconnect(env):
+    # No supported current trusted workflow evidence binds the external
+    # ChatGPT registration to this exact released tier/configuration and
+    # proves reconnect/renewal. Server health or repository metadata cannot
+    # establish it. Do not treat an operator input/env flag as proof.
+    raise SystemExit("Reconnect readiness unverified; incompatible-session invalidation is unavailable and no families were modified. Use the ordinary deployment option.")
+
+
+def private_intent(custody,stage,coordinates,compatibility,client_proof):
+    source,run_id,attempt,operation=coordinates
+    require("verified representative client evidence",isinstance(client_proof,str) and re.fullmatch("[a-f0-9]{64}",client_proof))
+    intent=dict(stage=stage,operation=operation,status="intent",source=source,
+                run=run_id,attempt=attempt,sourceCompatibility=compatibility,
+                representativeClientProofSha256=client_proof)
+    raw=(json.dumps(intent,sort_keys=True,separators=(",",":"))+"\n").encode()
+    digest=hashlib.sha256(raw).hexdigest()
+    name=f"oauth-reconciliation/{source}/{run_id}-{attempt}-{operation}-intent.json"
+    with tempfile.TemporaryDirectory() as directory:
+        path=Path(directory)/"intent.json"
+        path.write_bytes(raw)
+        custody.create_once(name,path,len(raw),digest,"application/json")
+    return digest
+
+
+def private_receipt(custody,receipt,coordinates,compatibility=None,intent_digest=None):
     source,run_id,attempt,operation=coordinates
     private=receipt if compatibility is None else receipt|{"sourceCompatibility":compatibility}
+    if intent_digest is not None:
+        private=private|{"intentSha256":intent_digest}
     raw=(json.dumps(private,sort_keys=True,separators=(",",":"))+"\n").encode()
     digest=hashlib.sha256(raw).hexdigest()
     # The repository is public. Customer session counts stay in the private
@@ -210,6 +236,8 @@ def private_receipt(custody,receipt,coordinates,compatibility=None):
                 source=source,run=run_id,attempt=attempt,receiptSha256=digest)
     if compatibility is not None:
         public["sourceCompatibility"]=compatibility
+    if intent_digest is not None:
+        public["intentSha256"]=intent_digest
     return public
 
 
@@ -219,29 +247,42 @@ def run(env,operation):
     # fallback to revoke on a routine deployment or failed compatibility check.
     require("explicit incompatible-session selection",operation!="revoke" or env.get("RECONCILE_INCOMPATIBLE_SESSIONS")=="true")
     compatibility=source_compatibility(env,operation)
+    client_proof=require_verified_client_reconnect(env) if operation=="revoke" else None
     policy=prepare_policy(env)
     coordinates=receipt_coordinates(env,operation)
+    intent_digest=None
     try:
         custody=AzureCustody(policy["stage"],env)
-        # Prove the private result boundary before an irreversible revocation.
         custody.private_container()
+        if operation=="revoke":
+            # Require the fresh write AND independent byte readback, not
+            # merely a readable private destination or a repeat of an intent.
+            intent_digest=private_intent(custody,policy["stage"],coordinates,compatibility,client_proof)
     except CustodyError:
-        raise SystemExit("Private reconciliation receipt destination is unavailable; no session operation started.") from None
+        raise SystemExit("Private reconciliation intent destination is unavailable or already reserved; no session operation started.") from None
+    interrupted=False
     try:
         result=subprocess.run(["dotnet","run","--project",PROJECT,"--configuration","Release","--no-build","--no-restore","--",operation],
                               input=json.dumps(policy).encode(),env=child_environment(env),capture_output=True,timeout=660)
         receipt=sanitized_receipt(result.stdout,policy["stage"],operation)
-        try:
-            public=private_receipt(custody,receipt,coordinates,compatibility)
-        except CustodyError:
-            raise SystemExit("Session operation exited but its private receipt could not be verified; investigate before retrying.") from None
-        print(json.dumps(public,separators=(",",":")))
-        # Re-read both release identity and policy to make a concurrent manual
-        # change visible, including any aggregate partial revocations above.
-        prepare_policy(env)
-        return 0 if result.returncode==0 and receipt["status"]=="completed" else 1
-    except (OSError,subprocess.TimeoutExpired):
-        raise SystemExit("OAuth reconciliation process unavailable or interrupted; check its recorded aggregate before retrying.") from None
+    except (OSError,subprocess.TimeoutExpired,SystemExit):
+        if operation!="revoke":
+            raise SystemExit("Read-only OAuth reconciliation process did not produce a verified result.") from None
+        # A timeout, malformed report, or lost acknowledgement after a
+        # successful intent does not mean that no session changed.
+        interrupted=True
+        receipt=dict(status="interrupted",stage=policy["stage"],operation=operation,report=None)
+    try:
+        public=private_receipt(custody,receipt,coordinates,compatibility,intent_digest)
+    except CustodyError:
+        raise SystemExit("Reconciliation outcome could not be verified. A recorded revocation intent without terminal outcome is indeterminate; inspect its exact private intent and effective state before retrying.") from None
+    print(json.dumps(public,separators=(",",":")))
+    if interrupted:
+        return 1
+    # Re-read both release identity and policy to make a concurrent manual
+    # change visible, including any aggregate partial revocations above.
+    prepare_policy(env)
+    return 0 if result.returncode==0 and receipt["status"]=="completed" else 1
 
 
 if __name__=="__main__":

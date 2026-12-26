@@ -13,8 +13,8 @@ const run = { id: 42, run_attempt: 1, head_sha: 'head', event: 'push', head_bran
 
 function fixture() {
   const state = {
-    pr: { number: 7, state: 'open', draft: false, base: { ref: 'main' }, head: { sha: 'head', ref: 'feature/test', repo: { full_name: 'owner/repo' } }, user: { login: 'author' } },
-    reviews: [{ id: 1, state: 'APPROVED', commit_id: 'head', user: { login: 'author' } }],
+    pr: { number: 7, state: 'open', draft: false, base: { ref: 'main' }, head: { sha: 'head', ref: 'feature/test', repo: { full_name: 'owner/repo' } }, user: { login: 'author', id: 42, type:'User' } },
+    reviews: [{ id: 1, state: 'APPROVED', commit_id: 'head', user: { login: '5he11', id: 965517, type:'User' } }],
     runs: [{ ...run }],
     jobs: [{ name: 'Build and local tests', conclusion: 'success' },
       { name: 'Deploy test and run integration', conclusion: 'success',
@@ -116,14 +116,19 @@ test('only a successful exact-repository feature run of the expected workflow qu
   }
 });
 
-test('one permitted approval suffices, with no restriction on the PR author', () => {
-  const approval = fixture().state.reviews[0];
-  assert.equal(approvedHead([approval], 'head'), true);
-  assert.equal(approvedHead([{ ...approval, user: { login: 'other' } }], 'head'), true);
-  assert.equal(approvedHead([approval], 'new-head'), false);
-  assert.equal(approvedHead([approval, { ...approval, id: 2, state: 'DISMISSED' }], 'head'), false);
-  assert.equal(approvedHead([approval, { ...approval, id: 2, state: 'CHANGES_REQUESTED', user: { login: 'other' } }], 'head'), false);
-  assert.equal(approvedHead([approval, { ...approval, id: 2, state: 'COMMENTED' }], 'head'), true);
+test('only the designated distinct reviewer on the exact head qualifies; changes requested remain blocking', () => {
+  const {pr,reviews:[approval]} = fixture().state;
+  const other={login:'other',id:9876,type:'User'};
+  const check=(items, head='head', author=pr.user)=>approvedHead(items,head,author);
+  assert.equal(check([approval]), true);
+  assert.equal(check([{ ...approval, user: other }]), false);
+  assert.equal(check([{ ...approval, user: {...approval.user,id:other.id} }]), false);
+  assert.equal(check([{ ...approval, user: {...approval.user,type:'Bot'} }]), false);
+  assert.equal(check([approval],'head',approval.user), false);
+  assert.equal(check([approval], 'new-head'), false);
+  assert.equal(check([approval, {...approval, id: 2, state:'DISMISSED'}]), false);
+  assert.equal(check([approval, {...approval, id: 2, state:'CHANGES_REQUESTED',user:other}]), false);
+  assert.equal(check([approval, {...approval, id: 2, state:'COMMENTED'}]), true);
 });
 
 test('green job names cannot authenticate a modified workflow or pipeline helper', async () => {
