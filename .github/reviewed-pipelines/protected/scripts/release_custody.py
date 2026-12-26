@@ -73,6 +73,8 @@ def canonical_surface(raw, worker="Niobium.Invoicing.Server.dll"):
             triggers=[b for b in bindings if b["type"].casefold().endswith("trigger")]
             require(len(triggers)==1,"application function requires one known trigger")
             trigger=triggers[0]
+            require(isinstance(trigger.get("name"),str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}",trigger["name"]),
+                    "actual named trigger binding is missing or invalid")
             kind=trigger["type"].casefold()
             require(kind in ("httptrigger","servicebustrigger","timertrigger"),"unknown application trigger contract")
             # No hidden weakening: retain the entire original canonical binding
@@ -113,7 +115,8 @@ def canonical_contract(function_raw, descriptor_raw, host_raw):
                 "invalid packaged application host contract")
         host_digest=hashlib.sha256(json.dumps(host,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")).hexdigest()
         metadata=json.loads(function_raw,object_pairs_hook=_unique_application_fields,parse_constant=_reject_application_constant)
-        trigger_types={row["name"]:next(b["type"].casefold() for b in row["bindings"] if b["type"].casefold().endswith("trigger")) for row in metadata}
+        triggers={row["name"]:next(b for b in row["bindings"] if b["type"].casefold().endswith("trigger")) for row in metadata}
+        trigger_bindings={"httptrigger":"http-request","servicebustrigger":"servicebus-envelope","timertrigger":"timer-trigger"}
         doc=json.loads(descriptor_raw,object_pairs_hook=_unique_application_fields,parse_constant=_reject_application_constant)
         require(isinstance(doc,dict) and set(doc)=={"schema","functions","models","outbound","dependencies"} and type(doc["schema"]) is int and doc["schema"]==1,"unknown application descriptor schema")
         require(isinstance(doc["functions"],list) and 0<len(doc["functions"])<=512 and isinstance(doc["models"],list) and len(doc["models"])<=256 and
@@ -132,7 +135,10 @@ def canonical_contract(function_raw, descriptor_raw, host_raw):
         models={}
         for model in doc["models"]:
             require(isinstance(model,dict) and set(model)=={"id","serializer","options","shape"} and identifier(model["id"]) and model["id"] not in models,"invalid or duplicate model descriptor")
-            require(model["serializer"] in ("mvc-web","queue-shared","queue-published","registration","item-response","owned-query","owned-response","operations"),"unknown application serializer contract")
+            require(model["serializer"] in ("mvc-web","queue-shared","queue-published","registration","item-response","owned-query","owned-response","operations") and
+                    model["id"].startswith(model["serializer"]+":") and
+                    re.fullmatch(r"[A-Za-z0-9_.-]{1,200}",model["id"][len(model["serializer"])+1:]),
+                    "unknown or inconsistent application serializer/model identifier")
             require(isinstance(model["options"],dict) and model["options"],"serializer settings contract missing")
             require(isinstance(model["shape"],dict) and model["shape"],"unclassified serialized model shape")
             models[model["id"]]=model
@@ -141,19 +147,19 @@ def canonical_contract(function_raw, descriptor_raw, host_raw):
         for fn in doc["functions"]:
             require(isinstance(fn,dict) and set(fn)=={"name","classification","authority","semanticsVersion","manualContract","parameterBindings","request","response"},"invalid application capability declaration")
             name=fn["name"]
-            require(isinstance(name,str) and name in trigger_types and name not in functions,"application descriptor does not match compiled function")
+            require(isinstance(name,str) and name in triggers and name not in functions,"application descriptor does not match compiled function")
             require(type(fn["semanticsVersion"]) is int and 0<fn["semanticsVersion"]<=2147483647 and
                     identifier(fn["authority"]) and text_field(fn["manualContract"]),
                     "unclassified application authority or semantic contract")
             parameters=fn["parameterBindings"]
-            require(isinstance(parameters,list) and len(parameters)<=32,"invalid compiled parameter inventory")
+            require(isinstance(parameters,list) and 0<len(parameters)<=32,"invalid or absent compiled parameter inventory")
             parameter_names=set()
             for parameter in parameters:
                 require(isinstance(parameter,dict) and set(parameter)=={"name","type","binding","alias","nullable","hasDefault"} and
                         identifier(parameter["name"]) and parameter["name"] not in parameter_names and
                         text_field(parameter["type"],2048) and
                         parameter["binding"] in ("from-body","from-query","http-request","servicebus-envelope","timer-trigger","context","cancellation","implicit-host") and
-                        (parameter["alias"] is None or text_field(parameter["alias"],128)) and
+                        (parameter["alias"] is None or parameter["binding"]=="from-query" and text_field(parameter["alias"],128)) and
                         parameter["nullable"] in ("Unknown","NotNull","Nullable") and type(parameter["hasDefault"]) is bool,
                         "invalid or ambiguous compiled parameter binding")
                 parameter_names.add(parameter["name"])
@@ -162,13 +168,34 @@ def canonical_contract(function_raw, descriptor_raw, host_raw):
                 require(isinstance(refs,list) and all(identifier(ref) and ref in models for ref in refs) and len(set(refs))==len(refs),"invalid application model reference")
                 used.update(refs)
             kind=fn["classification"]
-            trigger=trigger_types[name]
+            binding=triggers[name]
+            trigger=binding["type"].casefold()
+            declared_triggers=[parameter for parameter in parameters if parameter["binding"] in trigger_bindings.values()]
+            require(len(declared_triggers)==1 and declared_triggers[0]["binding"]==trigger_bindings[trigger] and
+                    declared_triggers[0]["name"]==binding["name"],"compiled trigger parameter does not match actual named binding")
+            for parameter in parameters:
+                if parameter["binding"]=="from-body":
+                    model_id="mvc-web:"+parameter["type"]
+                    require(model_id in fn["request"] and models[model_id]["serializer"]=="mvc-web",
+                            "compiled FromBody type is missing its actual serializer model")
             if trigger=="servicebustrigger":
-                require(kind=="queue" and fn["request"] and not fn["response"],"queue payload contract missing")
+                require(kind=="queue" and fn["request"] and not fn["response"] and
+                        all(models[model_id]["serializer"]=="queue-shared" for model_id in fn["request"]),
+                        "queue payload/serializer contract missing")
             elif trigger=="timertrigger":
                 require(kind=="timer" and not fn["request"] and not fn["response"],"timer contract mismatch")
             else:
                 require(kind in ("application-json","document","oauth","mcp","health","operations-ui","shared-identity","manual-json","status-only"),"unknown HTTP classification")
+                # The current compiled routes bind their placeholders as actual
+                # ordinary method parameters. Reject unproven placeholder
+                # syntax or route-to-parameter mismatches, rather than infer.
+                route=binding["route"]
+                placeholders=re.findall(r"\{([^{}]+)\}",route)
+                implicit={parameter["name"].casefold() for parameter in parameters if parameter["binding"]=="implicit-host"}
+                require(route.count("{")==route.count("}")==len(placeholders) and
+                        all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",placeholder.split(":",1)[0].rstrip("?")) and
+                            placeholder.split(":",1)[0].rstrip("?").casefold() in implicit for placeholder in placeholders),
+                        "compiled HTTP route parameter does not match actual binding")
                 if kind=="application-json":
                     require(fn["request"] or fn["response"],"typed application payload contract missing")
             functions[name]=fn
@@ -185,7 +212,7 @@ def canonical_contract(function_raw, descriptor_raw, host_raw):
             require(models[output["model"]]["serializer"]=="queue-published","outbound model serializer not classified")
             used.add(output["model"])
             outbound[output["name"]]=output
-        require(set(functions)==set(trigger_types) and used==set(models),"incomplete compiled application or model coverage")
+        require(set(functions)==set(triggers) and used==set(models),"incomplete compiled application or model coverage")
         canonical={"schema":1,"functionSurfaceSha256":surface,"hostConfigurationSha256":host_digest,
                    "functions":[functions[k] for k in sorted(functions)],"models":[models[k] for k in sorted(models)],
                    "outbound":[outbound[k] for k in sorted(outbound)],"dependencies":[dependencies[k] for k in sorted(dependencies)]}

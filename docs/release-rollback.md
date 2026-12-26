@@ -108,8 +108,10 @@ actual descriptor and v2 custody before any Azure-bearing step. The actual
 package's generated Functions metadata (route/verb/host-auth, bindings and
 queue/timer declarations), packaged host configuration (including binding/settlement settings) and the typed JSON schemas, serializer options and
 explicit actor/authority and semantic classifications from the normal compiled integration test
-are canonicalized and bound together. This includes actual bound parameter names/types,
-request/query/form/header policy and manual version markers, known actual serializer
+are canonicalized and bound together. This requires each actual generated named trigger to match its exact single
+compiled parameter, route placeholders to match the declared bound parameters,
+and FromBody/inbound/outbound models to match their actual serializer identity.
+It includes actual bound parameter names/types, request/query/form/header policy and manual version markers, known actual serializer
 assembly identities/versions and the downstream published NotifyCommand shape,
 shared broker type/queue/content-envelope contract and a fixed fictional serialization
 fingerprint (no send). Manual/non-JSON/MCP/OAuth/document
@@ -127,7 +129,7 @@ contracts cause check-only and restoration to refuse before deployment.
 Initial equivalence is intentionally conservative: equal verified canonical
 contract, plus all existing configuration, storage, OAuth, MCP and exact
 deployment/receipt checks. The rollback helper also inventories effective non-sensitive
-Functions host overrides, per-function disabled flags, and existing managed Service Bus
+Functions host overrides, exact supported per-function disabled flag spellings, and existing managed Service Bus
 namespace/identity/options, compares exact supported configuration before/after and refuses
 unknown or ambiguous relevant settings before deployment. It does not read connection strings
 or key values, print selected setting values or change settings. Broader compatibility needs independently reviewed

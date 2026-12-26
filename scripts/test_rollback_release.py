@@ -244,6 +244,9 @@ class RollbackContractTests(unittest.TestCase):
             exercise(change=lambda x:x.update({"NotificationQueueOptions__fullyQualifiedNamespace":"not-a-namespace"}),valid=False)
             exercise(change=lambda x:x.update({"AzureFunctionsJobHost__extensions__serviceBus__autoCompleteMessages":"invalid"}),valid=False)
             exercise(change=lambda x:x.update({"AzureWebJobs.InvoiceMcp.Disabled":"true"}),valid=False)
+            for name in ("AzureWebJobs__InvoiceMcp__Disabled","AzureWebJobs.InvoiceMcp_Disabled",
+                         "AzureWebJobs:InvoiceMcp:Disabled","AzureWebJobs._InvoiceMcp.Disabled"):
+                exercise(change=lambda x,k=name:x.update({k:"true"}),valid=False)
             exercise(change=lambda x:x.update({"AzureWebJobs.FictionalCleanup.Disabled":"false",
                                                "AzureWebJobs_FictionalCleanup_Disabled":"false"}),valid=False)
 

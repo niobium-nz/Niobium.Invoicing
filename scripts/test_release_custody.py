@@ -19,12 +19,12 @@ def make_archive(path,extra=(),required=True,include_application=True):
         if required:
             archive.writestr("host.json",json.dumps({"version":"2.0","extensions":{"http":{"routePrefix":""}}}))
             archive.writestr("functions.metadata",json.dumps([{"name":"DeploymentInfo","scriptFile":c.WORKER_DLL,
-                "entryPoint":c.WORKER+".DeploymentInfo.Run","bindings":[{"type":"httpTrigger","route":"health","methods":["get"],"authLevel":"Anonymous","direction":"In"}]}]))
+                "entryPoint":c.WORKER+".DeploymentInfo.Run","bindings":[{"type":"httpTrigger","name":"request","route":"health","methods":["get"],"authLevel":"Anonymous","direction":"In"}]}]))
             if include_application:
                 archive.writestr("application-release-contract.json",json.dumps({"schema":1,"functions":[{
-                    "name":"DeploymentInfo","classification":"health","authority":"public-health","semanticsVersion":1,"manualContract":"fictional health","parameterBindings":[],"request":[],"response":[]}],
-                    "models":[{"id":"Fictional:queue-published","serializer":"queue-published","options":{"caseInsensitive":True},"shape":{"type":"object"}}],
-                    "outbound":[{"name":"FictionalNotification","authority":"synthetic","semanticsVersion":1,"model":"Fictional:queue-published","queue":"fictional","contentType":"application/json","messageType":"Fictional, Synthetic","identityMapping":"fictional ID","destinationPolicy":"fictional destination","channel":"fictional","envelope":{"body":"fictional JSON"},"representativeSha256":"a"*64}],
+                    "name":"DeploymentInfo","classification":"health","authority":"public-health","semanticsVersion":1,"manualContract":"fictional health","parameterBindings":[{"name":"request","type":"Synthetic.HttpRequest","binding":"http-request","alias":None,"nullable":"NotNull","hasDefault":False}],"request":[],"response":[]}],
+                    "models":[{"id":"queue-published:Fictional","serializer":"queue-published","options":{"caseInsensitive":True},"shape":{"type":"object"}}],
+                    "outbound":[{"name":"FictionalNotification","authority":"synthetic","semanticsVersion":1,"model":"queue-published:Fictional","queue":"fictional","contentType":"application/json","messageType":"Fictional, Synthetic","identityMapping":"fictional ID","destinationPolicy":"fictional destination","channel":"fictional","envelope":{"body":"fictional JSON"},"representativeSha256":"a"*64}],
                     "dependencies":[{"name":"Synthetic.Shared","version":"1.0","informationalVersion":"1.0"}]}))
             archive.writestr("worker.config.json",json.dumps({"description":{"language":"dotnet-isolated","defaultExecutablePath":"dotnet","defaultWorkerPath":c.WORKER_DLL}}))
             archive.writestr(c.WORKER+".runtimeconfig.json",json.dumps({"runtimeOptions":{"tfm":"net10.0"}}))

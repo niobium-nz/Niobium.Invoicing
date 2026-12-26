@@ -128,7 +128,7 @@ HOST_TIME={"extensions__servicebus__"+name for name in
     ("maxautolockrenewalduration","maxbatchwaittime","sessionidletimeout","clientretryoptions__trytimeout",
      "clientretryoptions__delay","clientretryoptions__maxdelay")
 }|{"functiontimeout"}
-DISABLED_FLAG=re.compile(r"azurewebjobs[._]([a-z0-9_-]{1,127})[._]disabled")
+DISABLED_FLAG=re.compile(r"azurewebjobs([._])([a-z][a-z0-9]{0,126})\1disabled")
 QUEUE_SETTING_KINDS={
     "fullyqualifiednamespace":"namespace","credential":"managedidentity","clientid":"guid",
     "usewebsocket":"bool","enableinteractiveidentity":"bool","maxretries":"int",
@@ -244,11 +244,13 @@ def compatible_configuration(env,current,target):
         canonical=key.removeprefix("kv_")
         disabled=DISABLED_FLAG.fullmatch(canonical)
         if disabled:
-            function=disabled.group(1)
+            function=disabled.group(2)
             require(key==canonical and key not in keys and function not in disabled_flags,
                     "ambiguous current function-disabled setting aliases")
             keys[key]=name
             disabled_flags[function]=key
+        elif canonical.startswith("azurewebjobs") and canonical.endswith("disabled"):
+            raise custody.CustodyError("unclassified current function-disabled setting spelling")
         elif canonical.startswith("azurefunctionsjobhost"):
             kind=host_override_kind(canonical)
             require(key==canonical and key not in keys and kind is not None,
