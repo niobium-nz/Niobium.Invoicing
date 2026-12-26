@@ -23,7 +23,7 @@ public partial class InvoiceDomain
             throw Conflict("Only a new invoice can select its initial item layout.");
         if (current.GetPreparationStage() == InvoicePreparationStage.Preparing)
         {
-            throw Conflict("Invoice preparation is already in progress; a crashed writer requires recovery.");
+            throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.UncertainOperation, "Invoice preparation is already in progress; a crashed writer requires recovery.");
         }
 
         InvoiceItem[] existing = existingItems.ToArray();
@@ -137,7 +137,7 @@ public partial class InvoiceDomain
         RequireHistoryCapacity(current, items);
         if (InvoiceContent.Fingerprint(current, items) != current.IssuanceFingerprint)
         {
-            throw Conflict("Persisted items do not match the preparation checkpoint.");
+            throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.UncertainOperation, "Persisted items do not match the preparation checkpoint.");
         }
         await EndPreparationAsync(InvoicePreparationStage.Ready, cancellationToken, items);
     }
@@ -151,7 +151,7 @@ public partial class InvoiceDomain
         Invoice current = await GetEntityAsync(cancellationToken);
         if (current.GetPreparationStage() != InvoicePreparationStage.Preparing || string.IsNullOrWhiteSpace(current.IssuanceOperation))
         {
-            throw Conflict("The preparation claim is no longer held.");
+            throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.UncertainOperation, "The preparation claim is no longer held.");
         }
         Invoice next = InvoiceContent.Copy(current);
         CheckActive(current);

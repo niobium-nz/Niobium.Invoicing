@@ -76,7 +76,7 @@ public sealed class InvoiceMcpIssueFlow(InvoiceIssueOperationDomain operations,
             {
                 await issuer.RunReviewedAsync(plan.Request, plan.Billee, plan.Biller, operationId, origin, cancellationToken);
             }
-            catch (ApplicationException failure) when (failure.ErrorCode == 409)
+            catch (ApplicationException failure) when (failure.ErrorCode == InternalError.Conflict)
             {
                 conflict = failure;
             }

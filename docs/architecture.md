@@ -88,6 +88,12 @@ Ingress policies remain deliberate: draft estimates accept incomplete descriptio
 
  `IssueFlow` does not combine stages into a transaction. `UpsertFlow` loads the stored aggregate, conditionally claims item preparation and verifies read-back content. `EmailFlow` freezes that content before enqueue. See [recovery](invoice-recovery.md) for partial-failure and abandoned-writer limits.
 
+### Application outcomes and channels
+
+[InvoiceApplicationFailure](../src/Niobium.Invoicing.Core/InvoiceApplicationFailure.cs) classifies the shared framework's named InternalError codes into application outcomes. Reviewed issuance explicitly distinguishes a stale review, an exact-operation retry, an uncertain operation, an operation ID bound to another request and an unavailable billee. These remain the same framework exception type/code and HTTP status; only internal, non-data exception metadata carries the finer distinction. The shared Platform middleware remains the HTTP error authority, and the private marker is not serialized through its Reference property.
+
+[InvoiceMcpFailurePolicy](../src/Niobium.Invoicing.Server/InvoiceMcpFailurePolicy.cs) maps the same outcome to deliberately safe messages for each MCP use case, including indistinguishable unavailable-owner/not-found results and the visual-link concealment boundary. No internal exception diagnostics are sent as MCP instructions, no automatic retry is performed, and unknown failures or cancellation propagate rather than claiming success. The reviewed-issue caller receives explicit original-operation guidance only where the domain has established it; uncertain/conflicted state requires checking the existing operation first. Raw infrastructure status and conditional-write semantics remain a distinct repository-contract concern (#158), and OAuth errors/challenges remain governed by the shared Identity/protocol boundary (#157). No tool, scope, public HTTP error code, private data or notification semantics change.
+
 Failure boundaries matter: profile lookup may fail before writes; invoice save can succeed before item replacement fails; item deletion can succeed before creation fails. New token persistence precedes enqueueing, so its failure prevents notification publication. Enqueueing can still succeed before Delivered persistence fails. Repeating the operation can repeat earlier work. Azure batch limits apply within repository operations, not across the flow. See [persistence](domain-and-data.md) and [retry contracts](api-and-messaging.md).
 
 ## Viewing and sending

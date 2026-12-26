@@ -2,7 +2,6 @@ using Azure;
 using Moq;
 using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.Drafts;
-using Niobium.Invoicing.Flows;
 
 namespace Niobium.Invoicing.Core.Tests.Drafts;
 
@@ -25,7 +24,8 @@ public sealed class InvoiceIssueOperationDomainTests
         Assert.AreSame(winner, decision.Allocation);
         var changed = f.Intent with { InputRevision = "different input" };
         ApplicationException rejected = await Assert.ThrowsExactlyAsync<ApplicationException>(() => f.Domain.ResolveAsync(changed, default));
-        Assert.AreEqual(409, rejected.ErrorCode);
+        Assert.AreEqual(InternalError.Conflict, rejected.ErrorCode);
+        Assert.AreEqual(InvoiceApplicationOutcome.OperationIdInUse, InvoiceApplicationFailure.Classify(rejected));
         f.Invoices.Verify(repository => repository.RetrieveAsync(Invoice.BuildPartitionKey(f.Intent.Biller), Invoice.BuildRowKey(winner.InvoiceId),
             null, It.IsAny<CancellationToken>()), Times.Once);
         f.Invoices.VerifyNoOtherCalls();
@@ -83,7 +83,8 @@ public sealed class InvoiceIssueOperationDomainTests
 
         ApplicationException conflict = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
             f.Domain.AfterPreparationAsync(f.Intent, allocation, null, default));
-        Assert.AreEqual(409, conflict.ErrorCode);
+        Assert.AreEqual(InternalError.Conflict, conflict.ErrorCode);
+        Assert.AreEqual(InvoiceApplicationOutcome.RetryOriginalOperation, InvoiceApplicationFailure.Classify(conflict));
         f.Invoices.VerifyNoOtherCalls();
     }
 
@@ -97,9 +98,24 @@ public sealed class InvoiceIssueOperationDomainTests
         legacy.SetPreparationStage(InvoicePreparationStage.Ready);
         f.MockParent(f.Id, legacy);
         ApplicationException denied = await Assert.ThrowsExactlyAsync<ApplicationException>(() => f.Domain.ResolveAsync(f.Intent, default));
-        Assert.AreEqual(409, denied.ErrorCode);
+        Assert.AreEqual(InternalError.Conflict, denied.ErrorCode);
+        Assert.AreEqual(InvoiceApplicationOutcome.UncertainOperation, InvoiceApplicationFailure.Classify(denied));
         f.Operations.Verify(r => r.RetrieveAsync(It.IsAny<string>(), It.IsAny<string>(), null, It.IsAny<CancellationToken>()), Times.Once);
         f.Operations.VerifyNoOtherCalls();
+    }
+
+    [TestMethod]
+    public void A_changed_review_has_a_specific_outcome_before_allocation()
+    {
+        Scenario f = new();
+        InvoiceIssueQuote changed = f.Review with { ReviewRevision = "v1:" + new string('B', 64) };
+        ApplicationException failure = Assert.ThrowsExactly<ApplicationException>(() =>
+            InvoiceIssueOperationDomain.RequireReviewedQuote(f.Intent, changed));
+        Assert.AreEqual(InternalError.Conflict, failure.ErrorCode);
+        Assert.AreEqual(InvoiceApplicationOutcome.StaleReview, InvoiceApplicationFailure.Classify(failure));
+        Assert.IsNull(failure.Reference);
+        f.Operations.VerifyNoOtherCalls();
+        f.Invoices.VerifyNoOtherCalls();
     }
 
     private sealed class Scenario

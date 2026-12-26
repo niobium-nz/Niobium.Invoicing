@@ -149,6 +149,17 @@ public sealed partial class DeployedInvoiceTests
                 if (issue != null)
                 {
                     checkedIssue = true;
+                    string reviewedRevision = preview.GetProperty("reviewRevision").GetString()!;
+                    string staleRevision = reviewedRevision[..^1] + (reviewedRevision[^1] == 'A' ? 'B' : 'A');
+                    // Same exclusively owned, fresh operation ID: a stale quote must not allocate or issue.
+                    await ExpectDenied(issue, "issue_invoice", new
+                    {
+                        operationId = operation, input, reviewedDueBy = preview.GetProperty("dueBy").GetDateTimeOffset(),
+                        reviewRevision = staleRevision,
+                    }, expectedMessage: "The invoice changed since review.");
+                    Assert.IsFalse((await operationTable.GetEntityIfExistsAsync<TableEntity>(
+                        billerPartition, operation.ToString("D"))).HasValue);
+                    Assert.AreEqual(initialParents, await CountOwnInvoices(parentTable, billerPartition));
                     JsonElement receipt = await Mutate(issue, "issue_invoice", issueRequest);
                     issuedId = receipt.GetProperty("invoiceId").GetInt64();
                     Assert.IsTrue(issuedId > 0);
@@ -284,7 +295,7 @@ public sealed partial class DeployedInvoiceTests
                         {
                             operationId = blockedOperation, input, reviewedDueBy = finalQuote.GetProperty("dueBy").GetDateTimeOffset(),
                             reviewRevision = finalQuote.GetProperty("reviewRevision").GetString(),
-                        });
+                        }, expectedMessage: "The selected billee is unavailable for a new invoice.");
                         Assert.AreEqual(beforeNewIssue, await CountOwnInvoices(parentTable, billerPartition));
                         Assert.IsFalse((await operationTable.GetEntityIfExistsAsync<TableEntity>(
                             owner.ToString("D"), blockedOperation.ToString("D"))).HasValue);
@@ -508,7 +519,8 @@ public sealed partial class DeployedInvoiceTests
             return structured;
         }
 
-        async Task ExpectDenied(string token, string name, object arguments, string? requiredScope = null)
+        async Task ExpectDenied(string token, string name, object arguments, string? requiredScope = null,
+            string? expectedMessage = null)
         {
             uncertainMutation = true;
             if (requiredScope != null && transportChallenges)
@@ -527,6 +539,8 @@ public sealed partial class DeployedInvoiceTests
                 JsonElement rejected = await RequestTool(token, name, arguments);
                 Assert.IsTrue(IsError(rejected), $"The TEST tool {name} unexpectedly allowed a denied operation.");
                 Assert.IsFalse(rejected.TryGetProperty("structuredContent", out _));
+                if (expectedMessage != null)
+                    StringAssert.Contains(rejected.GetProperty("content").GetRawText(), expectedMessage);
             }
             uncertainMutation = false;
         }

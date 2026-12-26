@@ -80,20 +80,7 @@ internal sealed partial class InvoiceMcpTools
         return WithDirectoryAsync(context, flow => flow.DisableAsync(biller, tenant, actor, billeeId, version, cancellationToken));
     }
 
-    private static async Task<T> WithDirectoryAsync<T>(RequestContext<CallToolRequestParams> context, Func<BilleeDirectoryFlow, Task<T>> action)
-    {
-        try
-        {
-            return await action(context.Services!.GetRequiredService<BilleeDirectoryFlow>());
-        }
-        catch (ApplicationException error) when (error.ErrorCode is 400 or 403 or 404 or 409 or 412)
-        {
-            throw new McpException(error.ErrorCode switch
-            {
-                400 => "Check the billee profile, ID, edit version and paging input.",
-                409 or 412 => "Billee conflict: read the current record before retrying.",
-                _ => "Billee unavailable for this signed-in biller and management group.",
-            });
-        }
-    }
+    private static Task<T> WithDirectoryAsync<T>(RequestContext<CallToolRequestParams> context, Func<BilleeDirectoryFlow, Task<T>> action)
+        => InvoiceMcpFailurePolicy.InvokeAsync(InvoiceMcpUseCase.Directory,
+            () => action(context.Services!.GetRequiredService<BilleeDirectoryFlow>()));
 }
