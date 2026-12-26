@@ -12,32 +12,30 @@ namespace Niobium.Invoicing.Server;
 public sealed class OwnedBilleeCommands(BilleeDirectoryFlow billees, PrincipalParser parser,
     IOptions<InvoiceIdentityOptions> identity)
 {
-    private const int MaximumBodyBytes = 8192;
-
     [Function(nameof(CreateOwnedBillee))]
     public Task<IActionResult> CreateOwnedBillee(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "billees/create")] HttpRequest request,
         CancellationToken cancellationToken)
-        => OwnedInvoicingHttp.ExecuteAsync<BilleeCreateRequest, BilleeMutationReceipt>(request,
+        => OwnedInvoicingHttp.ExecuteCommandAsync<BilleeCreateRequest, BilleeMutationReceipt>(request,
             parser, identity.Value,
             (owner, group, input) => billees.CreateAsync(owner, group, owner, input.BilleeId, input.Details, cancellationToken),
-            cancellationToken, MaximumBodyBytes);
+            cancellationToken);
 
     [Function(nameof(UpdateOwnedBillee))]
     public Task<IActionResult> UpdateOwnedBillee(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "billees/update")] HttpRequest request,
         CancellationToken cancellationToken)
-        => OwnedInvoicingHttp.ExecuteAsync<BilleeUpdateRequest, BilleeMutationReceipt>(request,
+        => OwnedInvoicingHttp.ExecuteCommandAsync<BilleeUpdateRequest, BilleeMutationReceipt>(request,
             parser, identity.Value,
             (owner, group, input) => billees.UpdateAsync(owner, group, owner, input.BilleeId, input.Version, input.Details, cancellationToken),
-            cancellationToken, MaximumBodyBytes);
+            cancellationToken);
 
     [Function(nameof(DisableOwnedBillee))]
     public Task<IActionResult> DisableOwnedBillee(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "billees/disable")] HttpRequest request,
         CancellationToken cancellationToken)
-        => OwnedInvoicingHttp.ExecuteAsync<BilleeDisableRequest, BilleeMutationReceipt>(request,
+        => OwnedInvoicingHttp.ExecuteCommandAsync<BilleeDisableRequest, BilleeMutationReceipt>(request,
             parser, identity.Value,
             (owner, group, input) => billees.DisableAsync(owner, group, owner, input.BilleeId, input.Version, cancellationToken),
-            cancellationToken, MaximumBodyBytes);
+            cancellationToken);
 }

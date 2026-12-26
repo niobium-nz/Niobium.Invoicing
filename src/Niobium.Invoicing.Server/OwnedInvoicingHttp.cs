@@ -19,15 +19,31 @@ internal static class OwnedInvoicingHttp
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         MaxDepth = 3,
     };
+    // Complete Billee details are a nested typed object. Keep query depth
+    // unchanged and bind a separate bounded command serializer to the descriptor.
+    private static readonly JsonSerializerOptions CommandJson = new(QueryJson) { MaxDepth = 8 };
+    private const int MaximumCommandBodyBytes = 8192;
     private static readonly JsonSerializerOptions ResponseJson = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    internal static async Task<IActionResult> ExecuteAsync<TQuery, TResult>(HttpRequest request,
+    internal static Task<IActionResult> ExecuteAsync<TQuery, TResult>(HttpRequest request,
+        PrincipalParser parser, InvoiceIdentityOptions identity,
+        Func<Guid, Guid, TQuery, Task<TResult>> action, CancellationToken cancellationToken)
+        where TQuery : class
+        => ExecuteCoreAsync(request, parser, identity, action, cancellationToken, QueryJson, MaximumBodyBytes);
+
+    internal static Task<IActionResult> ExecuteCommandAsync<TCommand, TResult>(HttpRequest request,
+        PrincipalParser parser, InvoiceIdentityOptions identity,
+        Func<Guid, Guid, TCommand, Task<TResult>> action, CancellationToken cancellationToken)
+        where TCommand : class
+        => ExecuteCoreAsync(request, parser, identity, action, cancellationToken, CommandJson, MaximumCommandBodyBytes);
+
+    private static async Task<IActionResult> ExecuteCoreAsync<TQuery, TResult>(HttpRequest request,
         PrincipalParser parser, InvoiceIdentityOptions identity,
         Func<Guid, Guid, TQuery, Task<TResult>> action, CancellationToken cancellationToken,
-        int maximumBodyBytes = MaximumBodyBytes)
+        JsonSerializerOptions inputJson, int maximumBodyBytes)
         where TQuery : class
     {
         request.HttpContext.Response.Headers.CacheControl = "no-store";
@@ -45,7 +61,7 @@ internal static class OwnedInvoicingHttp
         if (authorization != StatusCodes.Status200OK)
             return new StatusCodeResult(authorization);
 
-        TQuery? query = await ReadBodyAsync<TQuery>(request, maximumBodyBytes, cancellationToken);
+        TQuery? query = await ReadBodyAsync<TQuery>(request, inputJson, maximumBodyBytes, cancellationToken);
         if (query == null)
             return new BadRequestResult();
         try
@@ -67,7 +83,7 @@ internal static class OwnedInvoicingHttp
         }
     }
 
-    private static async Task<TQuery?> ReadBodyAsync<TQuery>(HttpRequest request, int maximumBodyBytes,
+    private static async Task<TQuery?> ReadBodyAsync<TQuery>(HttpRequest request, JsonSerializerOptions inputJson, int maximumBodyBytes,
         CancellationToken cancellationToken)
         where TQuery : class
     {
@@ -81,7 +97,7 @@ internal static class OwnedInvoicingHttp
             {
                 int count = await request.Body.ReadAsync(buffer.AsMemory(used), cancellationToken);
                 if (count == 0)
-                    return JsonSerializer.Deserialize<TQuery>(buffer.AsSpan(0, used), QueryJson);
+                    return JsonSerializer.Deserialize<TQuery>(buffer.AsSpan(0, used), inputJson);
                 used += count;
             }
             return null;
