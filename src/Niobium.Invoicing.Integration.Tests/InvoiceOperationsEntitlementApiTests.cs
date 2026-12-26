@@ -19,7 +19,7 @@ public sealed class InvoiceOperationsEntitlementApiTests
     private static readonly Guid Group = Guid.NewGuid(), Actor = Guid.NewGuid(), Subject = Guid.NewGuid();
     private static EntitlementProvisioningTarget Target => new(Group, Subject, InvoiceOperationsRoles.Read);
     private static InvoiceOperationsEntitlementApi Api(IEntitlementProvisioningService service)
-        => new(Options.Create(new InvoiceIdentityOptions { Applications = [Group], ExchangeResource = Resource }), service);
+        => new(Microsoft.Extensions.Options.Options.Create(new InvoiceIdentityOptions { Applications = [Group], ExchangeResource = Resource }), service);
     private static ClaimsPrincipal Principal(string role = InvoiceOperationsRoles.Admin, Guid? group = null, string? resource = null)
         => new(new ClaimsIdentity([
             new(ClaimTypes.Sid, Actor.ToString("D")),

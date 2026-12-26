@@ -87,9 +87,9 @@
   }));
   by("cancel").addEventListener("click", () => reset("Sign in to continue."));
   by("signout").addEventListener("click", () => {
-    const prior = pending?.operationId;
+    const prior = pending;
     pending = null; if (admin) by("operation").value = "";
-    reset(prior ? "Signed out. Keep prior uncertain operation ID " + prior + " for reconciliation." : "Signed out. Browser session cleared.");
+    reset(prior ? "Signed out. Keep prior uncertain operation ID " + prior.operationId + " and subject " + prior.subject + " for reconciliation." : "Signed out. Browser session cleared.");
   });
   by("inspect").addEventListener("submit", run(async () => {
     if (admin) { await inspectEntitlement(); return; }
@@ -154,13 +154,13 @@
     } catch {
       clearResult(); showPending(); status("The outcome is unknown. Check the exact prior receipt."); return;
     }
-    if (res.status === 200 && ["Applied","AlreadyInState"].includes(data.outcome)) {
+    if (res.status === 200 && data.operationId === operationId && ["Applied","AlreadyInState"].includes(data.outcome)) {
       pending = null; by("operation").value = ""; showPending(); clearResult();
       status("Role change confirmed. Reading the current access state.");
       try { await inspectEntitlement(); } catch { status("Role change confirmed. Read the current access state again."); }
       return;
     }
-    if ((res.status === 409 && data.outcome === "Conflict") ||
+    if ((res.status === 409 && data.operationId === operationId && data.outcome === "Conflict") ||
         (res.status === 403 && data.outcome === "Denied")) {
       pending = null; by("operation").value = ""; showPending(); clearResult();
       status(res.status === 409 ? "The observed access version changed. Read current access again." :
@@ -181,7 +181,7 @@
         const res = await request("entitlements/reconcile", "POST", { subject, operationId }, true);
         if (res.status === 200 || res.status === 409) {
           const data = await res.json();
-          if (["Applied","AlreadyInState","Conflict"].includes(data.outcome)) {
+          if (data.operationId === operationId && ["Applied","AlreadyInState","Conflict"].includes(data.outcome)) {
             pending = null; by("operation").value = ""; showPending(); clearResult();
             status("Prior operation receipt confirmed. Read current access before changing it.");
             return;
