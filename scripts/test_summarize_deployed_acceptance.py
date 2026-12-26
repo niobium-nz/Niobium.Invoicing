@@ -100,6 +100,18 @@ class AcceptanceReceiptTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assert_refusal(raw(fixture()), bad, bad, "invalid release coordinates")
 
+    def test_strict_primitive_coordinates_and_safe_numeric_bound(self):
+        class DerivedString(str):
+            pass
+        current = coords()
+        for bad in (replace(current, source=DerivedString(SOURCE), test_source=DerivedString(SOURCE)),
+                    replace(current, suite=DerivedString("candidate")),
+                    replace(current, publisher=DerivedString(PUBLISHER)),
+                    replace(current, run=2**53), replace(current, attempt=10000)):
+            self.assert_refusal(raw(fixture()), bad, bad, "invalid release coordinates")
+        accepted = replace(current, run=2**53-1, attempt=9999)
+        self.assertEqual(2**53-1, receipt.summarize(raw(fixture()), accepted, accepted)["run"])
+
     def test_missing_required_definition_and_duplicate_invocation_fail(self):
         for methods in (REQUIRED[1:] + (OTHER, ("Fictional.Suite", "Other")),
                         REQUIRED[:2] + (REQUIRED[0], OTHER)):
@@ -169,6 +181,48 @@ class AcceptanceReceiptTests(unittest.TestCase):
         self.assert_refusal(root, message="unexpected result document structure")
         root = fixture()
         ET.SubElement(root, "{urn:fictional}Results")
+        self.assert_refusal(root, message="unexpected result document structure")
+
+    def test_unknown_or_foreign_nested_semantic_structures_refused(self):
+        for placement, tag in (
+            ("root", N + "OtherSection"),
+            ("root", "{urn:fictional}UnitTestResult"),
+            ("row", "{urn:fictional}UnitTestResult"),
+            ("definition", N + "UnitTest"),
+            ("definition", "{urn:fictional}TestMethod"),
+            ("summary", "{urn:fictional}Counters"),
+            ("execution", N + "UnitTest"),
+            ("counter", N + "ResultSummary"),
+            ("method", N + "TestDefinitions"),
+            ("output", N + "OtherOutput"),
+            ("stdout", "{urn:fictional}UnitTestResult"),
+        ):
+            root = fixture()
+            definition = root.find(N + "TestDefinitions")[0]
+            row = root.find(N + "Results")[0]
+            summary = root.find(N + "ResultSummary")
+            output = row.find(N + "Output")
+            parent = {
+                "root": root, "row": row, "definition": definition,
+                "summary": summary, "execution": definition.find(N + "Execution"),
+                "counter": summary.find(N + "Counters"), "method": definition.find(N + "TestMethod"),
+                "output": output, "stdout": output.find(N + "StdOut"),
+            }[placement]
+            with self.subTest(placement=placement, tag=tag):
+                ET.SubElement(parent, tag)
+                self.assert_refusal(root, message="unexpected result document structure")
+
+    def test_duplicate_output_and_nonsemantic_output_text_only(self):
+        root = fixture()
+        row = root.find(N + "Results")[0]
+        ET.SubElement(row, N + "Output")
+        self.assert_refusal(root, message="unexpected result document structure")
+        root = fixture()
+        row = root.find(N + "Results")[0]
+        ET.SubElement(row.find(N + "Output"), N + "StdErr").text = SECRET_TEXT
+        result = receipt.summarize(raw(root), coords(), coords())
+        self.assertNotIn(SECRET_TEXT, json.dumps(result))
+        row.text = SECRET_TEXT
         self.assert_refusal(root, message="unexpected result document structure")
 
     def test_malformed_document_and_non_utf8_grammar_fail_fixed(self):

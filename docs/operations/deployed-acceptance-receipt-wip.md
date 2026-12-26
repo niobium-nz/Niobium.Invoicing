@@ -35,14 +35,19 @@ assertions still require exact source review.
   expected invocation count and successful counters; every invocation's
   definition/execution correspondence and Passed result; no duplicate,
   missing, mismatched or nested results; each exact required method once.
+  The fictional structural hierarchy must be exactly located and namespaced;
+  unknown or duplicate/nested semantic elements anywhere beneath accepted
+  result/definition/summary/counter nodes refuse. Optional StdOut/StdErr are
+  bounded opaque text leaves only; they cannot embed further structures.
   Invalid coordinates, wrong test-source identity for candidate vs
   pinned-main, or observed/expected drift refuses before parsing.
 - `scripts/test_summarize_deployed_acceptance.py` builds wholly fictional
-  XML in memory. On this exact proposed source, 17/17 local synthetic
+  XML in memory. On this exact proposed source, 20/20 local synthetic
   unittest cases passed, including output nonprojection, both coordinate
   modes, incomplete/contradictory aggregate, selected method missing or
   duplicated, wrong test/exec mapping, skip/fail, malformed/foreign
-  namespace, grammar/size/node/depth limits. No actual historical
+  namespace and unexpected nested invocation/definition/counter structure,
+  strict primitive/JS-safe coordinates, grammar/size/node/depth limits. No actual historical
   artifact or result content was accessed to develop these tests.
 - This version intentionally refuses multiple/nested results, unknown
   counters or a new TRX grammar. Current actual Microsoft Testing Platform
@@ -65,8 +70,14 @@ against the exact expected context. Candidate vs pinned-main test-source
 identities are distinct from the deployed release source. Bind an exact
 expected invocation count and fixed method profile to reviewed source
 without selecting from an observed result or allowing untrusted workflow
-input to supply arbitrary names or counts. When the test set changes,
-review the expected counts/profile as part of that change.
+input to supply arbitrary names or counts. This prototype verifies all
+*supplied* invocations against the exact expected count and the three
+fixed required names. A matching count alone is not proof every other
+expected test ran: establish a separately reviewed full expected identity
+roster, including data-row-aware identities, from the trusted source/runner
+profile for any future claim of full exact roster completion. When the
+test set changes, review the expected counts/identity roster/profile as
+part of that change.
 
 Run the parser only in that future authorized runner scope on its own
 newly emitted exact result; never fetch/materialize a restricted prior

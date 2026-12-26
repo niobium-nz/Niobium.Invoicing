@@ -59,14 +59,15 @@ class Coordinates:
     expected_total: int
 
     def validate(self):
-        require(all(isinstance(value, str) and SHA.fullmatch(value)
+        require(all(type(value) is str and SHA.fullmatch(value)
                     for value in (self.source, self.test_source, self.publisher)),
                 "invalid release coordinates")
-        require(type(self.run) is int and 0 < self.run < 10**16 and
+        require(type(self.run) is int and 0 < self.run < 2**53 and
                 type(self.attempt) is int and 0 < self.attempt < 10**4 and
                 type(self.expected_total) is int and len(METHODS) <= self.expected_total <= MAX_RESULTS,
                 "invalid release coordinates")
-        require(self.suite in ("candidate", "pinned-main"), "invalid release coordinates")
+        require(type(self.suite) is str and self.suite in ("candidate", "pinned-main"),
+                "invalid release coordinates")
         require(self.test_source == (self.source if self.suite == "candidate" else self.publisher),
                 "invalid release coordinates")
         return self
@@ -77,6 +78,32 @@ def exactly_one(parent, local_name):
     require(len(nodes) == 1 and nodes[0].tag == NS + local_name,
             "unexpected result document structure")
     return nodes[0]
+
+
+def structural_children(parent, allowed, required=()):
+    """Strict fictional grammar, not an extensible XML schema parser."""
+    names = [node.tag for node in parent]
+    allowed_names = {NS + value for value in allowed}
+    require(not (parent.text or "").strip() and
+            all(not (node.tail or "").strip() for node in parent) and
+            all(name in allowed_names for name in names) and
+            len(set(names)) == len(names) and
+            all(NS + name in names for name in required),
+            "unexpected result document structure")
+
+
+def leaf(parent, opaque_text=False):
+    require(len(parent) == 0 and (opaque_text or not (parent.text or "").strip()),
+            "unexpected result document structure")
+
+
+def optional_output(parent):
+    for output in parent.findall(NS + "Output"):
+        structural_children(output, ("StdOut", "StdErr"))
+        for item in output:
+            # Bounded document text is opaque. No embedded XML or output
+            # body is interpreted, copied or returned.
+            leaf(item, opaque_text=True)
 
 
 def parse_document(raw):
@@ -152,10 +179,15 @@ def summarize(raw, expected, observed):
     require(expected == observed, "release coordinates differ")
 
     root = parse_document(raw)
+    structural_children(root, ("TestDefinitions", "Results", "ResultSummary"),
+                        ("TestDefinitions", "Results", "ResultSummary"))
     definitions = exactly_one(root, "TestDefinitions")
     results = exactly_one(root, "Results")
     summary = exactly_one(root, "ResultSummary")
+    structural_children(summary, ("Counters", "Output"), ("Counters",))
+    optional_output(summary)
     counters = exactly_one(summary, "Counters")
+    leaf(counters)
     require(summary.get("outcome") in ("Completed", "Passed"),
             "unsuccessful result summary")
     required = {"total", "executed", "passed"} | COUNTERS
@@ -173,14 +205,20 @@ def summarize(raw, expected, observed):
     require(len(defs) == len(rows) == expected.expected_total and
             all(node.tag == NS + "UnitTest" for node in defs) and
             all(node.tag == NS + "UnitTestResult" for node in rows) and
-            len(root.findall(".//" + NS + "UnitTestResult")) == len(rows),
+            len(root.findall(".//" + NS + "UnitTestResult")) == len(rows) and
+            not (definitions.text or "").strip() and not (results.text or "").strip() and
+            all(not (node.tail or "").strip() for node in defs + rows),
             "unexpected result invocation structure")
 
     test_defs, exec_defs = {}, set()
     for definition in defs:
+        structural_children(definition, ("Execution", "TestMethod"), ("Execution", "TestMethod"))
         test = identifier(definition.get("id"))
-        execution = identifier(exactly_one(definition, "Execution").get("id"))
+        execution_node = exactly_one(definition, "Execution")
+        leaf(execution_node)
+        execution = identifier(execution_node.get("id"))
         method = exactly_one(definition, "TestMethod")
+        leaf(method)
         names = (method_name(method.get("className")), method_name(method.get("name")))
         require(test not in test_defs and execution not in exec_defs,
                 "duplicate test definition")
@@ -190,6 +228,8 @@ def summarize(raw, expected, observed):
     seen_tests, seen_executions = set(), set()
     named = {label: 0 for label in METHODS.values()}
     for row in rows:
+        structural_children(row, ("Output",))
+        optional_output(row)
         test, execution = identifier(row.get("testId")), identifier(row.get("executionId"))
         require(row.get("outcome") == "Passed", "unsuccessful test result")
         require(test in test_defs and execution == test_defs[test][0] and
