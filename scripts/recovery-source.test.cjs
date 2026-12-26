@@ -289,6 +289,7 @@ test("recovery continuation depends on successful direct prerequisites, not the 
 });
 
 test("exact artifact-id downloads flatten the single receipt into report input directories",()=>{
+  const {readFileSync}=require("node:fs"), {join}=require("node:path");
   const yaml=readFileSync(join(__dirname,"../.github/workflows/invoice-recovery-rehearsal.yml"),"utf8");
   assert.match(yaml,/artifact-ids: \$\{\{ needs\.restore\.outputs\.artifactId \}\}[\s\S]*?path: \$\{\{ runner\.temp \}\}\/current-recovery\n\s+merge-multiple: true/);
   assert.match(yaml,/artifact-ids: \$\{\{ steps\.previous\.outputs\.artifactId \}\}[\s\S]*?path: \$\{\{ runner\.temp \}\}\/previous-recovery\n\s+merge-multiple: true/);
