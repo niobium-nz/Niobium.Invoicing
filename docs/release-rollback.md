@@ -131,7 +131,13 @@ contract, plus all existing configuration, storage, OAuth, MCP and exact
 deployment/receipt checks. The rollback helper also inventories effective non-sensitive
 Functions host overrides, exact supported per-function disabled flag spellings, and existing managed Service Bus
 namespace/identity/options, compares exact supported configuration before/after and refuses
-unknown or ambiguous relevant settings before deployment. It does not read connection strings
+unknown or ambiguous relevant settings before deployment. The reviewed Bicep intentionally
+projects exactly the dotted and underscored InvoiceMcpOAuthCleanup disabled settings from the
+same cleanup-enable expression. Both must be present, valid booleans and agree with the
+inverse of the explicit OAuth transaction-cleanup flag; both raw values remain in the exact
+before/after snapshot. Conflicting, missing or unclassified spellings, duplicates for other
+functions and disabling the active OAuth cleanup remain refusals. No setting is removed or changed
+merely to make the rollback check pass. The helper does not read connection strings
 or key values, print selected setting values or change settings. Broader compatibility needs independently reviewed
 consumer evidence, not runtime health alone or a manual bypass. No previously
 retained package is retroactively given descriptor evidence. Until two

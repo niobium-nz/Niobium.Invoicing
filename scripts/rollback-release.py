@@ -129,6 +129,12 @@ HOST_TIME={"extensions__servicebus__"+name for name in
      "clientretryoptions__delay","clientretryoptions__maxdelay")
 }|{"functiontimeout"}
 DISABLED_FLAG=re.compile(r"azurewebjobs([._])([a-z][a-z0-9]{0,126})\1disabled")
+# The reviewed Bicep deliberately projects exactly these two equivalent
+# cleanup settings. No other disabled-function alias pair is admitted.
+OAUTH_CLEANUP_DISABLED_KEYS=frozenset({
+    "azurewebjobs.invoicemcpoauthcleanup.disabled",
+    "azurewebjobs_invoicemcpoauthcleanup_disabled",
+})
 QUEUE_SETTING_KINDS={
     "fullyqualifiednamespace":"namespace","credential":"managedidentity","clientid":"guid",
     "usewebsocket":"bool","enableinteractiveidentity":"bool","maxretries":"int",
@@ -245,10 +251,14 @@ def compatible_configuration(env,current,target):
         disabled=DISABLED_FLAG.fullmatch(canonical)
         if disabled:
             function=disabled.group(2)
-            require(key==canonical and key not in keys and function not in disabled_flags,
+            require(key==canonical and key not in keys,
+                    "ambiguous current function-disabled setting aliases")
+            aliases=disabled_flags.setdefault(function,set())
+            require(not aliases or (function=="invoicemcpoauthcleanup" and
+                    (aliases|{key})==OAUTH_CLEANUP_DISABLED_KEYS),
                     "ambiguous current function-disabled setting aliases")
             keys[key]=name
-            disabled_flags[function]=key
+            aliases.add(key)
         elif canonical.startswith("azurewebjobs") and canonical.endswith("disabled"):
             raise custody.CustodyError("unclassified current function-disabled setting spelling")
         elif canonical.startswith("azurefunctionsjobhost"):
@@ -270,6 +280,8 @@ def compatible_configuration(env,current,target):
             keys[key]=name
         elif canonical.startswith(("invoicemcpoauthoptions__","invoiceidentityoptions__","invoiceidentitybindingoptions__")):
             raise custody.CustodyError("unrecognized current OAuth or identity configuration")
+    require(disabled_flags.get("invoicemcpoauthcleanup",set())==OAUTH_CLEANUP_DISABLED_KEYS,
+            "missing reviewed OAuth cleanup disabled-setting pair")
     allowed=list(keys.values())
     query="[?contains(`"+json.dumps(allowed)+"`, name)].{name:name,value:value}"
     rows=json.loads(delivery.app_settings_command(env,"list","--query",query,"--output","json"))
@@ -279,14 +291,23 @@ def compatible_configuration(env,current,target):
     selected={setting_key(row["name"]):row["value"] for row in rows}
     require(set(selected)==set(keys),"ambiguous rollback compatibility values")
     require(all(supported_host_value(kind,selected[key]) for key,kind in host_keys.items()) and
-            all(supported_host_value("bool",selected[key]) for key in disabled_flags.values()) and
+            all(supported_host_value("bool",selected[key]) for aliases in disabled_flags.values() for key in aliases) and
             all(supported_host_value(kind,selected[key]) for key,kind in queue_keys.items()),
             "invalid effective Functions host, queue connection or disabled-function setting")
-    mcp_disabled=selected.get(disabled_flags.get("invoicemcp",""),"false")
-    require(selected.get(delivery.FENCE.casefold(),"false").lower()=="false" and mcp_disabled.casefold()=="false",
+    # Both exact reviewed cleanup spellings must mean the same thing and agree
+    # with the explicit application cleanup flag. The complete selected map,
+    # including both raw values, is still compared before and after restoration.
+    cleanup_enabled=selected.get("invoicemcpoauthoptions__cleanupenabled","").casefold()
+    require(cleanup_enabled in ("true","false") and
+            all(selected[key].casefold()==("false" if cleanup_enabled=="true" else "true")
+                for key in OAUTH_CLEANUP_DISABLED_KEYS),
+            "conflicting or invalid reviewed OAuth cleanup disabled-setting pair")
+    mcp_disabled=any(selected[key].casefold()!="false" for key in disabled_flags.get("invoicemcp",()))
+    require(selected.get(delivery.FENCE.casefold(),"false").lower()=="false" and not mcp_disabled,
             "current MCP cutover fence is not open")
     enabled=selected.get(delivery.OAUTH_ENABLED.casefold(),"").lower()
     require(enabled in ("true","false"),"unknown current OAuth configuration")
+    require(enabled!="true" or cleanup_enabled=="true","enabled OAuth requires enabled transaction cleanup")
     signed,scopes=configured_clients(selected,stage,enabled=="true")
     status,metadata=delivery.public_response(stage,"/.well-known/oauth-authorization-server")
     resource_status,resource=delivery.public_response(stage,"/.well-known/oauth-protected-resource/mcp")
