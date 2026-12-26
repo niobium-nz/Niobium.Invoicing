@@ -1,74 +1,59 @@
 # PR review and approval handoff
 
-The owner reaffirmed this process on 2026-11-12 (Pacific/Auckland) after the
-implementation agent stopped at approval instead of invoking the agreed separate
-reviewer. This procedure is stored with the repository so a missing workspace
-`AGENTS.md`, resumed goal or another checkout cannot remove the handoff.
+The owner restored the normal reviewed PR process on 26 December 2026
+(Pacific/Auckland), superseding temporary direct-main or no-review allowances
+and any temporary review-quota alternative. A resumed task or older checkout
+cannot reinstate an exception.
 
 ## Responsibilities
 
 | Role | Responsibility |
 | --- | --- |
-| Implementation agent, normally `niobium-nz` | Implement, test, create/reuse the PR, monitor findings, invoke the approver, fix issues, merge after approval and verify production/package results |
-| Native Codex background review | Automatically review every PR/push and publish code/security findings for the current head |
-| Separate `pr_approver` agent | Independently inspect the change and evidence, then submit a formal GitHub review through the authorized reviewer identity |
-
-For a PR authored by `niobium-nz`, request `5he11` by default. Any valid
-approval GitHub accepts for the current head counts. TEST deployment
-requires no separate reviewer assignment.
-The approver must verify the authenticated connection and repository permission.
-The implementation agent must not use that identity to submit its own verdict.
-A GitHub reviewer request does not start the `pr_approver` agent; invoke the agent
-explicitly. Native review completion, a comment or a reaction is not formal approval.
+| Implementation agent (normally `niobium-nz`) | Implement, test, create/reuse the PR, request `5he11`, monitor findings, fix issues, merge after actual approval, verify production/package results |
+| Native Codex background review on behalf of `5he11` | Review the exact PR head with the configured code/security review, report findings and provide the formal review decision |
+| Supplemental independent source reviewer, when useful | Read the actual source and evidence; report findings without submitting or substituting a formal approval |
 
 ## Required handoff
 
-1. Follow the repository's delivery guide: validate the exact feature commit,
-   including actual test deployment and required integration suites, then create
-   or reuse the ready PR and request the designated GitHub reviewer. Ordinary
-   feature pushes, PR creation and deployment remain authorized.
-2. Monitor native code/security review on the actual head and address actionable
-   findings from all review submissions, inline threads and conversation comments.
-   Do not replace native automatic review with the approval agent or a polling chat.
-3. If a valid formal approval of the current head is already recorded, verify it
-   and proceed; do not require an additional approval. Otherwise explicitly start
-   or reuse a **separate `pr_approver` agent/session**. Supply the
-   repository/PR URL, exact head and base SHAs, source location, current-head test
-   run/artifact links, native receipts and any unresolved issues. Give it an
-   independent review task, not a predetermined approval. A fresh review context
-   is preferred; the reviewer must inspect the actual change and evidence itself.
-4. The approver checks correctness, scope, tests, native/human findings and the
-   final diff. It may begin reading while CI runs, but must not approve until the
-   required current-head verification and review evidence are complete. Submit
-   `APPROVE` only if warranted, or `REQUEST_CHANGES` with concrete findings. Bind
-   the review to the exact commit, then verify its recorded author, state and SHA.
-   The approver does not edit implementation, fabricate status or merge the PR.
-5. The implementation agent handles findings and repeats tests/native review and
-   the approval handoff after a changed head. A prior approval or a reviewer task's
-   text summary cannot substitute for GitHub's formal review of the current commit.
-6. With the formal approval recorded, check all repository protections, resolved
-   threads, current main ancestry and equality of the tested/proposed merge trees.
-   Merge using the expected head SHA without asking for another permission.
-   Monitor production deployment, read-only verification and package workflows
-   through terminal results. Investigate failures through the same feature process.
+1. Follow the repository delivery guide: validate the exact feature commit,
+   including actual TEST deployment and the independently pinned-main deployed
+   integration suite, then create or reuse a ready PR to `main`. Make changes
+   on feature branches, including docs and configuration; never push to main.
+   The author is normally `niobium-nz`; request `5he11` and verify GitHub
+   records that assignment.
+2. Monitor native automatic code/security review for the actual current head.
+   Read every review submission, inline thread and actionable conversation
+   comment. Address findings and push corrections; repeat the required tests
+   and native review for a changed head. A review request, check-in, successful
+   run, comment or reaction alone is not formal approval.
+3. Wait for and verify the actual clean current-head formal GitHub approval
+   from the restored native review process on behalf of `5he11`. Check the
+   recorded review identity, state, commit and unresolved concerns. A private
+   reviewer task or approval submitted by the implementation agent is not a
+   substitute. If the native reviewer only comments, the quota fails, or the
+   formal approval is missing after the documented recovery path, report the
+   concrete external limitation rather than silently reviving an exception.
+4. With actual approval and every required check recorded, verify resolved
+   threads, current main ancestry, tested merge content and exact active TEST
+   deployment. Merge the expected head through the normal protected PR
+   workflow without requesting another routine approval. Verify the merged
+   tree, production deployment, read-only tests and package results through
+   terminal success. Investigate failures through the same reviewed feature
+   process.
 
-This is genuine independent approval, not delegation of a rubber stamp. It does
-not weaken branch protection, allow self-approval, enable Actions to approve PRs,
-or authorize production data writes/migrations. Keep implementation and review
-decisions in their separate sessions.
+GitHub's platform requirement remains one valid formal review and the
+existing protected checks. The owner's operating process designates native
+review on behalf of `5he11`; do not manufacture a second approval, impersonate
+the reviewer or bypass protection.
 
-## Continuation and blockers
+## Continuation and actual blockers
 
-Awaiting native review, an active approver, review fixes or deployment completion
-is **work in progress**, not a completed task or a reason to mark the goal blocked.
-Keep the implementation session responsible for the next action and continue
-independent authorized work when available. Do not stop at "reviewer requested"
-or "ready for approval", and do not ask the owner to repeat the standing authority.
-
-Before reporting an approval blocker, verify that the separate handoff was actually
-attempted and record its concrete failure. Examples are an unavailable authorized
-reviewer connection, insufficient GitHub permission, or an explicit reviewer issue
-requiring a missing business decision. Report that specific dependency and the
-attempted recovery. Do not call pending review itself an external blocker or create
-an approval merely to end the wait. Preserve the PR/head, reviewer task/result,
-native receipts, test evidence and next action in the handoff or PR description.
+Pending review, fixes or deployment are work in progress, not a reason to
+stop the goal. Keep the PR/head, native receipts, test evidence and next
+action recorded. Continue independent authorized work when possible. Explain
+an actual external blocker with evidence (for example missing collaboration
+permission, explicit native review failure, absent formal review after the
+documented recovery path, or an unresolved reviewer concern). Do not change
+review settings, use a temporary alternative, or ask for repeated routine
+authorization merely to end the wait. Production data mutations, historical
+migrations and unrelated notifications remain outside ordinary review authority.
