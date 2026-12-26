@@ -36,7 +36,7 @@ class Tests(unittest.TestCase):
 
 def desc():
     def fn(n,c,q=[],r=[]):return {"name":n,"classification":c,"semanticsVersion":1,"request":q,"response":r}
-    return {"schema":1,"functions":[fn("Health","health"),fn("OwnedQuery","application-json",["Query:web"],["Result:web"]),fn("Receive","queue",["Work:default"]),fn("Cleanup","timer")],"models":[{"id":"Query:web","serializer":"web","shape":{"type":"object","properties":{"limit":{"type":"integer"}}}},{"id":"Result:web","serializer":"web","shape":{"type":"array"}},{"id":"Work:default","serializer":"default","shape":{"type":"object","required":["id"]}}]}
+    return {"schema":1,"functions":[fn("Health","health"),fn("OwnedQuery","application-json",["Query:web"],["Result:web"]),fn("Receive","queue",["Work:default"]),fn("Cleanup","timer")],"models":[{"id":"Query:web","serializer":"mvc-web","options":{"caseInsensitive":True},"shape":{"type":"object","properties":{"limit":{"type":"integer"}}}},{"id":"Result:web","serializer":"mvc-web","options":{"caseInsensitive":True},"shape":{"type":"array"}},{"id":"Work:default","serializer":"queue-shared","options":{"caseInsensitive":True},"shape":{"type":"object","required":["id"]}}]}
 def contract(m,d):return canonical_contract(json.dumps(m).encode(),json.dumps(d).encode())
 class DescriptorTests(unittest.TestCase):
     def test_stable_order(self):
@@ -44,14 +44,15 @@ class DescriptorTests(unittest.TestCase):
         self.assertEqual(contract(fixture(),a),contract(list(reversed(fixture())),b))
     def test_model_and_semantic_changes_change_digest(self):
         a=desc()
-        for edit in ("shape","revision","serializer"):
+        for edit in ("shape","revision","serializer","options"):
             b=copy.deepcopy(a)
             if edit=="shape": b["models"][0]["shape"]["properties"]["limit"]["type"]="string"
             elif edit=="revision": b["functions"][1]["semanticsVersion"]=2
-            else:b["models"][0]["serializer"]="default"
+            elif edit=="serializer":b["models"][0]["serializer"]="owned-query"
+            else:b["models"][0]["options"]["caseInsensitive"]=False
             with self.subTest(edit=edit):self.assertNotEqual(contract(fixture(),a),contract(fixture(),b))
     def test_compiled_inventory_and_models_fail_closed(self):
-        for edit in ("missingFunction","newFunction","duplicateModel","badRef","missingQueue","unknownSchema","unclassified","unused","boolRevision","unknownSerializer"):
+        for edit in ("missingFunction","newFunction","duplicateModel","badRef","missingQueue","unknownSchema","unclassified","unused","boolRevision","unknownSerializer","missingOptions"):
             m=fixture(); d=desc()
             if edit=="missingFunction": d["functions"].pop()
             elif edit=="newFunction": m.append(row("New",{"type":"httpTrigger","route":"new","methods":["post"],"authLevel":"Function"}))
@@ -60,8 +61,9 @@ class DescriptorTests(unittest.TestCase):
             elif edit=="missingQueue":d["functions"][2]["request"]=[]
             elif edit=="unknownSchema":d["schema"]=2
             elif edit=="unclassified":d["functions"][1]["classification"]="unknown"
-            elif edit=="unused":d["models"].append({"id":"Orphan","serializer":"web","shape":{"type":"null"}})
+            elif edit=="unused":d["models"].append({"id":"Orphan","serializer":"mvc-web","options":{"caseInsensitive":True},"shape":{"type":"null"}})
             elif edit=="boolRevision":d["functions"][0]["semanticsVersion"]=True
             elif edit=="unknownSerializer":d["models"][0]["serializer"]="unknown"
+            elif edit=="missingOptions":d["models"][0]["options"]={}
             with self.subTest(edit=edit),self.assertRaises(ApplicationContractError):contract(m,d)
 if __name__=="__main__":unittest.main(verbosity=2)

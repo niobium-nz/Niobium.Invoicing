@@ -65,8 +65,9 @@ def canonical_contract(function_raw, descriptor_raw):
         require(isinstance(doc["functions"],list) and 0<len(doc["functions"])<=512 and isinstance(doc["models"],list) and len(doc["models"])<=256,"invalid application descriptor inventory")
         models={}
         for model in doc["models"]:
-            require(isinstance(model,dict) and set(model)=={"id","serializer","shape"} and identifier(model["id"]) and model["id"] not in models,"invalid or duplicate model descriptor")
-            require(model["serializer"] in ("web","default","owned-query"),"unknown application serializer contract")
+            require(isinstance(model,dict) and set(model)=={"id","serializer","options","shape"} and identifier(model["id"]) and model["id"] not in models,"invalid or duplicate model descriptor")
+            require(model["serializer"] in ("mvc-web","queue-shared","registration","item-response","owned-query","owned-response","operations"),"unknown application serializer contract")
+            require(isinstance(model["options"],dict) and model["options"],"serializer settings contract missing")
             require(isinstance(model["shape"],dict) and model["shape"],"unclassified serialized model shape")
             models[model["id"]]=model
         functions={}
@@ -87,7 +88,7 @@ def canonical_contract(function_raw, descriptor_raw):
             elif trigger=="timertrigger":
                 require(kind=="timer" and not fn["request"] and not fn["response"],"timer contract mismatch")
             else:
-                require(kind in ("application-json","document","oauth","mcp","health","operations-ui","shared-identity","manual-json"),"unknown HTTP classification")
+                require(kind in ("application-json","document","oauth","mcp","health","operations-ui","shared-identity","manual-json","status-only"),"unknown HTTP classification")
                 if kind=="application-json":
                     require(fn["request"] or fn["response"],"typed application payload contract missing")
             functions[name]=fn
