@@ -80,8 +80,11 @@ public sealed class InvoiceIncidentDiagnosis(IRepository<Invoice> invoices, IRep
             {
                 if (operation == null)
                     return Unavailable();
-                if (!await OperationStableAsync(target.Biller, operationId!.Value, operation, cancellationToken) ||
-                    await ReadInvoiceAsync(target.Biller, invoiceId.Value, cancellationToken) != null)
+                bool operationStable = await OperationStableAsync(target.Biller, operationId!.Value, operation, cancellationToken);
+                if (!operationStable)
+                    return Changed();
+                Invoice? appeared = await ReadInvoiceAsync(target.Biller, invoiceId.Value, cancellationToken);
+                if (appeared != null)
                     return Changed();
                 return new(operation.Completed ? IncidentObservation.CompletedParentMissing : IncidentObservation.ReservedWithoutParent,
                     null, OperationEvidence(operation), IncidentLineEvidence.Unchecked, IncidentDeliveryEvidence.Unchecked,
@@ -123,8 +126,12 @@ public sealed class InvoiceIncidentDiagnosis(IRepository<Invoice> invoices, IRep
 
             // These reads are not a cross-table transaction. Recheck immutable row versions after
             // dependent reads and never return a mixed observation as authority for recovery.
-            if (operationId is Guid observed && !await OperationStableAsync(target.Biller, observed, operation, cancellationToken))
-                return Changed();
+            if (operationId is Guid observed)
+            {
+                bool operationStable = await OperationStableAsync(target.Biller, observed, operation, cancellationToken);
+                if (!operationStable)
+                    return Changed();
+            }
             InvoiceNotificationDelivery? receiptAfter = await deliveries.RetrieveAsync(deliveryKey.PartitionKey, deliveryKey.RowKey,
                 cancellationToken: cancellationToken);
             Invoice? parentAfter = await ReadInvoiceAsync(target.Biller, invoiceId.Value, cancellationToken);
