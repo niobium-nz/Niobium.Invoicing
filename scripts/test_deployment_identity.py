@@ -16,16 +16,41 @@ from zipfile import ZipFile
 import importlib.util
 ROOT = Path(__file__).resolve().parents[1]
 STAGED = ROOT / ".github/reviewed-pipelines"
-HELPER = STAGED / "deployment_identity.py" if STAGED.exists() else ROOT / "scripts/deployment_identity.py"
+def reviewed_pair(staged,root):
+    # A helper-only preparation may create the staging directory without
+    # staging the coupled workflow/Python publisher. Test the actual active
+    # predecessor unless the exact pair exists. A partial pair is an error.
+    helper=staged/"deployment_identity.py"
+    workflow=staged/"azure-deploy.yml"
+    if helper.is_file()!=workflow.is_file():
+        raise RuntimeError("Incomplete reviewed staged publisher pair.")
+    return (helper,workflow) if helper.is_file() else (root/"scripts/deployment_identity.py",root/".github/workflows/azure-deploy.yml")
+
+
+HELPER,WORKFLOW = reviewed_pair(STAGED,ROOT)
 spec = importlib.util.spec_from_file_location("staged_billee_publisher", HELPER)
 policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
 
-ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = STAGED / "azure-deploy.yml" if STAGED.exists() else ROOT / ".github/workflows/azure-deploy.yml"
 OAUTH = "APPSETTING_INVOICEMCPOAUTHOPTIONS__"
 APPS = "APPSETTING_INVOICEIDENTITYOPTIONS__APPLICATIONS__"
 CLIENT = OAUTH + "CLIENTS__0__"
+
+
+class ReviewedPairSelectionTests(unittest.TestCase):
+    def test_helper_only_preparation_keeps_exact_active_pair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            staged=root/".github/reviewed-pipelines"
+            (staged/"protected/scripts").mkdir(parents=True)
+            (staged/"protected/scripts/release_custody.py").write_text("# fictional staged helper")
+            self.assertEqual((root/"scripts/deployment_identity.py",root/".github/workflows/azure-deploy.yml"),
+                             reviewed_pair(staged,root))
+            (staged/"deployment_identity.py").write_text("# fictional incomplete pair")
+            with self.assertRaisesRegex(RuntimeError,"Incomplete"):
+                reviewed_pair(staged,root)
+            (staged/"azure-deploy.yml").write_text("# fictional pair")
+            self.assertEqual((staged/"deployment_identity.py",staged/"azure-deploy.yml"),reviewed_pair(staged,root))
 
 
 class ApplicationSettingsTests(unittest.TestCase):
