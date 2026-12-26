@@ -1,0 +1,200 @@
+"""Synthetic-only tests for the future fixed deployed-suite receipt."""
+from dataclasses import replace
+import json
+import unittest
+from unittest.mock import patch
+from uuid import UUID
+import xml.etree.ElementTree as ET
+
+import summarize_deployed_acceptance as receipt
+
+N = receipt.NS
+SECRET_TEXT = "FICTIONAL-RESULT-OUTPUT-DO-NOT-PROJECT"
+SOURCE = "a" * 40
+PUBLISHER = "b" * 40
+REQUIRED = tuple(receipt.METHODS)
+OTHER = ("Fictional.Suite", "FictionalExtra")
+
+
+def guid(number):
+    return str(UUID(int=number))
+
+
+def fixture(methods=REQUIRED + (OTHER,)):
+    root = ET.Element(N + "TestRun", {"name": SECRET_TEXT})
+    definitions = ET.SubElement(root, N + "TestDefinitions")
+    results = ET.SubElement(root, N + "Results")
+    summary = ET.SubElement(root, N + "ResultSummary", {"outcome": "Completed"})
+    ET.SubElement(summary, N + "Counters",
+                  {"total": str(len(methods)), "executed": str(len(methods)), "passed": str(len(methods))}
+                  | {name: "0" for name in receipt.COUNTERS})
+    for position, (class_name, method) in enumerate(methods, 1):
+        test, execution = guid(position), guid(1000 + position)
+        definition = ET.SubElement(definitions, N + "UnitTest", {"id": test, "name": SECRET_TEXT})
+        ET.SubElement(definition, N + "Execution", {"id": execution})
+        ET.SubElement(definition, N + "TestMethod", {"className": class_name, "name": method,
+                                                      "codeBase": SECRET_TEXT})
+        row = ET.SubElement(results, N + "UnitTestResult", {"testId": test, "executionId": execution,
+                                                            "testName": SECRET_TEXT, "outcome": "Passed"})
+        ET.SubElement(ET.SubElement(row, N + "Output"), N + "StdOut").text = SECRET_TEXT
+    ET.SubElement(ET.SubElement(summary, N + "Output"), N + "StdOut").text = SECRET_TEXT
+    return root
+
+
+def raw(root):
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def coords(count=4, suite="candidate"):
+    return receipt.Coordinates(SOURCE, SOURCE if suite == "candidate" else PUBLISHER,
+                               PUBLISHER, 12345, 1, suite, count)
+
+
+class AcceptanceReceiptTests(unittest.TestCase):
+    def assert_refusal(self, document, expected=None, observed=None, message=None):
+        expected = expected or coords()
+        observed = observed or expected
+        with self.assertRaises(receipt.ReceiptError) as info:
+            receipt.summarize(document if isinstance(document, bytes) else raw(document),
+                              expected, observed)
+        self.assertNotIn(SECRET_TEXT, str(info.exception))
+        if message is not None:
+            self.assertEqual(message, str(info.exception))
+
+    def test_valid_candidate_output_contains_only_fixed_labels_and_bindings(self):
+        summary = receipt.summarize(raw(fixture()), coords(), coords())
+        self.assertEqual({
+            "schema": 1, "profile": "deployed-owned-acceptance-v1",
+            "source": SOURCE, "testSource": SOURCE, "publisher": PUBLISHER,
+            "run": 12345, "attempt": 1, "suite": "candidate",
+            "total": 4, "passed": 4,
+            "required": {"operations-owned-directory": 1, "ordinary-first-scoped-write": 1,
+                         "scoped-owned-lifecycle": 1},
+        }, summary)
+        rendered = json.dumps(summary)
+        for hidden in (SECRET_TEXT, guid(1), guid(1001), receipt.CLASS, REQUIRED[0][1]):
+            self.assertNotIn(hidden, rendered)
+
+    def test_valid_pinned_main_distinguishes_test_source_from_running_release(self):
+        expected = coords(suite="pinned-main")
+        summary = receipt.summarize(raw(fixture()), expected, expected)
+        self.assertEqual("pinned-main", summary["suite"])
+        self.assertEqual(SOURCE, summary["source"])
+        self.assertEqual(PUBLISHER, summary["testSource"])
+
+    def test_any_coordinate_drift_refuses_before_parsing(self):
+        expected = coords()
+        for observed in (replace(expected, run=12346), replace(expected, attempt=2),
+                         replace(expected, source="c"*40, test_source="c"*40),
+                         replace(expected, publisher="c"*40), coords(5),
+                         coords(suite="pinned-main")):
+            with self.subTest(observed=observed):
+                self.assert_refusal(b"not even XML", expected, observed, "release coordinates differ")
+
+    def test_invalid_coordinates_refused(self):
+        expected = coords()
+        for bad in (replace(expected, source="invalid"), replace(expected, run=True),
+                    replace(expected, attempt=0), replace(expected, expected_total=5001),
+                    replace(expected, expected_total=2), replace(expected, suite="other"),
+                    replace(expected, test_source=PUBLISHER)):
+            with self.subTest(bad=bad):
+                self.assert_refusal(raw(fixture()), bad, bad, "invalid release coordinates")
+
+    def test_missing_required_definition_and_duplicate_invocation_fail(self):
+        for methods in (REQUIRED[1:] + (OTHER, ("Fictional.Suite", "Other")),
+                        REQUIRED[:2] + (REQUIRED[0], OTHER)):
+            self.assert_refusal(fixture(methods), message="required test missing or duplicated")
+
+    def test_result_display_name_is_never_used_to_credit_required_method(self):
+        root = fixture(REQUIRED[1:] + (OTHER, ("Fictional.Suite", "Other")))
+        row = root.find(N + "Results")[2]
+        row.set("testName", REQUIRED[0][1])
+        self.assert_refusal(root, message="required test missing or duplicated")
+
+    def test_result_failure_or_skip_even_if_summary_claims_pass(self):
+        for result in ("Failed", "NotExecuted", "Skipped", "Inconclusive", "passed"):
+            root = fixture()
+            root.find(N + "Results")[0].set("outcome", result)
+            self.assert_refusal(root, message="unsuccessful test result")
+
+    def test_missing_extra_failed_or_malformed_counters_refused(self):
+        for field, value in (("total", "3"), ("executed", "3"), ("passed", "3"),
+                             ("failed", "1"), ("notExecuted", "1"), ("error", "1"),
+                             ("passed", "04"), ("total", "+4"), ("extra", "0")):
+            root = fixture()
+            root.find(N + "ResultSummary").find(N + "Counters").set(field, value)
+            self.assert_refusal(root)
+        root = fixture()
+        del root.find(N + "ResultSummary").find(N + "Counters").attrib["notExecuted"]
+        self.assert_refusal(root, message="unexpected result counter fields")
+
+    def test_wrong_summary_outcome_refuses(self):
+        root = fixture()
+        root.find(N + "ResultSummary").set("outcome", "Failed")
+        self.assert_refusal(root, message="unsuccessful result summary")
+
+    def test_exact_result_definition_execution_mapping(self):
+        for key, value in (("testId", guid(99)), ("testId", guid(2)),
+                           ("executionId", guid(1002)), ("executionId", guid(99))):
+            root = fixture()
+            root.find(N + "Results")[0].set(key, value)
+            self.assert_refusal(root, message="missing, duplicate or mismatched test result")
+
+    def test_duplicate_test_definition_and_invalid_id_fail(self):
+        root = fixture()
+        root.find(N + "TestDefinitions")[0].set("id", guid(2))
+        self.assert_refusal(root, message="duplicate test definition")
+        root = fixture()
+        root.find(N + "TestDefinitions")[0].find(N + "Execution").set("id", guid(1002))
+        self.assert_refusal(root, message="duplicate test definition")
+        root = fixture()
+        root.find(N + "Results")[0].set("testId", SECRET_TEXT)
+        self.assert_refusal(root, message="invalid result identifier")
+
+    def test_unknown_result_children_and_nested_result_fail(self):
+        for mode in ("unknown", "nested", "missing"):
+            root = fixture()
+            results = root.find(N + "Results")
+            if mode == "unknown":
+                results[0].tag = N + "OtherTestResult"
+            elif mode == "nested":
+                ET.SubElement(results[0], N + "UnitTestResult")
+            else:
+                results.remove(results[0])
+            self.assert_refusal(root, message="unexpected result invocation structure")
+
+    def test_duplicate_section_and_foreign_namespace_refused(self):
+        root = fixture()
+        ET.SubElement(root, N + "Results")
+        self.assert_refusal(root, message="unexpected result document structure")
+        root = fixture()
+        ET.SubElement(root, "{urn:fictional}Results")
+        self.assert_refusal(root, message="unexpected result document structure")
+
+    def test_malformed_document_and_non_utf8_grammar_fail_fixed(self):
+        for xml in (b"not XML " + SECRET_TEXT.encode(),
+                    b'<!DOCTYPE TestRun [<!ENTITY example "fictional">]><TestRun/>',
+                    b'<?xml version="1.0" encoding="ISO-8859-1"?><TestRun/>',
+                    b"\xff", b"\x00<xml/>"):
+            self.assert_refusal(xml)
+
+    def test_size_depth_and_node_bounds_fail(self):
+        with patch.object(receipt, "MAX_BYTES", 10):
+            self.assert_refusal(raw(fixture()), message="invalid result document size")
+        with patch.object(receipt, "MAX_DEPTH", 2):
+            self.assert_refusal(raw(fixture()), message="result document structure exceeds limit")
+        with patch.object(receipt, "MAX_NODES", 10):
+            self.assert_refusal(raw(fixture()), message="result document structure exceeds limit")
+
+    def test_required_actual_count_not_claimed_by_matching_subset(self):
+        root = fixture(REQUIRED)
+        self.assert_refusal(root, message="incomplete or unsuccessful result summary")
+
+    def test_oversized_method_names_refuse_without_echo(self):
+        root = fixture()
+        root.find(N + "TestDefinitions")[0].find(N + "TestMethod").set("name", SECRET_TEXT * 100)
+        self.assert_refusal(root, message="invalid test definition")
+
+
+if __name__ == "__main__":
+    unittest.main()
