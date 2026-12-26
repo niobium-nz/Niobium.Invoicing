@@ -35,8 +35,8 @@ public sealed class OwnedInvoicingQueries(BilleeDirectoryFlow billees, InvoiceBr
     public Task<IActionResult> QueryOwnedBillees(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "billees/query")] HttpRequest request,
         CancellationToken cancellationToken)
-        => ExecuteAsync<BilleeDirectoryQuery, BilleePage>(request,
-            (owner, group, query) => billees.ListAsync(owner, group, query.Limit, query.Cursor,
+        => ExecuteAsync<BilleeDirectoryQuery, BilleeApplicationPage>(request,
+            (owner, group, query) => billees.ListApplicationAsync(owner, group, query.Limit, query.Cursor,
                 query.Name, query.IncludeDisabled, cancellationToken), cancellationToken);
 
     [Function(nameof(LookupOwnedBillee))]
@@ -51,16 +51,16 @@ public sealed class OwnedInvoicingQueries(BilleeDirectoryFlow billees, InvoiceBr
     public Task<IActionResult> QueryOwnedInvoices(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "invoices/query")] HttpRequest request,
         CancellationToken cancellationToken)
-        => ExecuteAsync<InvoiceDirectoryQuery, InvoiceBrowsePage>(request,
-            (owner, group, query) => invoices.ListAsync(owner, group, query.BilleeId, query.PageSize,
+        => ExecuteAsync<InvoiceDirectoryQuery, InvoiceApplicationPage>(request,
+            (owner, group, query) => invoices.ListApplicationAsync(owner, group, query.BilleeId, query.PageSize,
                 query.Continuation, cancellationToken), cancellationToken);
 
     [Function(nameof(LookupOwnedInvoice))]
     public Task<IActionResult> LookupOwnedInvoice(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "invoices/get")] HttpRequest request,
         CancellationToken cancellationToken)
-        => ExecuteAsync<InvoiceLookupQuery, InvoiceBrowseDetails>(request,
-            (owner, group, query) => invoices.GetAsync(owner, group, query.InvoiceId, cancellationToken),
+        => ExecuteAsync<InvoiceLookupQuery, InvoiceApplicationDetails>(request,
+            (owner, group, query) => invoices.GetApplicationAsync(owner, group, query.InvoiceId, cancellationToken),
             cancellationToken);
 
     private static async Task<IActionResult> ExecuteAsync<TQuery, TResult>(HttpRequest request,

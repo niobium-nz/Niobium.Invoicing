@@ -38,6 +38,8 @@ public sealed partial class DeployedInvoiceTests
             JsonElement entry = page.GetProperty("billees").EnumerateArray().Single();
             Assert.AreEqual(shared, entry.GetProperty("billeeId").GetGuid());
             Assert.AreEqual(marker + " own", entry.GetProperty("name").GetString());
+            Assert.AreEqual("Synthetic address", entry.GetProperty("addressLine1").GetString());
+            Assert.AreEqual("synthetic@example.invalid", entry.GetProperty("email").GetString());
 
             JsonElement recipient = await ReadAsync("/billees/get", new { billeeId = shared });
             Assert.AreEqual(marker + " own", recipient.GetProperty("details").GetProperty("name").GetString());
@@ -45,9 +47,14 @@ public sealed partial class DeployedInvoiceTests
 
             JsonElement invoicePage = await ReadAsync("/invoices/query", new { billeeId = shared, pageSize = 50 });
             Assert.AreEqual(sharedInvoice, invoicePage.GetProperty("invoices").EnumerateArray().Single()
-                .GetProperty("invoiceId").GetInt64());
+                .GetProperty("summary").GetProperty("invoiceId").GetInt64());
 
-            JsonElement detail = await ReadAsync("/invoices/get", new { invoiceId = sharedInvoice });
+            JsonElement application = await ReadAsync("/invoices/get", new { invoiceId = sharedInvoice });
+            Assert.AreEqual("en-NZ", application.GetProperty("culture").GetString());
+            Assert.AreEqual("Pacific/Auckland", application.GetProperty("timeZone").GetString());
+            Assert.AreEqual("NZD", application.GetProperty("taxCurrency").GetString());
+            Assert.AreEqual(0L, application.GetProperty("settledCents").GetInt64());
+            JsonElement detail = application.GetProperty("details");
             Assert.AreEqual(marker + " own", detail.GetProperty("summary").GetProperty("billeeName").GetString());
             Assert.AreEqual("Unverified", detail.GetProperty("lineStatus").GetString());
             Assert.IsFalse(detail.TryGetProperty("lines", out _));
@@ -92,6 +99,7 @@ public sealed partial class DeployedInvoiceTests
             Billee recipient = new()
             {
                 Biller = billerId, ID = billeeId, Name = name, Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland",
+                Email = "synthetic@example.invalid", AddressLine1 = "Synthetic address",
             };
             await recipientRepository.CreateAsync([recipient], replaceIfExist: false);
             await TrackAsync(recipients, recipientPartition, recipientRow, nameof(Billee.Name), name);

@@ -6,6 +6,18 @@ namespace Niobium.Invoicing.Domains;
 public partial class InvoiceDomain
 {
     internal async Task<InvoiceBrowseDetails> BrowseAsync(Guid biller, Guid tenant, long invoiceId, CancellationToken cancellationToken)
+        => (await BrowseCoreAsync(biller, tenant, invoiceId, cancellationToken)).Details;
+
+    internal async Task<InvoiceApplicationDetails> BrowseApplicationAsync(Guid biller, Guid tenant, long invoiceId,
+        CancellationToken cancellationToken)
+    {
+        var (invoice, details) = await BrowseCoreAsync(biller, tenant, invoiceId, cancellationToken);
+        return new(details, invoice.Culture, invoice.TimeZone, invoice.SubtotalCurrency,
+            invoice.TaxCurrency, invoice.SettledCents, invoice.Particulars, invoice.TaxKind);
+    }
+
+    private async Task<(Invoice Invoice, InvoiceBrowseDetails Details)> BrowseCoreAsync(Guid biller, Guid tenant,
+        long invoiceId, CancellationToken cancellationToken)
     {
         Invoice invoice = await GetEntityAsync(cancellationToken);
         VerifyOwner(invoice, tenant, biller);
@@ -19,7 +31,7 @@ public partial class InvoiceDomain
 
         // A shared legacy item partition can contain another biller's lines under
         // the same invoice ID. A read never treats those mutable rows as evidence.
-        return new(summary, invoice.BillerName, invoice.BillerBusinessID,
+        InvoiceBrowseDetails details = new(summary, invoice.BillerName, invoice.BillerBusinessID,
             new(invoice.BillerAddressLine1, invoice.BillerAddressLine2, invoice.BillerAddressSuburb, invoice.BillerAddressCity,
                 invoice.BillerAddressState, invoice.BillerAddressCountry, invoice.BillerAddressZipcode),
             invoice.BilleeBusinessID,
@@ -28,6 +40,7 @@ public partial class InvoiceDomain
             invoice.DueBy, invoice.InvoiceCycle, invoice.BillingPeriodStartDay, invoice.BillingPeriodEndDay, invoice.TaxRatePercentile,
             invoice.Reference, invoice.Terms, invoice.PaymentInstructions,
             lines == null ? InvoiceBrowseLineStatus.Unverified : InvoiceBrowseLineStatus.Verified, lines);
+        return (invoice, details);
     }
 
     private async Task<InvoiceItem[]?> ReadVerifiedBrowseLinesAsync(Invoice invoice, CancellationToken cancellationToken)

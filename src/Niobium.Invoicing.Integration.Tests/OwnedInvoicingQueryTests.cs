@@ -28,7 +28,8 @@ public sealed partial class StorageFlowTests
         var issue = provider.GetRequiredService<IssueFlow>();
 
         Guid same = Guid.NewGuid();
-        var details = new BilleeDetails("Owner one profile", "NZD", "en-NZ", "Pacific/Auckland");
+        var details = new BilleeDetails("Owner one profile", "NZD", "en-NZ", "Pacific/Auckland",
+            Email: "synthetic@example.invalid", AddressLine1: "Synthetic address");
         await directory.CreateAsync(one.BillerID, one.Tenant, one.BillerID, same, details, default);
         await directory.CreateAsync(two.BillerID, two.Tenant, two.BillerID, same,
             details with { Name = "Owner two profile" }, default);
@@ -38,6 +39,7 @@ public sealed partial class StorageFlowTests
         two.InvoiceItems[0].Invoice = Invoice.ParseID(one.InvoiceID);
         one.InvoiceItems[0].Subject = "Owner one logical line";
         two.InvoiceItems[0].Subject = "Owner two logical line";
+        two.Particulars = "Synthetic display particulars";
 
         // Two billers can share numeric IDs. The ordinary query uses committed
         // owner snapshots, not a shared invoice-only storage lookup.
@@ -57,8 +59,28 @@ public sealed partial class StorageFlowTests
         HttpRequest firstList = await OwnedQueryRequestAsync(one.BillerID, one.Tenant,
             JsonSerializer.Serialize(new { limit = 100, name = "Owner one" }));
         JsonResult firstPage = (JsonResult)await handler.QueryOwnedBillees(firstList, default);
-        Assert.AreEqual(same, ((BilleePage)firstPage.Value!).Billees.Single().BilleeId);
+        BilleeApplicationCard card = ((BilleeApplicationPage)firstPage.Value!).Billees.Single();
+        Assert.AreEqual(same, card.BilleeId);
+        Assert.AreEqual("synthetic@example.invalid", card.Email);
+        Assert.AreEqual("Synthetic address", card.AddressLine1);
         Assert.AreEqual("no-store", firstList.HttpContext.Response.Headers.CacheControl.ToString());
+
+        // The browser and MCP share provider enumeration, but cursor purposes
+        // remain separate. A filtered empty page still has continuation.
+        var mcpPage = await directory.ListAsync(one.BillerID, one.Tenant, 1, null, "no match", false, default);
+        Assert.IsEmpty(mcpPage.Billees);
+        Assert.IsNotNull(mcpPage.NextCursor);
+        HttpRequest wrongCursor = await OwnedQueryRequestAsync(one.BillerID, one.Tenant,
+            JsonSerializer.Serialize(new { limit = 1, name = "no match", cursor = mcpPage.NextCursor }));
+        Assert.IsInstanceOfType<BadRequestResult>(await handler.QueryOwnedBillees(wrongCursor, default));
+        var browserPage = (BilleeApplicationPage)((JsonResult)await handler.QueryOwnedBillees(
+            await OwnedQueryRequestAsync(one.BillerID, one.Tenant,
+                JsonSerializer.Serialize(new { limit = 1, name = "no match" })), default)).Value!;
+        Assert.IsEmpty(browserPage.Billees);
+        Assert.IsNotNull(browserPage.NextCursor);
+        var resume = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
+            directory.ListAsync(one.BillerID, one.Tenant, 1, browserPage.NextCursor, "no match", false, default));
+        Assert.AreEqual(InternalError.BadRequest, resume.ErrorCode);
 
         JsonResult first = (JsonResult)await handler.LookupOwnedBillee(
             await OwnedQueryRequestAsync(one.BillerID, one.Tenant, JsonSerializer.Serialize(new { billeeId = same })), default);
@@ -69,10 +91,19 @@ public sealed partial class StorageFlowTests
 
         JsonResult listed = (JsonResult)await handler.QueryOwnedInvoices(
             await OwnedQueryRequestAsync(one.BillerID, one.Tenant, JsonSerializer.Serialize(new { billeeId = same })), default);
-        Assert.AreEqual(one.InvoiceID, ((InvoiceBrowsePage)listed.Value!).Invoices.Single().InvoiceId);
+        InvoiceApplicationCard invoiceCard = ((InvoiceApplicationPage)listed.Value!).Invoices.Single();
+        Assert.AreEqual(one.InvoiceID, invoiceCard.Summary.InvoiceId);
+        Assert.AreEqual("en-NZ", invoiceCard.Culture);
+        Assert.AreEqual("Pacific/Auckland", invoiceCard.TimeZone);
+        Assert.AreEqual("NZD", invoiceCard.TaxCurrency);
         JsonResult lookup = (JsonResult)await handler.LookupOwnedInvoice(
             await OwnedQueryRequestAsync(two.BillerID, two.Tenant, JsonSerializer.Serialize(new { invoiceId = one.InvoiceID })), default);
-        InvoiceBrowseDetails owned = (InvoiceBrowseDetails)lookup.Value!;
+        InvoiceApplicationDetails application = (InvoiceApplicationDetails)lookup.Value!;
+        InvoiceBrowseDetails owned = application.Details;
+        Assert.AreEqual("NZD", application.SubtotalCurrency);
+        Assert.AreEqual("en-NZ", application.Culture);
+        Assert.AreEqual(0L, application.SettledCents);
+        Assert.AreEqual("Synthetic display particulars", application.Particulars);
         Assert.AreEqual("Owner two profile", owned.Summary.BilleeName);
         Assert.AreEqual(InvoiceBrowseLineStatus.Verified, owned.LineStatus);
         Assert.AreEqual("Owner two logical line", owned.Lines!.Single().Subject);
@@ -81,7 +112,7 @@ public sealed partial class StorageFlowTests
         using JsonDocument json = JsonDocument.Parse(wire);
         Assert.IsFalse(json.RootElement.TryGetProperty("token", out _));
         Assert.IsFalse(json.RootElement.TryGetProperty("partitionKey", out _));
-        Assert.IsFalse(json.RootElement.TryGetProperty("htmlView", out _));
+        Assert.IsFalse(json.RootElement.GetProperty("details").TryGetProperty("htmlView", out _));
 
         Assert.IsInstanceOfType<NotFoundResult>(await handler.LookupOwnedBillee(
             await OwnedQueryRequestAsync(one.BillerID, Guid.NewGuid(), JsonSerializer.Serialize(new { billeeId = same })), default));
@@ -89,7 +120,7 @@ public sealed partial class StorageFlowTests
             await OwnedQueryRequestAsync(two.BillerID, Guid.NewGuid(), JsonSerializer.Serialize(new { invoiceId = one.InvoiceID })), default));
         JsonResult deniedList = (JsonResult)await handler.QueryOwnedInvoices(
             await OwnedQueryRequestAsync(two.BillerID, Guid.NewGuid(), "{}"), default);
-        Assert.IsEmpty(((InvoiceBrowsePage)deniedList.Value!).Invoices);
+        Assert.IsEmpty(((InvoiceApplicationPage)deniedList.Value!).Invoices);
         Assert.AreEqual(versionOne, (await invoiceRepository.RetrieveAsync(ownerOne, invoiceKey))!.ETag);
         Assert.AreEqual(versionTwo, (await invoiceRepository.RetrieveAsync(ownerTwo, invoiceKey))!.ETag);
         Assert.AreEqual(recipientVersion, (await billeeRepository.RetrieveAsync(
