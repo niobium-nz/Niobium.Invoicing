@@ -150,6 +150,7 @@ class RollbackContractTests(unittest.TestCase):
                 self.assertEqual(0,module.main(settings,p,q,report,False))
                 deploy.assert_called_once()
                 self.assertEqual(target,deploy.call_args.args[3])
+                self.assertEqual(current,deploy.call_args.args[4])
                 self.assertEqual((settings|{"CUSTOM_DOMAIN_NAME":module.delivery.HOSTS["test"]},target,target),configuration.call_args.args)
             evidence=json.loads(report.read_text())
             self.assertEqual("package_deployed",evidence["status"])
@@ -220,7 +221,10 @@ class RollbackContractTests(unittest.TestCase):
                         return json.dumps([dict(name=flag,value=values[flag])])
                     return json.dumps([dict(name=k,value=v) for k,v in values.items()])
                 configured=settings|{"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":f"rg-niobium-invoicing-{stage}","CUSTOM_DOMAIN_NAME":delivery.HOSTS[stage]}
-                with patch.object(delivery,"public_response",side_effect=public),patch.object(delivery,"app_settings_command",side_effect=appsettings):
+                with patch.object(delivery,"public_response",side_effect=public), \
+                     patch.object(delivery,"strict_public_response",side_effect=lambda tier,path,**kwargs:
+                         delivery.PublicObservation(delivery.PublicResponseKind.HTTP,*public(tier,path))), \
+                     patch.object(delivery,"app_settings_command",side_effect=appsettings):
                     if valid:
                         snapshot=module.compatible_configuration(configured,selected,other)
                         self.assertEqual(signed,snapshot["__signed_client__"])
@@ -317,15 +321,15 @@ class RollbackAzdBoundaryTests(unittest.TestCase):
                 values=self.fixture()
                 del values[name]
                 with self.assertRaisesRegex(custody.CustodyError,"^reviewed hosted AZD OIDC request context is unavailable$"):
-                    module.deploy_exact(values,"test",Path("fictional.zip"),Mock())
+                    module.deploy_exact(values,"test",Path("fictional.zip"),Mock(),Mock())
                 run.assert_not_called()
 
     def test_exact_commands_and_raw_output_suppression(self):
         values=self.fixture()
         path=Path("fictional.zip")
-        manifest=Mock()
-        with patch.object(module.subprocess,"run") as run,patch.object(module.delivery,"await_evidence") as health:
-            module.deploy_exact(values,"test",path,manifest)
+        manifest,predecessor=Mock(),Mock()
+        with patch.object(module.subprocess,"run") as run,patch.object(module,"await_restored_release") as health:
+            module.deploy_exact(values,"test",path,manifest,predecessor)
         self.assertEqual(3,len(run.call_args_list))
         self.assertEqual([
             ["azd","env","new","test","--subscription",values["AZURE_SUBSCRIPTION_ID"],"--location","westus2","--no-prompt"],
@@ -335,7 +339,7 @@ class RollbackAzdBoundaryTests(unittest.TestCase):
         for call in run.call_args_list:
             self.assertEqual(dict(check=True,env=values,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL),call.kwargs)
         self.assertEqual(2,manifest.verify_file.call_count)
-        health.assert_called_once()
+        health.assert_called_once_with("test",manifest,predecessor)
 
     def test_fixed_step_errors_never_include_raw_cli_content_and_stop(self):
         values=self.fixture()
@@ -343,22 +347,135 @@ class RollbackAzdBoundaryTests(unittest.TestCase):
             with self.subTest(step=step):
                 error=subprocess.CalledProcessError(7,["fictional-command"],output="private fixture",stderr="private fixture")
                 with patch.object(module.subprocess,"run",side_effect=[None]*index+[error]) as run, \
-                     patch.object(module.delivery,"await_evidence") as health:
+                     patch.object(module,"await_restored_release") as health:
                     with self.assertRaises(custody.CustodyError) as rejected:
-                        module.deploy_exact(values,"test",Path("fictional.zip"),Mock())
+                        module.deploy_exact(values,"test",Path("fictional.zip"),Mock(),Mock())
                     self.assertEqual(f"rollback AZD {step} failed (exit 7)",str(rejected.exception))
                     self.assertEqual(index+1,run.call_count)
                     health.assert_not_called()
         with patch.object(module.subprocess,"run",side_effect=OSError("private fixture")), \
-             patch.object(module.delivery,"await_evidence") as health:
+             patch.object(module,"await_restored_release") as health:
             with self.assertRaisesRegex(custody.CustodyError,"^rollback AZD environment creation could not start$"):
-                module.deploy_exact(values,"test",Path("fictional.zip"),Mock())
+                module.deploy_exact(values,"test",Path("fictional.zip"),Mock(),Mock())
             health.assert_not_called()
 
     def test_post_deployment_identity_failure_is_distinct_not_success(self):
-        with patch.object(module.subprocess,"run"),patch.object(module.delivery,"await_evidence",side_effect=SystemExit("private fixture")):
+        with patch.object(module.subprocess,"run"),patch.object(module,"await_restored_release",side_effect=SystemExit("private fixture")):
             with self.assertRaisesRegex(custody.CustodyError,"^rollback deployed package identity could not be verified$"):
-                module.deploy_exact(self.fixture(),"test",Path("fictional.zip"),Mock())
+                module.deploy_exact(self.fixture(),"test",Path("fictional.zip"),Mock(),Mock())
+
+
+class RestoredReadinessTests(unittest.TestCase):
+    # Every sample is fictional. No client, Azure, subprocess or deployment.
+    def setUp(self):
+        self.target=Mock(source="a"*40,publisher="b"*40,run=123,attempt=2,wire=2,privatePersistence=1)
+        self.predecessor=Mock(source="c"*40,publisher="d"*40,run=122,attempt=1,wire=2,privatePersistence=1)
+
+    @staticmethod
+    def ready(manifest,**updates):
+        return module.delivery.PublicObservation(module.delivery.PublicResponseKind.HTTP,200,{"status":"ready","commit":manifest.source,"releaseRun":str(manifest.run),
+                     "releaseAttempt":str(manifest.attempt),"releasePublisher":manifest.publisher,
+                     "billeeWireVersion":manifest.wire,"privatePersistenceVersion":manifest.privatePersistence,
+                     "mcpOAuthChallengeVersion":1}|updates)
+
+    @staticmethod
+    def http(status,body=None):
+        return module.delivery.PublicObservation(module.delivery.PublicResponseKind.HTTP,status,body)
+
+    @staticmethod
+    def unavailable():
+        return module.delivery.PublicObservation(module.delivery.PublicResponseKind.UNAVAILABLE)
+
+    @staticmethod
+    def invalid():
+        return module.delivery.PublicObservation(module.delivery.PublicResponseKind.INVALID)
+
+    def fake_clock(self):
+        elapsed=[0]
+        clock=Mock()
+        clock.monotonic.side_effect=lambda:elapsed[0]
+        clock.sleep.side_effect=lambda seconds:elapsed.__setitem__(0,elapsed[0]+seconds)
+        return clock,elapsed
+
+    def test_only_three_consecutive_target_ready_after_exact_predecessor_or_transient(self):
+        target=self.ready(self.target)
+        predecessor=self.ready(self.predecessor)
+        samples=[target,predecessor,target,self.http(503),target,self.unavailable(),target,target,target]
+        clock,elapsed=self.fake_clock()
+        with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",side_effect=samples) as observe:
+            module.await_restored_release("test",self.target,self.predecessor)
+        self.assertEqual(9,observe.call_count)
+        self.assertEqual(40,elapsed[0])
+        self.assertTrue(all(call.args==("test","/health") and call.kwargs=={"timeout":10} for call in observe.call_args_list))
+
+    def test_wrong_identity_or_contract_is_immediate_refusal_not_retry(self):
+        cases=(
+            (self.ready(self.target,commit="e"*40),"unexpected_release"),
+            (self.ready(self.target,releaseRun="124"),"unexpected_release"),
+            (self.ready(self.target,billeeWireVersion=1),"contract_mismatch"),
+            (self.ready(self.target,privatePersistenceVersion=True),"contract_mismatch"),
+            (self.ready(self.predecessor,mcpOAuthChallengeVersion=2),"contract_mismatch"),
+            (self.ready(self.target,releasePublisher="PRIVATE BODY"),"invalid_health"),
+            (self.http(200,{"status":"ready"}),"invalid_health"),
+            (self.http(200,{"status":"unexpected","commit":"PRIVATE BODY"}),"invalid_health"),
+            (self.http(403),"invalid_health"),
+            (self.http(302),"invalid_health"),
+            (self.invalid(),"invalid_health"),
+        )
+        for sample,category in cases:
+            with self.subTest(category=category):
+                clock,_=self.fake_clock()
+                with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",return_value=sample) as observe:
+                    with self.assertRaisesRegex(custody.CustodyError,("^"+re.escape(f"rollback target readiness refused ({category})")+"$")):
+                        module.await_restored_release("test",self.target,self.predecessor)
+                observe.assert_called_once_with("test","/health",timeout=10)
+                clock.sleep.assert_not_called()
+
+    def test_timeout_stops_even_if_never_ready_and_reports_fixed_category(self):
+        clock,elapsed=self.fake_clock()
+        with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",return_value=self.unavailable()) as observe:
+            with self.assertRaisesRegex(custody.CustodyError,"^rollback target stable readiness timed out \\(transport_unavailable\\)$"):
+                module.await_restored_release("test",self.target,self.predecessor)
+        self.assertEqual(600,elapsed[0])
+        self.assertEqual(120,observe.call_count)
+
+    def test_sample_completing_after_deadline_does_not_accept(self):
+        clock,elapsed=self.fake_clock()
+        target=self.ready(self.target)
+        def delayed(*args,**kwargs):
+            elapsed[0]+=200
+            return target
+        with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",side_effect=delayed):
+            with self.assertRaisesRegex(custody.CustodyError,"^rollback target stable readiness timed out \\(target_ready\\)$"):
+                module.await_restored_release("test",self.target,self.predecessor)
+
+    def test_final_independent_read_never_accepts_predecessor_or_stale_contract(self):
+        for sample,category in ((self.ready(self.predecessor),"unexpected_release"),
+                                (self.ready(self.target,privatePersistenceVersion=2),"contract_mismatch"),
+                                (self.unavailable(),"transport_unavailable"),(self.invalid(),"invalid_health")):
+            with self.subTest(category=category),patch.object(module.delivery,"strict_public_response",return_value=sample) as observe:
+                with self.assertRaisesRegex(custody.CustodyError,("^"+re.escape(f"running package verification failed ({category})")+"$")):
+                    module.require_observed_release("test",self.target)
+                observe.assert_called_once_with("test","/health",timeout=10)
+        with patch.object(module.delivery,"strict_public_response",return_value=self.ready(self.target)) as observe:
+            module.require_observed_release("test",self.target)
+            observe.assert_called_once_with("test","/health",timeout=10)
+
+    def test_last_admitted_socket_timeout_uses_remaining_budget(self):
+        clock,elapsed=self.fake_clock()
+        seen=[]
+        def late_predecessor(*args,timeout):
+            seen.append(timeout)
+            if len(seen)==1:
+                elapsed[0]+=593
+            else:
+                elapsed[0]+=2
+            return self.ready(self.predecessor)
+        with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",side_effect=late_predecessor):
+            with self.assertRaisesRegex(custody.CustodyError,r"^rollback target stable readiness timed out \(predecessor_ready\)$"):
+                module.await_restored_release("test",self.target,self.predecessor)
+        self.assertEqual([10,2],seen)
+        self.assertEqual(600,elapsed[0])
 
 
 class PublicTransportObservationTests(unittest.TestCase):
@@ -409,8 +526,8 @@ class PublicTransportObservationTests(unittest.TestCase):
                 self.assertEqual(self.delivery.PublicObservation(self.delivery.PublicResponseKind.INVALID),observed)
         opener,_=self.response(b'null')
         with patch.object(self.delivery.request,"build_opener",return_value=opener):
-            self.assertEqual(self.delivery.PublicObservation(self.delivery.PublicResponseKind.INVALID),
-                             self.delivery.strict_public_response("test","/health"))
+            selected=Mock(source="a"*40,publisher="b"*40,run=1,attempt=1,wire=2,privatePersistence=1)
+            self.assertIs(module.ReleaseObservation.INVALID,module.observe_release("test",selected))
 
     def test_only_classified_transient_transport_is_unavailable(self):
         transient=(TimeoutError("private"),ConnectionResetError("private"),
