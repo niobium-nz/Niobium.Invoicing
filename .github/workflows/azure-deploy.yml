@@ -1,3 +1,4 @@
+# Reviewed publisher pair: expose a strict read-only public observation contract for a later, separately reviewed rollback readiness consumer. Existing workflow invocations remain unchanged.
 name: Azure Deployment
 
 on:
