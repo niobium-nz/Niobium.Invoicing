@@ -22,25 +22,37 @@ GitHub review, TEST and CI requirements are unchanged.
    Make changes on a feature branch, including docs and configuration; never
    push directly to main. Request `5he11` using the normal authorized author
    `niobium-nz` and verify the assignment.
-2. Explicitly start or reuse a genuinely separate review agent. Send the exact
-   repository/PR, current head and base, actual test/deployment receipts, source
-   location, and open concerns. A GitHub reviewer request does not invoke that
+2. On every push of a proposed PR head (including corrections, docs, configuration
+   and rebases), explicitly start or reuse a genuinely separate review agent.
+   Begin exact source review while tests run; if the ready PR does not yet exist,
+   retain the exact revision review and associate it with the PR when opened.
+   Send the exact repository/PR, current head and base, available test/deployment
+   receipts, source location, and open concerns. Supplement pending test receipts
+   as they complete. A GitHub reviewer request does not invoke that
    independent agent. Do not give it a predetermined verdict. Use GPT-6.2 Astra
    with Ultra reasoning as the normal reviewer configuration; record the actual
    model and reasoning effort in the formal review, and report if the designated
    model or genuine reviewer connection is unavailable. Do not silently label a
    different model as the requested one.
-3. The independent reviewer inspects the actual change, relevant source,
-   correctness/security, test evidence, and unresolved findings. It may begin
-   inspection while CI runs, but must not approve before the exact required
-   checks complete. Verify the authenticated authorized connection actually
+3. Perform both exhaustive code review and exhaustive security review of the
+   exact base/head. Inspect every changed file and relevant unchanged callers,
+   contracts, dependencies, configuration and tests; consider correctness,
+   edge cases, regressions, maintainability and operational effects. Separately
+   consider applicable identity/authorization, tenant ownership, sensitive-data
+   boundaries, secrets and logs, dependency trust, test isolation, workflow
+   permissions and deployment/recovery behavior. Check repository instructions
+   and relevant trust assumptions, confirm findings from evidence, distinguish
+   uncertainty and limitations, and report all material findings rather than
+   using only a severe-priority threshold. Record the coverage and both review
+   outcomes in the formal decision. Do not approve before exact required checks
+   complete. Verify the authenticated authorized connection actually
    belongs to `5he11` and is distinct from the author. Submit formal
    `APPROVE` only if independently warranted, or `REQUEST_CHANGES` with
    concrete issues. Record actual model/effort and reviewed head, then verify
    the review author, state, exact commit and any open concerns in GitHub.
 4. The implementation agent addresses findings and repeats required
-   tests/review after each changed head. Supplementary native or human
-   findings must be considered when present, but native review is not a
+   tests and both exhaustive reviews after each push or changed merge context.
+   Supplementary native or human findings must be considered when present, but native review is not a
    required separate executor. A private source review, reviewer request,
    clean comment, reaction, passing run or previous-head approval is not
    formal approval.
@@ -56,6 +68,13 @@ reviewer account or tell the reviewer to rubber-stamp the change. GitHub's
 existing protection and required one formal review remain intact. Do not
 change protection rules, fabricate status/approval or authorize unrelated
 production actions as a consequence of this process.
+
+For reference, [OpenAI's GitHub review guide](https://learn.chatgpt.com/docs/third-party/github)
+distinguishes code and deeper security review, and [security review in the SDLC](https://developers.openai.com/blog/building-security-review-into-your-sdlc-with-codex-security)
+describes repository-context-informed review. The owner-selected independent
+executor applies these disciplines to every push. Native automatic findings
+can supplement them, but native reporting priority filters or clean comments
+are not evidence of exhaustive review.
 
 ## Continuation and actual blockers
 
