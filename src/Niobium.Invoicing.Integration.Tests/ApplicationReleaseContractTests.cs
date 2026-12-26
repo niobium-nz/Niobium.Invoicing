@@ -49,8 +49,9 @@ public sealed class ApplicationReleaseContractTests
         host.ConfigureFunctionsWebApplication();
         using ServiceProvider services = host.Services.BuildServiceProvider();
         JsonSerializerOptions mvc = services.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
-        JsonSerializerOptions ownedQuery = ReadOptions(typeof(OwnedInvoicingQueries), "QueryJson");
-        JsonSerializerOptions ownedResponse = ReadOptions(typeof(OwnedInvoicingQueries), "ResponseJson");
+        JsonSerializerOptions ownedQuery = ReadOptions(typeof(OwnedInvoicingHttp), "QueryJson");
+        JsonSerializerOptions ownedResponse = ReadOptions(typeof(OwnedInvoicingHttp), "ResponseJson");
+        JsonSerializerOptions ownedCommand = ReadOptions(typeof(OwnedInvoicingHttp), "CommandJson");
         JsonSerializerOptions registration = ReadOptions(typeof(BillerRegistrationApi), "RequestJson");
         JsonSerializerOptions itemResponse = ReadOptions(typeof(InvoiceLifecycleFunctions), "ItemJson");
         JsonSerializerOptions operations = ReadOptions(typeof(InvoiceOperationsPage), "InputJson");
@@ -61,8 +62,8 @@ public sealed class ApplicationReleaseContractTests
         Type broker = typeof(Niobium.Messaging.ServiceBus.ServiceBusOptions).Assembly.GetType("Niobium.Messaging.ServiceBus.ServiceBusQueueBroker`1", throwOnError: true)!
             .MakeGenericType(typeof(NotifyCommand));
 
-        Descriptor first = Build(mvc, ownedQuery, ownedResponse, registration, itemResponse, operations, incident, queue, notify, broker);
-        Descriptor second = Build(mvc, ownedQuery, ownedResponse, registration, itemResponse, operations, incident, queue, notify, broker);
+        Descriptor first = Build(mvc, ownedQuery, ownedResponse, ownedCommand, registration, itemResponse, operations, incident, queue, notify, broker);
+        Descriptor second = Build(mvc, ownedQuery, ownedResponse, ownedCommand, registration, itemResponse, operations, incident, queue, notify, broker);
         string actual = JsonSerializer.Serialize(first, JsonSerializerOptions.Web);
         Assert.AreEqual(actual, JsonSerializer.Serialize(second, JsonSerializerOptions.Web),
             "The compiled wire descriptor must be deterministic.");
@@ -81,7 +82,7 @@ public sealed class ApplicationReleaseContractTests
     }
 
     private static Descriptor Build(JsonSerializerOptions mvc, JsonSerializerOptions ownedQuery,
-        JsonSerializerOptions ownedResponse, JsonSerializerOptions registration, JsonSerializerOptions itemResponse,
+        JsonSerializerOptions ownedResponse, JsonSerializerOptions ownedCommand, JsonSerializerOptions registration, JsonSerializerOptions itemResponse,
         JsonSerializerOptions operations, JsonSerializerOptions incident, JsonSerializerOptions queue,
         JsonSerializerOptions notify, Type broker)
     {
@@ -131,6 +132,7 @@ public sealed class ApplicationReleaseContractTests
         string Q<T>() => Model(typeof(T), "queue-shared", queue);
         string Request<T>() => Model(typeof(T), "owned-query", ownedQuery);
         string Response<T>() => Model(typeof(T), "owned-response", ownedResponse);
+        string Command<T>() => Model(typeof(T), "owned-command", ownedCommand);
         string Ops<T>() => Model(typeof(T), "operations", operations);
         void Add(string name, string kind, string authority, int semantics, string manualContract,
             string[]? request = null, string[]? response = null)
@@ -185,6 +187,9 @@ public sealed class ApplicationReleaseContractTests
         Add("NewInvoice", "application-json", "application-biller-owned", 1, "Normal authenticated Biller/group issuance and typed body; existing ordinary notification policy.", [M<IssueInvoiceRequest>()]);
         Add("QueryOwnedBillees", "application-json", "registered-application-owned", 1, "Verified registered application/group owner; bounded exact JSON, no query, owner-scoped page.", [Request<BilleeDirectoryQuery>()], [Response<BilleeApplicationPage>()]);
         Add("LookupOwnedBillee", "application-json", "registered-application-owned", 1, "Verified registered application/group owner; bounded exact JSON, no query, owned record.", [Request<BilleeLookupQuery>()], [Response<BilleeRecord>()]);
+        Add("CreateOwnedBillee", "application-json", "registered-application-owned", 1, "Verified registered application/group owner and actor; strict JSON at most 8192 bytes, create-only exact replay, minimal receipt.", [Command<BilleeCreateRequest>()], [Response<BilleeMutationReceipt>()]);
+        Add("UpdateOwnedBillee", "application-json", "registered-application-owned", 1, "Verified registered application/group owner and actor; strict JSON at most 8192 bytes, replace only active exact version, minimal receipt.", [Command<BilleeUpdateRequest>()], [Response<BilleeMutationReceipt>()]);
+        Add("DisableOwnedBillee", "application-json", "registered-application-owned", 1, "Verified registered application/group owner and actor; strict JSON at most 8192 bytes, exact-version durable soft-disable, no invoice mutation, minimal receipt.", [Command<BilleeDisableRequest>()], [Response<BilleeMutationReceipt>()]);
         Add("QueryOwnedInvoices", "application-json", "registered-application-owned", 1, "Verified registered application/group owner; bounded exact JSON, no query, owned invoice page.", [Request<InvoiceDirectoryQuery>()], [Response<InvoiceApplicationPage>()]);
         Add("LookupOwnedInvoice", "application-json", "registered-application-owned", 1, "Verified registered application/group owner; bounded exact JSON, no query, logical owned detail.", [Request<InvoiceLookupQuery>()], [Response<InvoiceApplicationDetails>()]);
         Add("Auth", "shared-identity", "shared-identity-exchange", 1, "Existing shared application exchange path and placeholder transport; separate identity/OAuth ABI.");
