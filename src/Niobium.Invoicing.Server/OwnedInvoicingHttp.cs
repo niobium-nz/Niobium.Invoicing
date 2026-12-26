@@ -71,7 +71,7 @@ internal static class OwnedInvoicingHttp
         CancellationToken cancellationToken)
         where TQuery : class
     {
-        if (request.QueryString.HasValue || !request.HasJsonContentType() || request.ContentLength is > maximumBodyBytes)
+        if (request.QueryString.HasValue || !request.HasJsonContentType() || (request.ContentLength is long length && length > maximumBodyBytes))
             return null;
         byte[] buffer = new byte[maximumBodyBytes + 1];
         int used = 0;
