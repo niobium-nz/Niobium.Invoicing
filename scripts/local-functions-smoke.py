@@ -53,11 +53,11 @@ def local_ports(count):
 
 
 @contextmanager
-def run_process(command, directory, settings, log_name):
+def run_process(command, directory, settings, log_name, working_directory=None):
     check_for_termination()
     with (directory / log_name).open("wb") as log:
         process = subprocess.Popen(
-            command, cwd=directory, env=settings, stdin=subprocess.DEVNULL,
+            command, cwd=working_directory or directory, env=settings, stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
         )
         try:
@@ -394,13 +394,23 @@ def verify_operator_storage_fixture(root, azurite):
         raise RuntimeError("Pinned .NET diagnostic tool is unavailable.")
 
     def checked(command, log_name):
-        with run_process(command, root, environment, log_name) as process:
+        # The repository's global.json selects Microsoft.Testing.Platform.
+        # Use that actual source root as cwd, keeping the fixture/emulator and logs private.
+        with run_process(command, root, environment, log_name, working_directory=project.parents[2]) as process:
             deadline = time.monotonic() + 240
             while process.poll() is None and time.monotonic() < deadline:
                 check_for_termination()
                 time.sleep(0.25)
             check_for_termination()
             if process.poll() != 0:
+                # Print bounded source/test status only (never fixture credentials or raw messages).
+                output = re.sub(r"\x1b\[[0-9;]*m", "", (root / log_name).read_text(encoding="utf-8", errors="replace"))
+                for line in output.splitlines():
+                    match = re.search(r"\b(?:error (?:CS|NU|MSB)\d+|MSBUILD : error|Unknown switch|Assertion failed|Test run summary: (?:Failed!|Passed!)|(?:total|failed|succeeded|skipped):\s*\d+)\b", line)
+                    if match:
+                        print("Local fixture diagnostic:", match.group())
+                    if re.search(r"\bat Niobium\.Invoicing\.Integration\.Tests\.", line):
+                        print("Local fixture stack:", line.split(" in ")[0].strip()[:180])
                 raise RuntimeError(f"Local operator storage fixture {log_name} failed or timed out.")
         return (root / log_name).read_text(encoding="utf-8", errors="replace")
 
