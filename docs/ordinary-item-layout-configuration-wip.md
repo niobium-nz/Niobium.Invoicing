@@ -88,7 +88,18 @@ activation work is settled; two competing activation manifests are invalid.
    in manual paths. Leave unrelated workflow permissions and admission
    intact. Required acceptance jobs still need exact current source and
    pinned-main proof; changing only a branch or workflow event never
-   permits Azure work.
+   permits Azure work. An existing cloud environment is the only scope
+   of this no-cutover rollout: after the existing authorized Azure login,
+   but **before any preparation, key/role or provisioning action**, observe
+   only the applicable existing app-setting evidence and require the exact
+   same canonical Boolean as requested. Missing/ambiguous or opposite
+   existing settings stop before any such action. For automatic TEST,
+   capture and verify this at preparation, then repeat in the publish job
+   immediately before the actual provision; do not rely solely on an
+   earlier workflow value or a post-provision check. Manual TEST/PROD and
+   ordinary PROD follow the same invariant. Fresh initial setup and any
+   actual effective layout change require a separate, explicitly
+   authorized reviewed procedure, not a convenient default here.
 4. The future **publisher/custody** must use one pure strict parser of
    that exact input (no tier parameter in layout selection). Validate it
    at the start of publish before any provision or preparation making
@@ -98,8 +109,10 @@ activation work is settled; two competing activation manifests are invalid.
    module; do not introduce an unconditional import of a
    successor-only helper into that path. The actual publish checkout
    has both promoted files. Require exactly one applicable projected
-   app setting matching the manifest before and after deployment; reject
-   duplicate normalized aliases/null/malformed values or disagreement,
+   app setting matching the requested existing selection and manifest
+   before preparation/provision, immediately before actual provision,
+   and in the existing post-provision and post-deployment verification;
+   reject duplicate normalized aliases/null/malformed values or disagreement,
    and do not print settings or credentials. Never infer selected mode
    from `AZURE_ENV_NAME`. Preserve current compatibility checks and
    custody source/attempt/digest/application contract validation.
@@ -111,7 +124,9 @@ activation work is settled; two competing activation manifests are invalid.
    cover exact staged bytes (not a duplicate implementation), strict
    parser false/true for both tier labels, default/malformed refusal,
    no package/prepare on invalid publisher input, prepared/publish value
-   drift, mismatched readback or normalized duplicate, and consistent
+   drift, current matching read-only preflight for both tiers and opposite
+   current-vs-requested refusal before any action, mismatched readback or
+   normalized duplicate, and consistent
    receipt/rollback old and new layout semantics. The hosted proof must
    be genuinely credential-free, not a new Azure invocation.
 6. Qualify the publisher activation normally, with the still-existing
@@ -142,7 +157,12 @@ activation work is settled; two competing activation manifests are invalid.
 - Verify the actual TEST service still has the same selected ordinary
   layout; the normal candidate and independent pinned-main suites
   must both pass, including existing first scoped write and legacy
-  read isolation. The subsequent normal PROD checks are read-only;
+  read isolation. The current deployed first-write fixture specifically
+  expects scoped placement; this is correct for the preserved TEST=true
+  setting. Any later deliberate TEST=false change must also bring the
+  corresponding reviewed acceptance expectation derived from the same
+  effective input, not a label check or a blind variable override.
+  The subsequent normal PROD checks are read-only;
   never create a real invoice or alter actual storage/role grants.
 - Existing custody manifests are inspectable without rewriting history.
   A historical manifest that agrees with the actual intended layout and
