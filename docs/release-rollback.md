@@ -175,3 +175,36 @@ This is a separate mechanism from backup/restore of persisted invoice records. S
 [invoice recovery](invoice-recovery.md) for domain-level conditional recovery and [#136](https://github.com/niobium-nz/Niobium.Invoicing/issues/136).
 
 The initial actual hosted credential-free Azd package rehearsal identified a real prepackage toolchain constraint: the deliberately isolated nested build home's Microsoft.Testing.Platform Unix socket path reached 107 bytes (native maximum 103), so tests could not start. The shared staged publisher now creates a separately short private per-build pipe directory through `TESTINGPLATFORM_PIPE_DIRECTORY`, scoped to the package command and removed even on failure. It continues to isolate all CLI homes and temporary paths, does not inherit a developer's pipe directory or credentials, and does not skip/disable any prepackage tests. The actual child-process proof asserts that both test and publish commands inherited the short private pipe directory; the final real package proof is required again after this fix.
+
+
+## Actual TEST drill and hosted federated subprocess
+
+The actual [same-tier compatibility check 51936200963](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51936200963)
+proved both retained packages and current configuration compatible. The separately
+authorized [TEST restoration drill 51936712998](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51936712998#summary-160578081878)
+repeated that proof, then stopped with `phase=deployment`, `status=unverified`.
+Fresh public TEST readiness still identified the original accepted revision and
+run; neither a successful restore nor refresh continuity was established. No
+further restoration/return or settings change followed that failure.
+
+The original subprocess excluded the existing GitHub OIDC request context from
+its explicit environment boundary. The official
+[AZD 1.41.0 persisted credential loader](https://github.com/Azure/azure-dev/blob/azure-dev-cli_1.41.0/cli/azd/pkg/auth/manager.go#L400-L402)
+reconstructs the saved federated provider, whose
+[GitHub implementation requires the request context](https://github.com/Azure/azure-dev/blob/azure-dev-cli_1.41.0/cli/azd/pkg/auth/manager.go#L608-L641)
+in each new process. Prior successful login therefore does not remove those
+requirements. This is a concrete source defect; the failed job intentionally
+discarded raw CLI diagnostics and cannot prove it was the only failure.
+
+The narrow correction keeps only the two existing ephemeral GitHub OIDC
+request variables along with the already-reviewed Azure/AZD context, in the
+exact hosted child process. It does not persist, expose or print their values,
+add another credential or identity, broaden permissions, or pass through
+synthetic/business/MCP/client secrets. If either input is absent, stop before
+any AZD command. Fixed stage-level outcomes distinguish environment creation,
+resource-group binding, package deployment and post-deploy identity verification
+without raw CLI output or exception arguments. The credential-free contract
+workflow exercises the actual C# environment filter and Python exact-command
+boundary with fictional inputs. A passing source test does not authorize or
+constitute another actual TEST restoration: obtain separately scoped permission
+after the normal reviewed source gates and current exact readiness are proven.

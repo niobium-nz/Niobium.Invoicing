@@ -28,18 +28,12 @@ public sealed partial class DeployedInvoiceTests
         start.ArgumentList.Add(Path.Combine(temporary, "rollback-target.zip"));
         start.ArgumentList.Add("--report");
         start.ArgumentList.Add(report);
-        // The rollback helper needs the existing hosted Azure/azd login only.
-        // Never send the synthetic login, access or refresh token, storage
-        // credential, mail fixture, or deployment secret to the subprocess.
-        string[] allow =
-        [
-            "PATH", "HOME", "USERPROFILE", "AZURE_CONFIG_DIR", "AZD_CONFIG_DIR", "RUNNER_TEMP", "GITHUB_ACTIONS", "GITHUB_REF",
-            "GITHUB_WORKSPACE", "AZURE_ENV_NAME", "AZURE_RESOURCE_GROUP", "AZURE_SUBSCRIPTION_ID", "AZURE_TENANT_ID",
-            "AZURE_LOCATION", "ROLLBACK_SELECTION", "LANG", "LC_ALL", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
-            "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
-        ];
-        foreach (string key in start.Environment.Keys.Where(key => !allow.Contains(key, StringComparer.Ordinal)).ToArray())
-            start.Environment.Remove(key);
+        // Keep only the exact existing hosted Azure/AZD identity and reviewed
+        // operation context. AZD's saved GitHub federated login reconstructs
+        // its credential in each new CLI process; it needs the same ephemeral
+        // GitHub request pair, not a new role or a persisted credential.
+        // Never pass the synthetic login, user/token, storage fixture or mail secret.
+        ReviewedRollbackEnvironment.Restrict(start.Environment);
         using Process child = Process.Start(start) ?? throw new InvalidOperationException("Could not start the reviewed rollback helper.");
         using CancellationTokenSource budget = new(TimeSpan.FromMinutes(20));
         // Only the helper's sanitized JSON evidence is reported. The raw
@@ -66,5 +60,29 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(target, evidence.GetProperty("target").GetString());
         Assert.IsTrue(evidence.GetProperty("verifiedHealth").GetBoolean());
         Assert.IsTrue(evidence.GetProperty("status").GetString() is "package_deployed" or "already_running");
+    }
+}
+
+internal static class ReviewedRollbackEnvironment
+{
+    private static readonly string[] Allowed =
+    [
+        "PATH", "HOME", "USERPROFILE", "AZURE_CONFIG_DIR", "AZD_CONFIG_DIR", "RUNNER_TEMP", "GITHUB_ACTIONS", "GITHUB_REF",
+        "GITHUB_WORKSPACE", "AZURE_ENV_NAME", "AZURE_RESOURCE_GROUP", "AZURE_SUBSCRIPTION_ID", "AZURE_TENANT_ID",
+        "AZURE_LOCATION", "ROLLBACK_SELECTION", "LANG", "LC_ALL", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE",
+        "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL",
+    ];
+
+    internal static void Restrict(IDictionary<string, string?> environment)
+    {
+        foreach (string key in environment.Keys.Where(key => !Allowed.Contains(key, StringComparer.Ordinal)).ToArray())
+            environment.Remove(key);
+        // Only verify presence; never include either value in error messages.
+        if (!environment.TryGetValue("ACTIONS_ID_TOKEN_REQUEST_TOKEN", out string? requestToken) ||
+            String.IsNullOrWhiteSpace(requestToken) ||
+            !environment.TryGetValue("ACTIONS_ID_TOKEN_REQUEST_URL", out string? requestUrl) ||
+            String.IsNullOrWhiteSpace(requestUrl))
+            throw new InvalidOperationException("Reviewed hosted AZD OIDC request context is unavailable.");
     }
 }
