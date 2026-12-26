@@ -17,6 +17,50 @@ public sealed class InvoiceMcpIssueTests
     private static readonly DateTimeOffset IssuedAt = new(2026, 11, 30, 0, 0, 0, TimeSpan.Zero);
 
     [TestMethod]
+    [DataRow(1, false)]
+    [DataRow(10, true)]
+    [DataRow(100, false)]
+    public async Task Draft_estimate_and_reviewed_quote_share_commercial_rules_without_issuing(int lineCount, bool explicitDue)
+    {
+        Fixture f = new();
+        InvoiceIssueInput input = f.Input with
+        {
+            Lines = [.. Enumerable.Range(0, lineCount).Select(index => new InvoiceDraftItem(
+                "Synthetic " + index.ToString(CultureInfo.InvariantCulture), null, 101 + index, 2))],
+            DueBy = explicitDue ? IssuedAt.AddDays(14) : null,
+        };
+        InvoiceIssueQuote reviewed = await f.PreviewAsync(input);
+        Mock<TimeProvider> clock = new();
+        clock.Setup(c => c.GetUtcNow()).Returns(IssuedAt);
+        InvoiceDraftPreviewFlow draft = new(f.Scenario.Profiles.Object, f.Scenario.BilleeRepo.Object, clock.Object,
+            f.Scenario.Disablements);
+        InvoiceDraftPreview estimate = await draft.RunAsync(f.Scenario.Request.BillerID, f.Scenario.Request.Tenant,
+            input.BilleeId, [.. input.Lines.Select(line => new InvoiceDraftLine(line.UnitPriceCents, line.Quantity))],
+            input.DueBy, CancellationToken.None);
+        Assert.AreEqual(reviewed.Currency, estimate.Currency);
+        Assert.AreEqual(reviewed.SubtotalCents, estimate.SubtotalCents);
+        Assert.AreEqual(reviewed.TaxCents, estimate.TaxCents);
+        Assert.AreEqual(reviewed.GrandTotalCents, estimate.GrandTotalCents);
+        Assert.AreEqual(reviewed.DueBy, estimate.DueBy);
+        Assert.AreEqual(input.DueBy ?? IssuedAt.AddDays(7), estimate.DueBy);
+        Assert.AreEqual(0, f.PreparationCalls);
+        f.Operations.VerifyNoOtherCalls();
+        f.Scenario.InvoiceRepo.VerifyNoOtherCalls();
+        f.Scenario.ItemRepo.VerifyNoOtherCalls();
+        Assert.IsEmpty(f.Scenario.Messages);
+    }
+
+    [TestMethod]
+    public void Persisted_planning_contracts_are_channel_neutral()
+    {
+        Assert.AreEqual("Niobium.Invoicing", typeof(InvoiceIssueInput).Namespace);
+        Assert.AreEqual("Niobium.Invoicing", typeof(InvoiceIssueQuote).Namespace);
+        Assert.AreEqual("Niobium.Invoicing", typeof(InvoiceIssueReceipt).Namespace);
+        Assert.AreEqual("Niobium.Invoicing", typeof(InvoicePlanning).Namespace);
+        Assert.AreEqual(100, InvoicePlanning.MaximumLines);
+    }
+
+    [TestMethod]
     public async Task Preview_reuses_canonical_tax_and_revisions_change_when_billing_details_change()
     {
         Fixture f = new();

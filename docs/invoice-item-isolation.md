@@ -3,7 +3,7 @@
 Q28 #8 asks for a compatible key and rollout design after the first MCP
 increment. This assessment uses Invoicing main at `99c5257` and its resolved
 Niobium packages. Production migration is a separate decision.
-[Owner decision](decisions-and-risks.md#q28-business-decision-follow-up)
+[Owner decision](decisions-and-risks.md#q28-business-decision-follow-up) · [Current client inventory and retirement plan (#164)](direct-storage-retirement.md)
 
 ## Storage and client dependencies
 

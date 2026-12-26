@@ -208,6 +208,30 @@ public sealed partial class DeployedInvoiceTests
             Assert.AreEqual(target.ID, persisted.GetGuid(nameof(Invoice.Billee)));
             Assert.AreEqual(app, persisted.GetGuid(nameof(Invoice.Tenant)));
             Assert.AreEqual(business, persisted.GetString(nameof(Invoice.BillerName)));
+
+            // Reuse this existing synthetic first issue and actual normal
+            // registered application bearer. No additional invoice or send.
+            Assert.IsTrue(InvoiceCheckpoint.HasBillerScopedItems(persisted),
+                "The configured TEST first issuance must exercise the scoped item layout.");
+            using HttpRequestMessage ownedDetail = new(HttpMethod.Post, "/invoices/get")
+            {
+                Content = JsonContent.Create(new { invoiceId = id })
+            };
+            ownedDetail.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using HttpResponseMessage detailResponse = await http.SendAsync(ownedDetail);
+            Assert.AreEqual(HttpStatusCode.OK, detailResponse.StatusCode);
+            JsonElement applicationDetail = await detailResponse.Content.ReadFromJsonAsync<JsonElement>();
+            JsonElement detail = applicationDetail.GetProperty("details");
+            Assert.AreEqual(id, detail.GetProperty("summary").GetProperty("invoiceId").GetInt64());
+            Assert.AreEqual(target.ID, detail.GetProperty("summary").GetProperty("billeeId").GetGuid());
+            Assert.AreEqual("Verified", detail.GetProperty("lineStatus").GetString());
+            JsonElement line = detail.GetProperty("lines").EnumerateArray().Single();
+            Assert.AreEqual(request.InvoiceItems[0].Subject, line.GetProperty("subject").GetString());
+            Assert.AreEqual(request.InvoiceItems[0].Quantity, line.GetProperty("quantity").GetInt32());
+            Assert.AreEqual(request.InvoiceItems[0].UnitPriceCents, line.GetProperty("unitPriceCents").GetInt64());
+            Assert.AreEqual(persisted.ETag, (await Read(id, owner)).ETag,
+                "The normal owned query must not mutate the existing synthetic invoice.");
+            await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table), seller, key);
         }
         finally
         {

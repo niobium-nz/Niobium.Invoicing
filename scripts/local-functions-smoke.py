@@ -26,6 +26,7 @@ CLAIMS_2008 = "http://schemas.microsoft.com/ws/2008/06/identity/claims/"
 HTTP_FUNCTIONS = (
     "DeploymentInfo", "GetHTMLInvoice", "NewInvoice", "DebugInvoice",
     "RegisterBiller", "InvoiceMcp", "InvoiceMcpProtectedResource", "InvoiceMcpOAuthAuthorizationServer", "Auth", "RSAS",
+    "QueryOwnedBillees", "LookupOwnedBillee", "QueryOwnedInvoices", "LookupOwnedInvoice",
 )
 termination_signal = None
 
@@ -113,7 +114,7 @@ def request(port, method, path, payload=None, bearer=None, application=None):
         connection.close()
 
 
-def token(key, biller, group, *roles):
+def token(key, biller, group, *roles, application_resource=None):
     def encode(value):
         return base64.urlsafe_b64encode(value).decode().rstrip("=")
 
@@ -124,6 +125,8 @@ def token(key, biller, group, *roles):
     }
     if roles:
         claims[CLAIMS_2008 + "role"] = roles
+    if application_resource is not None:
+        claims["NB-ApplicationExchangeResource"] = application_resource
     data = f"{header}.{encode(json.dumps(claims).encode())}"
     signature = hmac.digest(key.encode(), data.encode(), "sha256")
     return f"{data}.{encode(signature)}"
@@ -170,7 +173,7 @@ def verify_registration(port, root, private_key, applications):
                       request(port, "POST", "/biller/registration", {}, assertion(first), selection))
 
 
-def verify_http(port, signing_key):
+def verify_http(port, signing_key, applications):
     biller, group, billee = uuid4(), uuid4(), uuid4()
     invoice = {
         "tenant": str(group), "billerID": str(biller), "billeeID": str(billee),
@@ -205,6 +208,28 @@ def verify_http(port, signing_key):
         headers, _ = expect_status(f"Disabled OAuth discovery at {path}", 404, request(port, "GET", path))
         if headers.get("cache-control") != "no-store":
             raise RuntimeError("Disabled OAuth metadata must return a non-cacheable response from the handler.")
+
+    # Exercise actual Functions routes and shared application bearer parser, not
+    # fabricated HttpContext. Invalid typed inputs must stop before storage.
+    application_resource = "https://invoicing-smoke.example.invalid"
+    application = token(signing_key, biller, applications[0], application_resource=application_resource)
+    wrong = token(secrets.token_hex(32), biller, applications[0], application_resource=application_resource)
+    wrong_resource = token(signing_key, biller, applications[0], application_resource="https://unrelated.example.invalid")
+    unknown_group = token(signing_key, biller, uuid4(), application_resource=application_resource)
+    for route, invalid in (
+        ("/billees/query", {"limit": 0}),
+        ("/billees/get", {"billeeId": "invalid-guid"}),
+        ("/invoices/query", {"pageSize": 0}),
+        ("/invoices/get", {"invoiceId": 0}),
+    ):
+        for label, status, bearer in (("anonymous", 401, None), ("invalid application bearer", 401, wrong),
+                                      ("wrong configured resource", 403, wrong_resource),
+                                      ("unregistered application", 403, unknown_group),
+                                      ("verified application, invalid input", 400, application)):
+            headers, _ = expect_status(f"Owned query {route} {label}", status,
+                                       request(port, "POST", route, invalid, bearer))
+            if bearer == application and headers.get("cache-control") != "no-store":
+                raise RuntimeError("Owned query invalid-input response must not be cached.")
 
     tools_list = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     headers, _ = expect_status("MCP without a bearer", 401, request(port, "POST", "/mcp", tools_list))
@@ -282,6 +307,8 @@ def smoke(root, func, azurite, expected_commit):
         "AzureWebJobsStorage__clientId": str(uuid4()),
         "InvoiceIdentityOptions__Applications__0": str(applications[0]),
         "InvoiceIdentityOptions__Applications__1": str(applications[1]),
+        "InvoiceIdentityOptions__ExchangeResource": "https://invoicing-smoke.example.invalid",
+        "IdentityServiceOptions__TokenExchangeClientIds__0": "synthetic-smoke-client",
         "IdentityServiceOptions__IDTokenIssuer": "invoicing-smoke-identity",
         "StorageTableOptions__FullyQualifiedDomainName": endpoints["Table"],
         "IdentityServiceOptions__AccessTokenAudience": AUDIENCE,
@@ -312,7 +339,7 @@ def smoke(root, func, azurite, expected_commit):
                 raise RuntimeError(
                     "Unexpected health response. Build with -p:SourceRevisionId set to the expected commit."
                 )
-            verify_http(host_port, signing_key)
+            verify_http(host_port, signing_key, applications)
             verify_registration(host_port, root, key.stdout, applications)
 
 

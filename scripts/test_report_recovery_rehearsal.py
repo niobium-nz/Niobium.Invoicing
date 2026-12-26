@@ -64,6 +64,29 @@ class RecoveryReceiptTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 report.summary(ENV|dict(CUTOFF_UTC=(CUTOFF-timedelta(seconds=1)).isoformat()),root,NOW)
 
+    def test_dotnet_seventh_fractional_digit_matches_python_capture_precision(self):
+        cutoff=CUTOFF.replace(microsecond=933128)
+        outage=OUTAGE.replace(microsecond=933128)
+        value=fixture()|dict(cutoffUtc=cutoff.isoformat().replace("+00:00","9+00:00"),
+                             outageUtc=outage.isoformat().replace("+00:00","9+00:00"))
+        self.assertEqual(cutoff,report.proof(value,COMMIT,NOW)["cutoff"])
+        with TemporaryDirectory() as path:
+            root=Path(path)
+            write(root,"current-recovery",value)
+            out=report.summary(ENV|dict(CUTOFF_UTC=cutoff.isoformat()),root,NOW)
+            self.assertIn("New completed and cleaned synthetic recovery: verified",out)
+        for invalid in ("2026-12-25T12:00:00.12345678Z","2026-12-25T12:00:00"):
+            with self.assertRaises(report.ReceiptValidationError):
+                report.instant(invalid)
+
+    def test_missing_flat_receipt_reports_a_fixed_reason_not_an_artifact_path(self):
+        with TemporaryDirectory() as path:
+            root=Path(path)
+            summary=root/"summary"
+            self.assertEqual(1,report.main(ENV|dict(GITHUB_STEP_SUMMARY=str(summary),RUNNER_TEMP=str(root))))
+            self.assertIn("expected receipt file missing",summary.read_text())
+            self.assertNotIn(str(root),summary.read_text())
+
     def test_failed_restore_reports_prior_proof_only_even_when_current_capture_succeeded(self):
         with TemporaryDirectory() as path:
             root=Path(path)

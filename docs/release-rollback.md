@@ -16,7 +16,7 @@ checks actual net10.0 Linux x64 ReadyToRun isolated worker manifests, exact heal
 container. Retention uses login-only, create-only conditional block-blob writes, exact ETag/length/digest readback. This is application-level write-once custody, not a guarantee against deletion by an existing broadly privileged storage administrator.
 The same verified ZIP is then deployed, not rebuilt. The running health endpoint must report its
 immutable build source, publisher SHA and run/attempt; it is not enough that a host reports the
-same source commit. Configuration and application data are not embedded in this archive. The package/prepackage process receives an allowlist of public toolchain/provenance variables and isolated CLI homes; the normal secret-bearing provision/deploy settings do not enter it. This is prevention of accidental inheritance, not an OS sandbox against intentionally hostile checkout code. No actual Azure-hosted package/release rollback acceptance is inferred from the local synthetic proof.
+same source commit. Configuration and application data are not embedded in this archive. The package/prepackage process receives an allowlist of public toolchain/provenance variables and isolated CLI homes; the normal secret-bearing provision/deploy settings do not enter it. This is prevention of accidental inheritance, not an OS sandbox against intentionally hostile checkout code. Actual reviewed activation subsequently retained the package privately in both [TEST](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51892547126) and [standard PROD](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51897975489), with bounded public digest receipts and successful application acceptance. No actual release restoration acceptance is inferred from retention or local proof.
 
 This repository is public. The actual ZIP and manifest **never** become GitHub artifacts. The
 workflow uploads only a bounded digest receipt identifying the exact run/attempt and private
@@ -92,6 +92,35 @@ layout. The tool verifies the actual current writer flag and supported authentic
 and that the current cutover fence is not closed. It checks actual registered static/signed TEST client settings, exact tier issuer/resource and versioned signing reference, and matching authorization/protected-resource metadata (including signed-algorithm fields iff enabled). It rechecks the current complete applicable snapshot immediately after package download and again after restoration. The shared deployment lock serializes reviewed workflows; an independently changing external administrator is not made transactional by these checks. The staged v2 OAuth/configuration ABI includes the optional typed signed TEST client, stable signed refresh binding and version-4 assertion replay rows; activation must follow the signed-client source merge. Earlier packages lacking that capability are not eligible rollback targets of this publisher. Changing these ABI identifiers is required
 when a release changes the corresponding contract incompatibly. Equal source SHA or successful
 health alone is not evidence of schema or session compatibility.
+
+The current manifest does not yet independently classify normal application
+HTTP capabilities. In particular a package predating the owned Billee/invoice
+queries must not be selected after a client depends on those routes merely
+because the MCP and durable compatibility fields match. Until [the application
+contract gate](https://github.com/niobium-nz/Niobium.Invoicing/issues/136#issuecomment-8084459593)
+is implemented and independently verified, restrict controlled TEST restoration
+to accepted packages with separately established equivalent current application
+and queue/client contracts. A successful mechanical drill is not a general
+cross-version restoration guarantee. Do not rely on an incompatible older
+package beyond what the currently verified contracts actually establish.
+
+For the outstanding general rollback gate, derive a deterministic versioned
+application/queue capability contract from canonical compiled endpoints and
+public DTO/command contracts, using the normal credential-free release proof
+rather than a manually maintained operator input. Verify its completeness
+against the actual registered application surface. Bind the resulting exact
+contract provenance to the independently authenticated package/receipt when the
+reviewed publisher is updated; the existing MCP comparison is complementary,
+not evidence of all ordinary application routes. Do not retroactively add
+unverified evidence to historical custody records. A missing required capability,
+unknown contract or non-comparable target must produce an explicit incompatible
+check-only/restore result before deploying. Initially retain conservative
+equivalence; broader documented compatibility needs reviewed consumer proof.
+The ordinary one-click operator path should still select the accepted release,
+not require a separate script, digest paste or client inventory. This change to
+the protected release compatibility contract follows its own exact reviewed
+publisher/helper installation and real TEST acceptance, preserving existing
+custody, data and settings.
 
 The explicitly selected rollback deploys only the exact retained package with azd's
 [`deploy --from-package`](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/reference#azd-deploy).

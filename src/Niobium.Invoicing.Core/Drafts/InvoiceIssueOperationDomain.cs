@@ -1,6 +1,5 @@
 using System.Net;
 using Azure;
-using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Items;
 
 namespace Niobium.Invoicing.Drafts;
@@ -70,7 +69,7 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
     internal static void RequireReviewedQuote(InvoiceIssueIntent intent, InvoiceIssueQuote quote)
     {
         if (!String.Equals(quote.ReviewRevision, intent.ReviewRevision, StringComparison.Ordinal))
-            throw Conflict("The invoice changed since it was reviewed. Preview again before issuing.");
+            throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.StaleReview, "The invoice changed since it was reviewed. Preview again before issuing.");
     }
 
     private async Task<InvoiceIssueDecision> ResolveAllocationAsync(InvoiceIssueIntent intent, InvoiceIssueOperation operation,
@@ -95,7 +94,7 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
             operation = await AdvanceAsync(intent, operation, cancellationToken);
         }
 
-        throw Conflict("Invoice allocation is busy. Retry with the same operation ID.");
+        throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.RetryOriginalOperation, "Invoice allocation is busy. Retry with the same operation ID.");
     }
 
     private async Task<InvoiceIssueDecision> CompleteAsync(InvoiceIssueIntent intent, InvoiceIssueOperation operation,
@@ -104,7 +103,7 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
         InvoiceIssueOperation completed = await WriteAsync(intent, operation.MarkCompleted(), create: false, cancellationToken);
         VerifyOperation(intent, completed);
         if (!completed.Completed || !SameAllocation(completed, operation))
-            throw Conflict("The issuance checkpoint changed; retry with the same operation ID.");
+            throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.RetryOriginalOperation, "The issuance checkpoint changed; retry with the same operation ID.");
         return Receipt(completed);
     }
 
@@ -112,7 +111,7 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
         CancellationToken cancellationToken)
     {
         if (operation.Completed || operation.Attempt >= MaximumSlots - 1 || operation.InvoiceId <= 1)
-            throw Conflict("This operation has no free invoice slot.");
+            throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.UncertainOperation, "This operation has no free invoice slot.");
 
         InvoiceIssueOperation next = operation.WithAllocation(operation.InvoiceId - 1, operation.Attempt + 1);
         return WriteAsync(intent, next, create: false, cancellationToken);
@@ -129,9 +128,9 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
         Invoice? parent = await invoices.RetrieveAsync(Invoice.BuildPartitionKey(operation.Biller),
             Invoice.BuildRowKey(operation.InvoiceId), cancellationToken: cancellationToken);
         if (parent != null && (parent.Biller != operation.Biller || parent.GetID() != operation.InvoiceId))
-            throw Conflict("The invoice allocation could not be verified.");
+            throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.UncertainOperation, "The invoice allocation could not be verified.");
         if (parent != null && OwnsInvoice(parent, operation) && InvoiceItemStore.GetLayout(parent) != InvoiceItemLayout.BillerScoped)
-            throw Conflict("The MCP allocation does not select biller-scoped invoice items.");
+            throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.UncertainOperation, "The MCP allocation does not select biller-scoped invoice items.");
         return parent;
     }
 
@@ -145,7 +144,7 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
             else
             {
                 if (String.IsNullOrWhiteSpace(entry.ETag) || entry.ETag == "*")
-                    throw Conflict("Cannot change the operation checkpoint without its saved version.");
+                    throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.UncertainOperation, "Cannot change the operation checkpoint without its saved version.");
                 await operations.UpdateAsync([entry], preconditionCheck: true, mergeIfExists: false, cancellationToken: cancellationToken);
             }
         }
@@ -156,7 +155,7 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
         }
 
         InvoiceIssueOperation? latest = await ReadAsync(intent, cancellationToken);
-        return latest ?? throw Conflict("The issuance checkpoint is unavailable; retry with the same operation ID.");
+        return latest ?? throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.RetryOriginalOperation, "The issuance checkpoint is unavailable; retry with the same operation ID.");
     }
 
     private static void VerifyOperation(InvoiceIssueIntent intent, InvoiceIssueOperation operation)
@@ -166,7 +165,7 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
             throw new ApplicationException(InternalError.NotFound, "This issue operation is unavailable.");
         if (!operation.SupportsLineEncoding() || operation.InvoiceId <= 0 || operation.Attempt < 0
             || operation.InputRevision != intent.InputRevision)
-            throw Conflict("This operation ID is already assigned to another request or is not supported.");
+            throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.OperationIdInUse, "This operation ID is already assigned to another request or is not supported.");
     }
 
     private static InvoiceIssueDecision Prepare(InvoiceIssueOperation operation)
@@ -187,6 +186,4 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
         => left.Biller == right.Biller && left.ManagementGroup == right.ManagementGroup && left.Actor == right.Actor
             && left.OperationId == right.OperationId && left.InvoiceId == right.InvoiceId && left.Attempt == right.Attempt
             && left.InputRevision == right.InputRevision && left.ReviewedQuote == right.ReviewedQuote && left.Version == right.Version;
-
-    private static ApplicationException Conflict(string message) => new(InternalError.Conflict, message);
 }

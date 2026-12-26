@@ -50,7 +50,7 @@ internal sealed class InvoiceVisualLinkService(IInvoiceVisualLinkStore store, HT
                 : entry.PreviewHtml;
             return entry.ExpiresAt > clock.GetUtcNow() ? document : null;
         }
-        catch (ApplicationException failure) when (failure.ErrorCode is 400 or 403 or 404 or 409)
+        catch (ApplicationException failure) when (InvoiceMcpFailurePolicy.ConcealVisualFailure(failure))
         {
             // Receipt ownership, unknown IDs and expired/invalid links share one public 404.
             return null;

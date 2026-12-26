@@ -100,7 +100,7 @@ public sealed class InvoiceDraft
             LegacyInvoicePersistence.Draft persisted = JsonSerializer.Deserialize<LegacyInvoicePersistence.Draft>(DraftData, Codec)
                 ?? throw InvalidDraft();
             if (persisted.CustomerId == Guid.Empty || persisted.Lines == null
-                || persisted.Lines.Count is < 1 or > Niobium.Invoicing.Flows.InvoiceDraftPreviewFlow.MaximumLines
+                || persisted.Lines.Count is < 1 or > InvoicePlanning.MaximumLines
                 || persisted.Lines.Any(line => line?.Subject == null))
                 throw InvalidDraft();
             return new SavedInvoiceDraft(DraftId, CreatedAt, persisted.ToContent());

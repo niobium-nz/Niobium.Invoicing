@@ -54,7 +54,7 @@ function past(opts={}){
   const artifact={id:98,name:"test-aged-invoice-recovery-"+deployed+"-2",expired:false,size_in_bytes:480,
     digest:"sha256:"+"d".repeat(64),...opts.artifact};
   const jobs=(opts.jobs??["Capture the owned TEST invoice","Restore and verify the aged TEST copy",
-    "Remove the published rehearsal fixture"]).map(name=>({name,conclusion:"success"}));
+    "Remove the published rehearsal fixture"]).map(name=>typeof name==="string"?{name,status:"completed",conclusion:"success"}:name);
   const github={rest:{actions:{
     listWorkflowRuns:async()=>({data:{workflow_runs:[run]}}),
     listJobsForWorkflowRunAttempt:async()=>jobs,listWorkflowRunArtifacts:async()=>[artifact]
@@ -67,6 +67,22 @@ test("previous report must belong to a successful exact main attempt that cleane
     {run:{conclusion:"failure"}},{artifact:{expired:true}},{artifact:{digest:"bad"}},{artifact:{size_in_bytes:999999}},
     {artifact:{name:"test-aged-invoice-recovery-"+deployed+"-1"}},{jobs:["Capture the owned TEST invoice","Restore and verify the aged TEST copy"]}])
     assert.equal(await previousRecovery(past(options)),null);
+});
+
+test("previous completed receipt permits only a report-only failure after the exact successful aged TEST chain",async()=>{
+  const jobs=["Verify recovery selection and report contract without Azure",
+    "Locate a bounded uncleaned original synthetic capture","Verify the TEST deployment record",
+    "Capture the owned TEST invoice","Age the private TEST capture without Azure access",
+    "Restore and verify the aged TEST copy","Reconcile and remove only the proven owned rehearsal fixture",
+    {name:"Reconcile retained TEST rehearsal fixture",status:"completed",conclusion:"skipped"},
+    {name:"Report recovery evidence status",status:"completed",conclusion:"failure"}];
+  const run={conclusion:"failure"};
+  assert.deepEqual(await previousRecovery(past({run,jobs})),{runId:234,artifactId:98,commit:deployed});
+  assert.equal(await previousRecovery(past({run,jobs:jobs.filter(j=>j!=="Age the private TEST capture without Azure access")})),null);
+  assert.equal(await previousRecovery(past({run,jobs:[...jobs,{name:"extra",status:"completed",conclusion:"failure"}]})),null);
+  assert.equal(await previousRecovery(past({run,jobs:jobs.map(j=>j==="Restore and verify the aged TEST copy"?
+    {name:j,status:"completed",conclusion:"cancelled"}:j)})),null);
+  assert.equal(await previousRecovery(past({run,jobs,artifact:{expired:true}})),null);
 });
 
 test("scheduled capture selects the actual running verified TEST release", async()=>{
@@ -270,4 +286,11 @@ test("recovery continuation depends on successful direct prerequisites, not the 
     assert.ok(job.includes("    needs: "+needs+"\n"),name);
     assert.ok(job.includes("    if: ${{ !cancelled() && "+condition+" }}\n"),name);
   }
+});
+
+test("exact artifact-id downloads flatten the single receipt into report input directories",()=>{
+  const {readFileSync}=require("node:fs"), {join}=require("node:path");
+  const yaml=readFileSync(join(__dirname,"../.github/workflows/invoice-recovery-rehearsal.yml"),"utf8");
+  assert.match(yaml,/artifact-ids: \$\{\{ needs\.restore\.outputs\.artifactId \}\}[\s\S]*?path: \$\{\{ runner\.temp \}\}\/current-recovery\n\s+merge-multiple: true/);
+  assert.match(yaml,/artifact-ids: \$\{\{ steps\.previous\.outputs\.artifactId \}\}[\s\S]*?path: \$\{\{ runner\.temp \}\}\/previous-recovery\n\s+merge-multiple: true/);
 });

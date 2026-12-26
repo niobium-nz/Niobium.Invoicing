@@ -22,7 +22,7 @@ names directly. There is no compatibility fallback to a retired name.
 | Earlier setting or instruction | Current action |
 | --- | --- |
 | `REFERENCE_INVOICE_BILLER`, `REFERENCE_INVOICE_ID` | Use `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` in each environment for that tier's existing reference invoice. |
-| `REFERENCE_INVOICE_TOKEN` | Use the `prod` secret `TEST_INVOICE_TOKEN`. [Recover the saved token](#recovering-a-deleted-production-token) if lost. |
+| `REFERENCE_INVOICE_TOKEN` | Use the designated production fixture's existing stored credential, resolved by the protected verifier. `TEST_INVOICE_TOKEN` is an optional existing masked fallback during transition. |
 | `REFERENCE_MANAGEMENT_GROUP_ID` or `TEST_REFERENCE_MANAGEMENT_GROUP_ID` | Retire with **no replacement**. The [fixture](../src/Niobium.Invoicing.Deployment.Tests/BillerInvoiceItemDeploymentTests.cs) reads `Invoice.Tenant` from the reference invoice. Choose the logical application independently. |
 | `IDENTITY_MAPPED_SUBJECT_ID`, `MCP_BILLER_ID`, `MCP_MANAGEMENT_GROUP_ID` and their old prefixed variants | Remove in both tiers. Derive the interactive biller from the signed user ID and the group from the verified app. Never assign an older pilot biller's invoices to a new user. |
 | `TEST_MCP_OAUTH_PILOT_COMMIT` | Retire without a replacement SHA. Use `MCP_OAUTH_ACCESS` and [publisher and build verification](delivery-and-operations.md#deployment-authority). |
@@ -79,9 +79,9 @@ inputs only**. Missing inputs stop verification. They never grant access.
 
 | Setting | Kind | Purpose |
 | --- | --- | --- |
-| `TEST_INVOICE_BILLER` | Variable | Existing invoice owner in this tier, TEST and PROD |
-| `TEST_INVOICE_ID` | Variable | Matching invoice ID in this tier, TEST and PROD |
-| `TEST_INVOICE_TOKEN` | Secret | Existing PROD invoice's read-only test token |
+| `TEST_INVOICE_BILLER` | TEST variable; PROD secret | Existing reference invoice owner in the selected tier |
+| `TEST_INVOICE_ID` | TEST variable; PROD secret | Matching reference invoice ID in the selected tier |
+| `TEST_INVOICE_TOKEN` | Optional PROD secret, retained during transition | Existing read-only credential fallback when the protected fixture lookup cannot obtain it |
 | `TEST_NOTIFICATION_RECIPIENT` | Secret | Approved TEST notification mailbox |
 
 ## Which settings belong where
@@ -185,9 +185,11 @@ The service verifies assertions in TEST even if OAuth is off.
    The setting persists across eligible pushes. There is no commit variable.
    Check the candidate's public discovery result, then the trusted runner's
    interactive result, then [connect ChatGPT](authentication-rollout.md#chatgpt-verification-before-cutover).
-4. For settings-only changes, rerun **all jobs** on the current eligible TEST
-   revision. Do not replay an older workflow. Review the public `/health`
-   commit and each test outcome. Disabled discovery is a separate test.
+4. For settings-only changes to the current reviewed release, open **Azure
+   Deployment → Run workflow** on `main`, choose `test` and leave the reserved
+   incompatible-session option unchecked. The workflow selects the eligible
+   current release itself. Do not replay an older workflow. Review the public
+   `/health` commit and each test outcome. Disabled discovery is a separate test.
 
 ### Opt in to biller workflow permissions
 
@@ -366,43 +368,46 @@ Invoice-specific end-to-end checks belong in this repository and use the configu
 
 GitHub environment settings are **repository scoped**, but scope alone is not a reason to duplicate a consumer's fixtures into a shared service. Keep the invoice settings above in Invoicing. An approved mailbox may separately be used as a generic Notification test recipient, with explicit service-owned configuration and no dependency on invoice data. The same environment name or a reusable workflow does not automatically share settings. Do not infer a new sender, recipient or cross-service fixture obligation from missing configuration.
 
-## Why the production token is still needed
+## Production read-only verification
 
-The production workflow maps `TEST_INVOICE_BILLER`,
-`TEST_INVOICE_ID` and the `TEST_INVOICE_TOKEN` secret to
-`READONLY_INVOICE_BILLER_ID`, `READONLY_INVOICE_ID` and
-`READONLY_INVOICE_TOKEN` respectively.
+The normal reviewed production release and current-release redeploy both use
+the protected read-only fixture verifier. Configure the existing designated
+invoice's `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` as the matching masked
+**prod environment secrets**, not public workflow inputs. Keep the existing
+`TEST_INVOICE_TOKEN` fallback secret while the automated path is being
+qualified.
 
-It then runs `python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json`. The [client](../scripts/read-only-deployment.py) requires all three values. It performs five GET-only checks: deployed merge SHA, a missing invoice, a missing link token, successful HTML for the designated existing invoice, and rejection of a wrong token for that invoice. The two negative missing-invoice checks use a synthetic absent ID; they do not seed a record.
+The verifier first attempts to resolve the existing fixture credential from
+only the configured invoice using the existing authorized same-tier read
+identity. No operator copying is required for successful lookup. It falls back
+only to the existing configured credential in a permitted lookup-unavailable
+category; wrong environment or inconsistent configuration fails closed. The
+report records the credential-source category, not the token or invoice
+content. A successful five-check readback using the fallback is not proof
+that automatic retrieval succeeded. The [first actual activated PROD release](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51897975489)
+reported existing configured credential fallback with lookup permission denied,
+and all five read-only checks passed. Keep the existing fallback until the separate
+approved minimal reader scope and actual stored-credential repeat are verified.
 
-`TEST_INVOICE_TOKEN` authenticates the successful existing-invoice read. It is not a Functions key, bearer token, storage credential or `BillingOptions:InvoiceTokenSecretSalt`. It must match the token already saved on the designated production invoice. Removing it makes required production verification fail; it cannot be replaced with an arbitrary value. The test reports no token or invoice body.
-
-Keep this secret configured. If the fixture needs maintenance, establish the correct existing production biller/invoice/token pair through the authorized administrative process; do not generate or rotate a production token, seed an invoice, send email or invoke a debug endpoint to make a test pass. Production verification has no write or cleanup path. In test, the read-only client receives a temporary case's saved token from the deployed suite; it does not need production's secret.
+The five required GET-only checks remain: exact running release, a missing
+invoice, a missing link token, successful HTML for the designated existing
+invoice and rejection of a wrong token. Do not fabricate a credential,
+generate a new production invoice/link, alter an existing token, send email
+or invoke debug operations to pass verification.
 
 ### Recovering a deleted production token
 
-GitHub cannot show or restore a deleted secret. In the Invoicing `prod`
-environment, confirm the designated `TEST_INVOICE_BILLER` and
-`TEST_INVOICE_ID` first. An authorized operator can recover the
-**same** token from either of these sources.
-
-- Use the approved original production invoice link for that exact biller
-  and invoice. Extract the `token` query parameter locally and URL-decode
-  it once. Keep only the value.
-- For the existing stored-token invoice, use read-only Azure Table access
-  in `niobiuminvoicingstdprod`, table `Invoice`. Select only the matching
-  row by PartitionKey (biller GUID in standard form) and RowKey (decimal
-  invoice ID left-padded to at least 12 digits). Read the `Token` property.
-  The [key mapping](domain-and-data.md) and [invoice model](../src/Niobium.Invoicing.Contracts/Invoice.cs)
-  define these fields. Managed links may have no stored token. If the
-  row or token is missing, stop and consult the approved fixture owner.
-
-Save the raw value directly in the `prod` environment secret
-`TEST_INVOICE_TOKEN`. Never share it in chat, a screenshot, a shell
-command or a log. Leave the invoice and signing material unchanged. The
-required verification checks both successful HTML and rejection of an
-invalid token. If a release failed its configuration check, re-run the
-production deployment for that merge only if it is still current.
+Do not recover an existing credential manually merely because the masked
+fallback was lost. Run the reviewed current-release verification and inspect
+its sanitized fixture-source and failure category. If the designated invoice
+has no saved credential or the existing scoped lookup is not available,
+establish the exact approved fixture and narrowly required read permission
+through the normal operational process. Do not enlarge access or switch
+fixtures silently. The fallback stays in the protected environment until
+successful automated retrieval and any separately approved retirement;
+unnecessary duplicate public variable copies are not needed by the active
+production verifier. Neither fixture values nor their raw link credentials
+belong in chat, shell history, dispatch inputs, logs or artifacts.
 
 ## Runner inputs versus service configuration
 

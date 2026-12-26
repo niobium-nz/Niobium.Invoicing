@@ -249,7 +249,7 @@ public sealed partial class StorageFlowTests
                 return await realItems.CreateAsync(proposed, cancellationToken: token);
             });
         InvoiceItemStore itemStore = new(services.GetRequiredService<IRepository<InvoiceItem>>(), items.Object,
-            services.GetRequiredService<IOptions<BillingOptions>>(), services.GetRequiredService<IConfiguration>());
+            services.GetRequiredService<InvoiceItemPlacementPolicy>());
         UpsertFlow upsert = new(services.GetRequiredService<IDomainRepository<InvoiceDomain, Invoice>>(),
             itemStore, billees, services.GetRequiredService<IProfileService<Biller>>(), services.GetRequiredService<BilleeDisablementStore>());
 

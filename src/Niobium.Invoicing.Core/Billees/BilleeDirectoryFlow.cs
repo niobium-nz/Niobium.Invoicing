@@ -2,6 +2,7 @@ using System.Net;
 using Azure;
 using Microsoft.Extensions.Options;
 using Niobium.Invoicing.Authentication;
+using Niobium.Invoicing.Browsing;
 using Niobium.Invoicing.Options;
 
 namespace Niobium.Invoicing.Billees;
@@ -15,10 +16,29 @@ public sealed class BilleeDirectoryFlow(IRepository<Billee> billees, IRepository
     public async Task<BilleePage> ListAsync(Guid biller, Guid tenant, int limit, string? cursor, string? name,
         bool includeDisabled, CancellationToken cancellationToken)
     {
+        var (matches, next) = await ListCoreAsync(DirectoryCursor.Kind.Billee, biller, tenant, limit, cursor, name, includeDisabled,
+            static (row, disabled) => new BilleeSummary(row.ID, row.Name, row.BusinessID, row.City, row.Currency, disabled),
+            cancellationToken);
+        return new(matches, next);
+    }
+
+    public async Task<BilleeApplicationPage> ListApplicationAsync(Guid biller, Guid tenant, int limit,
+        string? cursor, string? name, bool includeDisabled, CancellationToken cancellationToken)
+    {
+        var (matches, next) = await ListCoreAsync(DirectoryCursor.Kind.ApplicationBillee, biller, tenant, limit, cursor, name, includeDisabled,
+            static (row, disabled) => new BilleeApplicationCard(row.ID, row.Name, row.BusinessID,
+                row.AddressLine1, row.Email, row.Currency, disabled), cancellationToken);
+        return new(matches, next);
+    }
+
+    private async Task<(IReadOnlyList<T>, string?)> ListCoreAsync<T>(DirectoryCursor.Kind kind, Guid biller, Guid tenant, int limit,
+        string? cursor, string? name, bool includeDisabled, Func<Billee, bool, T> project,
+        CancellationToken cancellationToken)
+    {
         if (limit is < 1 or > 100 || name is { Length: > 256 } || name?.Any(Char.IsControl) == true)
             throw Invalid();
         await RequireHomeAsync(biller, tenant, cancellationToken);
-        DirectoryCursor.Binding binding = new(DirectoryCursor.Kind.Billee, biller, tenant,
+        DirectoryCursor.Binding binding = new(kind, biller, tenant,
             Billee: null, limit, includeDisabled, name);
         string? providerCursor = cursor == null ? null
             : DirectoryCursor.Read(binding, cursor, clock.GetUtcNow(), options.Value.InvoiceTokenSecretSalt);
@@ -35,7 +55,7 @@ public sealed class BilleeDirectoryFlow(IRepository<Billee> billees, IRepository
             throw Invalid();
         }
 
-        List<BilleeSummary> matches = [];
+        List<T> matches = [];
         IEnumerable<Billee> selected = page.Where(row => row.Biller == biller && row.ID != Guid.Empty
             && (String.IsNullOrWhiteSpace(name) || row.Name.Contains(name, StringComparison.OrdinalIgnoreCase)));
         // At most the validated storage page size, with bounded concurrency and stable provider order.
@@ -48,12 +68,12 @@ public sealed class BilleeDirectoryFlow(IRepository<Billee> billees, IRepository
                 if (!includeDisabled && disabled)
                     continue;
                 Billee row = batch[i];
-                matches.Add(new(row.ID, row.Name, row.BusinessID, row.City, row.Currency, disabled));
+                matches.Add(project(row, disabled));
             }
         }
         string? next = page.ContinuationToken == null ? null : DirectoryCursor.Create(binding, page.ContinuationToken,
             clock.GetUtcNow(), options.Value.InvoiceTokenSecretSalt);
-        return new(matches, next);
+        return (matches, next);
     }
 
     public async Task<BilleeRecord> GetAsync(Guid biller, Guid tenant, Guid billeeId, CancellationToken cancellationToken)
@@ -61,7 +81,7 @@ public sealed class BilleeDirectoryFlow(IRepository<Billee> billees, IRepository
         await RequireHomeAsync(biller, tenant, cancellationToken);
         Billee row = await domain.ReadAsync(biller, billeeId, cancellationToken);
         DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(row, cancellationToken);
-        return new(row.ID, BilleeDetails.From(row), BilleeDirectoryDomain.RequireVersion(row), disabledAt);
+        return new(row.ID, BilleeDetailsRules.From(row), BilleeDirectoryDomain.RequireVersion(row), disabledAt);
     }
 
     public async Task<BilleeMutationReceipt> CreateAsync(Guid biller, Guid tenant, Guid actor, Guid billeeId,

@@ -85,7 +85,7 @@ internal static class InvoiceValidation
         }
 
         if (billee.DisabledAt.HasValue)
-            throw new ApplicationException(InternalError.Conflict, "This billee is disabled for new invoices.");
+            throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.BilleeUnavailable, "This billee is disabled for new invoices.");
 
         if (string.IsNullOrWhiteSpace(biller.BusinessName) || string.IsNullOrWhiteSpace(billee.Name))
         {

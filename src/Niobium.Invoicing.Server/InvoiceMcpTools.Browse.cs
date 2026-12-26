@@ -10,6 +10,7 @@ namespace Niobium.Invoicing.Server;
 
 internal sealed partial class InvoiceMcpTools
 {
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Directory, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "list_invoices", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Find saved invoices for the signed-in biller. If a continuation is returned, keep paging with the same filters even if this page is empty.")]
     public static async Task<InvoiceBrowsePage> ListInvoicesAsync(RequestContext<CallToolRequestParams> context,
@@ -19,16 +20,11 @@ internal sealed partial class InvoiceMcpTools
     {
         (Guid biller, Guid tenant) = RequireDirectoryAccess(context.User);
         InvoiceBrowseFlow flow = context.Services!.GetRequiredService<InvoiceBrowseFlow>();
-        try
-        {
-            return await flow.ListAsync(biller, tenant, billeeId, pageSize, continuation, cancellationToken);
-        }
-        catch (ApplicationException failure) when (failure.ErrorCode == 400)
-        {
-            throw new McpException("Check the billee ID, page size or continuation. Restart without the continuation if it expired.");
-        }
+        return await InvoiceMcpFailurePolicy.InvokeAsync(InvoiceMcpUseCase.Browse,
+            () => flow.ListAsync(biller, tenant, billeeId, pageSize, continuation, cancellationToken));
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Directory, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "get_invoice", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Read a saved invoice's amounts, parties, billing details and verified lines. Set includeHtmlLink for a temporary, clickable actual invoice view without notifying the billee. Unverified historical lines are not returned.")]
     public static async Task<InvoiceBrowseDetails> GetInvoiceAsync(
@@ -38,7 +34,7 @@ internal sealed partial class InvoiceMcpTools
     {
         (Guid biller, Guid tenant) = RequireDirectoryAccess(context.User);
         InvoiceBrowseFlow flow = context.Services!.GetRequiredService<InvoiceBrowseFlow>();
-        try
+        return await InvoiceMcpFailurePolicy.InvokeAsync(InvoiceMcpUseCase.InvoiceDetails, async () =>
         {
             InvoiceBrowseDetails details = await flow.GetAsync(biller, tenant, invoiceId, cancellationToken);
             if (!includeHtmlLink)
@@ -46,18 +42,6 @@ internal sealed partial class InvoiceMcpTools
             InvoiceVisualLinkService links = context.Services!.GetRequiredService<InvoiceVisualLinkService>();
             InvoiceHtmlLink link = await links.CreateInvoiceAsync(biller, tenant, invoiceId, cancellationToken);
             return details with { HtmlView = link };
-        }
-        catch (ApplicationException failure) when (failure.ErrorCode is 403 or 404)
-        {
-            throw new McpException("Invoice is unavailable to the signed-in biller.");
-        }
-        catch (ApplicationException failure) when (failure.ErrorCode == 400)
-        {
-            throw new McpException("A valid invoice identifier is required.");
-        }
-        catch (ApplicationException failure) when (failure.ErrorCode == 409)
-        {
-            throw new McpException("The saved invoice or verified line evidence is currently unavailable.");
-        }
+        });
     }
 }
