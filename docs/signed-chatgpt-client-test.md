@@ -1,9 +1,9 @@
-# TEST-only signed ChatGPT OAuth client (prototype)
+# TEST-only signed ChatGPT OAuth client (installed, default off)
 
 The service already supports predefined private ChatGPT confidential clients.
 Current shared-secret registration and all existing scopes, authorization
 code/PKCE, Identity assertion, entitlement and biller/group binding remain
-unchanged. This prototype adds a second explicitly configured client type
+unchanged. The reviewed source adds a second explicitly configured client type
 `ChatGptClientMetadataDocument`, with exact stable client identifier
 `https://chatgpt.com/oauth/client.json`, callback
 `https://chatgpt.com/connector_platform_oauth_redirect`, and the published
@@ -29,16 +29,38 @@ loopback Azurite tests without credentials or deployed Azure changes. It
 does not use a real provider key or authenticate a real ChatGPT account.
 The ordinary protected deployment verification is retained.
 
-No deployment configuration or private plugin is automatically changed by
-this source increment. The existing publisher still provides only its
-configured static client. A follow-up reviewed CI/CD activation must add
-a default-off isolated TEST-only setting to register the additional client,
-prove effective discovery and same-environment configuration, then validate
-actual metadata discovery, provider-signed client assertion interoperability,
-user authorization and read/refresh through an approved isolated TEST app.
-If ChatGPT private developer registration cannot use CIMD, record that exact
-provider limitation; do not pretend a synthetic JWT proves a real setup.
+The reviewed publisher is installed and supports the explicit TEST-only,
+default-off GitHub environment setting `MCP_OAUTH_TEST_SIGNED_CHATGPT=true`.
+Actual canonical TEST and PROD discovery still advertised only their configured
+static authentication methods on 26 Dec 2026; no signed client was enabled by
+installing the source. An approved qualification uses the normal reviewed
+current-main Azure Deployment workflow for TEST, with optional incompatible
+session revocation left false. It must verify the exact effective additional
+signed read-only client, stable authority/resource/callback and that the existing
+static client remains unchanged and usable. No new operator source script or
+secret copy is needed for the signed client.
+
+The actual [ChatGPT public client metadata](https://chatgpt.com/oauth/client.json)
+matches the installed parser: current metadata advertises supported methods
+including the signed method, with a legacy singular preference; the configured
+signed client requires the signed method and never falls back to a public client.
+This public-document check is feasibility evidence, not a real negotiated
+ChatGPT authorization.
+
+Next, an appropriately approved isolated private TEST CIMD connection must
+actually select metadata client registration (without static credentials or
+a shared-secret/public-client fallback), confirm provider-signed authentication,
+normal authorized synthetic end-user binding and successful owned read/renewal.
+Retain the existing static TEST connection during proof. If private developer
+registration cannot select CIMD, record the actual UI/platform limitation
+rather than pretending synthetic tests prove client setup. Do not create a new
+connection or mutate test records without the applicable synthetic scope.
+
 Neither a public app publication, PROD signed-client activation, secret rotation
-nor existing-customer session invalidation is authorized or implied here.
+nor existing-customer session invalidation is authorized or implied here. The
+label-coupled pilot restrictions are tracked separately in #170; do not remove
+the actual authority constraints or silently expand the capability in the name
+of environment parity. See [the current installed/pending receipt](https://github.com/niobium-nz/Niobium.Invoicing/issues/142#issuecomment-8096660563)
+and [current public metadata evidence](https://github.com/niobium-nz/Niobium.Invoicing/issues/142#issuecomment-8097370541).
 Track the remainder in #142; published same-app upgrade and opt-in session
 reconciliation are separate (#135 and #134).
