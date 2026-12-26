@@ -267,3 +267,98 @@ jobs:
           name: credential-free-combined-package-proof-${{ github.sha }}
           path: artifacts/release-package-only-proof.json
           if-no-files-found: error
+
+  retained-recovery-report-proof:
+    name: Read back the exact earlier synthetic TEST recovery receipt without Azure
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-combined-release-architecture-proof'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    env:
+      EXPECTED_COMMIT: '0015bfebcb7cf129fd43a1f46dc4ed7899676b0b'
+      CUTOFF_UTC: '2026-12-26T01:02:49.933128+00:00'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact earlier reviewed main run and operational success
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const runId=51873965042, attempt=1;
+            const {data:run}=await github.rest.actions.getWorkflowRun({...context.repo,run_id:runId});
+            if(run.id!==runId || run.run_attempt!==attempt || run.head_branch!=="main" ||
+               run.head_sha!=="204fa39b310819d7e30866e13d2a54c996ec8279" ||
+               run.head_repository.full_name!=="niobium-nz/Niobium.Invoicing" ||
+               run.path!==".github/workflows/invoice-recovery-rehearsal.yml" ||
+               run.event!=="workflow_dispatch" || run.status!=="completed" || run.conclusion!=="failure")
+              throw new Error("Wrong original reviewed run.");
+            const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
+              {...context.repo,run_id:runId,attempt_number:attempt,per_page:100});
+            for(const name of ["Verify recovery selection and report contract without Azure",
+              "Locate a bounded uncleaned original synthetic capture","Verify the TEST deployment record",
+              "Capture the owned TEST invoice","Age the private TEST capture without Azure access",
+              "Restore and verify the aged TEST copy","Reconcile and remove only the proven owned rehearsal fixture"]){
+                if(jobs.filter(job=>job.name===name&&job.status==="completed"&&job.conclusion==="success").length!==1)
+                  throw new Error("Missing successful original required stage.");
+            }
+            const failures=jobs.filter(job=>job.conclusion==="failure");
+            if(failures.length!==1||failures[0].name!=="Report recovery evidence status")
+              throw new Error("Expected report-only original failure.");
+            const artifacts=await github.paginate(github.rest.actions.listWorkflowRunArtifacts,
+              {...context.repo,run_id:runId,per_page:100});
+            for(const [id,name,digest] of [[17883300804,"test-recovery-capture-51873965042-1",
+              "sha256:d5077dd675425a862fdb3e34db515f08a7ea563cdc5994dc7e92cbbe36809c62"],
+              [17885710891,"test-aged-invoice-recovery-0015bfebcb7cf129fd43a1f46dc4ed7899676b0b-1",
+              "sha256:194b8b1c7403f91f502d198f0ee18e259e1e393da7585d72cee50aaee912670a"]]){
+                if(artifacts.filter(a=>a.id===id&&a.name===name&&a.digest===digest&&!a.expired&&a.size_in_bytes<8192).length!==1)
+                  throw new Error("Exact original artifact absent or changed.");
+            }
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '17883300804'
+          run-id: '51873965042'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/capture-recovery
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '17885710891'
+          run-id: '51873965042'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/current-recovery
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '17885710891'
+          run-id: '51873965042'
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/previous-recovery
+          merge-multiple: true
+      - name: Verify cutoff linkage and repaired report against existing proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import importlib.util, json, os
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location("fixed_report",Path("scripts/report-recovery-rehearsal.py"))
+          report=importlib.util.module_from_spec(spec); spec.loader.exec_module(report)
+          capture=Path(os.environ["RUNNER_TEMP"])/"capture-recovery"/"test-invoice-retained-capture.json"
+          with capture.open("rb") as f: raw=f.read(8193)
+          assert len(raw)<8193
+          item=json.loads(raw)
+          assert item["commit"]==os.environ["EXPECTED_COMMIT"]
+          assert report.instant(item["cutoffUtc"])==report.instant(os.environ["CUTOFF_UTC"])
+          PY
+          SELECT_RESULT=success CAPTURE_RESULT=success RESTORE_RESULT=success CLEANUP_RESULT=success AGE_GATE_RESULT=success ACTIVE_SECONDS=373 \
+            python3 scripts/report-recovery-rehearsal.py
+          grep -F "New completed and cleaned synthetic recovery: verified." "$GITHUB_STEP_SUMMARY"
+          grep -F "At simulated loss" "$GITHUB_STEP_SUMMARY"
+          grep -F "Synthetic proof:" "$GITHUB_STEP_SUMMARY"
+          SELECT_RESULT=success CAPTURE_RESULT=success RESTORE_RESULT=failure CLEANUP_RESULT=skipped PREVIOUS_COMMIT="$EXPECTED_COMMIT" PREVIOUS_RUN=51873965042 \
+            python3 scripts/report-recovery-rehearsal.py
+          grep -F "No new accepted recovery." "$GITHUB_STEP_SUMMARY"

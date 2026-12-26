@@ -12,14 +12,30 @@ TARGET_AGE = 60 * 60 * 1000
 TARGET_RESTORE = 4 * 60 * 60 * 1000
 
 
+class ReceiptValidationError(ValueError):
+    """Only fixed, report-safe validation reasons are passed to this exception."""
+
+
 def require(condition, reason):
     if not condition:
-        raise ValueError(reason)
+        raise ReceiptValidationError(reason)
 
 
 def instant(value):
     require(isinstance(value, str), "invalid receipt timestamp")
-    result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    # .NET DateTimeOffset can serialize seven fractional digits. The public
+    # workflow cutoff was normalized to Python's six-digit microsecond
+    # precision. Parse both deterministically, including on older Python.
+    match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,7}))?(Z|[+-]\d{2}:\d{2})",
+        value)
+    require(match is not None, "invalid receipt timestamp")
+    fraction = (match.group(2) or "").ljust(6, "0")[:6]
+    try:
+        result = datetime.fromisoformat(match.group(1) + "." + fraction
+                                        + match.group(3).replace("Z", "+00:00"))
+    except ValueError:
+        raise ReceiptValidationError("invalid receipt timestamp") from None
     require(result.utcoffset() is not None, "missing UTC offset")
     return result.astimezone(timezone.utc)
 
@@ -143,15 +159,23 @@ def main(env):
     path = Path(env["GITHUB_STEP_SUMMARY"])
     try:
         result = summary(env, Path(env["RUNNER_TEMP"]), datetime.now(timezone.utc))
+    except FileNotFoundError:
+        reason = "expected receipt file missing"
+    except ReceiptValidationError as error:
+        reason = str(error)  # fixed messages from require(), never raw input
     except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
-        # Never print raw archive JSON, data identifiers or arbitrary exception details.
-        result = "### TEST invoice recovery rehearsal\nReceipt unavailable or invalid; no new recovery claim.\n"
+        reason = "receipt unreadable or invalid shape"
+    else:
         with path.open("a", encoding="utf-8") as output:
             output.write(result)
-        return 1
+        return 0
+    # Do not print raw archive JSON, paths, identifiers or exception payloads.
+    result = "### TEST invoice recovery rehearsal\nReceipt unavailable or invalid; no new recovery claim.\n"
+    result += f"Fixed diagnostic: {reason}.\n"
     with path.open("a", encoding="utf-8") as output:
         output.write(result)
-    return 0
+    print(f"Recovery evidence not accepted: {reason}.")
+    return 1
 
 
 if __name__ == "__main__":

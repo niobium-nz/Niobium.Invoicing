@@ -71,9 +71,9 @@ async function previousRecovery({github,context}) {
      !Number.isSafeInteger(context.runId)) throw new Error("Use reviewed main for recovery report history.");
   // Bounded scan only; the current run is not yet a completed recovery.
   const {data}=await github.rest.actions.listWorkflowRuns({...repo,
-    workflow_id:"invoice-recovery-rehearsal.yml",branch:"main",status:"success",per_page:10});
+    workflow_id:"invoice-recovery-rehearsal.yml",branch:"main",status:"completed",per_page:10});
   const runs=data.workflow_runs.filter(run=>run.id!==context.runId && run.status==="completed" &&
-      run.conclusion==="success" && run.path===".github/workflows/invoice-recovery-rehearsal.yml" &&
+      ["success","failure"].includes(run.conclusion) && run.path===".github/workflows/invoice-recovery-rehearsal.yml" &&
       run.head_repository?.full_name===full && run.head_branch==="main" &&
       ["push","workflow_dispatch","schedule"].includes(run.event) && Number.isSafeInteger(run.id) &&
       Number.isSafeInteger(run.run_attempt) && /^[0-9a-f]{40}$/.test(run.head_sha))
@@ -84,6 +84,21 @@ async function previousRecovery({github,context}) {
     const passed=name=>jobs.filter(job=>job.name===name && job.conclusion==="success").length===1;
     if (!passed("Capture the owned TEST invoice") || !passed("Restore and verify the aged TEST copy") ||
         !(passed("Reconcile and remove only the proven owned rehearsal fixture") || passed("Remove the published rehearsal fixture"))) continue;
+    if(run.conclusion==="failure"){
+      // A report-only failure (for example a download layout mismatch) cannot
+      // erase an independently successful aged restore + verified cleanup.
+      // Require the exact reviewed job chain and no failed operational job.
+      const summary="Report recovery evidence status";
+      const failures=jobs.filter(job=>job.conclusion==="failure");
+      const required=["Verify recovery selection and report contract without Azure",
+        "Locate a bounded uncleaned original synthetic capture","Verify the TEST deployment record",
+        "Capture the owned TEST invoice","Age the private TEST capture without Azure access",
+        "Restore and verify the aged TEST copy","Reconcile and remove only the proven owned rehearsal fixture"];
+      if(failures.length!==1 || failures[0].name!==summary || failures[0].status!=="completed" ||
+         jobs.filter(job=>job.name===summary).length!==1 ||
+         !required.every(name=>jobs.filter(job=>job.name===name&&job.status==="completed"&&job.conclusion==="success").length===1) ||
+         jobs.some(job=>job.status!=="completed"||!["success","skipped","failure"].includes(job.conclusion))) continue;
+    }
     // Do not silently select an older report when the newest accepted proof expired.
     const artifacts=await github.paginate(github.rest.actions.listWorkflowRunArtifacts,{...repo,run_id:run.id,per_page:100});
     const pattern=new RegExp("^test-aged-invoice-recovery-([a-f0-9]{40})-"+run.run_attempt+"$");
