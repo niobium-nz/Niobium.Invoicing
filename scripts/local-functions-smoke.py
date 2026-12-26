@@ -365,6 +365,66 @@ def smoke(root, func, azurite, expected_commit):
             verify_registration(host_port, root, key.stdout, applications)
 
 
+def verify_operator_storage_fixture(root, azurite):
+    """Run the actual shared role/receipt integration against a disposable default Azurite account."""
+    root.mkdir()
+    blob_port, queue_port, table_port = local_ports(3)
+    environment = {name: os.environ[name] for name in ("PATH", "DOTNET_ROOT", "DOTNET_ROOT_X64", "NUGET_PACKAGES")
+                   if name in os.environ}
+    environment.update({
+        "LANG": "C.UTF-8",
+        "DOTNET_CLI_HOME": str(root / "dotnet"),
+        "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        "DOTNET_GENERATE_ASPNET_CERTIFICATE": "false",
+        # This is the fixture's explicit local emulator boundary, never a host setting.
+        "NIOBIUM_INVOICING_TEST_TABLE_ENDPOINT": f"http://127.0.0.1:{table_port}/devstoreaccount1",
+    })
+    public_config = root / "NuGet.Config"
+    public_config.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<configuration><packageSources><clear />'
+        '<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />'
+        '</packageSources><fallbackPackageFolders><clear /></fallbackPackageFolders></configuration>',
+        encoding="utf-8")
+    project = Path(__file__).resolve().parents[1] / "src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj"
+    test_name = ("Niobium.Invoicing.Integration.Tests.StorageFlowTests."
+                 "Operator_authority_uses_actual_shared_storage_policy_and_fresh_exchange_receipt")
+    dotnet = shutil.which("dotnet")
+    if dotnet is None:
+        raise RuntimeError("Pinned .NET diagnostic tool is unavailable.")
+
+    def checked(command, log_name):
+        with run_process(command, root, environment, log_name) as process:
+            deadline = time.monotonic() + 240
+            while process.poll() is None and time.monotonic() < deadline:
+                check_for_termination()
+                time.sleep(0.25)
+            check_for_termination()
+            if process.poll() != 0:
+                raise RuntimeError(f"Local operator storage fixture {log_name} failed or timed out.")
+        return (root / log_name).read_text(encoding="utf-8", errors="replace")
+
+    # No AZURITE_ACCOUNTS override, cloud credential, or real service endpoint:
+    # the published development account matches StorageFlowTests' own guard.
+    emulator = [azurite, "--location", str(root / "azurite"), "--disableTelemetry",
+                "--blobHost", "127.0.0.1", "--blobPort", str(blob_port),
+                "--queueHost", "127.0.0.1", "--queuePort", str(queue_port),
+                "--tableHost", "127.0.0.1", "--tablePort", str(table_port)]
+    with run_process(emulator, root, environment, "role-azurite.log") as storage:
+        wait_for_start(storage, lambda: all(listening(port) for port in (blob_port, queue_port, table_port)),
+                       "Role fixture Azurite")
+        checked([dotnet, "restore", str(project), "--configfile", str(public_config)], "role-restore.log")
+        result = checked([dotnet, "test", "--project", str(project), "--configuration", "Release",
+                          "--no-restore", "--filter", "FullyQualifiedName=" + test_name], "role-test.log")
+        # Require actual execution of exactly one fixture, not a filtered-out or inconclusive proof.
+        result = re.sub(r"\x1b\[[0-9;]*m", "", result)
+        counts = {name: re.findall(rf"(?m)^\s*{name}:\s*(\d+)\s*$", result)
+                  for name in ("total", "failed", "succeeded", "skipped")}
+        if counts != {"total":["1"], "failed":["0"], "succeeded":["1"], "skipped":["0"]}:
+            raise RuntimeError("The actual local operator storage fixture did not execute one successful case.")
+        print("Actual local shared operator storage/role/receipt integration: 1/1, no failures or skips.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("commit", help="full commit SHA of the Release build")
@@ -376,6 +436,7 @@ def main():
         parser.error("Put Azure Functions Core Tools, Azurite and OpenSSL on PATH.")
     with TemporaryDirectory(prefix="invoicing-local-smoke-") as temporary:
         smoke(Path(temporary), func, azurite, args.commit)
+        verify_operator_storage_fixture(Path(temporary) / "operator-storage", azurite)
     check_for_termination()
 
 
