@@ -3,6 +3,8 @@
 No file access, network call, CLI, environment read, workflow integration or
 deployment action. The only input document is supplied by a later trusted
 runner integration; this WIP is exercised using wholly fictional TRX.
+The narrow flat MSTest v4.4.0 metadata profile was corroborated with a
+separate fictional hosted runner; the full deployed roster is not qualified.
 Coordinates identify already-verified workflow evidence, not proof that a
 caller-supplied TRX originated from that workflow.
 """
@@ -24,6 +26,11 @@ SHA = re.compile(r"[0-9a-f]{40}")
 DECIMAL = re.compile(r"0|[1-9][0-9]{0,5}")
 GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 CLASS = "Niobium.Invoicing.Deployment.Tests.DeployedInvoiceTests"
+UNCATEGORIZED = UUID("8c84fa94-04c1-424b-9868-57a2d4851a1d")
+TEST_LISTS = MappingProxyType({
+    UNCATEGORIZED: "Results Not in a List",
+    UUID("19431567-8539-422a-85d7-44ee4e166bda"): "All Loaded Results",
+})
 
 # Exact non-data-row method names in the approved application suite. The
 # output contains ONLY these fixed labels, never input names or TRX stdout.
@@ -81,7 +88,7 @@ def exactly_one(parent, local_name):
 
 
 def structural_children(parent, allowed, required=()):
-    """Strict fictional grammar, not an extensible XML schema parser."""
+    """Strict flat receipt grammar, not an extensible XML schema parser."""
     names = [node.tag for node in parent]
     allowed_names = {NS + value for value in allowed}
     require(not (parent.text or "").strip() and
@@ -163,6 +170,78 @@ def method_name(value):
     return value
 
 
+def metadata_attributes(node, names):
+    require(set(node.attrib) == set(names), "unexpected result document structure")
+
+
+def opaque_metadata(value, maximum):
+    # Metadata is never projected or used to establish release provenance.
+    require(type(value) is str and 0 < len(value) <= maximum and
+            all(char.isprintable() for char in value),
+            "unexpected result document structure")
+
+
+def validate_run_metadata(root):
+    times = exactly_one(root, "Times")
+    leaf(times)
+    metadata_attributes(times, ("creation", "queuing", "start", "finish"))
+    for value in times.attrib.values():
+        opaque_metadata(value, 128)
+
+    settings = exactly_one(root, "TestSettings")
+    metadata_attributes(settings, ("name", "id"))
+    require(settings.get("name") == "default", "unexpected result document structure")
+    identifier(settings.get("id"))
+    structural_children(settings, ("Deployment",), ("Deployment",))
+    deployment = exactly_one(settings, "Deployment")
+    leaf(deployment)
+    metadata_attributes(deployment, ("runDeploymentRoot",))
+    opaque_metadata(deployment.get("runDeploymentRoot"), 2048)
+
+    lists = exactly_one(root, "TestLists")
+    metadata_attributes(lists, ())
+    known = {}
+    require(len(lists) == len(TEST_LISTS) and not (lists.text or "").strip() and
+            all(node.tag == NS + "TestList" and not (node.tail or "").strip()
+                for node in lists),
+            "unexpected result document structure")
+    for node in lists:
+        leaf(node)
+        metadata_attributes(node, ("name", "id"))
+        list_id = identifier(node.get("id"))
+        require(list_id in TEST_LISTS and list_id not in known and
+                node.get("name") == TEST_LISTS[list_id],
+                "unexpected result document structure")
+        known[list_id] = node.get("name")
+    require(known == TEST_LISTS, "unexpected result document structure")
+
+
+def validate_test_entries(root, test_defs, expected_total):
+    entries = exactly_one(root, "TestEntries")
+    metadata_attributes(entries, ())
+    require(len(entries) == expected_total and not (entries.text or "").strip() and
+            all(node.tag == NS + "TestEntry" and not (node.tail or "").strip()
+                for node in entries),
+            "unexpected result document structure")
+
+    seen_tests, seen_executions = set(), set()
+    for entry in entries:
+        leaf(entry)
+        metadata_attributes(entry, ("testId", "executionId", "testListId"))
+        test = identifier(entry.get("testId"))
+        execution = identifier(entry.get("executionId"))
+        list_id = identifier(entry.get("testListId"))
+        # Rows are independently checked against the same exact definitions
+        # and fixed list, so these entries must identify those same results.
+        require(test in test_defs and execution == test_defs[test][0] and
+                list_id == UNCATEGORIZED and test not in seen_tests and
+                execution not in seen_executions,
+                "missing, duplicate or mismatched test entry")
+        seen_tests.add(test)
+        seen_executions.add(execution)
+    require(seen_tests == set(test_defs), "missing, duplicate or mismatched test entry")
+
+
 def summarize(raw, expected, observed):
     """Summarize an exact complete flat TRX invocation set.
 
@@ -179,8 +258,10 @@ def summarize(raw, expected, observed):
     require(expected == observed, "release coordinates differ")
 
     root = parse_document(raw)
-    structural_children(root, ("TestDefinitions", "Results", "ResultSummary"),
-                        ("TestDefinitions", "Results", "ResultSummary"))
+    blocks = ("Times", "TestSettings", "TestLists", "TestEntries",
+              "TestDefinitions", "Results", "ResultSummary")
+    structural_children(root, blocks, blocks)
+    validate_run_metadata(root)
     definitions = exactly_one(root, "TestDefinitions")
     results = exactly_one(root, "Results")
     summary = exactly_one(root, "ResultSummary")
@@ -191,10 +272,9 @@ def summarize(raw, expected, observed):
     require(summary.get("outcome") in ("Completed", "Passed"),
             "unsuccessful result summary")
     required = {"total", "executed", "passed"} | COUNTERS
-    # This version deliberately accepts only the documented fictional flat
-    # profile. A later toy MTP fixture must corroborate its emitted shape;
-    # if a runner adds a counter or emits nested results, review the
-    # profile rather than guessing that unknown fields mean success.
+    # Exact counters match the corroborated flat MTP profile. If a runner
+    # adds a counter or emits nested results, review the profile rather than
+    # guessing that unknown fields mean success.
     require(set(counters.attrib) == required, "unexpected result counter fields")
     values = {name: numeric(counters.get(name)) for name in required}
     require(all(values[name] == expected.expected_total for name in ("total", "executed", "passed"))
@@ -235,12 +315,15 @@ def summarize(raw, expected, observed):
         require(test in test_defs and execution == test_defs[test][0] and
                 test not in seen_tests and execution not in seen_executions,
                 "missing, duplicate or mismatched test result")
+        require(identifier(row.get("testListId")) == UNCATEGORIZED,
+                "missing, duplicate or mismatched test result")
         seen_tests.add(test)
         seen_executions.add(execution)
         label = METHODS.get(test_defs[test][1])
         if label is not None:
             named[label] += 1
     require(seen_tests == set(test_defs), "incomplete result invocation set")
+    validate_test_entries(root, test_defs, expected.expected_total)
     require(all(count == 1 for count in named.values()),
             "required test missing or duplicated")
 

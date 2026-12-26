@@ -31,32 +31,52 @@ assertions still require exact source review.
 - `scripts/summarize_deployed_acceptance.py` is a pure function, no CLI,
   filesystem, environment, network, cloud or credential use. Only
   explicitly supplied bounded UTF-8 synthetic TRX is accepted in this WIP.
-  It checks a strictly versioned **flat fictional profile**: exact
-  expected invocation count and successful counters; every invocation's
-  definition/execution correspondence and Passed result; no duplicate,
-  missing, mismatched or nested results; each exact required method once.
-  The fictional structural hierarchy must be exactly located and namespaced;
-  unknown or duplicate/nested semantic elements anywhere beneath accepted
-  result/definition/summary/counter nodes refuse. Optional StdOut/StdErr are
-  bounded opaque text leaves only; they cannot embed further structures.
-  Invalid coordinates, wrong test-source identity for candidate vs
-  pinned-main, or observed/expected drift refuses before parsing.
+  It checks a strictly versioned **flat MSTest v4.4.0 receipt profile**:
+  exact expected invocation count and successful counters; each invocation's
+  definition/execution/result/entry correspondence and Passed outcome; no
+  duplicate, missing, mismatched or nested results; each exact required
+  method once. The root requires exactly seven uniquely namespaced blocks:
+  Times, TestSettings, TestLists, TestEntries, TestDefinitions, Results
+  and ResultSummary. Times contains only four bounded opaque timestamp
+  fields; settings contains the default settings name, a nonzero identifier,
+  and a single Deployment leaf with bounded opaque deployment-root metadata.
+  Exactly the two standard test lists are accepted by canonical UUID and
+  fixed name. Each entry and result has the same exact test and execution
+  identity as its definition and belongs to the standard uncategorized list;
+  entry order is not identity. Unknown attributes, fields, elements,
+  non-whitespace body or tail text, duplicates, and nested children in the
+  new metadata grammar refuse. Optional StdOut/StdErr remain bounded opaque
+  text leaves only; they cannot embed further structures. Unknown or
+  duplicate/nested semantic elements in the existing result, definition,
+  summary and counter grammar still refuse. Neither timestamp nor deployment
+  metadata establishes provenance. Invalid coordinates, wrong test-source
+  identity for candidate vs pinned-main, or observed/expected drift refuses
+  before parsing.
 - `scripts/test_summarize_deployed_acceptance.py` builds wholly fictional
-  XML in memory. On this exact proposed source, 20/20 local synthetic
-  unittest cases passed, including output nonprojection, both coordinate
-  modes, incomplete/contradictory aggregate, selected method missing or
-  duplicated, wrong test/exec mapping, skip/fail, malformed/foreign
-  namespace and unexpected nested invocation/definition/counter structure,
-  strict primitive/JS-safe coordinates, grammar/size/node/depth limits. No actual historical
-  artifact or result content was accessed to develop these tests.
-- This version intentionally refuses multiple/nested results, unknown
-  counters or a new TRX grammar. Current actual Microsoft Testing Platform
-  output shape **has not been qualified** by this prototype. First run
-  an ordinary isolated toy runner using only fictional tests to check its
-  actual emitted schema (including data rows, exact counters, optional
-  namespaces and class/method details). Change the versioned profile
-  with independent review if required; never reinterpret an unfamiliar
-  shape as successful or silently omit unsupported invocations.
+  XML in memory. On this exact proposed source, 30/30 local synthetic
+  unittest cases passed: the prior 20 plus strict four-block metadata,
+  unique lists, normalized UUIDs, exact entry/result/definition bindings,
+  missing/duplicate/nested/foreign/unknown fields, bounds and nonprojection.
+  No actual historical artifact or result content was acquired to develop
+  these tests.
+- A separate, single isolated [fictional hosted runner proof](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/52000816442)
+  ran MSTest.Sdk 4.4.0 with .NET SDK 10.0.405: two fictional flat test
+  methods passed 2/2, and the runner's fixed structural diagnostic
+  corroborated the four additional metadata blocks, two entries,
+  definitions and results, exact fictional method roster and 16 counters.
+  Its previous strict parser correctly refused the then-unrecognized
+  grammar, so that diagnostic job itself concluded failure. The present
+  source-only correction uses the observed shape and official TestFX
+  v4.4.0 source at [a81dff85: metadata](https://github.com/microsoft/testfx/blob/a81dff85c81f88b1cd0421619225b1037341d201/src/Platform/Microsoft.Testing.Extensions.TrxReport/TrxReportEngine.Metadata.cs#L93-L133)
+  and [a81dff85: results/entries](https://github.com/microsoft/testfx/blob/a81dff85c81f88b1cd0421619225b1037341d201/src/Platform/Microsoft.Testing.Extensions.TrxReport/TrxReportEngine.Results.cs#L260-L268).
+  This correction has not rerun the hosted fixture, read its raw report, or
+  qualified the actual deployed application output. See [receipt](https://github.com/niobium-nz/Niobium.Invoicing/issues/156#issuecomment-8102116089).
+- The narrow profile intentionally refuses multiple/nested results, test
+  category/property/attachment extensions, unknown counters and unfamiliar
+  grammar. Data rows and the full production roster remain unqualified.
+  Do not reinterpret an unfamiliar report as successful or silently omit
+  unsupported invocations. Any future trusted activation requires separate
+  exact review, authorized runner integration and actual qualification.
 
 ## Future trusted integration (separate reviewed change)
 

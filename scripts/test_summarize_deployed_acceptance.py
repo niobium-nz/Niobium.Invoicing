@@ -22,6 +22,15 @@ def guid(number):
 
 def fixture(methods=REQUIRED + (OTHER,)):
     root = ET.Element(N + "TestRun", {"name": SECRET_TEXT})
+    ET.SubElement(root, N + "Times",
+                  {name: "2030-01-01T00:00:00.0000000Z"
+                   for name in ("creation", "queuing", "start", "finish")})
+    settings = ET.SubElement(root, N + "TestSettings", {"name": "default", "id": guid(9000)})
+    ET.SubElement(settings, N + "Deployment", {"runDeploymentRoot": SECRET_TEXT})
+    lists = ET.SubElement(root, N + "TestLists")
+    for list_id, name in receipt.TEST_LISTS.items():
+        ET.SubElement(lists, N + "TestList", {"id": str(list_id), "name": name})
+    entries = ET.SubElement(root, N + "TestEntries")
     definitions = ET.SubElement(root, N + "TestDefinitions")
     results = ET.SubElement(root, N + "Results")
     summary = ET.SubElement(root, N + "ResultSummary", {"outcome": "Completed"})
@@ -34,8 +43,11 @@ def fixture(methods=REQUIRED + (OTHER,)):
         ET.SubElement(definition, N + "Execution", {"id": execution})
         ET.SubElement(definition, N + "TestMethod", {"className": class_name, "name": method,
                                                       "codeBase": SECRET_TEXT})
-        row = ET.SubElement(results, N + "UnitTestResult", {"testId": test, "executionId": execution,
-                                                            "testName": SECRET_TEXT, "outcome": "Passed"})
+        association = {"testId": test, "executionId": execution,
+                       "testListId": str(receipt.UNCATEGORIZED)}
+        ET.SubElement(entries, N + "TestEntry", association)
+        row = ET.SubElement(results, N + "UnitTestResult",
+                            association | {"testName": SECRET_TEXT, "outcome": "Passed"})
         ET.SubElement(ET.SubElement(row, N + "Output"), N + "StdOut").text = SECRET_TEXT
     ET.SubElement(ET.SubElement(summary, N + "Output"), N + "StdOut").text = SECRET_TEXT
     return root
@@ -72,7 +84,8 @@ class AcceptanceReceiptTests(unittest.TestCase):
                          "scoped-owned-lifecycle": 1},
         }, summary)
         rendered = json.dumps(summary)
-        for hidden in (SECRET_TEXT, guid(1), guid(1001), receipt.CLASS, REQUIRED[0][1]):
+        for hidden in (SECRET_TEXT, guid(1), guid(1001), guid(9000),
+                       str(receipt.UNCATEGORIZED), "2030-01-01", receipt.CLASS, REQUIRED[0][1]):
             self.assertNotIn(hidden, rendered)
 
     def test_valid_pinned_main_distinguishes_test_source_from_running_release(self):
@@ -243,6 +256,156 @@ class AcceptanceReceiptTests(unittest.TestCase):
     def test_required_actual_count_not_claimed_by_matching_subset(self):
         root = fixture(REQUIRED)
         self.assert_refusal(root, message="incomplete or unsuccessful result summary")
+
+    def test_corroborated_flat_grammar_without_output_and_case_normalized_guids(self):
+        root = fixture()
+        summary = root.find(N + "ResultSummary")
+        summary.remove(summary.find(N + "Output"))
+        for row in root.find(N + "Results"):
+            row.remove(row.find(N + "Output"))
+            row.set("testListId", row.get("testListId").upper())
+        for node in root.find(N + "TestLists"):
+            node.set("id", node.get("id").upper())
+        for node in root.find(N + "TestEntries"):
+            node.set("testListId", node.get("testListId").upper())
+        # Row/entry/definition ordering is not identity or provenance.
+        entries = root.find(N + "TestEntries")
+        entries[:] = reversed(list(entries))
+        self.assertEqual(4, receipt.summarize(raw(root), coords(), coords())["passed"])
+
+    def test_all_four_metadata_blocks_are_required_exactly_once(self):
+        for name in ("Times", "TestSettings", "TestLists", "TestEntries"):
+            for variant in ("missing", "duplicate", "foreign"):
+                with self.subTest(name=name, variant=variant):
+                    root = fixture()
+                    node = root.find(N + name)
+                    if variant == "missing":
+                        root.remove(node)
+                    elif variant == "duplicate":
+                        ET.SubElement(root, N + name)
+                    else:
+                        node.tag = "{urn:fictional}" + name
+                    self.assert_refusal(root, message="unexpected result document structure")
+
+    def test_nested_unknown_and_foreign_metadata_refused(self):
+        for path in ("Times", "TestSettings", "TestSettings/Deployment",
+                     "TestLists", "TestLists/TestList", "TestEntries",
+                     "TestEntries/TestEntry"):
+            for tag in (N + "Unknown", "{urn:fictional}TestEntry", N + "UnitTestResult"):
+                root = fixture()
+                node = root.find("/".join(N + part for part in path.split("/")))
+                ET.SubElement(node, tag)
+                self.assert_refusal(root)
+
+    def test_metadata_non_whitespace_text_and_tails_refused(self):
+        for path in ("Times", "TestSettings", "TestSettings/Deployment",
+                     "TestLists", "TestLists/TestList", "TestEntries",
+                     "TestEntries/TestEntry"):
+            for field in ("text", "tail"):
+                root = fixture()
+                node = root.find("/".join(N + part for part in path.split("/")))
+                setattr(node, field, SECRET_TEXT)
+                self.assert_refusal(root, message="unexpected result document structure")
+
+    def test_metadata_attribute_sets_reject_missing_and_foreign_values(self):
+        for path, attribute in (("Times", "creation"), ("TestSettings", "name"),
+                                ("TestSettings/Deployment", "runDeploymentRoot"),
+                                ("TestLists", None), ("TestLists/TestList", "name"),
+                                ("TestEntries", None), ("TestEntries/TestEntry", "testId")):
+            for mode in ("extra", "foreign", "missing"):
+                if mode == "missing" and attribute is None:
+                    continue
+                root = fixture()
+                node = root.find("/".join(N + part for part in path.split("/")))
+                if mode == "missing":
+                    del node.attrib[attribute]
+                else:
+                    node.set(("{urn:fictional}" if mode == "foreign" else "") + "unknown", SECRET_TEXT)
+                self.assert_refusal(root, message="unexpected result document structure")
+
+    def test_metadata_text_bound_and_fixed_default_setting(self):
+        for path, attr, value in (
+            ("Times", "start", ""), ("Times", "finish", SECRET_TEXT * 10),
+            ("Times", "creation", "line\nfeed"),
+            ("TestSettings", "name", "other"),
+            ("TestSettings/Deployment", "runDeploymentRoot", ""),
+            ("TestSettings/Deployment", "runDeploymentRoot", SECRET_TEXT * 100),
+        ):
+            root = fixture()
+            root.find("/".join(N + part for part in path.split("/"))).set(attr, value)
+            self.assert_refusal(root, message="unexpected result document structure")
+        for value in (SECRET_TEXT, guid(0)):
+            root = fixture()
+            root.find(N + "TestSettings").set("id", value)
+            self.assert_refusal(root, message="invalid result identifier")
+
+    def test_fixed_two_known_lists_and_unique_normalized_ids(self):
+        for mode in ("missing", "extra", "duplicate", "wrong_label", "unknown_id",
+                     "malformed_id", "zero_id", "incorrect_tag"):
+            root = fixture()
+            lists = root.find(N + "TestLists")
+            if mode == "missing":
+                lists.remove(lists[0])
+            elif mode == "extra":
+                ET.SubElement(lists, N + "TestList", dict(lists[0].attrib))
+            elif mode == "duplicate":
+                lists[1].attrib = dict(lists[0].attrib)
+                lists[1].set("id", lists[0].get("id").upper())
+            elif mode == "wrong_label":
+                lists[0].set("name", lists[1].get("name"))
+            elif mode in ("unknown_id", "malformed_id", "zero_id"):
+                lists[0].set("id", {"unknown_id": guid(99), "malformed_id": SECRET_TEXT,
+                                    "zero_id": guid(0)}[mode])
+            else:
+                lists[0].tag = N + "Unknown"
+            self.assert_refusal(root, message=(
+                "invalid result identifier" if mode in ("malformed_id", "zero_id")
+                else "unexpected result document structure"))
+
+    def test_entry_count_and_type_are_exact(self):
+        for mode in ("missing", "extra", "unknown", "foreign"):
+            root = fixture()
+            entries = root.find(N + "TestEntries")
+            if mode == "missing":
+                entries.remove(entries[0])
+            elif mode == "extra":
+                ET.SubElement(entries, N + "TestEntry", dict(entries[0].attrib))
+            else:
+                entries[0].tag = N + "Other" if mode == "unknown" else "{urn:fictional}TestEntry"
+            self.assert_refusal(root, message="unexpected result document structure")
+
+    def test_entry_ids_match_each_result_and_definition_and_fixed_list(self):
+        other_list = next(value for value in receipt.TEST_LISTS if value != receipt.UNCATEGORIZED)
+        for attr, value in (("testId", guid(99)), ("testId", guid(2)),
+                            ("executionId", guid(1002)), ("executionId", guid(999)),
+                            ("testListId", str(other_list)), ("testListId", guid(99))):
+            root = fixture()
+            root.find(N + "TestEntries")[0].set(attr, value)
+            self.assert_refusal(root, message="missing, duplicate or mismatched test entry")
+        root = fixture()
+        entries = root.find(N + "TestEntries")
+        entries[0].attrib = dict(entries[1].attrib)
+        self.assert_refusal(root, message="missing, duplicate or mismatched test entry")
+
+    def test_entry_guid_and_result_list_id_validation(self):
+        for attr in ("testId", "executionId", "testListId"):
+            for bad in (guid(0), SECRET_TEXT):
+                root = fixture()
+                root.find(N + "TestEntries")[0].set(attr, bad)
+                self.assert_refusal(root, message="invalid result identifier")
+        for value in (None, SECRET_TEXT, guid(0)):
+            root = fixture()
+            row = root.find(N + "Results")[0]
+            if value is None:
+                del row.attrib["testListId"]
+            else:
+                row.set("testListId", value)
+            self.assert_refusal(root, message="invalid result identifier")
+        for value in receipt.TEST_LISTS:
+            if value != receipt.UNCATEGORIZED:
+                root = fixture()
+                root.find(N + "Results")[0].set("testListId", str(value))
+                self.assert_refusal(root, message="missing, duplicate or mismatched test result")
 
     def test_oversized_method_names_refuse_without_echo(self):
         root = fixture()
