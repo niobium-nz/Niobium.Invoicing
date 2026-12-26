@@ -61,7 +61,7 @@ public sealed class BilleeDirectoryFlow(IRepository<Billee> billees, IRepository
         await RequireHomeAsync(biller, tenant, cancellationToken);
         Billee row = await domain.ReadAsync(biller, billeeId, cancellationToken);
         DateTimeOffset? disabledAt = await disablements.DisabledAtAsync(row, cancellationToken);
-        return new(row.ID, BilleeDetails.From(row), BilleeDirectoryDomain.RequireVersion(row), disabledAt);
+        return new(row.ID, BilleeDetailsRules.From(row), BilleeDirectoryDomain.RequireVersion(row), disabledAt);
     }
 
     public async Task<BilleeMutationReceipt> CreateAsync(Guid biller, Guid tenant, Guid actor, Guid billeeId,
