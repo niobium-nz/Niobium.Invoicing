@@ -135,12 +135,17 @@ def canonical_contract(function_raw, descriptor_raw, host_raw):
         models={}
         for model in doc["models"]:
             require(isinstance(model,dict) and set(model)=={"id","serializer","options","shape"} and identifier(model["id"]) and model["id"] not in models,"invalid or duplicate model descriptor")
-            require(model["serializer"] in ("mvc-web","queue-shared","queue-published","registration","item-response","owned-query","owned-response","operations") and
+            require(model["serializer"] in ("mvc-web","queue-shared","queue-published","registration","item-response","owned-query","owned-command","owned-response","operations") and
                     model["id"].startswith(model["serializer"]+":") and
                     re.fullmatch(r"[A-Za-z0-9_.-]{1,200}",model["id"][len(model["serializer"])+1:]),
                     "unknown or inconsistent application serializer/model identifier")
             require(isinstance(model["options"],dict) and model["options"],"serializer settings contract missing")
             require(isinstance(model["shape"],dict) and model["shape"],"unclassified serialized model shape")
+            if model["serializer"]=="owned-command":
+                options=model["options"]
+                require(options.get("allowDuplicateProperties") is False and options.get("propertyNameCaseInsensitive") is False and
+                        options.get("unmappedMemberHandling")=="Disallow" and type(options.get("maxDepth")) is int and options["maxDepth"]==8,
+                        "invalid strict owned command serializer settings")
             models[model["id"]]=model
         functions={}
         used=set()
@@ -170,6 +175,15 @@ def canonical_contract(function_raw, descriptor_raw, host_raw):
             kind=fn["classification"]
             binding=triggers[name]
             trigger=binding["type"].casefold()
+            owned_commands=[ref for ref in fn["request"] if models[ref]["serializer"]=="owned-command"]
+            require(not any(models[ref]["serializer"]=="owned-command" for ref in fn["response"]),
+                    "owned command serializer is request-only")
+            if owned_commands:
+                require(trigger=="httptrigger" and kind=="application-json" and fn["authority"]=="registered-application-owned" and
+                        len(owned_commands)==len(fn["request"])==1 and {method.casefold() for method in binding["methods"]}=={"post"} and
+                        all(parameter["binding"]!="from-body" for parameter in parameters) and fn["response"] and
+                        all(models[ref]["serializer"]=="owned-response" for ref in fn["response"]),
+                        "inconsistent owned application command contract")
             declared_triggers=[parameter for parameter in parameters if parameter["binding"] in trigger_bindings.values()]
             require(len(declared_triggers)==1 and declared_triggers[0]["binding"]==trigger_bindings[trigger] and
                     declared_triggers[0]["name"]==binding["name"],"compiled trigger parameter does not match actual named binding")
