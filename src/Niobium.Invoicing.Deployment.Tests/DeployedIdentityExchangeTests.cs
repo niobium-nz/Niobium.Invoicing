@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
+using Azure;
 using Azure.Data.Tables;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Niobium.Invoicing.Items;
@@ -195,6 +196,7 @@ public sealed partial class DeployedInvoiceTests
             && !String.IsNullOrWhiteSpace(created.ETag) && created.ETag != "*");
         HttpStatusCode? outcome = null;
         bool historicalUnresolved = false;
+        Exception? primaryFailure = null;
         try
         {
             IssueInvoiceRequest request = Request(id);
@@ -241,53 +243,87 @@ public sealed partial class DeployedInvoiceTests
             if (historicalFixture is long existingLegacy)
                 await VerifyHistoricalOwnedReadAsync(existingLegacy);
         }
+        catch (Exception failure)
+        {
+            primaryFailure = failure;
+            throw;
+        }
         finally
         {
-            // An interrupted POST can commit before the response is lost. Keep the
-            // billee when ownership or completion cannot be established.
-            var row = await tables.GetTableClient(nameof(Invoice)).GetEntityIfExistsAsync<TableEntity>(seller, key);
-            bool removeBillee = !row.HasValue && outcome is HttpStatusCode.BadRequest or HttpStatusCode.NotFound
-                or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
-            if (row.HasValue && row.Value is TableEntity observed)
+            try
             {
-                Assert.IsTrue(observed.GetGuid(nameof(Invoice.Billee)) == target.ID
-                    && observed.GetGuid(nameof(Invoice.Tenant)) == app && observed.GetString(nameof(Invoice.Terms)) == marker,
-                    "Cleanup requires this registration's exact synthetic invoice.");
-                if (InvoiceCheckpoint.ReadActive(observed) != PreparationCheckpoint.Preparing)
+                // An interrupted POST can commit before the response is lost. Keep the
+                // billee when ownership or completion cannot be established.
+                var row = await tables.GetTableClient(nameof(Invoice)).GetEntityIfExistsAsync<TableEntity>(seller, key);
+                bool removeBillee = !row.HasValue && outcome is HttpStatusCode.BadRequest or HttpStatusCode.NotFound
+                    or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
+                if (row.HasValue && row.Value is TableEntity observed)
                 {
-                    bool scoped = InvoiceCheckpoint.HasBillerScopedItems(observed);
-                    if (scoped)
-                        Assert.IsTrue(scopedItemFixtures.Add((owner, id)));
-                    await DeleteOwnedInvoice(owner, id);
-                    if (scoped)
-                        Assert.IsTrue(scopedItemFixtures.Remove((owner, id)));
-                    removeBillee = true;
+                    Assert.IsTrue(observed.GetGuid(nameof(Invoice.Billee)) == target.ID
+                        && observed.GetGuid(nameof(Invoice.Tenant)) == app && observed.GetString(nameof(Invoice.Terms)) == marker,
+                        "Cleanup requires this registration's exact synthetic invoice.");
+                    if (InvoiceCheckpoint.ReadActive(observed) != PreparationCheckpoint.Preparing)
+                    {
+                        bool scoped = InvoiceCheckpoint.HasBillerScopedItems(observed);
+                        if (scoped)
+                            Assert.IsTrue(scopedItemFixtures.Add((owner, id)));
+                        await DeleteOwnedInvoice(owner, id);
+                        if (scoped)
+                            Assert.IsTrue(scopedItemFixtures.Remove((owner, id)));
+                        removeBillee = true;
+                    }
+                }
+                if (removeBillee && !historicalUnresolved)
+                    await billees.DeleteAsync([created], preconditionCheck: true, successIfNotExist: false);
+                else
+                {
+                    string message = $"Retained uncertain TEST issuance or historical fixture {id}/{historicalFixture} and its synthetic billee for reconciliation.";
+                    if (primaryFailure == null)
+                        Assert.Fail(message);
+                    else
+                        Console.WriteLine(message); // Preserve the original assertion or transport failure.
                 }
             }
-            if (removeBillee && !historicalUnresolved)
-                await billees.DeleteAsync([created], preconditionCheck: true, successIfNotExist: false);
-            else
-                Assert.Fail($"Retained uncertain TEST issuance or historical fixture {id}/{historicalFixture} and its synthetic billee for reconciliation.");
+            catch (Exception cleanupFailure) when (primaryFailure != null && !ReferenceEquals(primaryFailure, cleanupFailure))
+            {
+                throw new AggregateException("The original synthetic acceptance and its exact cleanup failed.",
+                    primaryFailure, cleanupFailure);
+            }
         }
 
         async Task VerifyHistoricalOwnedReadAsync(long historicalId)
         {
             Assert.AreNotEqual(id, historicalId);
-            TableEntity seeded = await Read(historicalId, owner);
-            Assert.IsTrue(ValidETag(seeded) && seeded.GetGuid(nameof(Invoice.Tenant)) == app
-                && seeded.GetGuid(nameof(Invoice.Billee)) == target.ID
-                && !InvoiceCheckpoint.HasBillerScopedItems(seeded));
-            await RequireUnsharedFixtureParent(owner, historicalId, seeded.ETag);
-            await AssertEmptyItemPartition(nameof(InvoiceItem), InvoiceItem.BuildPartitionKey(historicalId));
-            await AssertEmptyItemPartition(nameof(BillerInvoiceItem), BillerInvoiceItem.BuildPartitionKey(owner, historicalId));
-            await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
-                seller, Invoice.BuildRowKey(historicalId));
-
-            // The existing class cleanup may remove unprepared seeds. Once
-            // this exact historical fixture enters the normal issue endpoint,
-            // retain it and its Billee on any uncertain response or proof.
-            Assert.IsTrue(invoices.Remove((owner, historicalId)));
+            // Claim the already generated fixture for this exact acceptance
+            // only. Even a preflight refusal must retain its evidence rather
+            // than letting generic ClassCleanup discover and delete new rows.
             historicalUnresolved = true;
+            Assert.IsTrue(invoices.Remove((owner, historicalId)));
+            string historicalKey = Invoice.BuildRowKey(historicalId);
+            string legacyPartition = InvoiceItem.BuildPartitionKey(historicalId);
+            string scopedPartition = BillerInvoiceItem.BuildPartitionKey(owner, historicalId);
+            DateTimeOffset createdAt = Invoice.ParseID(historicalId);
+            TableClient parents = tables.GetTableClient(nameof(Invoice));
+            TableClient legacyItems = tables.GetTableClient(nameof(InvoiceItem));
+            TableClient revisions = tables.GetTableClient(InvoiceHistoryFixture.RevisionsTable);
+            TableClient parts = tables.GetTableClient(InvoiceHistoryFixture.PartsTable);
+            TableClient deliveries = tables.GetTableClient(InvoiceDeliveryFixture.Table);
+            string historyFilter = TableClient.CreateQueryFilter($"PartitionKey eq {seller} and InvoiceCreated eq {createdAt}");
+            string legacyFilter = TableClient.CreateQueryFilter($"PartitionKey eq {legacyPartition}");
+
+            TableEntity seeded = await Read(historicalId, owner);
+            Assert.IsTrue(ValidETag(seeded) && seeded.PartitionKey == seller && seeded.RowKey == historicalKey
+                && seeded.GetGuid(nameof(Invoice.Tenant)) == app && seeded.GetGuid(nameof(Invoice.Billee)) == target.ID
+                && !InvoiceCheckpoint.HasBillerScopedItems(seeded)
+                && InvoiceCheckpoint.ReadActive(seeded) == PreparationCheckpoint.Draft
+                && InvoiceCheckpoint.ReadHistoryReference(seeded) == null);
+            await RequireUnsharedFixtureParent(owner, historicalId, seeded.ETag);
+            Assert.IsEmpty(await ReadRowsAsync(legacyItems, legacyFilter, 0));
+            Assert.IsEmpty(await ReadRowsAsync(revisions, historyFilter, 0));
+            Assert.IsEmpty(await ReadRowsAsync(parts, historyFilter, 0));
+            await AssertEmptyItemPartition(nameof(BillerInvoiceItem), scopedPartition);
+            await RequireNoDeliveryOrPaymentAsync(seeded);
+
             IssueInvoiceRequest historical = Request(historicalId);
             historical.BillerID = owner;
             historical.Tenant = app;
@@ -298,14 +334,82 @@ public sealed partial class DeployedInvoiceTests
                 expectedLine.LineTotalCents = expectedLine.FigureLineTotalCents();
             using HttpResponseMessage prepared = await Post(historical, token);
             Assert.AreEqual(HttpStatusCode.OK, prepared.StatusCode);
+
+            // Bind the subsequent normal application read and cleanup to this
+            // accepted parent, physical legacy line, and complete committed
+            // history/parts. No fresh discovery is ever used as deletion authority.
             TableEntity committed = await Read(historicalId, owner);
-            Assert.IsTrue(ValidETag(committed) && !InvoiceCheckpoint.HasBillerScopedItems(committed)
+            Assert.IsTrue(ValidETag(committed) && committed.ETag != seeded.ETag
+                && !InvoiceCheckpoint.HasBillerScopedItems(committed)
+                && InvoiceCheckpoint.ReadActive(committed) == PreparationCheckpoint.Ready
+                && InvoiceCheckpoint.ReadHistoryReference(committed).HasValue
                 && committed.GetGuid(nameof(Invoice.Tenant)) == app
                 && committed.GetGuid(nameof(Invoice.Billee)) == target.ID
                 && committed.GetString(nameof(Invoice.Terms)) == historical.Terms);
             var history = await ReadHistory(historicalId, owner);
+            Assert.HasCount(3, history);
+            Assert.AreEqual(InvoiceCheckpoint.ReadHistoryReference(committed), history[0].Revision.ID);
+            Assert.AreEqual(InvoiceChangeKind.PreparationCompleted, history[0].Revision.ReadChange().Kind);
+            Assert.AreEqual(InvoiceChangeKind.PreparationStarted, history[1].Revision.ReadChange().Kind);
+            Assert.AreEqual(InvoiceChangeKind.ObservedBaseline, history[2].Revision.ReadChange().Kind);
             Assert.AreEqual(InvoiceLineEvidence.Verified, history[0].Snapshot.LineEvidence);
+            Assert.AreEqual(InvoiceLineEvidence.Proposed, history[1].Snapshot.LineEvidence);
             Assert.IsTrue(InvoiceRevision.MatchesLines(history[0].Snapshot.Lines, historical.InvoiceItems));
+            Invoice acceptedInvoice = (await services.GetRequiredService<IRepository<Invoice>>()
+                .RetrieveAsync(seller, historicalKey))!;
+            Assert.IsNotNull(acceptedInvoice);
+            Assert.AreEqual(committed.ETag.ToString(), acceptedInvoice.ETag);
+            Assert.IsTrue(InvoiceRevision.MatchesInvoice(history[0].Snapshot, acceptedInvoice));
+
+            TableEntity[] acceptedLines = await ReadRowsAsync(legacyItems, legacyFilter, 1);
+            TableEntity rawLine = acceptedLines.Single();
+            Assert.IsTrue(rawLine.PartitionKey == legacyPartition
+                && rawLine.RowKey == InvoiceItem.BuildRowKey(historical.InvoiceItems[0].ID));
+            InvoiceItem lineEntity = (await services.GetRequiredService<IRepository<InvoiceItem>>()
+                .RetrieveAsync(rawLine.PartitionKey, rawLine.RowKey))!;
+            Assert.IsNotNull(lineEntity);
+            Assert.AreEqual(rawLine.ETag.ToString(), lineEntity.ETag);
+            Assert.IsTrue(InvoiceRevision.MatchesLines(history[0].Snapshot.Lines, [lineEntity]));
+            await AssertEmptyItemPartition(nameof(BillerInvoiceItem), scopedPartition);
+
+            TableEntity[] acceptedRevisions = await ReadRowsAsync(revisions, historyFilter, 3);
+            Assert.HasCount(history.Count, acceptedRevisions);
+            int partCount = history.Sum(entry => entry.Revision.PartCount);
+            Assert.IsTrue(partCount is >= 3 and <= 32);
+            TableEntity[] acceptedParts = await ReadRowsAsync(parts, historyFilter, partCount);
+            Assert.HasCount(partCount, acceptedParts);
+            HashSet<string> partKeys = new(StringComparer.Ordinal);
+            var partRepository = services.GetRequiredService<IRepository<InvoiceRevisionPart>>();
+            foreach (var entry in history)
+            {
+                InvoiceRevision revision = entry.Revision;
+                TableEntity header = acceptedRevisions.Single(row => row.RowKey == revision.ID.ToString("D"));
+                Assert.IsTrue(header.PartitionKey == seller && header.GetDateTimeOffset(nameof(InvoiceRevision.InvoiceCreated)) == createdAt
+                    && header.ETag.ToString() == revision.ETag && header.GetInt32(nameof(InvoiceRevision.PartCount)) == revision.PartCount
+                    && header.GetString(nameof(InvoiceRevision.ContentDigest)) == revision.ContentDigest);
+                List<InvoiceRevisionPart> validated = [];
+                for (int index = 0; index < revision.PartCount; index++)
+                {
+                    StorageKey expectedPart = revision.GetPartKey(index);
+                    Assert.IsTrue(partKeys.Add(expectedPart.RowKey));
+                    TableEntity observedPart = acceptedParts.Single(row => row.RowKey == expectedPart.RowKey);
+                    Assert.IsTrue(observedPart.PartitionKey == expectedPart.PartitionKey
+                        && observedPart.GetGuid(nameof(InvoiceRevisionPart.Revision)) == revision.ID
+                        && observedPart.GetDateTimeOffset(nameof(InvoiceRevisionPart.InvoiceCreated)) == createdAt
+                        && observedPart.GetInt32(nameof(InvoiceRevisionPart.Index)) == index);
+                    InvoiceRevisionPart part = (await partRepository.RetrieveAsync(expectedPart.PartitionKey, expectedPart.RowKey))!;
+                    Assert.IsNotNull(part);
+                    Assert.AreEqual(observedPart.ETag.ToString(), part.ETag);
+                    validated.Add(part);
+                }
+                InvoiceRevisionSnapshot decoded = revision.ReadSnapshot(validated);
+                Assert.AreEqual(entry.Snapshot.LineEvidence, decoded.LineEvidence);
+                Assert.IsTrue(InvoiceRevision.MatchesLines(entry.Snapshot.Lines, decoded.Lines));
+                if (revision.ID == history[0].Revision.ID)
+                    Assert.IsTrue(InvoiceRevision.MatchesInvoice(decoded, acceptedInvoice));
+            }
+            Assert.HasCount(acceptedParts.Length, partKeys);
+            await RequireAcceptedEvidenceAsync(parentPresent: true);
 
             using HttpRequestMessage lookup = new(HttpMethod.Post, "/invoices/get")
             {
@@ -327,15 +431,96 @@ public sealed partial class DeployedInvoiceTests
             Assert.AreEqual(historical.InvoiceItems[0].UnitPriceCents, line.GetProperty("unitPriceCents").GetInt64());
             Assert.IsFalse(detail.TryGetProperty("htmlView", out _));
             Assert.IsFalse(detail.TryGetProperty("partitionKey", out _));
-            Assert.AreEqual(committed.ETag, (await Read(historicalId, owner)).ETag);
-            var unchanged = await ReadHistory(historicalId, owner);
-            CollectionAssert.AreEqual(history.Select(entry => (entry.Revision.ID, entry.Revision.ETag)).ToArray(),
-                unchanged.Select(entry => (entry.Revision.ID, entry.Revision.ETag)).ToArray());
-            Assert.IsTrue(InvoiceRevision.MatchesLines(unchanged[0].Snapshot.Lines, historical.InvoiceItems));
-            await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
-                seller, Invoice.BuildRowKey(historicalId));
-            await DeleteOwnedInvoice(owner, historicalId);
+            await RequireAcceptedEvidenceAsync(parentPresent: true);
+
+            // Only the originally accepted versions are usable for deletion.
+            // Missing/mismatched ETag, unexpected payment/delivery/history or
+            // uncertain removal stops immediately and leaves remaining evidence.
+            await RequireUnsharedFixtureParent(owner, historicalId, committed.ETag);
+            await RequireNoDeliveryOrPaymentAsync(committed);
+            await DeleteAcceptedAsync(parents, committed);
+            await RequireAcceptedEvidenceAsync(parentPresent: false);
+            List<TableEntity> remainingLines = [.. acceptedLines], remainingParts = [.. acceptedParts],
+                remainingRevisions = [.. acceptedRevisions];
+            await DeleteAcceptedAsync(legacyItems, rawLine);
+            remainingLines.Remove(rawLine);
+            foreach (TableEntity part in acceptedParts)
+            {
+                await RequireRemainingEvidenceAsync();
+                await DeleteAcceptedAsync(parts, part);
+                remainingParts.Remove(part);
+            }
+            foreach (TableEntity revision in acceptedRevisions)
+            {
+                await RequireRemainingEvidenceAsync();
+                await DeleteAcceptedAsync(revisions, revision);
+                remainingRevisions.Remove(revision);
+            }
+            await RequireRemainingEvidenceAsync();
             historicalUnresolved = false;
+            Console.WriteLine("Verified committed legacy application read, exact unchanged physical/history versions and admitted no-delivery cleanup.");
+
+            // There is no cross-table transaction here. Recheck the complete
+            // bounded residual set before each next conditional deletion.
+            // Never discover a new row and promote it into the accepted set.
+            async Task RequireRemainingEvidenceAsync()
+            {
+                Assert.IsFalse((await parents.GetEntityIfExistsAsync<TableEntity>(seller, historicalKey)).HasValue);
+                RequireSameRows([.. remainingLines], await ReadRowsAsync(legacyItems, legacyFilter, remainingLines.Count));
+                RequireSameRows([.. remainingRevisions], await ReadRowsAsync(revisions, historyFilter, remainingRevisions.Count));
+                RequireSameRows([.. remainingParts], await ReadRowsAsync(parts, historyFilter, remainingParts.Count));
+                await AssertEmptyItemPartition(nameof(BillerInvoiceItem), scopedPartition);
+                await RequireNoDeliveryOrPaymentAsync(committed);
+            }
+
+            async Task RequireAcceptedEvidenceAsync(bool parentPresent)
+            {
+                var observed = await parents.GetEntityIfExistsAsync<TableEntity>(seller, historicalKey);
+                Assert.AreEqual(parentPresent, observed.HasValue);
+                if (parentPresent)
+                    Assert.AreEqual(committed.ETag, observed.Value!.ETag);
+                RequireSameRows(acceptedLines, await ReadRowsAsync(legacyItems, legacyFilter, acceptedLines.Length));
+                RequireSameRows(acceptedRevisions, await ReadRowsAsync(revisions, historyFilter, acceptedRevisions.Length));
+                RequireSameRows(acceptedParts, await ReadRowsAsync(parts, historyFilter, acceptedParts.Length));
+                await AssertEmptyItemPartition(nameof(BillerInvoiceItem), scopedPartition);
+                await RequireNoDeliveryOrPaymentAsync(committed);
+            }
+
+            async Task RequireNoDeliveryOrPaymentAsync(TableEntity parent)
+            {
+                await InvoiceDeliveryFixture.RequireUnclaimedAsync(deliveries, seller, historicalKey);
+                Assert.IsNull(InvoiceCheckpoint.ReadPaymentPosition(parent));
+                var payments = await InvoicePaymentFixture.ReadOwnedAsync(
+                    tables.GetTableClient(InvoicePaymentFixture.PaymentsTable),
+                    tables.GetTableClient(InvoicePaymentFixture.PostingsTable),
+                    tables.GetTableClient(InvoicePaymentIndexFixture.Table), parent, owner, historicalId, target.ID);
+                Assert.IsEmpty(payments.Receipts);
+                Assert.IsEmpty(payments.Postings);
+                Assert.IsEmpty(payments.Indexes);
+            }
+
+            static async Task<TableEntity[]> ReadRowsAsync(TableClient table, string filter, int maximum)
+            {
+                List<TableEntity> rows = [];
+                await foreach (TableEntity row in table.QueryAsync<TableEntity>(filter, maxPerPage: 32))
+                {
+                    Assert.IsTrue(rows.Count < maximum && ValidETag(row), "Unexpected or unversioned synthetic fixture evidence.");
+                    rows.Add(row);
+                }
+                return [.. rows.OrderBy(row => row.RowKey, StringComparer.Ordinal)];
+            }
+
+            static void RequireSameRows(TableEntity[] accepted, TableEntity[] observed)
+                => CollectionAssert.AreEqual(accepted.Select(row => (row.PartitionKey, row.RowKey, row.ETag)).ToArray(),
+                    observed.Select(row => (row.PartitionKey, row.RowKey, row.ETag)).ToArray(),
+                    "Unexpected physical or immutable history change; retain evidence.");
+
+            static async Task DeleteAcceptedAsync(TableClient table, TableEntity accepted)
+            {
+                Assert.IsTrue(ValidETag(accepted));
+                Response deleted = await table.DeleteEntityAsync(accepted.PartitionKey, accepted.RowKey, accepted.ETag);
+                Assert.AreEqual((int)HttpStatusCode.NoContent, deleted.Status);
+            }
         }
     }
 
