@@ -19,6 +19,15 @@ internal sealed class LegacyInvoiceItemAttribution(IRepository<Invoice> invoices
         {
             return await MatchesReadablePreparationAsync(biller, invoiceID, parentVersion, lineRows, cancellationToken);
         }
+        catch (RepositoryFailureException error) when (error.WriteOutcome == RepositoryWriteOutcome.NotApplicable
+            && (error.InnerException is ArgumentException or FormatException or InvalidCastException or OverflowException))
+        {
+            // This read-only diagnostic may inspect the exact mapper failure
+            // category, not provider status or row contents. Keep raw counts
+            // unattributed; genuine availability/permission errors still propagate.
+            cancellationToken.ThrowIfCancellationRequested();
+            return false;
+        }
         catch (Exception error) when (error is ArgumentException or FormatException or InvalidCastException or OverflowException)
         {
             // The pinned adapter maps raw keys and scalar fields before returning a typed row.

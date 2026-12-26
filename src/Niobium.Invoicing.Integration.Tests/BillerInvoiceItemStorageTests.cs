@@ -72,7 +72,11 @@ public sealed partial class StorageFlowTests
         IRepository<InvoiceItem> legacyReader = (IRepository<InvoiceItem>)ActivatorUtilities.CreateInstance(services, legacyRepository);
         legacyRepository.GetProperty(nameof(CloudTableRepository<BillerInvoiceItem>.TableName))!
             .SetValue(legacyReader, nameof(BillerInvoiceItem));
-        await Assert.ThrowsExactlyAsync<FormatException>(() => legacyReader.RetrieveAsync(firstPartition, itemKey));
+        RepositoryFailureException wrongLayout = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(
+            () => legacyReader.RetrieveAsync(firstPartition, itemKey));
+        Assert.AreEqual(RepositoryFailureKind.Unknown, wrongLayout.Kind);
+        Assert.AreEqual(RepositoryWriteOutcome.NotApplicable, wrongLayout.WriteOutcome);
+        Assert.IsInstanceOfType<FormatException>(wrongLayout.InnerException);
 
         InvoiceItem source = (await legacy.RetrieveAsync(legacyPartition, itemKey))!;
         Assert.IsTrue(InvoiceRevision.MatchesLines([source], [restoredFirst]));
