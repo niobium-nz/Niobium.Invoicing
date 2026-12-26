@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Operator access · Niobium Invoicing</title>
+<link rel="stylesheet" href="/operations/page.css">
+<script defer src="/operations/page.js"></script>
+</head>
+<body>
+<main>
+<header><p class="eyebrow">NIOBIUM INVOICING</p><h1>Operator access</h1><p>Manage the read-only invoice operations role for an existing same-group biller.</p></header>
+<p id="message" role="status" aria-live="polite">Loading…</p>
+<section id="login" hidden>
+<h2>Sign in</h2>
+<div id="group" hidden><label for="application">Registered management group ID</label><input id="application" form="challenge" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="36" required><p>Use the known public application ID for your group.</p></div>
+<form id="challenge">
+<label for="email">Work email</label><input id="email" type="email" autocomplete="email" maxlength="50" required>
+<button type="submit">Request sign-in code</button>
+</form>
+<form id="verification" hidden>
+<label for="code">Eight-digit verification code</label><input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" minlength="8" maxlength="8" pattern="[0-9]{8}" required>
+<button type="submit">Sign in</button><button type="button" id="cancel" class="secondary">Start over</button>
+</form>
+</section>
+<section id="diagnosis" hidden>
+<div id="entitlement-admin">
+<h2>Read or change operator access</h2>
+<p>Your management group is taken from your verified session. Only the read-only invoice operations role can be managed here.</p>
+<form id="inspect">
+<label for="reference">Existing biller subject ID</label>
+<input id="reference" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="36" maxlength="36" required aria-describedby="reference-help">
+<p id="reference-help">Enter the biller subject GUID, not an email or invoice reference.</p>
+<button type="submit">Read current access</button><button type="button" id="signout" class="secondary">Sign out</button>
+</form>
+<div id="result" hidden><h3>Access state</h3><dl id="report"></dl>
+<button type="button" id="grant" disabled>Grant read-only access</button>
+<button type="button" id="revoke" class="secondary" disabled>Revoke read-only access</button>
+</div>
+<form id="reconcile">
+<label for="operation">Existing operation ID (only if outcome was uncertain)</label>
+<input id="operation" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="36" maxlength="36">
+<button type="submit" class="secondary">Check prior operation receipt</button>
+<p id="pending" role="status" aria-live="polite"></p>
+</form>
+</div>
+</section>
+</main>
+</body></html>

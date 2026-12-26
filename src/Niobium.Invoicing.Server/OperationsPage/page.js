@@ -2,17 +2,33 @@
 (() => {
   const by = id => document.getElementById(id);
   const message = by("message");
+  const admin = by("entitlement-admin") !== null;
+  const guid = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  let observed = null, pending = null;
   let accessToken = null, challengeId = null, isTest = false, busy = false;
   let signInApplication = null, signInEmail = null;
   const status = text => { message.textContent = text; };
-  const clearResult = () => { by("report").replaceChildren(); by("result").hidden = true; };
+  const clearResult = () => { observed = null; by("report").replaceChildren(); by("result").hidden = true; };
+  function updateAdminButtons() {
+    if (!admin) return;
+    const ready = !!accessToken && observed && observed.subject === by("reference").value.trim().toLowerCase() && !pending;
+    by("reference").readOnly = !!pending;
+    by("grant").disabled = busy || !ready || observed?.assigned === true;
+    by("revoke").disabled = busy || !ready || observed?.assigned === false;
+  }
+  function showPending() {
+    if (!admin) return;
+    by("pending").textContent = pending ? "Outcome not confirmed. Keep operation ID " + pending.operationId +
+      " and the selected subject. Check its receipt before submitting another change." : "";
+    if (pending) { by("operation").value = pending.operationId; by("reference").value = pending.subject; }
+  }
   function reset(text) {
     accessToken = challengeId = signInApplication = signInEmail = null;
     by("email").value = by("code").value = by("reference").value = "";
     by("challenge").hidden = false; by("verification").hidden = true;
     by("application").disabled = false;
     by("login").hidden = false; by("diagnosis").hidden = true;
-    clearResult(); status(text);
+    clearResult(); if (admin) { showPending(); updateAdminButtons(); } status(text);
   }
   async function request(path, method = "GET", body = undefined, authorized = false) {
     const headers = { Accept: "application/json" };
@@ -30,7 +46,7 @@
       if (busy) return;
       busy = true; document.querySelectorAll("button").forEach(b => b.disabled = true);
       try { await handler(); } catch { status("The service is unavailable. Try again."); }
-      finally { busy = false; document.querySelectorAll("button").forEach(b => b.disabled = false); }
+      finally { busy = false; document.querySelectorAll("button").forEach(b => b.disabled = false); updateAdminButtons(); }
     };
   }
   by("challenge").addEventListener("submit", run(async () => {
@@ -52,7 +68,7 @@
   by("verification").addEventListener("submit", run(async () => {
     const code = by("code").value;
     by("code").value = "";
-    const res = await request("session", "POST", { application: signInApplication, email: signInEmail, challenge: challengeId, code });
+    const res = await request(admin ? "entitlements/session" : "session", "POST", { application: signInApplication, email: signInEmail, challenge: challengeId, code });
     if (res.status === 401) { status("The code is invalid or expired. Retry or start over."); return; }
     if (res.status !== 200) {
       reset(res.status === 403 ? "An existing authorized operator account is required." : res.status === 429 ? "Too many attempts. Wait before retrying." : "Could not complete sign-in. Start again.");
@@ -60,15 +76,23 @@
     }
     accessToken = (await res.json()).accessToken;
     if (typeof accessToken !== "string" || !accessToken) throw Error();
-    const test = await request("access", "GET", undefined, true);
-    if (test.status !== 200) { reset("Operator access was not confirmed. Sign in again."); return; }
+    if (!admin) {
+      const test = await request("access", "GET", undefined, true);
+      if (test.status !== 200) { reset("Operator access was not confirmed. Sign in again."); return; }
+    }
     challengeId = signInApplication = signInEmail = null; by("email").value = "";
     by("login").hidden = true; by("diagnosis").hidden = false;
-    status("Signed in. Read-only operations access confirmed."); by("reference").focus();
+    status(admin ? "Signed in. Current stored administrator authority is checked on every operation." : "Signed in. Read-only operations access confirmed."); by("reference").focus();
+    updateAdminButtons();
   }));
   by("cancel").addEventListener("click", () => reset("Sign in to continue."));
-  by("signout").addEventListener("click", () => reset("Signed out. Browser session cleared."));
+  by("signout").addEventListener("click", () => {
+    const prior = pending;
+    pending = null; if (admin) by("operation").value = "";
+    reset(prior ? "Signed out. Keep prior uncertain operation ID " + prior.operationId + " and subject " + prior.subject + " for reconciliation." : "Signed out. Browser session cleared.");
+  });
   by("inspect").addEventListener("submit", run(async () => {
+    if (admin) { await inspectEntitlement(); return; }
     clearResult();
     const reference = by("reference").value.trim();
     by("reference").value = "";
@@ -88,7 +112,87 @@
     }
     by("result").hidden = false; status("Read-only diagnosis complete.");
   }));
-  window.addEventListener("pagehide", () => { accessToken = challengeId = signInApplication = signInEmail = null; clearResult(); by("reference").value = by("email").value = by("code").value = ""; });
+  function renderAccess(subject, data) {
+    clearResult();
+    if (data.outcome !== "Read" || typeof data.assigned !== "boolean" ||
+        !(data.version === null || typeof data.version === "string")) throw Error();
+    observed = { subject, assigned: data.assigned, version: data.version };
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = "Read-only invoice operations access";
+    dd.textContent = observed.assigned ? "Assigned" : "Not assigned";
+    by("report").append(dt, dd);
+    by("result").hidden = false; updateAdminButtons();
+  }
+  async function inspectEntitlement() {
+    clearResult();
+    const subject = by("reference").value.trim().toLowerCase();
+    if (!guid(subject)) { status("Enter an existing biller subject GUID."); return; }
+    const res = await request("entitlements/read", "POST", { subject }, true);
+    if (res.status === 401 || res.status === 403) {
+      status("Current administrator access or the selected same-group biller was not confirmed.");
+      return;
+    }
+    if (res.status !== 200) { status("Could not confirm current access. No change was made."); return; }
+    renderAccess(subject, await res.json());
+    status("Current access read. Select the change you need.");
+  }
+  async function submitChange(action) {
+    const subject = by("reference").value.trim().toLowerCase();
+    if (!observed || observed.subject !== subject || pending || !guid(subject)) {
+      status("First read current access or resolve the prior operation.");
+      return;
+    }
+    const operationId = crypto.randomUUID();
+    const expectedVersion = observed.version;
+    pending = { subject, operationId };
+    showPending(); updateAdminButtons();
+    status("Submitting the requested role change.");
+    let res, data;
+    try {
+      res = await request("entitlements/change", "POST", { subject, operationId, action, expectedVersion }, true);
+      data = await res.json();
+    } catch {
+      clearResult(); showPending(); status("The outcome is unknown. Check the exact prior receipt."); return;
+    }
+    if (res.status === 200 && data.operationId === operationId && ["Applied","AlreadyInState"].includes(data.outcome)) {
+      pending = null; by("operation").value = ""; showPending(); clearResult();
+      status("Role change confirmed. Reading the current access state.");
+      try { await inspectEntitlement(); } catch { status("Role change confirmed. Read the current access state again."); }
+      return;
+    }
+    if ((res.status === 409 && data.operationId === operationId && data.outcome === "Conflict") ||
+        (res.status === 403 && data.outcome === "Denied")) {
+      pending = null; by("operation").value = ""; showPending(); clearResult();
+      status(res.status === 409 ? "The observed access version changed. Read current access again." :
+        "The change was denied. No new role change was authorized.");
+      return;
+    }
+    clearResult(); showPending(); status("The operation outcome is not verified. Do not resubmit a new change.");
+  }
+  if (admin) {
+    by("reference").addEventListener("input", () => { clearResult(); updateAdminButtons(); });
+    by("grant").addEventListener("click", run(() => submitChange("grant")));
+    by("revoke").addEventListener("click", run(() => submitChange("revoke")));
+    by("reconcile").addEventListener("submit", run(async () => {
+      const subject = pending?.subject || by("reference").value.trim().toLowerCase();
+      const operationId = pending?.operationId || by("operation").value.trim().toLowerCase();
+      if (!guid(subject) || !guid(operationId)) { status("Enter the subject and exact prior operation GUID."); return; }
+      try {
+        const res = await request("entitlements/reconcile", "POST", { subject, operationId }, true);
+        if (res.status === 200 || res.status === 409) {
+          const data = await res.json();
+          if (data.operationId === operationId && ["Applied","AlreadyInState","Conflict"].includes(data.outcome)) {
+            pending = null; by("operation").value = ""; showPending(); clearResult();
+            status("Prior operation receipt confirmed. Read current access before changing it.");
+            return;
+          }
+        }
+      } catch { /* No response is not evidence. */ }
+      pending = { subject, operationId }; showPending(); clearResult();
+      status("The prior receipt was not confirmed. The check never changes membership.");
+    }));
+  }
+  window.addEventListener("pagehide", () => { accessToken = challengeId = signInApplication = signInEmail = null; pending = null; clearResult(); by("reference").value = by("email").value = by("code").value = ""; if (admin) { by("operation").value = ""; showPending(); } });
   window.addEventListener("pageshow", e => { if (e.persisted) reset("Sign in to continue."); });
   (async () => {
     try {
