@@ -222,3 +222,85 @@ class ReleaseCustodyTests(unittest.TestCase):
             with self.assertRaises(c.CustodyError):
                 custody.retain(replace(saved,environment="prod"),path)
             self.assertEqual(3,run.call_count)
+
+class OwnedCommandCustodyTests(unittest.TestCase):
+    """Pure canonical descriptor regression, including the reviewed inert successor."""
+
+    def exact_parser(self):
+        import hashlib
+        import importlib.util
+        import sys
+        root = Path(__file__).resolve().parents[1]
+        relative = ".github/reviewed-pipelines/protected/scripts/release_custody.py"
+        staged = root / relative
+        if not staged.exists():
+            # After exact one-use activation, the same test exercises the active helper.
+            return c, None
+        raw = staged.read_bytes()
+        def blob(data):
+            return hashlib.sha1(b"blob "+str(len(data)).encode("ascii")+b"\0"+data).hexdigest()
+        manifest = json.loads((root / ".github/reviewed-pipelines/activation.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["schema"],1)
+        self.assertIn({"path":"scripts/release_custody.py","staged":relative,"sha":blob(raw)},manifest["replacements"])
+        self.assertEqual(manifest["base"]["scripts/release_custody.py"],blob((root/"scripts/release_custody.py").read_bytes()))
+        # The exact reviewed staging file is imported within this existing
+        # credential-free test. No Azure methods or CLI are invoked.
+        name = "_exact_staged_owned_command_custody"
+        spec = importlib.util.spec_from_file_location(name,staged)
+        self.assertIsNotNone(spec)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        self.addCleanup(sys.modules.pop,name,None)
+        spec.loader.exec_module(module)
+        return module,c
+
+    def test_owned_command_codec_is_explicit_strict_and_request_only(self):
+        import copy
+        module,previous = self.exact_parser()
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"fictional.zip"
+            make_archive(path)
+            with ZipFile(path) as artifact:
+                host=json.loads(artifact.read("host.json"))
+                metadata=json.loads(artifact.read("functions.metadata"))
+                descriptor=json.loads(artifact.read("application-release-contract.json"))
+        def digest(parser,meta,desc):
+            return parser.canonical_contract(json.dumps(meta).encode(),json.dumps(desc).encode(),json.dumps(host).encode())
+        original=digest(module,metadata,descriptor)
+        if previous is not None:
+            self.assertEqual(original,digest(previous,metadata,descriptor))
+        meta=copy.deepcopy(metadata)
+        meta.append({"name":"FictionalOwnedCommand","scriptFile":module.WORKER_DLL,
+                     "entryPoint":"Fictional.Command.Run","bindings":[{"type":"httpTrigger","name":"request",
+                     "route":"fictional/command","methods":["post"],"authLevel":"Anonymous","direction":"In"}]})
+        desc=copy.deepcopy(descriptor)
+        cmd="owned-command:Fictional.Command"
+        receipt="owned-response:Fictional.Receipt"
+        desc["models"] += [
+            {"id":cmd,"serializer":"owned-command","options":{"allowDuplicateProperties":False,"propertyNameCaseInsensitive":False,
+             "unmappedMemberHandling":"Disallow","maxDepth":8},"shape":{"type":"object","properties":{"details":{"type":"object"}}}},
+            {"id":receipt,"serializer":"owned-response","options":{"caseInsensitive":True},"shape":{"type":"object"}}]
+        desc["functions"].append({"name":"FictionalOwnedCommand","classification":"application-json",
+            "authority":"registered-application-owned","semanticsVersion":1,"manualContract":"fictional owned command",
+            "parameterBindings":[{"name":"request","type":"Synthetic.HttpRequest","binding":"http-request","alias":None,
+            "nullable":"NotNull","hasDefault":False}],"request":[cmd],"response":[receipt]})
+        if previous is not None:
+            with self.assertRaises(previous.CustodyError):
+                digest(previous,meta,desc)
+        actual=digest(module,meta,desc)
+        self.assertNotEqual(original,actual)
+        self.assertEqual(actual,digest(module,meta,desc))
+        bad=[]
+        copy_doc=copy.deepcopy(desc); copy_doc["models"][1]["serializer"]="unknown-command"; bad.append((meta,copy_doc))
+        for key,value in (("allowDuplicateProperties",True),("propertyNameCaseInsensitive",True),
+                          ("maxDepth",64),("unmappedMemberHandling","Skip")):
+            copy_doc=copy.deepcopy(desc); copy_doc["models"][1]["options"][key]=value; bad.append((meta,copy_doc))
+        copy_doc=copy.deepcopy(desc); copy_doc["functions"][1]["request"]=[receipt]; copy_doc["functions"][1]["response"]=[cmd]; bad.append((meta,copy_doc))
+        copy_doc=copy.deepcopy(desc); copy_doc["functions"][1]["authority"]="public-health"; bad.append((meta,copy_doc))
+        copy_doc=copy.deepcopy(desc); copy_doc["functions"][1]["response"]=[]; bad.append((meta,copy_doc))
+        copy_meta=copy.deepcopy(meta); copy_meta[1]["bindings"][0]["methods"]=["get"]; bad.append((copy_meta,desc))
+        copy_doc=copy.deepcopy(desc); copy_doc["functions"][1]["request"]=[cmd,receipt]; bad.append((meta,copy_doc))
+        for index,(candidate_metadata,candidate_descriptor) in enumerate(bad):
+            with self.subTest(case=index),self.assertRaises(module.CustodyError):
+                digest(module,candidate_metadata,candidate_descriptor)
+
