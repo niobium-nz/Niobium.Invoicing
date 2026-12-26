@@ -124,16 +124,30 @@ merge, the agent requests ordinary exact re-certification rather than
 manufacturing a status or carrying stale evidence forward.
 
 [GitHub native auto-merge](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-auto-merge-for-pull-requests-in-your-repository)
-is supported on this public personal repository. Its repository option must
-first be enabled (currently disabled). The owner can elect that one-time
-non-bypassing setting; a write-authorized agent then requests it for an exact
-current PR, and GitHub waits for all required checks and protection, including
-the native required environment deployment. It does **not** re-certify an
-inactive/displaced deployment or carry an old review across changed source.
-Verify an actual authorized first merge and its ordinary PROD and package
-workflows: ordinary user-authorized auto-merge is expected to emit the usual
-merged PR event, but its actual downstream attribution must be measured here.
-This option reduces the timing gap without introducing a new credential.
+is supported on this public personal repository. The exact one-time
+non-bypassing repository setting was authorized and verified on 26 Dec 2026:
+`allow_auto_merge=true`, existing main ruleset and empty bypass actors
+unchanged. An authorized agent can select it for an exact current PR only
+within the applicable scope, and GitHub waits for all required checks and
+protection, including the native required active environment deployment. It
+does **not** re-certify an inactive/displaced deployment or carry an old review
+across changed source. Recheck head/base, native active TEST and required
+status before selecting; on drift, disable the specific PR selection and
+recertify normally, never change repository protections.
+
+The first actual qualification [#179](https://github.com/niobium-nz/Niobium.Invoicing/pull/179)
+selected squash auto-merge at 16:24:27 UTC for the exact ready corrected head
+d290f097 only after both deployed suites passed 123/123, current native active
+TEST and protected status were green. It remained OPEN/CHANGES_REQUESTED
+until the distinct formal 5he11 approval. Native squash completed at
+16:26:57 UTC, exact tested tree on main c81fa59f. Both ordinary merged-PR
+events fired: actual PROD read-only [51975224709](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51975224709)
+succeeded with fresh exact running health and custody; [package selector
+51975224685](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51975224685)
+succeeded and correctly skipped unchanged Contracts publication. This proves
+the normal no-new-credential auto-merge and downstream event path in the
+actual repository, not changed-package publication or a two-PR automatic
+displacement/re-certification controller. [Exact acceptance receipt](https://github.com/niobium-nz/Niobium.Invoicing/issues/156#issuecomment-8097970293).
 Native organization-only merge queue and GitHub App federation are not assumed
 available under the personal owner.
 
@@ -184,7 +198,9 @@ pending status and stale attempt race, scoped app rerun identity, normal native
 squash and lost acknowledgement readback. Actual supported promotion identity (if chosen), workflow event payload,
 active native deployment API behavior, two eligible PRs with normal protected
 merges, normal PROD/package trigger and measured queue reduction require hosted
-acceptance before enabling optional automation. The personal-owner federation
-limitation is verified; native auto-merge versus a new scoped personal private
-App remains an explicit owner decision. No real App, permissions or repository
-setting has been created by this proposed source.
+acceptance before enabling optional automation. The personal-owner federation limitation is verified. The one-time native
+repository option and first exact #179 auto-merge are now verified; no App,
+broader permission or protection change was made. The actual two-candidate
+displacement/re-certification and any separately chosen fully unattended App
+identity remain open, including ordinary changed-package downstream proof if
+that path is selected.
