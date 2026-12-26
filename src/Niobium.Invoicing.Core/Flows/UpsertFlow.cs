@@ -115,7 +115,10 @@ public class UpsertFlow(
             Reason = request.ChangeReason?.Trim() ?? caller.Reason
         });
         // MCP always claims isolated line storage from its first committed preparation.
-        bool initializeScopedItems = stored == null && (mcpOperation.HasValue || itemRepo.UseBillerScopedItemsForNewInvoices);
+        InvoiceItemCreationIntent creationIntent = mcpOperation.HasValue
+            ? InvoiceItemCreationIntent.ReviewedOperation : InvoiceItemCreationIntent.Ordinary;
+        bool initializeScopedItems = stored == null
+            && itemRepo.LayoutForNewInvoice(creationIntent) == InvoiceItemLayout.BillerScoped;
         InvoiceItem[] existing;
         if (initializeScopedItems)
         {

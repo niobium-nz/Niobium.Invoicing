@@ -3,11 +3,14 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using ModelContextProtocol;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Niobium.Invoicing.Authentication;
+using Niobium.Invoicing.Items;
+using Niobium.Invoicing.Options;
 using Niobium.Messaging.ServiceBus;
 using Niobium.Notification;
 using Niobium.Platform;
@@ -52,6 +55,15 @@ namespace Niobium.Invoicing.Server
             builder.AddMessaging();
             builder.AddDatabase();
             builder.AddDatabaseResourceTokenSupport();
+            // Preserve current rollout: ordinary scoped placement is an explicitly enabled TEST
+            // pilot only. Reviewed operations always choose scoped placement in Core.
+            builder.Services.TryAddSingleton(provider =>
+            {
+                IOptions<BillingOptions> billing = provider.GetRequiredService<IOptions<BillingOptions>>();
+                IConfiguration configuration = provider.GetRequiredService<IConfiguration>();
+                return new InvoiceItemPlacementPolicy(() => billing.Value.UseBillerScopedItemsForNewInvoices
+                    && String.Equals(configuration["AZURE_FUNCTIONS_ENVIRONMENT"], "test", StringComparison.OrdinalIgnoreCase));
+            });
             builder.AddCore();
             builder.Services.AddInvoiceMcp();
             builder.Services.AddInvoiceQueueTelemetry(builder.Configuration);

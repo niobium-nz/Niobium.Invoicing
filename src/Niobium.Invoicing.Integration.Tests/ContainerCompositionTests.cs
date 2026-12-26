@@ -33,6 +33,8 @@ public sealed class ContainerCompositionTests
 
         Assert.AreNotSame(firstProvider.GetRequiredService<IOptions<BillingOptions>>().Value,
             secondProvider.GetRequiredService<IOptions<BillingOptions>>().Value);
+        Assert.AreNotSame(firstProvider.GetRequiredService<InvoiceItemPlacementPolicy>(),
+            secondProvider.GetRequiredService<InvoiceItemPlacementPolicy>());
         Assert.AreNotSame(firstProvider.GetRequiredService<InvoiceQueueTelemetry>(),
             secondProvider.GetRequiredService<InvoiceQueueTelemetry>());
         Assert.AreNotSame(firstProvider.GetRequiredService<InvoiceMcpEndpoint>(),
@@ -50,6 +52,7 @@ public sealed class ContainerCompositionTests
         });
         builder.Configuration["SERVICE_ENVIRONMENT"] = environment;
         builder.Configuration["ASPNETCORE_ENVIRONMENT"] = environment;
+        builder.Configuration["AZURE_FUNCTIONS_ENVIRONMENT"] = development ? "test" : "prod";
         builder.Configuration["BillingOptions:InvoiceTokenSecretSalt"] = "synthetic-" + label;
         builder.Configuration["BillingOptions:GetInvoiceEndpoint"] = $"https://{label}.example.invalid/invoice";
         builder.Configuration["BillingOptions:UseBillerScopedItemsForNewInvoices"] = development ? "true" : "false";
@@ -86,7 +89,11 @@ public sealed class ContainerCompositionTests
             Assert.AreEqual(development, billing.UseBillerScopedItemsForNewInvoices);
             Assert.AreEqual($"https://{label}.example.invalid", provider.GetRequiredService<IOptions<ProfileOptions>>().Value.ProfileServiceHost);
             Assert.AreEqual($"{label}.table.core.windows.net", provider.GetRequiredService<IOptions<StorageTableOptions>>().Value.FullyQualifiedDomainName);
-            Assert.IsNotNull(provider.GetRequiredService<InvoiceItemStore>());
+            InvoiceItemStore itemStore = provider.GetRequiredService<InvoiceItemStore>();
+            Assert.AreEqual(development ? InvoiceItemLayout.BillerScoped : InvoiceItemLayout.Legacy,
+                itemStore.LayoutForNewInvoice(InvoiceItemCreationIntent.Ordinary));
+            Assert.AreEqual(InvoiceItemLayout.BillerScoped,
+                itemStore.LayoutForNewInvoice(InvoiceItemCreationIntent.ReviewedOperation));
             Assert.IsNotNull(provider.GetRequiredService<TimeProvider>());
             Assert.IsNotNull(provider.GetRequiredService<IRepository<Invoice>>());
             Assert.IsNotNull(provider.GetRequiredService<IProfileService<Biller>>());
