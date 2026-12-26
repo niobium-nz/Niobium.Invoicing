@@ -49,12 +49,12 @@
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore" Version="2.1.1" />
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.1.0" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
-    <PackageReference Include="Niobium.Platform.Functions" Version="5.0.139" />
-    <PackageReference Include="Niobium.Channel.Identity" Version="5.0.142" />
-    <PackageReference Include="Niobium.Platform.Identity" Version="5.0.142" />
-    <PackageReference Include="Niobium.Platform.StorageTable" Version="5.0.142" />
-    <PackageReference Include="Niobium.Platform.ServiceBus" Version="5.0.142" />
-    <PackageReference Include="Niobium.Platform.Profile" Version="5.0.142" />
+    <PackageReference Include="Niobium.Platform.Functions" Version="5.0.169" />
+    <PackageReference Include="Niobium.Channel.Identity" Version="5.0.164" />
+    <PackageReference Include="Niobium.Platform.Identity" Version="5.0.169" />
+    <PackageReference Include="Niobium.Platform.StorageTable" Version="5.0.169" />
+    <PackageReference Include="Niobium.Platform.ServiceBus" Version="5.0.169" />
+    <PackageReference Include="Niobium.Platform.Profile" Version="5.0.169" />
   </ItemGroup>
 
   <ItemGroup>
