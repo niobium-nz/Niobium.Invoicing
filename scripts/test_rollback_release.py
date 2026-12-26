@@ -1,0 +1,221 @@
+import importlib.util
+import json
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+import unittest
+
+import release_custody as custody
+from test_release_custody import env, make_archive
+
+spec=importlib.util.spec_from_file_location("rollback_release",Path(__file__).with_name("rollback-release.py"))
+module=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+# Stage one tests load the exact inactive reviewed replacement, while the
+# actual active predecessor remains untouched until controlled activation.
+staged=Path(__file__).resolve().parents[1]/".github/reviewed-pipelines/deployment_identity.py"
+if staged.is_file():
+    source=importlib.util.spec_from_file_location("staged_delivery",staged)
+    module.delivery=importlib.util.module_from_spec(source)
+    source.loader.exec_module(module.delivery)
+
+
+def receipt(root,manifest,name):
+    path=Path(root)/name
+    with ZipFile(path,"w") as archive:
+        archive.writestr("release-package-receipt.json",json.dumps(custody.sanitized_receipt(manifest)))
+    selected={"tier":manifest.environment,"source":manifest.source,"publisher":manifest.publisher,
+              "run":manifest.run,"attempt":manifest.attempt,"artifact":999,"digest":custody.sha_file(path)}
+    return path,selected
+
+
+def fixture(root,action="check",other=None):
+    package=Path(root)/"package.zip"
+    make_archive(package)
+    current=custody.create_manifest(package,env(),2)
+    target=replace(current,source="c"*40,run=124)
+    if other:
+        target=other(target)
+    current_path,current_receipt=receipt(root,current,"current.zip")
+    target_path,target_receipt=receipt(root,target,"target.zip")
+    selection={"tier":"test","action":action,"current":current_receipt,"target":target_receipt}
+    settings=env() | {"ROLLBACK_SELECTION":json.dumps(selection),"RUNNER_TEMP":str(root),
+                      "GITHUB_ACTIONS":"true","GITHUB_REF":"refs/heads/main"}
+    report=Path(root)/"report.json"
+    return current,target,current_path,target_path,settings,report
+
+
+class RollbackContractTests(unittest.TestCase):
+    def setUp(self):
+        provision=patch.object(custody,"read_worker_metadata",return_value=("a"*40,"b"*40,"123","2"))
+        provision.start(); self.addCleanup(provision.stop)
+
+    def test_receipt_is_bound_to_exact_GitHub_archive_and_selected_release(self):
+        with TemporaryDirectory() as root:
+            current,target,p,q,settings,report=fixture(root)
+            chosen=module.selection(settings)
+            self.assertEqual(custody.sanitized_receipt(target),module.read_receipt(q,chosen["target"]))
+            with self.assertRaises(custody.CustodyError):
+                module.read_receipt(q,chosen["target"] | {"digest":"1"*64})
+            with self.assertRaises(custody.CustodyError):
+                module.read_receipt(q,chosen["target"] | {"publisher":"e"*40})
+            with self.assertRaises(custody.CustodyError):
+                module.selection(settings | {"GITHUB_REF":"refs/heads/feature"})
+
+    def test_private_manifest_must_match_every_digest_receipt_coordinate(self):
+        with TemporaryDirectory() as root:
+            current,target,p,q,settings,report=fixture(root)
+            private=Mock()
+            private.load_manifest.return_value=target
+            data=module.read_receipt(q,module.selection(settings)["target"])
+            self.assertEqual(target,module.manifest_from(private,data))
+            private.load_manifest.return_value=replace(target,source="d"*40)
+            with self.assertRaises(custody.CustodyError):
+                module.manifest_from(private,data)
+
+    def test_check_verifies_both_compatible_packages_and_does_not_deploy(self):
+        with TemporaryDirectory() as root:
+            current,target,p,q,settings,report=fixture(root)
+            private=Mock()
+            private.load_manifest.side_effect=[current,target]
+            with patch.object(module.custody,"AzureCustody",return_value=private), \
+                 patch.object(module,"compatible_configuration",return_value={"same":"setting"}), \
+                 patch.object(module.delivery,"observed_package_identity",return_value=module.identity(current),create=True), \
+                 patch.object(module,"deploy_exact") as deploy,patch("builtins.print"):
+                self.assertEqual(0,module.main(settings,p,q,report,False))
+                deploy.assert_not_called()
+                self.assertEqual(2,private.restore_bytes.call_count)
+            evidence=json.loads(report.read_text())
+            self.assertEqual("compatible_verified_check",evidence["status"])
+            self.assertTrue(evidence["packageBytesVerified"])
+            self.assertEqual(target.sha256,evidence["packageSha256"])
+
+    def test_incompatible_release_refuses_before_package_or_deployment(self):
+        with TemporaryDirectory() as root:
+            current,target,p,q,settings,report=fixture(root,"rollback",lambda x:replace(x,wire=1))
+            private=Mock()
+            private.load_manifest.side_effect=[current,target]
+            with patch.object(module.custody,"AzureCustody",return_value=private), \
+                 patch.object(module,"deploy_exact") as deploy,patch("builtins.print"):
+                self.assertEqual(1,module.main(settings,p,q,report,False))
+                private.restore_bytes.assert_not_called()
+                deploy.assert_not_called()
+            self.assertIn("incompatible",json.loads(report.read_text())["reason"])
+
+    def test_restore_uses_exact_private_package_and_same_configuration_readback(self):
+        with TemporaryDirectory() as root:
+            current,target,p,q,settings,report=fixture(root,"rollback")
+            private=Mock()
+            private.load_manifest.side_effect=[current,target]
+            with patch.object(module.custody,"AzureCustody",return_value=private), \
+                 patch.object(module,"compatible_configuration",return_value={"same":"value"}) as configuration, \
+                 patch.object(module.delivery,"observed_package_identity",return_value=module.identity(current),create=True), \
+                 patch.object(module,"deploy_exact") as deploy,patch("builtins.print"):
+                self.assertEqual(0,module.main(settings,p,q,report,False))
+                deploy.assert_called_once()
+                self.assertEqual(target,deploy.call_args.args[3])
+                self.assertEqual((settings|{"CUSTOM_DOMAIN_NAME":module.delivery.HOSTS["test"]},target,target),configuration.call_args.args)
+            evidence=json.loads(report.read_text())
+            self.assertEqual("package_deployed",evidence["status"])
+            self.assertTrue(evidence["verifiedHealth"])
+            self.assertEqual("required",evidence["acceptance"])
+
+    def test_changed_configuration_during_custody_download_never_deploys(self):
+        with TemporaryDirectory() as root:
+            current,target,p,q,settings,report=fixture(root,"rollback")
+            private=Mock()
+            private.load_manifest.side_effect=[current,target]
+            with patch.object(module.custody,"AzureCustody",return_value=private), \
+                 patch.object(module,"compatible_configuration",side_effect=[{"same":"old"},{"same":"new"}]), \
+                 patch.object(module,"deploy_exact") as deploy,patch("builtins.print"):
+                self.assertEqual(1,module.main(settings,p,q,report,False))
+                deploy.assert_not_called()
+            self.assertIn("during custody",json.loads(report.read_text())["reason"])
+
+    def test_actual_static_and_signed_metadata_compatibility_and_invalid_registry(self):
+        with TemporaryDirectory() as root:
+            current,target,p,q,settings,report=fixture(root)
+            delivery=module.delivery
+            def exercise(signed=False, stage="test", change=None, metadata_change=None, resource_change=None, valid=True, enabled=True):
+                selected=replace(current,environment=stage,itemLayout="biller-scoped-write" if stage=="test" else "legacy-write")
+                other=replace(target,environment=stage,itemLayout=selected.itemLayout)
+                origin="https://"+delivery.HOSTS[stage]
+                prefix="INVOICEMCPOAUTHOPTIONS__"
+                values={delivery.FENCE:"false",delivery.OAUTH_ENABLED:str(enabled).lower(),prefix+"CLEANUPENABLED":"true",
+                        "BillingOptions__UseBillerScopedItemsForNewInvoices":"true" if stage=="test" else "false"}
+                if enabled:
+                    values.update({prefix+"ISSUER":origin,prefix+"RESOURCE":origin+"/mcp",prefix+"MAXIMUMSTARTSPERMINUTE":"16",
+                       prefix+"SIGNINGKEY":f"@Microsoft.KeyVault(SecretUri=https://niobiuminvoicing-kv-{stage}.vault.azure.net/secrets/{delivery.KEY_NAME}/"+"1"*32+")",
+                       prefix+"CLIENTS__0__CLIENTID":"synthetic-public-registration-id",prefix+"CLIENTS__0__TYPE":"Confidential",
+                       prefix+"CLIENTS__0__REDIRECTURIS__0":"https://callback.example.invalid/oauth",prefix+"CLIENTS__0__CLIENTSECRETSHA256":"2"*64,
+                       prefix+"CLIENTS__0__ALLOWEDSCOPES":"invoicing.mcp.read invoicing.mcp.billees"})
+                methods=["client_secret_basic","client_secret_post"]
+                scopes=["invoicing.mcp.read","invoicing.mcp.billees"]
+                metadata={"issuer":origin,"authorization_endpoint":origin+"/oauth/authorize","token_endpoint":origin+"/oauth/token",
+                          "revocation_endpoint":origin+"/oauth/revoke","response_types_supported":["code"],
+                          "grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],
+                          "token_endpoint_auth_methods_supported":list(methods),"revocation_endpoint_auth_methods_supported":list(methods),
+                          "scopes_supported":scopes,"authorization_response_iss_parameter_supported":True}
+                if signed:
+                    values.update({prefix+"CLIENTS__1__CLIENTID":delivery.SIGNED_CLIENT,prefix+"CLIENTS__1__TYPE":"ChatGptClientMetadataDocument",
+                        prefix+"CLIENTS__1__REDIRECTURIS__0":delivery.SIGNED_CALLBACK,prefix+"CLIENTS__1__ALLOWEDSCOPES":delivery.READ})
+                    metadata.update(client_id_metadata_document_supported=True,token_endpoint_auth_signing_alg_values_supported=["RS256"],
+                                    revocation_endpoint_auth_signing_alg_values_supported=["RS256"])
+                    metadata["token_endpoint_auth_methods_supported"].append("private_key_jwt")
+                    metadata["revocation_endpoint_auth_methods_supported"].append("private_key_jwt")
+                resource={"resource":origin+"/mcp","authorization_servers":[origin],"scopes_supported":scopes,"bearer_methods_supported":["header"]}
+                if change: change(values)
+                if metadata_change: metadata_change(metadata)
+                if resource_change: resource_change(resource)
+                health={"status":"ready","commit":selected.source,"releaseRun":str(selected.run),"releaseAttempt":str(selected.attempt),
+                        "releasePublisher":selected.publisher,"billeeWireVersion":2,"privatePersistenceVersion":1,"mcpOAuthChallengeVersion":1}
+                def public(tier,path):
+                    self.assertEqual(stage,tier)
+                    if path=="/health":return 200,health
+                    return (200,metadata if path=="/.well-known/oauth-authorization-server" else resource) if enabled else (404,{})
+                def appsettings(env,op,*args):
+                    self.assertEqual("list",op)
+                    self.assertEqual(delivery.HOSTS[stage],env["CUSTOM_DOMAIN_NAME"])
+                    if "[].name" in args:return json.dumps(list(values))
+                    if args[args.index("--query")+1].startswith("[?name=="):
+                        flag="BillingOptions__UseBillerScopedItemsForNewInvoices"
+                        return json.dumps([dict(name=flag,value=values[flag])])
+                    return json.dumps([dict(name=k,value=v) for k,v in values.items()])
+                configured=settings|{"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":f"rg-niobium-invoicing-{stage}","CUSTOM_DOMAIN_NAME":delivery.HOSTS[stage]}
+                with patch.object(delivery,"public_response",side_effect=public),patch.object(delivery,"app_settings_command",side_effect=appsettings):
+                    if valid:
+                        self.assertEqual(signed,module.compatible_configuration(configured,selected,other)["__signed_client__"])
+                    else:
+                        with self.assertRaises(custody.CustodyError): module.compatible_configuration(configured,selected,other)
+            exercise()
+            exercise(signed=True)
+            exercise(enabled=False)
+            exercise(signed=True,stage="prod",valid=False)
+            for field,value in (("CLIENTS__1__CLIENTID","https://other.example.invalid/client"),("CLIENTS__1__REDIRECTURIS__0","https://other.example.invalid/callback"),
+                                ("CLIENTS__1__ALLOWEDSCOPES","invoicing.mcp.issue"),("CLIENTS__1__CLIENTSECRETSHA256","3"*64),
+                                ("SIGNINGKEY","synthetic-not-versioned-key")):
+                exercise(signed=True,change=lambda v,k=field,x=value:v.update({"INVOICEMCPOAUTHOPTIONS__"+k:x}),valid=False)
+            exercise(signed=True,metadata_change=lambda x:x.pop("token_endpoint_auth_signing_alg_values_supported"),valid=False)
+            exercise(signed=True,metadata_change=lambda x:x.update(client_id_metadata_document_supported=False),valid=False)
+            exercise(metadata_change=lambda x:x.update(client_id_metadata_document_supported=False),valid=False)
+            exercise(signed=True,resource_change=lambda x:x.update(resource="https://other.example.invalid/mcp"),valid=False)
+            exercise(change=lambda x:x.update({"InvoiceMcpOAuthOptions:Enabled":"true"}),valid=False)
+
+    def test_changed_configuration_after_restore_is_not_reported_as_success(self):
+        with TemporaryDirectory() as root:
+            current,target,p,q,settings,report=fixture(root,"rollback")
+            private=Mock()
+            private.load_manifest.side_effect=[current,target]
+            with patch.object(module.custody,"AzureCustody",return_value=private), \
+                 patch.object(module,"compatible_configuration",side_effect=[{"same":"old"},{"same":"old"},{"same":"new"}]), \
+                 patch.object(module.delivery,"observed_package_identity",return_value=module.identity(current),create=True), \
+                 patch.object(module,"deploy_exact") as deploy,patch("builtins.print"):
+                self.assertEqual(1,module.main(settings,p,q,report,False))
+                deploy.assert_called_once()
+            self.assertIn("changed",json.loads(report.read_text())["reason"])
+
+if __name__=="__main__":
+    unittest.main()
+

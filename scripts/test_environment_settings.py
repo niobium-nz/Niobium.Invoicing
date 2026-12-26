@@ -14,9 +14,20 @@ class EnvironmentSettingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.workflow = WORKFLOW.read_text()
-        test, prod = cls.workflow.split("\n  prod:")
-        cls.test_job, cls.trusted = test.split("\n  trusted-test:")
-        cls.prod = prod
+        # Limit assertions about the ordinary PROD job to that exact job;
+        # the reviewed successor adds separate manual TEST and PROD jobs.
+        job_source = cls.workflow.split("\njobs:\n", 1)[1]
+        boundaries = list(re.finditer(r"(?m)^  ([a-z][a-z-]*):\s*$", job_source))
+        cls.jobs = {match[1]: job_source[match.start():boundaries[i + 1].start() if i + 1 < len(boundaries) else len(job_source)]
+                    for i, match in enumerate(boundaries)}
+        cls.test_job = cls.workflow.split("\n  trusted-test:", 1)[0]
+        cls.trusted = cls.jobs["trusted-test"]
+        cls.prod = cls.jobs["prod"]
+        cls.activated = "manual-prod" in cls.jobs
+        if cls.activated:
+            # The actual reviewed successor must pair both manual jobs and the
+            # protected current-release source/compatibility jobs.
+            assert {"manual-test", "manual-source", "manual-compatibility"} <= cls.jobs.keys()
 
     def test_billee_entra_bundle_is_not_projected(self):
         self.assertNotIn("INVOICEMCPENTRACONFIGURATION", self.workflow.upper())
@@ -51,6 +62,32 @@ class EnvironmentSettingTests(unittest.TestCase):
                 # never project either fixture coordinate into the diagnostic.
                 self.assertEqual(1, text.count(readiness_presence), path)
                 text = text.replace(readiness_presence, "          READINESS_FIXTURE_CONFIGURED: false")
+            if path.name == "verified-release-rollback.yml":
+                # Protected PROD read-only before/after fixture checks require
+                # the exact private stored coordinates; no other job gets them.
+                for field, setting in (("READONLY_INVOICE_BILLER_ID", "TEST_INVOICE_BILLER"),
+                                       ("READONLY_INVOICE_ID", "TEST_INVOICE_ID")):
+                    projection = "          " + field + ": ${{ secrets." + setting + " }}"
+                    self.assertEqual(2, text.count(projection), path)
+                    text = text.replace(projection, "          " + field + ": masked")
+                self.assertEqual(2, text.count("run: python3 scripts/read-only-fixture.py --report artifacts/rollback-prod/"), path)
+            if path == WORKFLOW and self.activated:
+                # Only the two reviewed PROD jobs project raw fixture coordinates,
+                # each for the required presence check and private read-only check.
+                for job in (self.prod, self.jobs["manual-prod"]):
+                    self.assertIn("    environment: prod\n", job)
+                    for setting, field in (("TEST_INVOICE_BILLER", "READONLY_INVOICE_BILLER_ID"),
+                                           ("TEST_INVOICE_ID", "READONLY_INVOICE_ID")):
+                        for projection in ("          REQUIRED_" + setting + ": ${{ secrets." + setting + " }}",
+                                           "          " + field + ": ${{ secrets." + setting + " }}"):
+                            self.assertEqual(1, job.count(projection), path)
+                    self.assertIn("run: python scripts/read-only-fixture.py --report artifacts/production-read-only.json", job)
+                for setting, field in (("TEST_INVOICE_BILLER", "READONLY_INVOICE_BILLER_ID"),
+                                       ("TEST_INVOICE_ID", "READONLY_INVOICE_ID")):
+                    for projection in ("          REQUIRED_" + setting + ": ${{ secrets." + setting + " }}",
+                                       "          " + field + ": ${{ secrets." + setting + " }}"):
+                        self.assertEqual(2, text.count(projection), path)
+                        text = text.replace(projection, "          verified-private-projection: masked")
             scoped = set(re.findall(r"(?:vars|secrets)\.(?:TEST|PROD)_\w+", text))
             # The recovery scheduler's nonsecret Boolean is a separate new
             # TEST-only enable flag, never a credential or a raw fixture value.
@@ -66,8 +103,15 @@ class EnvironmentSettingTests(unittest.TestCase):
         identity = {"IDENTITY_" + field for field in (
             "APPLICATION_ID", "ASSERTION_ISSUER", "ASSERTION_PUBLIC_KEY", "EXCHANGE_CLIENT_ID",
             "EXCHANGE_RESOURCE")}
-        for job, names in ((self.test_job, common | identity),
-                           (self.prod, common | {"TEST_INVOICE_TOKEN"})):
+        # The reviewed successor resolves the token privately from the
+        # designated Invoice row and permits the old secret only as fallback.
+        # A token is therefore no longer a required prepublish setting there.
+        prod_names = common if self.activated else common | {"TEST_INVOICE_TOKEN"}
+        if self.activated:
+            self.assertNotIn("REQUIRED_TEST_INVOICE_TOKEN", self.prod)
+            self.assertIn("READONLY_INVOICE_TOKEN: ${{ secrets.TEST_INVOICE_TOKEN }}", self.prod)
+            self.assertIn("scripts/read-only-fixture.py", self.prod)
+        for job, names in ((self.test_job, common | identity), (self.prod, prod_names)):
             settings = {}
             for name in names:
                 key = "REQUIRED_" + name
@@ -76,7 +120,8 @@ class EnvironmentSettingTests(unittest.TestCase):
                     self.assertIsNotNone(source, name)
                     expected = "needs.prepare.outputs." + source[1]
                 else:
-                    expected = ("secrets." if name == "TEST_INVOICE_TOKEN" else "vars.") + name
+                    expected = ("secrets." if name == "TEST_INVOICE_TOKEN" or
+                                (self.activated and job == self.prod and name in common) else "vars.") + name
                 self.assertIn(key + ": ${{ " + expected + " }}", job.split("azd package")[0])
                 settings[key] = "synthetic-" + name
             for missing in [None, *settings]:
@@ -101,15 +146,25 @@ class EnvironmentSettingTests(unittest.TestCase):
                 self.assertEqual("https://" + host, origin, name)
 
     def test_reference_settings_follow_each_job_environment(self):
-        for job in (self.test_job, self.trusted, self.prod):
-            self.assertIn("environment: " + ("prod" if job == self.prod else "test"), job)
+        for job in (self.jobs["test"], self.trusted):
+            expected_environment = "    environment:\n      name: test\n      deployment: false\n" if self.activated else "    environment: test\n"
+            self.assertIn(expected_environment, job)
             for field in ("BILLER", "ID"):
-                source = "needs.prepare.outputs." + ("invoice" if field == "ID" else "biller") if job == self.trusted else "vars.TEST_INVOICE_" + field
-                self.assertIn(source, job)
+                source = "needs.prepare.outputs." + ("invoice" if field == "ID" else "biller")
+                self.assertIn("TEST_INVOICE_" + field + ": ${{ " + source + " }}", job)
+        # The tenant's designated TEST fixture stays scoped to its own environment.
+        self.assertIn("    environment: test\n", self.jobs["deploy-test"])
+        self.assertIn("    environment: prod\n", self.prod)
+        for field in ("BILLER", "ID"):
+            self.assertIn("REQUIRED_TEST_INVOICE_" + field + ": ${{ " +
+                          ("secrets." if self.activated else "vars.") + "TEST_INVOICE_" + field + " }}", self.prod)
         self.assertIn("secrets.TEST_INVOICE_TOKEN", self.prod)
         self.assertNotIn("secrets.TEST_INVOICE_TOKEN", self.test_job + self.trusted)
         self.assertNotIn("TEST_NOTIFICATION_RECIPIENT", self.prod)
-        self.assertIn("--require-fixture", self.prod)
+        if self.activated:
+            self.assertIn("run: python scripts/read-only-fixture.py --report artifacts/production-read-only.json", self.prod)
+        else:
+            self.assertIn("--require-fixture", self.prod)
 
     def test_exchange_settings_use_the_same_names_in_both_test_suites(self):
         for suffix, output in (("APPLICATION_ID", "application"), ("ADDITIONAL_APPLICATION_IDS", "additional"),
