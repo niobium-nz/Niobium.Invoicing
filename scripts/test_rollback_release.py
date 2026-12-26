@@ -216,8 +216,12 @@ class RollbackContractTests(unittest.TestCase):
                     self.assertEqual("list",op)
                     self.assertEqual(delivery.HOSTS[stage],env["CUSTOM_DOMAIN_NAME"])
                     if "[].name" in args:return json.dumps(list(values))
-                    if args[args.index("--query")+1].startswith("[?name=="):
-                        flag="BillingOptions__UseBillerScopedItemsForNewInvoices"
+                    projection=args[args.index("--query")+1]
+                    flag="BillingOptions__UseBillerScopedItemsForNewInvoices"
+                    if projection==f"[].{{name:name,value:(name=='{flag}' && value)}}":
+                        return json.dumps([dict(name=k,value=v if k==flag else False) for k,v in values.items()])
+                    # The stage preparation still uses the exact active predecessor.
+                    if projection.startswith("[?name=="):
                         return json.dumps([dict(name=flag,value=values[flag])])
                     return json.dumps([dict(name=k,value=v) for k,v in values.items()])
                 configured=settings|{"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":f"rg-niobium-invoicing-{stage}","CUSTOM_DOMAIN_NAME":delivery.HOSTS[stage]}

@@ -83,9 +83,10 @@ class ApplicationSettingsTests(unittest.TestCase):
         fixture.start()
         self.addCleanup(fixture.stop)
 
-    def env(self, stage):
+    def env(self, stage, layout="true"):
         return dict(self.inputs, AZURE_ENV_NAME=stage, CUSTOM_DOMAIN_NAME=policy.HOSTS[stage],
-                    AZURE_RESOURCE_GROUP="rg-niobium-invoicing-" + stage, REVIEWED_MCP_WIRE_VERSION="1")
+                    AZURE_RESOURCE_GROUP="rg-niobium-invoicing-" + stage, REVIEWED_MCP_WIRE_VERSION="1",
+                    USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES=layout, REVIEWED_ITEM_LAYOUT_VALUE=layout)
 
     def reference(self, stage):
         return f"https://niobiuminvoicing-kv-{stage}.vault.azure.net/secrets/{policy.KEY_NAME}/" + "a" * 32
@@ -400,9 +401,9 @@ class ApplicationSettingsTests(unittest.TestCase):
         make_archive(path)
 
     def test_only_a_digest_and_versioned_reference_reach_azd(self):
-        for stage in ("test", "prod"):
+        for stage, layout in (("test", "true"), ("prod", "false")):
             with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
-                env = self.package_coordinates(self.env(stage), directory)
+                env = self.package_coordinates(self.env(stage, layout), directory)
                 reference = self.reference(stage)
                 if stage == "test":
                     env.update(REVIEWED_OAUTH_ACCESS="read", REVIEWED_CLIENT_DIGEST=policy.digest(self.credentials),
@@ -423,6 +424,7 @@ class ApplicationSettingsTests(unittest.TestCase):
                         self.assertNotIn(value, projected.values())
                     if args[1] == "package" and hasattr(policy, "clean_build_environment"):
                         self.assertFalse(any(name.startswith(("APPSETTING_", "MCP_OAUTH_", "TEST_", "ACTIONS_ID_TOKEN_", "REVIEWED_")) for name in projected))
+                        self.assertNotIn("USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES", projected)
                         self.assertEqual(env["SourceRevisionId"],projected["SourceRevisionId"])
                         self.assertEqual(env["REVIEWED_RELEASE_PUBLISHER_SHA"],projected["RELEASE_PUBLISHER_SHA"])
                         self.assertNotEqual(env.get("HOME"),projected["HOME"])
@@ -444,6 +446,9 @@ class ApplicationSettingsTests(unittest.TestCase):
                     commands.append("reconcile")
 
                 stack.enter_context(patch.object(policy, "reconcile_authorization", side_effect=check_access))
+                # Existing mocked publisher path observes the exact fixture
+                # value; dedicated layout tests exercise the actual readback.
+                stack.enter_context(patch.object(policy, "read_existing_item_layout", return_value=layout))
                 vault = stack.enter_context(patch.object(policy, "signing_reference", return_value=reference))
                 stack.enter_context(patch.object(subprocess, "run", side_effect=run))
                 stack.enter_context(patch.object(policy, "require_legacy_predecessor"))
@@ -478,7 +483,8 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertIsNotNone(match)
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             minimal = self.package_coordinates({"AZURE_ENV_NAME": "prod", "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-prod",
-                       "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1]}, directory)
+                       "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1],
+                       "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES": "false"}, directory)
             def run(args, **kwargs):
                 if args[1] == "package":
                     self.write_test_package(args)
@@ -492,6 +498,7 @@ class ApplicationSettingsTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0)
             observed = stack.enter_context(patch.object(subprocess, "run", side_effect=run))
             stack.enter_context(patch.object(policy, "reconcile_authorization"))
+            stack.enter_context(patch.object(policy, "read_existing_item_layout", return_value="false"))
             stack.enter_context(patch.object(policy, "require_legacy_predecessor"))
             if hasattr(policy, "create_manifest"):
                 stack.enter_context(patch("release_custody.read_worker_metadata",return_value=("a"*40,"b"*40,"123","1")))

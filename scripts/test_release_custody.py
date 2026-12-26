@@ -40,8 +40,9 @@ TENANT=str(uuid4())
 FUNCTION=f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-invoicing-test/providers/Microsoft.Web/sites/niobiuminvoicing-func-test"
 
 
-def env(stage="test"):
+def env(stage="test", layout="true"):
     return {"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-"+stage,"AZURE_SUBSCRIPTION_ID":SUBSCRIPTION,"AZURE_TENANT_ID":TENANT,
+            "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES":layout,
             "SourceRevisionId":"a"*40,"REVIEWED_RELEASE_PUBLISHER_SHA":"b"*40,"APPSETTING_SERVICE_VERSION":"5.0.1","GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"2",
             "AZURE_STORAGE_KEY":"not-a-real-key","MCP_OAUTH_CLIENT_SECRET":"synthetic-never-forward",
             "HOME":"/tmp/synthetic"}

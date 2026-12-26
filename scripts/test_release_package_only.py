@@ -9,7 +9,10 @@ import sys
 import tempfile
 import unittest
 
-spec = importlib.util.spec_from_file_location("package_only", Path(__file__).with_name("verify-release-package-only.py"))
+root = Path(__file__).resolve().parents[1]
+staged_verifier = root / ".github/reviewed-pipelines/protected/scripts/verify-release-package-only.py"
+verifier = staged_verifier if staged_verifier.is_file() else Path(__file__).with_name("verify-release-package-only.py")
+spec = importlib.util.spec_from_file_location("package_only", verifier)
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
 
@@ -44,6 +47,7 @@ class PackageOnlyChildProofTests(unittest.TestCase):
                            ("AZURE_CLIENT_SECRET", package.SENTINEL),
                            ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", package.SENTINEL),
                            ("GITHUB_TOKEN", package.SENTINEL),
+                           ("USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES", "true"),
                            ("AZURE_SUBSCRIPTION_ID", package.DEV_SUB),
                            ("OTHER_SYNTHETIC_VALUE", package.SENTINEL)):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "inherited"):
@@ -65,7 +69,8 @@ class PrivatePackagePipeTests(unittest.TestCase):
             env = {"PATH": os.environ.get("PATH", "/usr/bin"),
                    "REVIEWED_RELEASE_PUBLISHER_SHA": "a" * 40,
                    "TESTINGPLATFORM_PIPE_DIRECTORY": package.SENTINEL,
-                   "MCP_OAUTH_CLIENT_SECRET": package.SENTINEL}
+                   "MCP_OAUTH_CLIENT_SECRET": package.SENTINEL,
+                   "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES": "true"}
             with publisher.clean_build_environment(env, deep) as cleaned:
                 pipe = Path(cleaned["TESTINGPLATFORM_PIPE_DIRECTORY"])
                 self.assertTrue(pipe.is_dir())
@@ -73,6 +78,7 @@ class PrivatePackagePipeTests(unittest.TestCase):
                 self.assertEqual(0, pipe.stat().st_mode & 0o077)
                 self.assertNotEqual(str(pipe), package.SENTINEL)
                 self.assertNotIn("MCP_OAUTH_CLIENT_SECRET", cleaned)
+                self.assertNotIn("USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES", cleaned)
                 self.assertTrue(Path(cleaned["HOME"]).is_relative_to(deep))
                 self.assertTrue(Path(cleaned["TMPDIR"]).is_relative_to(deep))
                 self.assertTrue(Path(cleaned["AZURE_CONFIG_DIR"]).is_relative_to(deep))
