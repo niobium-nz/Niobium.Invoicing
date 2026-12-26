@@ -5,6 +5,7 @@ using System.Text.Json;
 using Azure;
 using Azure.Data.Tables;
 using Microsoft.Extensions.DependencyInjection;
+using Niobium.Invoicing.Billees;
 
 namespace Niobium.Invoicing.Deployment.Tests;
 
@@ -69,6 +70,7 @@ public sealed partial class DeployedInvoiceTests
             using HttpResponseMessage anonymous = await transport.PostAsJsonAsync("/invoices/query", new { });
             Assert.AreEqual(HttpStatusCode.Unauthorized, anonymous.StatusCode);
             TestContext.WriteLine("Normal application bearer: exact owned directory and invoice reads, foreign-only denial, colliding owner isolation, unverified line evidence, invalid owner arguments and no business mutations.");
+            await VerifyNormalBilleeCommandsAsync();
         }
         finally
         {
@@ -84,6 +86,106 @@ public sealed partial class DeployedInvoiceTests
                     && row.ETag == item.Version && ValidETag(row) && row.GetString(item.Column) == item.Marker);
                 await item.Table.DeleteEntityAsync(item.Partition, item.Row, item.Version);
                 Assert.IsFalse((await item.Table.GetEntityIfExistsAsync<TableEntity>(item.Partition, item.Row)).HasValue);
+            }
+        }
+
+        async Task VerifyNormalBilleeCommandsAsync()
+        {
+            // A distinct create-only directory fixture under the already registered
+            // synthetic ordinary application subject. No new token/grant or invoice.
+            Guid id = Guid.NewGuid();
+            string partition = Billee.BuildPartitionKey(owner), key = Billee.BuildRowKey(id);
+            string unique = "Synthetic owned command " + id.ToString("N");
+            var initial = new BilleeDetails(unique + " first", "NZD", "en-NZ", "Pacific/Auckland",
+                Email: "first@example.invalid", AddressLine2: "Synthetic extra address");
+            var updated = initial with { Name = unique + " updated", Email = null, AddressLine2 = null };
+            TableClient disablements = tables.GetTableClient(CustomerDisablementTable);
+            Assert.IsFalse((await recipients.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
+            Assert.IsFalse((await disablements.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
+            TableEntity foreignBefore = (await recipients.GetEntityAsync<TableEntity>(
+                Billee.BuildPartitionKey(foreign), Billee.BuildRowKey(absent))).Value;
+            Assert.IsTrue(ValidETag(foreignBefore));
+            int invoiceCount = await CountOwnInvoices(invoices, Invoice.BuildPartitionKey(owner));
+
+            // Do not claim this record for cleanup unless the entire synthetic
+            // command sequence, exact versions, and owned readback completed.
+            // Any uncertain command result exits without another mutation.
+            JsonElement created = await ReadAsync("/billees/create", new BilleeCreateRequest(id, initial));
+            string version = Receipt(created, disabled: false);
+            TableEntity createdRow = (await recipients.GetEntityAsync<TableEntity>(partition, key)).Value;
+            Assert.IsTrue(ValidETag(createdRow) && createdRow.ETag.ToString() == version
+                && createdRow.GetString(nameof(Billee.Name)) == initial.Name
+                && createdRow.GetString(nameof(Billee.AddressLine2)) == initial.AddressLine2);
+            Assert.AreEqual(version, Receipt(await ReadAsync("/billees/create",
+                new BilleeCreateRequest(id, initial)), disabled: false));
+            Assert.AreEqual(createdRow.ETag, (await recipients.GetEntityAsync<TableEntity>(partition, key)).Value.ETag);
+            await ExpectAsync("/billees/create", new BilleeCreateRequest(id, updated), HttpStatusCode.Conflict);
+            await ExpectAsync("/billees/update", new BilleeUpdateRequest(absent, version, updated), HttpStatusCode.NotFound);
+            await ExpectAsync("/billees/disable", new BilleeDisableRequest(absent, version), HttpStatusCode.NotFound);
+            Assert.AreEqual(foreignBefore.ETag, (await recipients.GetEntityAsync<TableEntity>(
+                foreignBefore.PartitionKey, foreignBefore.RowKey)).Value.ETag);
+
+            JsonElement changed = await ReadAsync("/billees/update", new BilleeUpdateRequest(id, version, updated));
+            string changedVersion = Receipt(changed, disabled: false);
+            Assert.AreNotEqual(version, changedVersion);
+            TableEntity changedRow = (await recipients.GetEntityAsync<TableEntity>(partition, key)).Value;
+            Assert.IsTrue(ValidETag(changedRow) && changedRow.ETag.ToString() == changedVersion
+                && changedRow.GetString(nameof(Billee.Name)) == updated.Name
+                && changedRow.GetString(nameof(Billee.Email)) == null
+                && changedRow.GetString(nameof(Billee.AddressLine2)) == null);
+            JsonElement record = await ReadAsync("/billees/get", new { billeeId = id });
+            Assert.AreEqual(updated.Name, record.GetProperty("details").GetProperty("name").GetString());
+            Assert.AreEqual(changedVersion, record.GetProperty("version").GetString());
+            await ExpectAsync("/billees/update", new BilleeUpdateRequest(id, version, initial), HttpStatusCode.Conflict);
+            await ExpectAsync("/billees/disable", new BilleeDisableRequest(id, version), HttpStatusCode.Conflict);
+            Assert.AreEqual(changedRow.ETag, (await recipients.GetEntityAsync<TableEntity>(partition, key)).Value.ETag);
+
+            JsonElement disabled = await ReadAsync("/billees/disable", new BilleeDisableRequest(id, changedVersion));
+            Assert.AreEqual(changedVersion, Receipt(disabled, disabled: true));
+            DateTimeOffset at = disabled.GetProperty("disabledAt").GetDateTimeOffset();
+            TableEntity disabledRow = (await recipients.GetEntityAsync<TableEntity>(partition, key)).Value;
+            TableEntity disabledMarker = (await disablements.GetEntityAsync<TableEntity>(partition, key)).Value;
+            Assert.IsTrue(ValidETag(disabledRow) && disabledRow.ETag != changedRow.ETag
+                && disabledRow.GetString(nameof(Billee.Name)) == updated.Name
+                && disabledRow.GetDateTimeOffset("DisabledAt") == at);
+            Assert.IsTrue(ValidETag(disabledMarker) && disabledMarker.GetGuid("ManagementGroup") == group
+                && disabledMarker.GetGuid("Actor") == owner && disabledMarker.GetDateTimeOffset("DisabledAt") == at
+                && disabledMarker.GetString(McpBilleeWire.Selected.DisablementVersion) == changedVersion);
+            JsonElement exactRetry = await ReadAsync("/billees/disable", new BilleeDisableRequest(id, changedVersion));
+            Assert.AreEqual(changedVersion, Receipt(exactRetry, disabled: true));
+            Assert.AreEqual(at, exactRetry.GetProperty("disabledAt").GetDateTimeOffset());
+            await ExpectAsync("/billees/update", new BilleeUpdateRequest(id, changedVersion, initial), HttpStatusCode.Conflict);
+            record = await ReadAsync("/billees/get", new { billeeId = id });
+            Assert.AreEqual(at, record.GetProperty("disabledAt").GetDateTimeOffset());
+            JsonElement active = await ReadAsync("/billees/query", new { name = unique, limit = 100 });
+            Assert.AreEqual(0, active.GetProperty("billees").GetArrayLength());
+            Assert.AreEqual(invoiceCount, await CountOwnInvoices(invoices, Invoice.BuildPartitionKey(owner)));
+            Assert.AreEqual(foreignBefore.ETag, (await recipients.GetEntityAsync<TableEntity>(
+                foreignBefore.PartitionKey, foreignBefore.RowKey)).Value.ETag);
+
+            // Exact acknowledged synthetic row and marker only, using the same
+            // stored versions that were observed after the accepted disable.
+            TableEntity final = (await recipients.GetEntityAsync<TableEntity>(partition, key)).Value;
+            TableEntity marker = (await disablements.GetEntityAsync<TableEntity>(partition, key)).Value;
+            Assert.IsTrue(final.ETag == disabledRow.ETag && marker.ETag == disabledMarker.ETag
+                && final.GetString(nameof(Billee.Name)) == updated.Name
+                && marker.GetGuid("ManagementGroup") == group && marker.GetGuid("Actor") == owner);
+            await recipients.DeleteEntityAsync(partition, key, final.ETag);
+            await disablements.DeleteEntityAsync(partition, key, marker.ETag);
+            Assert.IsFalse((await recipients.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
+            Assert.IsFalse((await disablements.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
+            TestContext.WriteLine("Normal owned Billee commands: create and exact retry, conditional update/disable, stale and foreign refusal, durable marker, no additional invoice and exact synthetic cleanup.");
+
+            string Receipt(JsonElement value, bool disabled)
+            {
+                Assert.AreEqual(id, value.GetProperty("billeeId").GetGuid());
+                bool hasDate = value.TryGetProperty("disabledAt", out JsonElement date) && date.ValueKind != JsonValueKind.Null;
+                Assert.AreEqual(disabled, hasDate);
+                foreach (JsonProperty property in value.EnumerateObject())
+                    Assert.IsTrue(property.Name is "billeeId" or "version" or "disabledAt");
+                string? result = value.GetProperty("version").GetString();
+                Assert.IsFalse(String.IsNullOrWhiteSpace(result) || result == "*");
+                return result!;
             }
         }
 

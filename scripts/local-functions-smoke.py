@@ -27,6 +27,7 @@ HTTP_FUNCTIONS = (
     "DeploymentInfo", "GetHTMLInvoice", "NewInvoice", "DebugInvoice",
     "RegisterBiller", "InvoiceMcp", "InvoiceMcpProtectedResource", "InvoiceMcpOAuthAuthorizationServer", "Auth", "RSAS",
     "QueryOwnedBillees", "LookupOwnedBillee", "QueryOwnedInvoices", "LookupOwnedInvoice",
+    "CreateOwnedBillee", "UpdateOwnedBillee", "DisableOwnedBillee",
 )
 termination_signal = None
 
@@ -51,11 +52,11 @@ def local_ports(count):
 
 
 @contextmanager
-def run_process(command, directory, settings, log_name):
+def run_process(command, directory, settings, log_name, working_directory=None):
     check_for_termination()
     with (directory / log_name).open("wb") as log:
         process = subprocess.Popen(
-            command, cwd=directory, env=settings, stdin=subprocess.DEVNULL,
+            command, cwd=working_directory or directory, env=settings, stdin=subprocess.DEVNULL,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
         )
         try:
@@ -231,6 +232,19 @@ def verify_http(port, signing_key, applications):
             if bearer == application and headers.get("cache-control") != "no-store":
                 raise RuntimeError("Owned query invalid-input response must not be cached.")
 
+    # The real HTTP route must reject malformed data and nonapplication identities
+    # before invoking the domain. The successful lifecycle is separately exercised
+    # against actual disposable Table storage below.
+    for route in ("/billees/create", "/billees/update", "/billees/disable"):
+        for label, status, bearer in (("anonymous", 401, None), ("invalid application bearer", 401, wrong),
+                                      ("wrong configured resource", 403, wrong_resource),
+                                      ("unregistered application", 403, unknown_group),
+                                      ("verified application, invalid input", 400, application)):
+            headers, _ = expect_status(f"Owned directory command {route} {label}", status,
+                                       request(port, "POST", route, {"actor": "not-a-request-field"}, bearer))
+            if headers.get("cache-control") != "no-store":
+                raise RuntimeError("Owned directory command response must not be cached.")
+
     tools_list = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     headers, _ = expect_status("MCP without a bearer", 401, request(port, "POST", "/mcp", tools_list))
     if headers.get("www-authenticate") != "Bearer":
@@ -343,6 +357,78 @@ def smoke(root, func, azurite, expected_commit):
             verify_registration(host_port, root, key.stdout, applications)
 
 
+def verify_owned_billee_storage_fixture(root, azurite):
+    """Run the real directory mutation integration against a disposable default Azurite account."""
+    root.mkdir()
+    blob_port, queue_port, table_port = local_ports(3)
+    environment = {name: os.environ[name] for name in ("PATH", "DOTNET_ROOT", "DOTNET_ROOT_X64", "NUGET_PACKAGES")
+                   if name in os.environ}
+    environment.update({
+        "LANG": "C.UTF-8",
+        "DOTNET_CLI_HOME": str(root / "dotnet"),
+        "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        "DOTNET_GENERATE_ASPNET_CERTIFICATE": "false",
+        # This is the fixture's explicit local emulator boundary, never a host setting.
+        "NIOBIUM_INVOICING_TEST_TABLE_ENDPOINT": f"http://127.0.0.1:{table_port}/devstoreaccount1",
+    })
+    public_config = root / "NuGet.Config"
+    public_config.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<configuration><packageSources><clear />'
+        '<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />'
+        '</packageSources><fallbackPackageFolders><clear /></fallbackPackageFolders></configuration>',
+        encoding="utf-8")
+    project = Path(__file__).resolve().parents[1] / "src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj"
+    test_names = ("Normal_application_billee_commands_share_exact_directory_lifecycle_and_owner_binding",
+                  "Normal_application_billee_commands_reject_unverified_principal_and_noncanonical_body_before_mutation")
+    dotnet = shutil.which("dotnet")
+    if dotnet is None:
+        raise RuntimeError("Pinned .NET diagnostic tool is unavailable.")
+
+    def checked(command, log_name):
+        # The repository's global.json selects Microsoft.Testing.Platform.
+        # Use that actual source root as cwd, keeping the fixture/emulator and logs private.
+        with run_process(command, root, environment, log_name, working_directory=project.parents[2]) as process:
+            deadline = time.monotonic() + 240
+            while process.poll() is None and time.monotonic() < deadline:
+                check_for_termination()
+                time.sleep(0.25)
+            check_for_termination()
+            if process.poll() != 0:
+                # Print bounded source/test status only (never fixture credentials or raw messages).
+                output = re.sub(r"\x1b\[[0-9;]*m", "", (root / log_name).read_text(encoding="utf-8", errors="replace"))
+                for line in output.splitlines():
+                    match = re.search(r"\b(?:error (?:CS|NU|MSB)\d+|MSBUILD : error|Unknown switch|Assertion failed|Test run summary: (?:Failed!|Passed!)|(?:total|failed|succeeded|skipped):\s*\d+)\b", line)
+                    if match:
+                        print("Local fixture diagnostic:", match.group())
+                    if re.search(r"\bat Niobium\.Invoicing\.Integration\.Tests\.", line):
+                        print("Local fixture stack:", line.split(" in ")[0].strip()[:180])
+                raise RuntimeError(f"Local directory command storage fixture {log_name} failed or timed out.")
+        return (root / log_name).read_text(encoding="utf-8", errors="replace")
+
+    # No AZURITE_ACCOUNTS override, cloud credential, or real service endpoint:
+    # the published development account matches StorageFlowTests' own guard.
+    emulator = [azurite, "--location", str(root / "azurite"), "--disableTelemetry",
+                "--blobHost", "127.0.0.1", "--blobPort", str(blob_port),
+                "--queueHost", "127.0.0.1", "--queuePort", str(queue_port),
+                "--tableHost", "127.0.0.1", "--tablePort", str(table_port)]
+    with run_process(emulator, root, environment, "directory-azurite.log") as storage:
+        wait_for_start(storage, lambda: all(listening(port) for port in (blob_port, queue_port, table_port)),
+                       "Directory fixture Azurite")
+        checked([dotnet, "restore", str(project), "--configfile", str(public_config)], "directory-restore.log")
+        for index, test in enumerate(test_names):
+            test_name = "Niobium.Invoicing.Integration.Tests.StorageFlowTests." + test
+            result = checked([dotnet, "test", "--project", str(project), "--configuration", "Release",
+                              "--no-restore", "--filter", "FullyQualifiedName=" + test_name], f"directory-test-{index}.log")
+            # Require each exact case to run, not just a successful filtered-out invocation.
+            result = re.sub(r"\x1b\[[0-9;]*m", "", result)
+            counts = {name: re.findall(rf"(?m)^\s*{name}:\s*(\d+)\s*$", result)
+                      for name in ("total", "failed", "succeeded", "skipped")}
+            if counts != {"total":["1"], "failed":["0"], "succeeded":["1"], "skipped":["0"]}:
+                raise RuntimeError("The actual local directory command fixture did not execute one successful case.")
+        print("Actual local owned Billee command storage integration: 2/2, no failures or skips.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("commit", help="full commit SHA of the Release build")
@@ -354,6 +440,7 @@ def main():
         parser.error("Put Azure Functions Core Tools, Azurite and OpenSSL on PATH.")
     with TemporaryDirectory(prefix="invoicing-local-smoke-") as temporary:
         smoke(Path(temporary), func, azurite, args.commit)
+        verify_owned_billee_storage_fixture(Path(temporary) / "directory-storage", azurite)
     check_for_termination()
 
 
