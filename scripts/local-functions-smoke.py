@@ -231,6 +231,26 @@ def verify_http(port, signing_key, applications):
             if bearer == application and headers.get("cache-control") != "no-store":
                 raise RuntimeError("Owned query invalid-input response must not be cached.")
 
+    # The new operator-administration capability is absent/false by default
+    # in this ordinary credential-free host. Even a synthetic administrator
+    # application bearer must not reach its shared provisioning service.
+    # The existing READ-only operations HTML remains available independently.
+    expect_status("Existing operations page in default configuration", 200,
+                  request(port, "GET", "/operations"))
+    admin = token(signing_key, biller, applications[0], "INVOICING.OPERATIONS.ADMIN",
+                  application_resource=application_resource)
+    for method, route, payload, bearer in (
+        ("GET", "/operations/entitlements", None, None),
+        ("POST", "/operations/entitlements/session", {}, None),
+        ("POST", "/operations/entitlements/read", {}, admin),
+        ("POST", "/operations/entitlements/change", {}, admin),
+        ("POST", "/operations/entitlements/reconcile", {}, admin),
+    ):
+        headers, _ = expect_status(f"Default-disabled operator administration {method} {route}", 404,
+                                   request(port, method, route, payload, bearer))
+        if headers.get("cache-control") != "no-store":
+            raise RuntimeError("Disabled operator administration must refuse without caching.")
+
     tools_list = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     headers, _ = expect_status("MCP without a bearer", 401, request(port, "POST", "/mcp", tools_list))
     if headers.get("www-authenticate") != "Bearer":
