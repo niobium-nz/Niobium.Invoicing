@@ -364,7 +364,7 @@ public sealed partial class DeployedInvoiceTests
             TableEntity[] acceptedLines = await ReadRowsAsync(legacyItems, legacyFilter, 1);
             TableEntity rawLine = acceptedLines.Single();
             Assert.IsTrue(rawLine.PartitionKey == legacyPartition
-                && rawLine.RowKey == InvoiceItem.BuildRowKey(historical.InvoiceItems[0].ID));
+                && rawLine.RowKey == InvoiceItem.BuildRowKey(checked((int)historical.InvoiceItems[0].ID)));
             InvoiceItem lineEntity = (await services.GetRequiredService<IRepository<InvoiceItem>>()
                 .RetrieveAsync(rawLine.PartitionKey, rawLine.RowKey))!;
             Assert.IsNotNull(lineEntity);
@@ -466,6 +466,7 @@ public sealed partial class DeployedInvoiceTests
             async Task RequireRemainingEvidenceAsync()
             {
                 Assert.IsFalse((await parents.GetEntityIfExistsAsync<TableEntity>(seller, historicalKey)).HasValue);
+                await RequireUnsharedFixtureParent(owner, historicalId, observedVersion: null);
                 RequireSameRows([.. remainingLines], await ReadRowsAsync(legacyItems, legacyFilter, remainingLines.Count));
                 RequireSameRows([.. remainingRevisions], await ReadRowsAsync(revisions, historyFilter, remainingRevisions.Count));
                 RequireSameRows([.. remainingParts], await ReadRowsAsync(parts, historyFilter, remainingParts.Count));
@@ -479,6 +480,7 @@ public sealed partial class DeployedInvoiceTests
                 Assert.AreEqual(parentPresent, observed.HasValue);
                 if (parentPresent)
                     Assert.AreEqual(committed.ETag, observed.Value!.ETag);
+                await RequireUnsharedFixtureParent(owner, historicalId, parentPresent ? committed.ETag : null);
                 RequireSameRows(acceptedLines, await ReadRowsAsync(legacyItems, legacyFilter, acceptedLines.Length));
                 RequireSameRows(acceptedRevisions, await ReadRowsAsync(revisions, historyFilter, acceptedRevisions.Length));
                 RequireSameRows(acceptedParts, await ReadRowsAsync(parts, historyFilter, acceptedParts.Length));
