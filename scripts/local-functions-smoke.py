@@ -219,6 +219,20 @@ def verify_http(port, signing_key):
         if headers.get("cache-control") != "no-store":
             raise RuntimeError("Operator administration must not cache denials.")
 
+    # The disposable worker has no usable data-table authority or configured
+    # invoice rows. A valid application query enters the real repository and
+    # must expose only the shared dependency-unavailable response; it must not
+    # return a provider exception, an authorization denial or a retry hint.
+    valid = token(signing_key, biller, group)
+    headers, body = expect_status("Repository failure uses shared sanitized HTTP response", 503,
+        request(port, "POST", "/invoices/query", {"pageSize": 1}, valid))
+    failure = json.loads(body)
+    if (failure.get("code") != 503 or failure.get("message") != "The service is temporarily unavailable."
+            or any(value is not None for key, value in failure.items() if key not in ("code", "message"))
+            or headers.get("cache-control") != "no-store" or "retry-after" in headers
+            or str(biller).encode() in body or str(group).encode() in body):
+        raise RuntimeError("Unexpected shared repository failure response.")
+
     # Exercise actual Functions routes and shared application bearer parser, not
     # fabricated HttpContext. Invalid typed inputs must stop before storage.
     application = token(signing_key, biller, group)
@@ -314,7 +328,12 @@ def smoke(root, func, azurite, expected_commit):
         "InvoiceIdentityOptions__Applications__1": str(applications[1]),
         "IdentityServiceOptions__IDTokenIssuer": "invoicing-smoke-identity",
         "StorageTableOptions__FullyQualifiedDomainName": endpoints["Table"],
+        # Test-only opt-in by ordinary configuration. The application host does not
+        # force the mode or distinguish environments. This isolated process has no
+        # credential and must not try remote credential discovery.
         "StorageTableOptions__ReportSemanticFailures": "true",
+        "AZURE_TOKEN_CREDENTIALS": "EnvironmentCredential",
+        "StorageTableOptions__MaxRetries": "0",
         "IdentityServiceOptions__AccessTokenAudience": AUDIENCE,
         "IdentityServiceOptions__AccessTokenIssuer": ISSUER,
         "IdentityServiceOptions__AccessTokenSecret": signing_key,

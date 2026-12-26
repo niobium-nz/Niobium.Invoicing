@@ -3,11 +3,7 @@
 This isolated candidate addresses Invoicing #158 against the exact signed framework
 #42 release 5.0.160 (source 319b090d11a345e296048686d3c9f8630986add6,
 NuGet publication 51884730255). It is not a deployable release and does not
-change current TEST/PROD options. The shared host boundary follow-up
-[Niobium #48](https://github.com/niobium-nz/Niobium/issues/48) must be signed and
-adopted before the single whole-service semantic failure opt-in, including the
-actual protected Identity/entitlement failure test. Do not merge this source
-candidate with production's legacy exception behavior still active.
+change current TEST/PROD options. The shared host boundary follow-up [Niobium #48](https://github.com/niobium-nz/Niobium/issues/48) is now signed in Platform 5.0.169 (665f6939d733d34b7f75e57cd858a73d11df641f). This source uses the actual signed shared HTTP boundary. Configuration controls semantic mode; the product introduces no TEST-specific behavior or code-forced option. The isolated fixture selects the mode through the normal `StorageTableOptions:ReportSemanticFailures` setting, while a separate composition fixture proves both configurations are honored. Actual deployed settings remain unchanged; do not promote the new semantic callers into a host configured for legacy behavior.
 
 - Business recovery consumes `RepositoryFailureException.Kind` and
   `WriteOutcome` from the shared abstraction. A known competing write permits
@@ -29,11 +25,7 @@ candidate with production's legacy exception behavior still active.
   reference. The internal reconciliation executable remains read-only.
 
 The credential-free hosted proof is limited to public packages, isolated
-Azurite/Functions, synthetic records and source/package checks. Its loopback
-configuration explicitly opts into semantic failures only in that local
-environment. Existing reviewed release, TEST/PROD, and package publication
-controllers are not invoked from this WIP branch. Complete actual signed #48
-host error handling, domain and current-vs-prior storage tests, and reviewed
-exact deployment before setting the production option. Keep #158 open until
+Azurite/Functions, synthetic records and source/package checks. Its loopback configuration explicitly selects semantic failures only in that synthetic local environment. Existing reviewed release, TEST/PROD, and package publication
+controllers are not invoked from this WIP branch. Complete the signed #48 host HTTP boundary, domain/current-vs-prior storage tests and independent reviewed deployed TEST acceptance. Align the existing environment configuration atomically with the reviewed consumer release; no hardcoded environment branch or manual data operation. Keep #158 open until
 that actual acceptance. No new provider, schema, permissions or data migration.
 

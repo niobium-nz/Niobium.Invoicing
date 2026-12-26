@@ -59,6 +59,7 @@ public sealed class ContainerCompositionTests
         builder.Configuration["ProfileOptions:ProfileServiceEndpoint"] = "/profile";
         builder.Configuration["ProfileOptions:ProfileAppID"] = Guid.NewGuid().ToString("D");
         builder.Configuration["StorageTableOptions:FullyQualifiedDomainName"] = $"{label}.table.core.windows.net";
+        builder.Configuration["StorageTableOptions:ReportSemanticFailures"] = label == "first" ? "true" : "false";
         builder.Configuration["ServiceBusOptions:FullyQualifiedNamespace"] = $"{label}.servicebus.windows.net";
         builder.Configuration["NotificationQueueOptions:FullyQualifiedNamespace"] = $"{label}-notify.servicebus.windows.net";
         return builder;
@@ -88,6 +89,11 @@ public sealed class ContainerCompositionTests
             Assert.AreEqual(development, billing.UseBillerScopedItemsForNewInvoices);
             Assert.AreEqual($"https://{label}.example.invalid", provider.GetRequiredService<IOptions<ProfileOptions>>().Value.ProfileServiceHost);
             Assert.AreEqual($"{label}.table.core.windows.net", provider.GetRequiredService<IOptions<StorageTableOptions>>().Value.FullyQualifiedDomainName);
+            bool semantic = label == "first";
+            Assert.AreEqual(semantic, provider.GetRequiredService<IOptions<StorageTableOptions>>().Value.ReportSemanticFailures);
+            IAzureTableClientFactory repositoryFactory = provider.GetRequiredService<IAzureTableClientFactory>();
+            Assert.AreEqual(semantic, repositoryFactory.ReportSemanticFailures);
+            Assert.AreEqual(semantic, repositoryFactory.GuaranteesSingleAttemptWrites);
             InvoiceItemStore itemStore = provider.GetRequiredService<InvoiceItemStore>();
             Assert.AreEqual(InvoiceItemLayout.Legacy, itemStore.LayoutForNewInvoice(InvoiceItemCreationIntent.Ordinary));
             // Exercise the placement gate independently of the development-broker composition.
