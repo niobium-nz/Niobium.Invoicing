@@ -43,20 +43,26 @@ assertions still require exact source review.
   Exactly the two standard test lists are accepted by canonical UUID and
   fixed name. Each entry and result has the same exact test and execution
   identity as its definition and belongs to the standard uncategorized list;
-  entry order is not identity. Unknown attributes, fields, elements,
-  non-whitespace body or tail text, duplicates, and nested children in the
-  new metadata grammar refuse. Optional StdOut/StdErr remain bounded opaque
-  text leaves only; they cannot embed further structures. Unknown or
-  duplicate/nested semantic elements in the existing result, definition,
-  summary and counter grammar still refuse. Neither timestamp nor deployment
-  metadata establishes provenance. Invalid coordinates, wrong test-source
+  entry order is not identity. The entire flat grammar has explicit
+  emitted attribute sets: root run ID shape only, known opaque run/test
+  names and runner/path/timing fields bounded and nonprojected, root and
+  container attributes exact, fixed unit-test type, normalized results
+  directory equal to the execution ID, and the producer's Completed
+  summary. Unknown, foreign or unsupported attributes (including future
+  semantic/hierarchy extensions), non-whitespace body or tail text,
+  duplicates and nested or unexpected elements refuse uniformly.
+  Optional StdOut/StdErr remain bounded opaque text leaves only, with
+  no attributes or embedded structure. Neither root run ID, timestamp,
+  path nor deployment metadata establishes provenance. Invalid coordinates, wrong test-source
   identity for candidate vs pinned-main, or observed/expected drift refuses
   before parsing.
 - `scripts/test_summarize_deployed_acceptance.py` builds wholly fictional
-  XML in memory. On this exact proposed source, 30/30 local synthetic
-  unittest cases passed: the prior 20 plus strict four-block metadata,
-  unique lists, normalized UUIDs, exact entry/result/definition bindings,
-  missing/duplicate/nested/foreign/unknown fields, bounds and nonprojection.
+  XML in memory. On this exact proposed source, 35/35 local synthetic
+  unittest cases passed: strict four-block metadata, unique lists,
+  normalized UUIDs, exact entry/result/definition bindings, the complete
+  prior and expanded attribute schemas, fixed result type and execution
+  association, missing/duplicate/nested/foreign/unknown fields, bounded
+  nonprojected opaque values and the previous count/coordinate assertions.
   No actual historical artifact or result content was acquired to develop
   these tests.
 - A separate, single isolated [fictional hosted runner proof](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/52000816442)
@@ -68,7 +74,9 @@ assertions still require exact source review.
   grammar, so that diagnostic job itself concluded failure. The present
   source-only correction uses the observed shape and official TestFX
   v4.4.0 source at [a81dff85: metadata](https://github.com/microsoft/testfx/blob/a81dff85c81f88b1cd0421619225b1037341d201/src/Platform/Microsoft.Testing.Extensions.TrxReport/TrxReportEngine.Metadata.cs#L93-L133)
-  and [a81dff85: results/entries](https://github.com/microsoft/testfx/blob/a81dff85c81f88b1cd0421619225b1037341d201/src/Platform/Microsoft.Testing.Extensions.TrxReport/TrxReportEngine.Results.cs#L260-L268).
+  [a81dff85: flat results/entries](https://github.com/microsoft/testfx/blob/a81dff85c81f88b1cd0421619225b1037341d201/src/Platform/Microsoft.Testing.Extensions.TrxReport/TrxReportEngine.Results.cs),
+  [a81dff85: definitions](https://github.com/microsoft/testfx/blob/a81dff85c81f88b1cd0421619225b1037341d201/src/Platform/Microsoft.Testing.Extensions.TrxReport/TrxReportEngine.Results.Definitions.cs)
+  and [a81dff85: root/constants](https://github.com/microsoft/testfx/blob/a81dff85c81f88b1cd0421619225b1037341d201/src/Platform/Microsoft.Testing.Extensions.TrxReport/TrxReportEngine.cs).
   This correction has not rerun the hosted fixture, read its raw report, or
   qualified the actual deployed application output. See [receipt](https://github.com/niobium-nz/Niobium.Invoicing/issues/156#issuecomment-8102116089).
 - The narrow profile intentionally refuses multiple/nested results, test

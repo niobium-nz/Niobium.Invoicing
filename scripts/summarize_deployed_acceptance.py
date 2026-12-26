@@ -26,6 +26,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 DECIMAL = re.compile(r"0|[1-9][0-9]{0,5}")
 GUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 CLASS = "Niobium.Invoicing.Deployment.Tests.DeployedInvoiceTests"
+UNIT_TEST_TYPE = UUID("13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b")
 UNCATEGORIZED = UUID("8c84fa94-04c1-424b-9868-57a2d4851a1d")
 TEST_LISTS = MappingProxyType({
     UNCATEGORIZED: "Results Not in a List",
@@ -106,8 +107,10 @@ def leaf(parent, opaque_text=False):
 
 def optional_output(parent):
     for output in parent.findall(NS + "Output"):
+        exact_attributes(output, ())
         structural_children(output, ("StdOut", "StdErr"))
         for item in output:
+            exact_attributes(item, ())
             # Bounded document text is opaque. No embedded XML or output
             # body is interpreted, copied or returned.
             leaf(item, opaque_text=True)
@@ -170,7 +173,7 @@ def method_name(value):
     return value
 
 
-def metadata_attributes(node, names):
+def exact_attributes(node, names):
     require(set(node.attrib) == set(names), "unexpected result document structure")
 
 
@@ -184,22 +187,22 @@ def opaque_metadata(value, maximum):
 def validate_run_metadata(root):
     times = exactly_one(root, "Times")
     leaf(times)
-    metadata_attributes(times, ("creation", "queuing", "start", "finish"))
+    exact_attributes(times, ("creation", "queuing", "start", "finish"))
     for value in times.attrib.values():
         opaque_metadata(value, 128)
 
     settings = exactly_one(root, "TestSettings")
-    metadata_attributes(settings, ("name", "id"))
+    exact_attributes(settings, ("name", "id"))
     require(settings.get("name") == "default", "unexpected result document structure")
     identifier(settings.get("id"))
     structural_children(settings, ("Deployment",), ("Deployment",))
     deployment = exactly_one(settings, "Deployment")
     leaf(deployment)
-    metadata_attributes(deployment, ("runDeploymentRoot",))
+    exact_attributes(deployment, ("runDeploymentRoot",))
     opaque_metadata(deployment.get("runDeploymentRoot"), 2048)
 
     lists = exactly_one(root, "TestLists")
-    metadata_attributes(lists, ())
+    exact_attributes(lists, ())
     known = {}
     require(len(lists) == len(TEST_LISTS) and not (lists.text or "").strip() and
             all(node.tag == NS + "TestList" and not (node.tail or "").strip()
@@ -207,7 +210,7 @@ def validate_run_metadata(root):
             "unexpected result document structure")
     for node in lists:
         leaf(node)
-        metadata_attributes(node, ("name", "id"))
+        exact_attributes(node, ("name", "id"))
         list_id = identifier(node.get("id"))
         require(list_id in TEST_LISTS and list_id not in known and
                 node.get("name") == TEST_LISTS[list_id],
@@ -218,7 +221,7 @@ def validate_run_metadata(root):
 
 def validate_test_entries(root, test_defs, expected_total):
     entries = exactly_one(root, "TestEntries")
-    metadata_attributes(entries, ())
+    exact_attributes(entries, ())
     require(len(entries) == expected_total and not (entries.text or "").strip() and
             all(node.tag == NS + "TestEntry" and not (node.tail or "").strip()
                 for node in entries),
@@ -227,7 +230,7 @@ def validate_test_entries(root, test_defs, expected_total):
     seen_tests, seen_executions = set(), set()
     for entry in entries:
         leaf(entry)
-        metadata_attributes(entry, ("testId", "executionId", "testListId"))
+        exact_attributes(entry, ("testId", "executionId", "testListId"))
         test = identifier(entry.get("testId"))
         execution = identifier(entry.get("executionId"))
         list_id = identifier(entry.get("testListId"))
@@ -261,16 +264,21 @@ def summarize(raw, expected, observed):
     blocks = ("Times", "TestSettings", "TestLists", "TestEntries",
               "TestDefinitions", "Results", "ResultSummary")
     structural_children(root, blocks, blocks)
+    exact_attributes(root, ("id", "name"))
+    identifier(root.get("id"))
+    opaque_metadata(root.get("name"), 2048)
     validate_run_metadata(root)
     definitions = exactly_one(root, "TestDefinitions")
     results = exactly_one(root, "Results")
     summary = exactly_one(root, "ResultSummary")
+    exact_attributes(definitions, ())
+    exact_attributes(results, ())
+    exact_attributes(summary, ("outcome",))
     structural_children(summary, ("Counters", "Output"), ("Counters",))
     optional_output(summary)
     counters = exactly_one(summary, "Counters")
     leaf(counters)
-    require(summary.get("outcome") in ("Completed", "Passed"),
-            "unsuccessful result summary")
+    require(summary.get("outcome") == "Completed", "unsuccessful result summary")
     required = {"total", "executed", "passed"} | COUNTERS
     # Exact counters match the corroborated flat MTP profile. If a runner
     # adds a counter or emits nested results, review the profile rather than
@@ -293,12 +301,19 @@ def summarize(raw, expected, observed):
     test_defs, exec_defs = {}, set()
     for definition in defs:
         structural_children(definition, ("Execution", "TestMethod"), ("Execution", "TestMethod"))
+        exact_attributes(definition, ("id", "name", "storage"))
+        opaque_metadata(definition.get("name"), 2048)
+        opaque_metadata(definition.get("storage"), 4096)
         test = identifier(definition.get("id"))
         execution_node = exactly_one(definition, "Execution")
         leaf(execution_node)
+        exact_attributes(execution_node, ("id",))
         execution = identifier(execution_node.get("id"))
         method = exactly_one(definition, "TestMethod")
         leaf(method)
+        exact_attributes(method, ("className", "name", "codeBase", "adapterTypeName"))
+        opaque_metadata(method.get("codeBase"), 4096)
+        opaque_metadata(method.get("adapterTypeName"), 512)
         names = (method_name(method.get("className")), method_name(method.get("name")))
         require(test not in test_defs and execution not in exec_defs,
                 "duplicate test definition")
@@ -310,12 +325,20 @@ def summarize(raw, expected, observed):
     for row in rows:
         structural_children(row, ("Output",))
         optional_output(row)
+        exact_attributes(row, ("testId", "executionId", "testListId", "testType",
+                               "relativeResultsDirectory", "outcome", "testName",
+                               "computerName", "duration", "startTime", "endTime"))
+        for field, maximum in (("testName", 2048), ("computerName", 512),
+                               ("duration", 128), ("startTime", 128), ("endTime", 128)):
+            opaque_metadata(row.get(field), maximum)
         test, execution = identifier(row.get("testId")), identifier(row.get("executionId"))
         require(row.get("outcome") == "Passed", "unsuccessful test result")
         require(test in test_defs and execution == test_defs[test][0] and
                 test not in seen_tests and execution not in seen_executions,
                 "missing, duplicate or mismatched test result")
-        require(identifier(row.get("testListId")) == UNCATEGORIZED,
+        require(identifier(row.get("testListId")) == UNCATEGORIZED and
+                identifier(row.get("testType")) == UNIT_TEST_TYPE and
+                identifier(row.get("relativeResultsDirectory")) == execution,
                 "missing, duplicate or mismatched test result")
         seen_tests.add(test)
         seen_executions.add(execution)

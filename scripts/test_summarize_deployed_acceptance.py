@@ -21,7 +21,7 @@ def guid(number):
 
 
 def fixture(methods=REQUIRED + (OTHER,)):
-    root = ET.Element(N + "TestRun", {"name": SECRET_TEXT})
+    root = ET.Element(N + "TestRun", {"name": SECRET_TEXT, "id": guid(8000)})
     ET.SubElement(root, N + "Times",
                   {name: "2030-01-01T00:00:00.0000000Z"
                    for name in ("creation", "queuing", "start", "finish")})
@@ -39,15 +39,22 @@ def fixture(methods=REQUIRED + (OTHER,)):
                   | {name: "0" for name in receipt.COUNTERS})
     for position, (class_name, method) in enumerate(methods, 1):
         test, execution = guid(position), guid(1000 + position)
-        definition = ET.SubElement(definitions, N + "UnitTest", {"id": test, "name": SECRET_TEXT})
+        definition = ET.SubElement(definitions, N + "UnitTest",
+                                   {"id": test, "name": SECRET_TEXT, "storage": SECRET_TEXT})
         ET.SubElement(definition, N + "Execution", {"id": execution})
         ET.SubElement(definition, N + "TestMethod", {"className": class_name, "name": method,
-                                                      "codeBase": SECRET_TEXT})
+                                                       "codeBase": SECRET_TEXT,
+                                                       "adapterTypeName": SECRET_TEXT})
         association = {"testId": test, "executionId": execution,
                        "testListId": str(receipt.UNCATEGORIZED)}
         ET.SubElement(entries, N + "TestEntry", association)
-        row = ET.SubElement(results, N + "UnitTestResult",
-                            association | {"testName": SECRET_TEXT, "outcome": "Passed"})
+        row = ET.SubElement(results, N + "UnitTestResult", association | {
+            "testName": SECRET_TEXT, "outcome": "Passed",
+            "testType": str(receipt.UNIT_TEST_TYPE), "relativeResultsDirectory": execution,
+            "computerName": SECRET_TEXT, "duration": "00:00:00.0000001",
+            "startTime": "2030-01-01T00:00:00.0000000Z",
+            "endTime": "2030-01-01T00:00:00.0000001Z",
+        })
         ET.SubElement(ET.SubElement(row, N + "Output"), N + "StdOut").text = SECRET_TEXT
     ET.SubElement(ET.SubElement(summary, N + "Output"), N + "StdOut").text = SECRET_TEXT
     return root
@@ -84,8 +91,9 @@ class AcceptanceReceiptTests(unittest.TestCase):
                          "scoped-owned-lifecycle": 1},
         }, summary)
         rendered = json.dumps(summary)
-        for hidden in (SECRET_TEXT, guid(1), guid(1001), guid(9000),
-                       str(receipt.UNCATEGORIZED), "2030-01-01", receipt.CLASS, REQUIRED[0][1]):
+        for hidden in (SECRET_TEXT, guid(1), guid(1001), guid(8000), guid(9000),
+                       str(receipt.UNCATEGORIZED), str(receipt.UNIT_TEST_TYPE),
+                       "2030-01-01", "00:00:00.0000001", receipt.CLASS, REQUIRED[0][1]):
             self.assertNotIn(hidden, rendered)
 
     def test_valid_pinned_main_distinguishes_test_source_from_running_release(self):
@@ -154,9 +162,10 @@ class AcceptanceReceiptTests(unittest.TestCase):
         self.assert_refusal(root, message="unexpected result counter fields")
 
     def test_wrong_summary_outcome_refuses(self):
-        root = fixture()
-        root.find(N + "ResultSummary").set("outcome", "Failed")
-        self.assert_refusal(root, message="unsuccessful result summary")
+        for outcome in ("Failed", "Passed", "CompletedWithWarning"):
+            root = fixture()
+            root.find(N + "ResultSummary").set("outcome", outcome)
+            self.assert_refusal(root, message="unsuccessful result summary")
 
     def test_exact_result_definition_execution_mapping(self):
         for key, value in (("testId", guid(99)), ("testId", guid(2)),
@@ -264,6 +273,8 @@ class AcceptanceReceiptTests(unittest.TestCase):
         for row in root.find(N + "Results"):
             row.remove(row.find(N + "Output"))
             row.set("testListId", row.get("testListId").upper())
+            row.set("testType", row.get("testType").upper())
+            row.set("relativeResultsDirectory", row.get("relativeResultsDirectory").upper())
         for node in root.find(N + "TestLists"):
             node.set("id", node.get("id").upper())
         for node in root.find(N + "TestEntries"):
@@ -400,12 +411,80 @@ class AcceptanceReceiptTests(unittest.TestCase):
                 del row.attrib["testListId"]
             else:
                 row.set("testListId", value)
-            self.assert_refusal(root, message="invalid result identifier")
+            self.assert_refusal(root, message=(
+                "unexpected result document structure" if value is None else "invalid result identifier"))
         for value in receipt.TEST_LISTS:
             if value != receipt.UNCATEGORIZED:
                 root = fixture()
                 root.find(N + "Results")[0].set("testListId", str(value))
                 self.assert_refusal(root, message="missing, duplicate or mismatched test result")
+
+    def test_full_profile_rejects_unknown_foreign_and_unsupported_attributes(self):
+        # Exact emitted attributes at every previously accepted element, not
+        # just the four new blocks. A future semantic extension fails closed.
+        for path in ("", "TestDefinitions", "Results", "ResultSummary",
+                     "ResultSummary/Counters", "ResultSummary/Output",
+                     "ResultSummary/Output/StdOut", "TestDefinitions/UnitTest",
+                     "TestDefinitions/UnitTest/Execution", "TestDefinitions/UnitTest/TestMethod",
+                     "Results/UnitTestResult", "Results/UnitTestResult/Output",
+                     "Results/UnitTestResult/Output/StdOut"):
+            for attr in ("unknown", "{urn:fictional}unknown", "parentExecutionId", "priority"):
+                with self.subTest(path=path, attr=attr):
+                    root = fixture()
+                    node = root if not path else root.find("/".join(N + p for p in path.split("/")))
+                    node.set(attr, SECRET_TEXT)
+                    self.assert_refusal(root)
+
+    def test_full_profile_requires_every_defined_attribute(self):
+        for path in ("", "ResultSummary", "TestDefinitions/UnitTest",
+                     "TestDefinitions/UnitTest/Execution", "TestDefinitions/UnitTest/TestMethod",
+                     "Results/UnitTestResult", "ResultSummary/Counters"):
+            original = fixture()
+            attrs = tuple((original if not path else
+                           original.find("/".join(N + p for p in path.split("/")))).attrib)
+            for attr in attrs:
+                root = fixture()
+                node = root if not path else root.find("/".join(N + p for p in path.split("/")))
+                del node.attrib[attr]
+                self.assert_refusal(root)
+
+    def test_root_id_is_guid_not_provenance_and_rejects_invalid_values(self):
+        for value in (SECRET_TEXT, guid(0)):
+            root = fixture()
+            root.set("id", value)
+            self.assert_refusal(root, message="invalid result identifier")
+        root = fixture()
+        root.set("id", guid(8111))
+        self.assertEqual(4, receipt.summarize(raw(root), coords(), coords())["passed"])
+
+    def test_fixed_unit_test_type_and_relative_execution_directory(self):
+        for attr, invalid in (("testType", guid(1)), ("relativeResultsDirectory", guid(1002))):
+            root = fixture()
+            root.find(N + "Results")[0].set(attr, invalid)
+            self.assert_refusal(root, message="missing, duplicate or mismatched test result")
+        for attr in ("testType", "relativeResultsDirectory"):
+            for value in (SECRET_TEXT, guid(0)):
+                root = fixture()
+                root.find(N + "Results")[0].set(attr, value)
+                self.assert_refusal(root, message="invalid result identifier")
+
+    def test_all_opaque_profile_values_are_bounded_and_never_interpreted(self):
+        for path, attr, max_len in (
+            ("", "name", 2048), ("TestDefinitions/UnitTest", "name", 2048),
+            ("TestDefinitions/UnitTest", "storage", 4096),
+            ("TestDefinitions/UnitTest/TestMethod", "codeBase", 4096),
+            ("TestDefinitions/UnitTest/TestMethod", "adapterTypeName", 512),
+            ("Results/UnitTestResult", "testName", 2048),
+            ("Results/UnitTestResult", "computerName", 512),
+            ("Results/UnitTestResult", "duration", 128),
+            ("Results/UnitTestResult", "startTime", 128),
+            ("Results/UnitTestResult", "endTime", 128),
+        ):
+            for value in ("", "line\nfeed", "x" * (max_len + 1)):
+                root = fixture()
+                node = root if not path else root.find("/".join(N + p for p in path.split("/")))
+                node.set(attr, value)
+                self.assert_refusal(root, message="unexpected result document structure")
 
     def test_oversized_method_names_refuse_without_echo(self):
         root = fixture()
