@@ -83,6 +83,25 @@ public sealed partial class StorageFlowTests
         Assert.IsNull(await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID));
         Assert.AreEqual(stored.ETag, (await repo.RetrieveAsync(key.PartitionKey, key.RowKey))!.ETag);
 
+        // An operation version changing during the missing-parent inspection
+        // short-circuits before a second invoice read, just as before the refactor.
+        Mock<IRepository<InvoiceIssueOperation>> racingOperation = new(MockBehavior.Strict);
+        racingOperation.SetupSequence(r => r.RetrieveAsync(key.PartitionKey, key.RowKey,
+            null, It.IsAny<CancellationToken>())).ReturnsAsync(stored).ReturnsAsync((InvoiceIssueOperation?)null);
+        Mock<IRepository<Invoice>> absentParent = new(MockBehavior.Strict);
+        absentParent.Setup(r => r.RetrieveAsync(Invoice.BuildPartitionKey(fixture.BillerID),
+            Invoice.BuildRowKey(fixture.InvoiceID), null, It.IsAny<CancellationToken>())).ReturnsAsync((Invoice?)null);
+        InvoiceIncidentDiagnosis racing = new(absentParent.Object, racingOperation.Object,
+            host.Services.GetRequiredService<InvoiceItemStore>(),
+            host.Services.GetRequiredService<IRepository<InvoiceNotificationDelivery>>());
+        InvoiceIncidentReport changed = await racing.InspectAsync(target);
+        Assert.AreEqual(IncidentObservation.ConcurrentChange, changed.Observation);
+        Assert.AreEqual(IncidentNextAction.RecheckReadOnly, changed.NextAction);
+        absentParent.Verify(r => r.RetrieveAsync(Invoice.BuildPartitionKey(fixture.BillerID),
+            Invoice.BuildRowKey(fixture.InvoiceID), null, It.IsAny<CancellationToken>()), Times.Once);
+        racingOperation.Verify(r => r.RetrieveAsync(key.PartitionKey, key.RowKey,
+            null, It.IsAny<CancellationToken>()), Times.Exactly(2));
+
         // Deliberately malformed synthetic evidence: a receipt with no durable parent.
         await repo.UpdateAsync([stored.MarkCompleted()], preconditionCheck: true, mergeIfExists: false);
         result = await diagnosis.InspectAsync(target);

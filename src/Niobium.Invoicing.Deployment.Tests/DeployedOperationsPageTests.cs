@@ -48,7 +48,9 @@ public sealed partial class DeployedInvoiceTests
 
         // Generate one new dedicated synthetic Identity/Biller fixture using the
         // existing TEST registration contract and exact owned Login-row reader.
-        RegistrationFixture account = await RegistrationFixture.CreateAsync(FirstApplication);
+        // StartAsync does not sign in: Identity accepts at most five email challenges per account/hour.
+        // One initial sign-in + normal exchange + three page sign-ins exhaust that budget exactly.
+        RegistrationFixture account = await RegistrationFixture.StartAsync(FirstApplication);
         string assertion = await account.AssertionAsync();
         using HttpRequestMessage register = new(HttpMethod.Post, "/biller/registration")
         {
