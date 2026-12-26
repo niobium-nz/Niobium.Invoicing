@@ -11,12 +11,18 @@ public sealed class DeploymentInfo
     [Function(nameof(DeploymentInfo))]
     public IActionResult Run([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "health")] HttpRequest request)
     {
-        string? commit = typeof(DeploymentInfo).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .SingleOrDefault(attribute => attribute.Key == "Commit")?.Value;
+        AssemblyMetadataAttribute[] metadata = typeof(DeploymentInfo).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToArray();
+        string? Value(string key) => metadata.SingleOrDefault(attribute => attribute.Key == key)?.Value;
+        string? commit = Value("Commit");
         return new OkObjectResult(new
         {
             status = "ready",
             commit,
+            // Build-time public provenance, never mutable application settings.
+            // A local or pre-custody build has no eligible release receipt.
+            releaseRun = Value("ReleaseRun"),
+            releaseAttempt = Value("ReleaseAttempt"),
+            releasePublisher = Value("ReleasePublisher"),
             billeeWireVersion = 2,
             privatePersistenceVersion = 1,
             mcpOAuthChallengeVersion = 1

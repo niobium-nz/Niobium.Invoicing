@@ -1,4 +1,5 @@
 using Niobium.Invoicing.History;
+using System.Reflection;
 using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using Microsoft.AspNetCore.Http;
@@ -21,11 +22,18 @@ public sealed class TransportEntryTests
         OkObjectResult result = (OkObjectResult)new DeploymentInfo().Run(new DefaultHttpContext().Request);
         using JsonDocument body = JsonDocument.Parse(JsonSerializer.Serialize(result.Value));
         Assert.AreEqual("ready", body.RootElement.GetProperty("status").GetString());
-        Assert.IsTrue(body.RootElement.TryGetProperty("commit", out _));
+        AssemblyMetadataAttribute[] metadata = typeof(DeploymentInfo).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToArray();
+        string? Value(string key) => metadata.SingleOrDefault(attribute => attribute.Key == key)?.Value;
+        Assert.AreEqual(Value("Commit"), body.RootElement.GetProperty("commit").GetString());
+        Assert.AreEqual(Value("ReleaseRun"), body.RootElement.GetProperty("releaseRun").GetString());
+        Assert.AreEqual(Value("ReleaseAttempt"), body.RootElement.GetProperty("releaseAttempt").GetString());
+        Assert.AreEqual(Value("ReleasePublisher"), body.RootElement.GetProperty("releasePublisher").GetString());
         Assert.AreEqual(2, body.RootElement.GetProperty("billeeWireVersion").GetInt32());
         Assert.AreEqual(1, body.RootElement.GetProperty("privatePersistenceVersion").GetInt32());
         Assert.AreEqual(1, body.RootElement.GetProperty("mcpOAuthChallengeVersion").GetInt32());
-        Assert.AreEqual(5, body.RootElement.EnumerateObject().Count());
+        CollectionAssert.AreEquivalent(new[] { "status", "commit", "releaseRun", "releaseAttempt", "releasePublisher",
+            "billeeWireVersion", "privatePersistenceVersion", "mcpOAuthChallengeVersion" },
+            body.RootElement.EnumerateObject().Select(property => property.Name).ToArray());
     }
 
     [TestMethod]

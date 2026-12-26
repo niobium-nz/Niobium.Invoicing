@@ -1,0 +1,24 @@
+name: PR promotion signal
+
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+  pull_request:
+    types: [opened, reopened, ready_for_review, closed]
+
+permissions: {}
+
+jobs:
+  signal:
+    name: Report repository feature PR lifecycle signal
+    if: |
+      github.repository == 'niobium-nz/Niobium.Invoicing' &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event_name == 'pull_request' || github.event.review.state == 'approved' || github.event.action == 'dismissed')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # No checkout, no credentials, no executable PR artifacts. The reviewed
+      # main completion controller obtains current PR and approval via GitHub.
+      - run: echo 'A repository-owned PR changed review or lifecycle state.'

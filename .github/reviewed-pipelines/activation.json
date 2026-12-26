@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "base": {
+    ".github/workflows/azure-deploy.yml": "7e7eccd2aa654431ddd423b3d0e9dda47684ea40",
+    "azure.yaml": "0fd9ff346f436cd831d8b07e1707e4f94fc70253",
+    "scripts/check-coverage.py": "7c2b6a0502f26d7fd7ab9226a991000f2775cfe5",
+    "scripts/test-resources.py": "fff5459d87802f90683354893415857a51b62a32",
+    "scripts/report-storage-recovery.py": "20b2714270420a13eab9ecb35063dedb73ebbe9e",
+    "scripts/deployment_identity.py": "5e386aa2774f00996f5cb889a364f8b80d0cfa76",
+    "scripts/test-publisher.cjs": "73f64043e639b286f1f45de8bd2da93437044ea0",
+    "scripts/test-promotion.cjs": "a55a810cacfbc6d82b6e928478c5a8da118a9e50",
+    "scripts/reviewed-pipeline-activation.cjs": "a7a14b90febc9b66f3e974aadbf7fec3a0e9fc0e",
+    "scripts/release_custody.py": "3d356c1a46220d0e6aa47e74e9b811b2053fde29",
+    "scripts/release-package-metadata.cs": "404f0ff59f2fd5e05dccef583f9ea9923f2687ee",
+    "scripts/read-only-fixture.py": "c930b0bc19b4bc103283aba97c79cb1463ca0e42",
+    "scripts/oauth-release-reconciliation.py": "e07a5d65a1ee2e3bdfbeee0fd544a7a797323b3c",
+    "scripts/reviewed-manual-release.cjs": "29369e83ee80547f17dd43032d05fc61d3b9d5eb"
+  },
+  "replacements": [
+    {
+      "path": ".github/workflows/azure-deploy.yml",
+      "staged": ".github/reviewed-pipelines/azure-deploy.yml",
+      "sha": "ef323256736cf334760af81095fff8b4929bc44d"
+    },
+    {
+      "path": "scripts/deployment_identity.py",
+      "staged": ".github/reviewed-pipelines/deployment_identity.py",
+      "sha": "3cf71dabec2b68b072ecb473f1edf506e7ea1ae3"
+    }
+  ]
+}

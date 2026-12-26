@@ -5,11 +5,11 @@ namespace Niobium.Invoicing.Authentication;
 public sealed partial class OAuthTransaction
 {
     // Separate key space and codec. Browser secrets, PKCE and callback state stay on the short-lived login row.
-    private const int RefreshVersion = 3;
+    internal const int RefreshVersion = 3;
     private const string RefreshPrefix = "r1.";
 
     internal sealed record RefreshSession(string ClientId, string RedirectUri, string Resource, OAuthBusinessGrant Grant,
-        DateTimeOffset Deadline, string CurrentDigest);
+        DateTimeOffset Deadline, string CurrentDigest, string? BindingFingerprint = null);
 
     private static StorageKey RefreshKey(string family)
     {
@@ -59,12 +59,29 @@ public sealed partial class OAuthTransaction
         if (Version != RefreshVersion || TransactionData.Length is 0 or > 16384)
             throw new InvalidDataException("Invalid refresh session representation.");
         RefreshSession? session = JsonSerializer.Deserialize<RefreshSession>(TransactionData, Codec);
-        if (session?.Grant == null || !IsHandle(session.CurrentDigest) || session.Deadline < ExpiresAt)
+        if (session?.Grant == null || !IsHandle(session.CurrentDigest) || session.Deadline < ExpiresAt
+            || session.BindingFingerprint != null && !IsHandle(session.BindingFingerprint))
             throw new InvalidDataException("Invalid refresh session.");
         return session;
     }
 
     internal static bool IsCurrent(RefreshSession session, string token) => FixedEquals(session.CurrentDigest, Digest(token));
+
+    internal static bool IsRefreshFamilyKey(StorageKey key)
+        => key.PartitionKey is { Length: 2 } && key.RowKey is { Length: 72 } row
+            && row.StartsWith("refresh-", StringComparison.Ordinal)
+            && row.AsSpan(8, 2).SequenceEqual(key.PartitionKey.AsSpan())
+            && row[8..].All(character => Char.IsAsciiDigit(character) || character is >= 'A' and <= 'F');
+
+    // The token proof already binds the client credential and signing authority.
+    // Record a separate HMAC domain marker so future families can be classified
+    // without the raw presented token. Existing v3 rows lack this optional field.
+    private static string BindingFingerprint(string clientId, byte[] clientDigest, InvoiceMcpOAuthTokenService tokens)
+        => RefreshProof("refresh-family-binding-v1", clientId, clientDigest, tokens);
+
+    internal static bool? MatchesRefreshBinding(RefreshSession session, byte[] clientDigest, InvoiceMcpOAuthTokenService tokens)
+        => session.BindingFingerprint is { } recorded
+            ? FixedEquals(recorded, BindingFingerprint(session.ClientId, clientDigest, tokens)) : null;
 
     internal OAuthTransaction RotateRefresh(RefreshSession session, string family, DateTimeOffset now,
         InvoiceMcpOAuthTokenService tokens, byte[] clientDigest, out string token)
@@ -79,7 +96,11 @@ public sealed partial class OAuthTransaction
             ETag = ETag,
             Version = RefreshVersion,
             ExpiresAt = idleExpiry < session.Deadline ? idleExpiry : session.Deadline,
-            TransactionData = JsonSerializer.Serialize(session with { CurrentDigest = Digest(token) }, Codec),
+            TransactionData = JsonSerializer.Serialize(session with
+            {
+                CurrentDigest = Digest(token),
+                BindingFingerprint = BindingFingerprint(session.ClientId, clientDigest, tokens),
+            }, Codec),
         };
     }
 
