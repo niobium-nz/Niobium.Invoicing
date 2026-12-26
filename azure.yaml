@@ -23,7 +23,16 @@ services:
     host: function
     hooks:
       prepackage:
-        run: dotnet test --solution ../../Niobium.Invoicing.slnx --configuration Release
+        shell: sh
+        run: |
+          set -eu
+          test ! -L obj
+          mkdir -p obj
+          contract="$PWD/obj/application-release-contract.json"
+          test ! -L "$contract"
+          rm -f -- "$contract"
+          APPLICATION_RELEASE_CONTRACT_OUTPUT="$contract" dotnet test --solution ../../Niobium.Invoicing.slnx --configuration Release
+          test -s "$contract"
 
 pipeline:
   provider: github

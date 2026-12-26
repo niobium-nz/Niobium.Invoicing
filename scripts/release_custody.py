@@ -17,7 +17,11 @@ CONTAINER = "release-custody"
 MAX_PACKAGE = 512 * 1024 * 1024
 MAX_EXPANDED = 1024 * 1024 * 1024
 MAX_ENTRIES = 20000
-SCHEMA = 1
+SCHEMA = 2
+LEGACY_SCHEMA = 1
+APPLICATION_CONTRACT_SCHEMA = 1
+APPLICATION_DESCRIPTOR = 'application-release-contract.json'
+APPLICATION_FIELDS = {'applicationContractSchema', 'applicationContractSha256'}
 # Explicit reviewed ABI: update on incompatible release contracts; never
 # derive compatibility from release date or successful health alone.
 CONFIGURATION_CONTRACT = 2  # optional typed signed TEST client registry
@@ -42,6 +46,203 @@ class CustodyError(RuntimeError):
 def require(condition, label):
     if not condition:
         raise CustodyError(label)
+
+
+def _unique_application_fields(pairs):
+    result={}
+    for key,value in pairs:
+        require(key not in result,"duplicate application metadata key")
+        result[key]=value
+    return result
+def _reject_application_constant(_):
+    raise CustodyError("invalid application metadata scalar")
+def canonical_surface(raw, worker="Niobium.Invoicing.Server.dll"):
+    require(isinstance(raw,bytes) and 0<len(raw)<=8*1024*1024,"invalid application metadata size")
+    try:
+        meta=json.loads(raw,object_pairs_hook=_unique_application_fields,parse_constant=_reject_application_constant)
+        require(isinstance(meta,list) and 0<len(meta)<=512,"invalid application function inventory")
+        functions={}
+        for row in meta:
+            require(isinstance(row,dict),"invalid application declaration")
+            name=row.get("name")
+            require(isinstance(name,str) and re.fullmatch(r"[A-Za-z0-9_-]{1,127}",name),"invalid application function name")
+            require(name.casefold() not in functions,"ambiguous application function declaration")
+            require(row.get("scriptFile")==worker and isinstance(row.get("entryPoint"),str) and len(row["entryPoint"])<=512 and row["entryPoint"],"invalid application function implementation identity")
+            bindings=row.get("bindings")
+            require(isinstance(bindings,list) and 0<len(bindings)<=32 and all(isinstance(b,dict) and isinstance(b.get("type"),str) for b in bindings),"invalid application function bindings")
+            triggers=[b for b in bindings if b["type"].casefold().endswith("trigger")]
+            require(len(triggers)==1,"application function requires one known trigger")
+            trigger=triggers[0]
+            require(isinstance(trigger.get("name"),str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}",trigger["name"]),
+                    "actual named trigger binding is missing or invalid")
+            kind=trigger["type"].casefold()
+            require(kind in ("httptrigger","servicebustrigger","timertrigger"),"unknown application trigger contract")
+            # No hidden weakening: retain the entire original canonical binding
+            # and declaration, including authorization, direction and settings.
+            if kind=="httptrigger":
+                methods=trigger.get("methods")
+                require(isinstance(trigger.get("route"),str) and len(trigger["route"])<=512 and trigger["route"],"invalid HTTP route contract")
+                require(isinstance(methods,list) and methods and all(isinstance(m,str) and re.fullmatch(r"[A-Za-z]{1,16}",m) for m in methods) and len({m.casefold() for m in methods})==len(methods),"invalid HTTP method contract")
+                auth=trigger.get("authLevel")
+                require(isinstance(auth,str) and auth.casefold() in ("anonymous","function","admin","system","user"),"unknown HTTP authorization contract")
+            elif kind=="servicebustrigger":
+                queue=trigger.get("queueName")
+                require(isinstance(queue,str) and 0<len(queue)<=512 and not trigger.get("topicName") and not trigger.get("subscriptionName"),"unknown queue contract")
+                require("connection" not in trigger or isinstance(trigger["connection"],str),"invalid queue connection contract")
+            else:
+                require(isinstance(trigger.get("schedule"),str) and 0<len(trigger["schedule"])<=128,"invalid timer contract")
+            functions[name.casefold()]=row
+        canonical=json.dumps([functions[k] for k in sorted(functions)],sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")
+        return hashlib.sha256(canonical).hexdigest()
+    except CustodyError:
+        raise
+    except (ValueError,TypeError,KeyError,AttributeError,RecursionError,UnicodeError):
+        raise CustodyError("invalid application metadata") from None
+
+def canonical_contract(function_raw, descriptor_raw, host_raw):
+    surface=canonical_surface(function_raw)
+    require(isinstance(host_raw,bytes) and 0<len(host_raw)<=8*1024*1024,"invalid packaged host contract size")
+    require(isinstance(descriptor_raw,bytes) and 0<len(descriptor_raw)<=4*1024*1024,"invalid descriptor size")
+    def identifier(value):
+        return isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,200}",value)
+    try:
+        # Host binding configuration can alter dispatch or settlement without
+        # a generated trigger change. Retain conservative exact canonical
+        # host configuration (including future supported extension settings).
+        host=json.loads(host_raw,object_pairs_hook=_unique_application_fields,parse_constant=_reject_application_constant)
+        require(isinstance(host,dict) and host.get("version")=="2.0" and
+                host.get("extensions",{}).get("http",{}).get("routePrefix")=="",
+                "invalid packaged application host contract")
+        host_digest=hashlib.sha256(json.dumps(host,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")).hexdigest()
+        metadata=json.loads(function_raw,object_pairs_hook=_unique_application_fields,parse_constant=_reject_application_constant)
+        triggers={row["name"]:next(b for b in row["bindings"] if b["type"].casefold().endswith("trigger")) for row in metadata}
+        trigger_bindings={"httptrigger":"http-request","servicebustrigger":"servicebus-envelope","timertrigger":"timer-trigger"}
+        doc=json.loads(descriptor_raw,object_pairs_hook=_unique_application_fields,parse_constant=_reject_application_constant)
+        require(isinstance(doc,dict) and set(doc)=={"schema","functions","models","outbound","dependencies"} and type(doc["schema"]) is int and doc["schema"]==1,"unknown application descriptor schema")
+        require(isinstance(doc["functions"],list) and 0<len(doc["functions"])<=512 and isinstance(doc["models"],list) and len(doc["models"])<=256 and
+                isinstance(doc["outbound"],list) and 0<len(doc["outbound"])<=64 and
+                isinstance(doc["dependencies"],list) and 0<len(doc["dependencies"])<=128,
+                "invalid application descriptor inventory")
+        def text_field(value,limit=512):
+            return isinstance(value,str) and 0<len(value)<=limit and not any(ord(c)<32 for c in value)
+        dependencies={}
+        for dependency in doc["dependencies"]:
+            require(isinstance(dependency,dict) and set(dependency)=={"name","version","informationalVersion"} and
+                    identifier(dependency["name"]) and dependency["name"] not in dependencies and
+                    text_field(dependency["version"],80) and text_field(dependency["informationalVersion"],256),
+                    "unknown or duplicate serializer dependency identity")
+            dependencies[dependency["name"]]=dependency
+        models={}
+        for model in doc["models"]:
+            require(isinstance(model,dict) and set(model)=={"id","serializer","options","shape"} and identifier(model["id"]) and model["id"] not in models,"invalid or duplicate model descriptor")
+            require(model["serializer"] in ("mvc-web","queue-shared","queue-published","registration","item-response","owned-query","owned-response","operations") and
+                    model["id"].startswith(model["serializer"]+":") and
+                    re.fullmatch(r"[A-Za-z0-9_.-]{1,200}",model["id"][len(model["serializer"])+1:]),
+                    "unknown or inconsistent application serializer/model identifier")
+            require(isinstance(model["options"],dict) and model["options"],"serializer settings contract missing")
+            require(isinstance(model["shape"],dict) and model["shape"],"unclassified serialized model shape")
+            models[model["id"]]=model
+        functions={}
+        used=set()
+        for fn in doc["functions"]:
+            require(isinstance(fn,dict) and set(fn)=={"name","classification","authority","semanticsVersion","manualContract","parameterBindings","request","response"},"invalid application capability declaration")
+            name=fn["name"]
+            require(isinstance(name,str) and name in triggers and name not in functions,"application descriptor does not match compiled function")
+            require(type(fn["semanticsVersion"]) is int and 0<fn["semanticsVersion"]<=2147483647 and
+                    identifier(fn["authority"]) and text_field(fn["manualContract"]),
+                    "unclassified application authority or semantic contract")
+            parameters=fn["parameterBindings"]
+            require(isinstance(parameters,list) and 0<len(parameters)<=32,"invalid or absent compiled parameter inventory")
+            parameter_names=set()
+            for parameter in parameters:
+                require(isinstance(parameter,dict) and set(parameter)=={"name","type","binding","alias","nullable","hasDefault"} and
+                        identifier(parameter["name"]) and parameter["name"] not in parameter_names and
+                        text_field(parameter["type"],2048) and
+                        parameter["binding"] in ("from-body","from-query","http-request","servicebus-envelope","timer-trigger","context","cancellation","implicit-host") and
+                        (parameter["alias"] is None or parameter["binding"]=="from-query" and text_field(parameter["alias"],128)) and
+                        parameter["nullable"] in ("Unknown","NotNull","Nullable") and type(parameter["hasDefault"]) is bool,
+                        "invalid or ambiguous compiled parameter binding")
+                parameter_names.add(parameter["name"])
+            for key in ("request","response"):
+                refs=fn[key]
+                require(isinstance(refs,list) and all(identifier(ref) and ref in models for ref in refs) and len(set(refs))==len(refs),"invalid application model reference")
+                used.update(refs)
+            kind=fn["classification"]
+            binding=triggers[name]
+            trigger=binding["type"].casefold()
+            declared_triggers=[parameter for parameter in parameters if parameter["binding"] in trigger_bindings.values()]
+            require(len(declared_triggers)==1 and declared_triggers[0]["binding"]==trigger_bindings[trigger] and
+                    declared_triggers[0]["name"]==binding["name"],"compiled trigger parameter does not match actual named binding")
+            for parameter in parameters:
+                if parameter["binding"]=="from-body":
+                    model_id="mvc-web:"+parameter["type"]
+                    require(model_id in fn["request"] and models[model_id]["serializer"]=="mvc-web",
+                            "compiled FromBody type is missing its actual serializer model")
+            if trigger=="servicebustrigger":
+                require(kind=="queue" and fn["request"] and not fn["response"] and
+                        all(models[model_id]["serializer"]=="queue-shared" for model_id in fn["request"]),
+                        "queue payload/serializer contract missing")
+            elif trigger=="timertrigger":
+                require(kind=="timer" and not fn["request"] and not fn["response"],"timer contract mismatch")
+            else:
+                require(kind in ("application-json","document","oauth","mcp","health","operations-ui","shared-identity","manual-json","status-only"),"unknown HTTP classification")
+                # The current compiled routes bind their placeholders as actual
+                # ordinary method parameters. Reject unproven placeholder
+                # syntax or route-to-parameter mismatches, rather than infer.
+                route=binding["route"]
+                placeholders=re.findall(r"\{([^{}]+)\}",route)
+                implicit={parameter["name"].casefold() for parameter in parameters if parameter["binding"]=="implicit-host"}
+                require(route.count("{")==route.count("}")==len(placeholders) and
+                        all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",placeholder.split(":",1)[0].rstrip("?")) and
+                            placeholder.split(":",1)[0].rstrip("?").casefold() in implicit for placeholder in placeholders),
+                        "compiled HTTP route parameter does not match actual binding")
+                if kind=="application-json":
+                    require(fn["request"] or fn["response"],"typed application payload contract missing")
+            functions[name]=fn
+        outbound={}
+        for output in doc["outbound"]:
+            require(isinstance(output,dict) and set(output)=={"name","authority","semanticsVersion","model","queue","contentType","messageType","identityMapping","destinationPolicy","channel","envelope","representativeSha256"} and
+                    identifier(output["name"]) and output["name"] not in outbound and
+                    identifier(output["authority"]) and type(output["semanticsVersion"]) is int and 0<output["semanticsVersion"]<=2147483647 and
+                    identifier(output["model"]) and output["model"] in models and
+                    all(text_field(output[key]) for key in ("queue","contentType","messageType","identityMapping","destinationPolicy","channel")) and
+                    isinstance(output["envelope"],dict) and output["envelope"] and
+                    isinstance(output["representativeSha256"],str) and DIGESTS.fullmatch(output["representativeSha256"]),
+                    "missing or invalid outbound message compatibility contract")
+            require(models[output["model"]]["serializer"]=="queue-published","outbound model serializer not classified")
+            used.add(output["model"])
+            outbound[output["name"]]=output
+        require(set(functions)==set(triggers) and used==set(models),"incomplete compiled application or model coverage")
+        canonical={"schema":1,"functionSurfaceSha256":surface,"hostConfigurationSha256":host_digest,
+                   "functions":[functions[k] for k in sorted(functions)],"models":[models[k] for k in sorted(models)],
+                   "outbound":[outbound[k] for k in sorted(outbound)],"dependencies":[dependencies[k] for k in sorted(dependencies)]}
+        return hashlib.sha256(json.dumps(canonical,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")).hexdigest()
+    except CustodyError:
+        raise
+    except (ValueError,TypeError,KeyError,AttributeError,StopIteration,RecursionError,UnicodeError):
+        raise CustodyError("invalid application descriptor") from None
+
+def read_application_contract(path):
+    """Verify the actual compiled surface and generated build-time wire descriptor.
+
+    No application code or old package is executed in custody/rollback. Only
+    package bytes are inspected; original exact reviewed build/acceptance
+    provenance establishes the descriptor's generation.
+    """
+    try:
+        with ZipFile(path) as package:
+            metadata = package.getinfo("functions.metadata")
+            descriptor = package.getinfo(APPLICATION_DESCRIPTOR)
+            host = package.getinfo("host.json")
+            require(0 < metadata.file_size <= 8*1024*1024 and
+                    0 < host.file_size <= 8*1024*1024 and
+                    0 < descriptor.file_size <= 4*1024*1024,
+                    "application contract descriptor missing or outside release limit")
+            return canonical_contract(package.read(metadata), package.read(descriptor), package.read(host))
+    except CustodyError:
+        raise
+    except (BadZipFile, OSError, KeyError, ValueError, RuntimeError, NotImplementedError):
+        raise CustodyError("application contract descriptor missing or unreadable") from None
 
 
 def sha_file(path):
@@ -176,9 +377,19 @@ class PackageManifest:
     run: int
     attempt: int
     capturedUtc: str
+    applicationContractSchema: int | None = None
+    applicationContractSha256: str | None = None
 
     def validate(self):
-        require(type(self.schema) is int and self.schema==SCHEMA, "unknown release manifest schema")
+        require(type(self.schema) is int and self.schema in (LEGACY_SCHEMA,SCHEMA), "unknown release manifest schema")
+        if self.schema == LEGACY_SCHEMA:
+            require(self.applicationContractSchema is None and self.applicationContractSha256 is None,
+                    "legacy custody cannot assert an unverified application contract")
+        else:
+            require(type(self.applicationContractSchema) is int and
+                    self.applicationContractSchema == APPLICATION_CONTRACT_SCHEMA and
+                    isinstance(self.applicationContractSha256,str) and DIGESTS.fullmatch(self.applicationContractSha256),
+                    "unknown or missing application release contract")
         require(self.environment in ("test","prod"), "unknown release tier")
         require(isinstance(self.source,str) and SOURCES.fullmatch(self.source) and
                 isinstance(self.publisher,str) and SOURCES.fullmatch(self.publisher), "invalid release source or publisher")
@@ -209,7 +420,13 @@ class PackageManifest:
         return f"manifests/{self.source}/{self.run}-{self.attempt}.json"
 
     def serialized(self):
-        return (json.dumps(asdict(self.validate()),sort_keys=True,separators=(",",":"))+"\n").encode()
+        fields=asdict(self.validate())
+        if self.schema==LEGACY_SCHEMA:
+            # Preserve the historical exact canonical bytes, not a synthetic
+            # enrichment of a v1 package with unverified application evidence.
+            for name in APPLICATION_FIELDS:
+                fields.pop(name)
+        return (json.dumps(fields,sort_keys=True,separators=(",",":"))+"\n").encode()
 
     @classmethod
     def read(cls,content):
@@ -221,7 +438,13 @@ class PackageManifest:
                     require(key not in result,"duplicate release manifest field")
                     result[key]=value
                 return result
-            raw=json.loads(content,object_pairs_hook=unique)
+            raw=json.loads(content,object_pairs_hook=unique,parse_constant=_reject_application_constant)
+            require(isinstance(raw,dict) and type(raw.get("schema")) is int and raw["schema"] in (LEGACY_SCHEMA,SCHEMA),
+                    "unknown release manifest schema")
+            expected=set(cls.__dataclass_fields__)
+            if raw["schema"]==LEGACY_SCHEMA:
+                expected-=APPLICATION_FIELDS
+            require(set(raw)==expected,"release manifest fields do not match its schema")
             return cls(**raw).validate()
         except CustodyError:
             raise
@@ -231,6 +454,9 @@ class PackageManifest:
     def verify_file(self,path):
         require(inspect_package(path)==(self.sha256,self.bytes),"release ZIP differs from the verified manifest")
         verify_worker_identity(path,self)
+        if self.schema==SCHEMA:
+            require(read_application_contract(path)==self.applicationContractSha256,
+                    "release ZIP differs from its authenticated application contract")
         require(sha_file(Path(path))==self.sha256,"release ZIP changed during assembly metadata inspection")
 
 
@@ -243,7 +469,8 @@ def create_manifest(path,env,wire,configuration=CONFIGURATION_CONTRACT):
         manifest=PackageManifest(SCHEMA,stage,env["SourceRevisionId"].lower(),
                                env["REVIEWED_RELEASE_PUBLISHER_SHA"].lower(),env["APPSETTING_SERVICE_VERSION"],
                                wire,1,STORAGE_CONTRACT,OAUTH_CONTRACT,configuration,layout,sha,size,run,attempt,
-                               datetime.now(timezone.utc).isoformat()).validate()
+                               datetime.now(timezone.utc).isoformat(),APPLICATION_CONTRACT_SCHEMA,
+                               read_application_contract(path)).validate()
         verify_worker_identity(path,manifest)
         require(sha_file(Path(path))==manifest.sha256,"release ZIP changed during assembly metadata inspection")
         return manifest
@@ -251,12 +478,22 @@ def create_manifest(path,env,wire,configuration=CONFIGURATION_CONTRACT):
         raise CustodyError("missing exact release workflow coordinates") from None
 
 
+def application_compatible(current,target):
+    current.validate()
+    target.validate()
+    # Legacy custody remains inspectable but cannot prove current application
+    # or queue acceptance. Do not retroactively attach a descriptor to v1.
+    return (current.schema==target.schema==SCHEMA and
+            current.applicationContractSchema==target.applicationContractSchema==APPLICATION_CONTRACT_SCHEMA and
+            current.applicationContractSha256==target.applicationContractSha256)
+
+
 def compatible(current,target):
     current.validate()
     target.validate()
     # Neither this classification nor a manifest is a deployment grant. The
     # trusted GitHub workflow must independently prove both release receipts.
-    return (current.environment==target.environment and current.wire==target.wire and
+    return (application_compatible(current,target) and current.environment==target.environment and current.wire==target.wire and
             current.privatePersistence==target.privatePersistence and current.storageContract==target.storageContract and
             current.oauthContract==target.oauthContract and current.configurationContract==target.configurationContract and
             current.itemLayout==target.itemLayout)
@@ -400,8 +637,8 @@ class AzureCustody:
 def sanitized_receipt(manifest):
     """Public digest-only provenance; the ZIP and manifest stay in Azure."""
     manifest.validate()
-    return {
-        "schema": SCHEMA,
+    public = {
+        "schema": manifest.schema,
         "environment": manifest.environment,
         "source": manifest.source,
         "publisher": manifest.publisher,
@@ -417,6 +654,10 @@ def sanitized_receipt(manifest):
         "configurationContract": manifest.configurationContract,
         "itemLayout": manifest.itemLayout,
     }
+    if manifest.schema==SCHEMA:
+        public.update(applicationContractSchema=manifest.applicationContractSchema,
+                      applicationContractSha256=manifest.applicationContractSha256)
+    return public
 
 
 def write_receipt(manifest,env):
