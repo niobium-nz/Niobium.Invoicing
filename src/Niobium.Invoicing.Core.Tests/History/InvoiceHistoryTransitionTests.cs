@@ -1,4 +1,3 @@
-using Azure;
 using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.History;
 
@@ -107,14 +106,14 @@ public sealed class InvoiceHistoryTransitionTests
     [TestMethod]
     public async Task Failed_preparation_is_preserved_as_proposed_and_retry_retains_that_history()
     {
-        IssuanceScenario scenario = new() { FailCreate = true };
-        await Assert.ThrowsExactlyAsync<RequestFailedException>(() => scenario.RunAsync());
+        IssuanceScenario scenario = new() { FailCreateBeforeWrite = true };
+        await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() => scenario.RunAsync());
         InvoiceRevision failed = scenario.History.Committed(scenario.Stored!)[0];
         Assert.AreEqual(InvoiceChangeKind.PreparationFailed, failed.ReadChange().Kind);
         InvoiceRevisionSnapshot snapshot = scenario.History.Snapshot(failed);
         Assert.AreEqual(InvoicePreparationStage.Retryable, snapshot.Preparation);
         Assert.AreEqual(InvoiceLineEvidence.Proposed, snapshot.LineEvidence);
-        scenario.FailCreate = false;
+        scenario.FailCreateBeforeWrite = false;
         await scenario.RunAsync();
         IReadOnlyList<InvoiceRevision> committed = scenario.History.Committed(scenario.Stored!);
         Assert.IsTrue(committed.Any(entry => entry.ID == failed.ID));

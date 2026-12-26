@@ -1,4 +1,3 @@
-using Azure;
 using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.History;
 
@@ -51,7 +50,11 @@ public sealed class InvoiceHistoryReviewTests
         if (retryable)
         {
             scenario.FailCreate = true;
-            await Assert.ThrowsExactlyAsync<RequestFailedException>(() => scenario.RunAsync());
+            await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() => scenario.RunAsync());
+            Assert.AreEqual(InvoicePreparationStage.Preparing, scenario.Stored!.GetPreparationStage());
+            // Simulate historical retryable partial state created by the old
+            // storage behavior. Current uncertain replacement stays fenced.
+            await scenario.Domain().FailPreparationAsync(default);
             InvoiceRevisionSnapshot failure = scenario.History.Snapshot(scenario.History.Committed(scenario.Stored!)[0]);
             Assert.AreEqual(InvoiceLineEvidence.Proposed, failure.LineEvidence);
             Assert.AreEqual(2, failure.Lines.Count);

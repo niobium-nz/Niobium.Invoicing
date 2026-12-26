@@ -1,5 +1,3 @@
-using System.Net;
-using Azure;
 
 namespace Niobium.Invoicing.Authentication;
 
@@ -135,8 +133,7 @@ public sealed class BillerRegistrationDomain(IBillingProfiles profiles, IReposit
                     await homes.CreateAsync(desired, replaceIfExist: false, cancellationToken: cancellationToken);
                     return RegistrationStatus.Active;
                 }
-                catch (Exception error) when (error is RequestFailedException { Status: 409 }
-                    or HttpRequestException { StatusCode: HttpStatusCode.Conflict })
+                catch (RepositoryFailureException error) when (error is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict })
                 {
                     current = await ReadAsync();
                     if (current == null)
@@ -146,9 +143,10 @@ public sealed class BillerRegistrationDomain(IBillingProfiles profiles, IReposit
             return current.BillerId == account.UserId && current.ManagementGroupId == account.ApplicationId
                 ? RegistrationStatus.Active : RegistrationStatus.Conflict;
         }
-        catch (Exception error) when (error is RequestFailedException or HttpRequestException or IOException or TimeoutException
+        catch (Exception error) when (error is RepositoryFailureException or IOException or TimeoutException
             || (error is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             return RegistrationStatus.Unavailable;
         }
 

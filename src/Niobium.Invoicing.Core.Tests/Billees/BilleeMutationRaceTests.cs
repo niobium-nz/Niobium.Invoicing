@@ -1,5 +1,4 @@
 using System.Reflection;
-using Azure;
 using Moq;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Billees;
@@ -81,8 +80,8 @@ public sealed class BilleeMutationRaceTests
         Interruption interrupted, bool markerWasCommitted)
     {
         Fixture fixture = new(interrupted);
-        RequestFailedException failed = await Assert.ThrowsExactlyAsync<RequestFailedException>(() => fixture.DisableAsync());
-        Assert.AreEqual(503, failed.Status);
+        RepositoryFailureException failed = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() => fixture.DisableAsync());
+        Assert.AreEqual(RepositoryFailureKind.Unavailable, failed.Kind);
         Assert.AreEqual(Now, fixture.Profile.DisabledAt, "The public CAS must already have committed.");
         Assert.AreEqual(1, fixture.ProfileWrites);
         Assert.AreEqual(markerWasCommitted, fixture.Marker != null);
@@ -122,7 +121,7 @@ public sealed class BilleeMutationRaceTests
     public async Task Legacy_replacement_between_an_interruption_and_retry_requires_a_new_version_before_disabling()
     {
         Fixture fixture = new(Interruption.BeforeMarker);
-        _ = await Assert.ThrowsExactlyAsync<RequestFailedException>(() => fixture.DisableAsync());
+        _ = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() => fixture.DisableAsync());
         Assert.IsNull(fixture.Marker);
         // A legacy full-row writer is outside the service's profile protocol. Its new version is
         // independent and the caller never received an acknowledged private stop for the old one.
@@ -266,7 +265,7 @@ public sealed class BilleeMutationRaceTests
                 Assert.AreEqual(Biller, candidate.Biller);
                 Assert.AreEqual(BilleeId, candidate.ID);
                 if (candidate.ETag != Profile.ETag)
-                    throw new RequestFailedException(412, "Synthetic stale row ETag");
+                    throw new RepositoryFailureException(RepositoryFailureKind.StaleVersion, RepositoryWriteOutcome.NotCommitted);
                 Profile = Clone(candidate);
                 ProfileWrites++;
                 Profile.ETag = "profile-etag-" + ProfileWrites;
@@ -285,7 +284,7 @@ public sealed class BilleeMutationRaceTests
                 Assert.IsNull(expiry);
                 ThrowIfInterrupted(Interruption.BeforeMarker);
                 if (Marker != null)
-                    throw new RequestFailedException(409, "Synthetic marker already exists");
+                    throw new RepositoryFailureException(RepositoryFailureKind.AlreadyExists, RepositoryWriteOutcome.NotCommitted);
                 Marker = rows.Single();
                 MarkerWrites++;
                 ThrowIfInterrupted(Interruption.MarkerAcknowledgement);
@@ -301,7 +300,7 @@ public sealed class BilleeMutationRaceTests
             if (nextInterruption != point)
                 return;
             nextInterruption = Interruption.None;
-            throw new RequestFailedException(503, "Synthetic interruption");
+            throw new RepositoryFailureException(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.PossiblyCommitted);
         }
 
         private static Billee Clone(Billee row) => (Billee)ShallowClone.Invoke(row, null)!;

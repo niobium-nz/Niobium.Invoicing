@@ -5,7 +5,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Azure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Azure.Functions.Worker;
@@ -190,7 +189,7 @@ public sealed class InvoiceOperationsApi(IOptions<InvoiceIdentityOptions> identi
                 nextAction = report.NextAction.ToString()
             });
         }
-        catch (Exception error) when (error is RequestFailedException or HttpRequestException or IOException or TimeoutException or Niobium.ApplicationException)
+        catch (Exception error) when (error is RepositoryFailureException or HttpRequestException or IOException or TimeoutException or Niobium.ApplicationException)
         {
             // Installed Table error messages can embed row identifiers; never
             // let a diagnostic failure fall through to platform error logging.

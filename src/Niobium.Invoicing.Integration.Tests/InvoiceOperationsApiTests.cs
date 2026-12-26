@@ -167,7 +167,7 @@ public sealed class InvoiceOperationsApiTests
     {
         Mock<IInvoiceIncidentReader> reader = new(MockBehavior.Strict);
         reader.Setup(x => x.InspectAsync(It.IsAny<InvoiceIncidentTarget>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("Private synthetic storage key " + Biller));
+            .ThrowsAsync(new RepositoryFailureException(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.NotApplicable, new IOException("Private synthetic storage key " + Biller)));
         DefaultHttpContext context = Context(Operator(), JsonSerializer.Serialize(new
         {
             reference = $"123@{Biller:D}"

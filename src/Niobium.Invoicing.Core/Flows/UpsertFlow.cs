@@ -141,8 +141,6 @@ public class UpsertFlow(
         try
         {
             await itemRepo.ReplaceAsync(prepared, existing, request.InvoiceItems, cancellationToken);
-            InvoiceItem[] persisted = await itemRepo.ReadAsync(prepared, cancellationToken).ToArrayAsync(cancellationToken);
-            await domain.CompletePreparationAsync(persisted, cancellationToken);
         }
         catch (Exception failure) when (CanReleasePreparation(failure, scopedItems))
         {
@@ -158,17 +156,15 @@ public class UpsertFlow(
             }
             throw;
         }
+
+        // A failure reading back lines or completing the parent after a
+        // successful replacement is not evidence that line work did not commit.
+        InvoiceItem[] persisted = await itemRepo.ReadAsync(prepared, cancellationToken).ToArrayAsync(cancellationToken);
+        await domain.CompletePreparationAsync(persisted, cancellationToken);
     }
 
     private static bool CanReleasePreparation(Exception failure, bool scopedItems)
-    {
-        int? status = failure switch
-        {
-            Azure.RequestFailedException error => error.Status,
-            HttpRequestException error => (int?)error.StatusCode,
-            _ => null
-        };
-        return status is 400 or 404 or 413 or 422
-            || (!scopedItems && status is 409 or 412);
-    }
+        => failure is RepositoryFailureException { WriteOutcome: RepositoryWriteOutcome.NotCommitted } repository
+            && (repository.Kind is RepositoryFailureKind.Rejected or RepositoryFailureKind.Missing
+                || (!scopedItems && repository.Kind is RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict or RepositoryFailureKind.StaleVersion));
 }

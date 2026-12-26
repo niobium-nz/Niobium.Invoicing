@@ -199,8 +199,9 @@ public sealed partial class StorageFlowTests
         IRepository<InvoiceRevisionPart> repository = host.Services.GetRequiredService<IRepository<InvoiceRevisionPart>>();
         StorageKey key = revision.GetPartKey(0);
         InvoiceRevisionPart part = (await repository.RetrieveAsync(key.PartitionKey, key.RowKey))!;
-        RequestFailedException conflict = await Assert.ThrowsExactlyAsync<RequestFailedException>(() => repository.CreateAsync([part]));
-        Assert.AreEqual(409, conflict.Status);
+        RepositoryFailureException conflict = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() => repository.CreateAsync([part]));
+        Assert.AreEqual(RepositoryFailureKind.AlreadyExists, conflict.Kind);
+        Assert.AreEqual(RepositoryWriteOutcome.NotCommitted, conflict.WriteOutcome);
         TableClient table = tableService!.GetTableClient(prefix + nameof(InvoiceRevisionPart));
         TableEntity raw = (await table.GetEntityAsync<TableEntity>(key.PartitionKey, key.RowKey)).Value;
         Assert.AreEqual(invoice.Created, raw.GetDateTimeOffset(nameof(InvoiceRevisionPart.InvoiceCreated)));

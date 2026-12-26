@@ -236,7 +236,7 @@ public sealed partial class OAuthTransactionStorageTests
             busy.Setup(r => r.RetrieveAsync(family.PartitionKey, family.RowKey, null, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(before);
             busy.Setup(r => r.UpdateAsync(It.IsAny<IEnumerable<OAuthTransaction>>(), true, false, It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new RequestFailedException(412, "Synthetic conditional conflict"));
+                .ThrowsAsync(new RepositoryFailureException(RepositoryFailureKind.StaleVersion, RepositoryWriteOutcome.NotCommitted));
             OAuthClientRegistration[] clients = [Registration(ReconcileMain, digest, ReconcileRead)];
             OAuthAuthorizationCodeFlow first = new(new OAuthTransactionDomain(busy.Object, clock), ReconcileResource, clients, 10);
             var inventory = new OneFamily(family);
@@ -298,7 +298,7 @@ public sealed partial class OAuthTransactionStorageTests
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return await Task.FromException<StorageKey>(new RequestFailedException(403, "Synthetic denial"));
+            yield return await Task.FromException<StorageKey>(new RepositoryFailureException(RepositoryFailureKind.AccessDenied, RepositoryWriteOutcome.NotApplicable));
         }
     }
 

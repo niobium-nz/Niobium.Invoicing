@@ -314,6 +314,7 @@ def smoke(root, func, azurite, expected_commit):
         "InvoiceIdentityOptions__Applications__1": str(applications[1]),
         "IdentityServiceOptions__IDTokenIssuer": "invoicing-smoke-identity",
         "StorageTableOptions__FullyQualifiedDomainName": endpoints["Table"],
+        "StorageTableOptions__ReportSemanticFailures": "true",
         "IdentityServiceOptions__AccessTokenAudience": AUDIENCE,
         "IdentityServiceOptions__AccessTokenIssuer": ISSUER,
         "IdentityServiceOptions__AccessTokenSecret": signing_key,

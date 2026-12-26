@@ -124,7 +124,7 @@ public sealed partial class OAuthTransactionStorageTests
             null, It.IsAny<CancellationToken>()));
         profiles.Setup(p => p.GetAsync(account, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new BillingProfileResult(RegistrationStatus.Active, Example));
-        lookup.ThrowsAsync(new Azure.RequestFailedException(503, "synthetic"));
+        lookup.ThrowsAsync(new RepositoryFailureException(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.NotApplicable));
         Assert.AreEqual(RegistrationStatus.Unavailable, await domain.CheckAsync(account, default));
         lookup.ThrowsAsync(new TaskCanceledException());
         Assert.AreEqual(RegistrationStatus.Unavailable, await domain.CheckAsync(account, default));
@@ -136,9 +136,9 @@ public sealed partial class OAuthTransactionStorageTests
             .ReturnsAsync(new BillingProfileResult(RegistrationStatus.Missing));
         lookup.ReturnsAsync((BillerHome?)null);
         var create = homes.Setup(r => r.CreateAsync(It.IsAny<IEnumerable<BillerHome>>(), false, null, It.IsAny<CancellationToken>()));
-        create.ThrowsAsync(new HttpRequestException());
+        create.ThrowsAsync(new RepositoryFailureException(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.PossiblyCommitted));
         Assert.AreEqual(RegistrationStatus.Unavailable, await domain.RegisterAsync(account, Example, default));
-        create.ThrowsAsync(new Azure.RequestFailedException(409, "synthetic"));
+        create.ThrowsAsync(new RepositoryFailureException(RepositoryFailureKind.AlreadyExists, RepositoryWriteOutcome.NotCommitted));
         Assert.AreEqual(RegistrationStatus.Unavailable, await domain.RegisterAsync(account, Example, default));
         profiles.Verify(p => p.CreateAsync(It.IsAny<BillerAccount>(), It.IsAny<BillerRegistration>(),
             It.IsAny<CancellationToken>()), Times.Never);

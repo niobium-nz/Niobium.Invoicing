@@ -57,8 +57,19 @@ public sealed class InvoiceItemStore(IRepository<InvoiceItem> legacy, IRepositor
     private static async Task ReplaceRowsAsync<T>(IRepository<T> rows, IReadOnlyList<T> existing,
         IReadOnlyList<T> proposed, CancellationToken cancellationToken)
     {
-        if (existing.Count > 0)
+        bool deleted = existing.Count > 0;
+        if (deleted)
             await rows.DeleteAsync(existing, preconditionCheck: true, successIfNotExist: true, cancellationToken: cancellationToken);
-        await rows.CreateAsync(proposed, replaceIfExist: false, cancellationToken: cancellationToken);
+        try
+        {
+            await rows.CreateAsync(proposed, replaceIfExist: false, cancellationToken: cancellationToken);
+        }
+        catch (RepositoryFailureException failure) when (deleted && failure.WriteOutcome == RepositoryWriteOutcome.NotCommitted)
+        {
+            // The later create was definitively rejected, but the earlier
+            // independent delete has already completed. The entire replacement
+            // has potentially changed storage and must keep its preparation fence.
+            throw new RepositoryFailureException(failure.Kind, RepositoryWriteOutcome.PossiblyCommitted, failure);
+        }
     }
 }

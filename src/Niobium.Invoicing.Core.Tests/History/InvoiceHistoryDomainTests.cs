@@ -1,4 +1,3 @@
-using Azure;
 using Moq;
 using Niobium.Invoicing.History;
 
@@ -28,7 +27,7 @@ public sealed class InvoiceHistoryDomainTests
                     InvoiceRevisionPart[] result = values.ToArray();
                     foreach (InvoiceRevisionPart part in result)
                     {
-                        if (!StoredParts.TryAdd(part.ID, part)) throw new RequestFailedException(409, "Synthetic duplicate history part");
+                        if (!StoredParts.TryAdd(part.ID, part)) throw new RepositoryFailureException(RepositoryFailureKind.AlreadyExists, RepositoryWriteOutcome.NotCommitted);
                         if (LosePartResponse) throw new TimeoutException("Synthetic unknown history-part write");
                     }
                     return result;
@@ -37,7 +36,7 @@ public sealed class InvoiceHistoryDomainTests
                 .ReturnsAsync((IEnumerable<InvoiceRevision> values, bool _, DateTimeOffset? __, CancellationToken token) =>
                 {
                     token.ThrowIfCancellationRequested();
-                    if (StoredRevision != null) throw new RequestFailedException(409, "Synthetic duplicate revision");
+                    if (StoredRevision != null) throw new RepositoryFailureException(RepositoryFailureKind.AlreadyExists, RepositoryWriteOutcome.NotCommitted);
                     StoredRevision = InvoiceRevisionTests.Change(values.Single(), "ETag", "observed-revision-version");
                     RevisionCreates++;
                     if (LoseRevisionResponse) throw new TimeoutException("Synthetic unknown revision write");

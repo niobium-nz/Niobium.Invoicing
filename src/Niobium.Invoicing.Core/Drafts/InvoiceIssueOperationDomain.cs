@@ -1,5 +1,3 @@
-using System.Net;
-using Azure;
 using Niobium.Invoicing.Items;
 
 namespace Niobium.Invoicing.Drafts;
@@ -148,8 +146,7 @@ public sealed class InvoiceIssueOperationDomain(IRepository<InvoiceIssueOperatio
                 await operations.UpdateAsync([entry], preconditionCheck: true, mergeIfExists: false, cancellationToken: cancellationToken);
             }
         }
-        catch (Exception failure) when (failure is RequestFailedException { Status: 409 or 412 }
-            or HttpRequestException { StatusCode: HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed })
+        catch (RepositoryFailureException failure) when (failure is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict or RepositoryFailureKind.StaleVersion })
         {
             // A conditional writer can lose to a concurrent exact retry. Never trust a write-response copy.
         }

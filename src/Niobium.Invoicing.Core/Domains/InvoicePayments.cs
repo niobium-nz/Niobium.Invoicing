@@ -1,4 +1,3 @@
-using Azure;
 using Niobium.Invoicing.History;
 using Niobium.Invoicing.Payments;
 
@@ -156,7 +155,7 @@ public partial class InvoiceDomain
         {
             await paymentRepository.CreateAsync([proposed], replaceIfExist: false, cancellationToken: cancellationToken);
         }
-        catch (RequestFailedException failure) when (failure.Status == 409)
+        catch (RepositoryFailureException failure) when (failure is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict })
         {
             // A competing conditional create is resolved only by reading the
             // immutable operation. Unknown outcomes propagate for an exact retry.
@@ -175,7 +174,7 @@ public partial class InvoiceDomain
         {
             await paymentPostingRepository.CreateAsync([proposed], replaceIfExist: false, cancellationToken: cancellationToken);
         }
-        catch (RequestFailedException failure) when (failure.Status == 409) { }
+        catch (RepositoryFailureException failure) when (failure is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict }) { }
         StorageKey key = proposed.GetKey();
         InvoicePaymentPosting stored = await paymentPostingRepository.RetrieveAsync(key.PartitionKey, key.RowKey, cancellationToken: cancellationToken)
             ?? throw Conflict("Payment posting read-back is missing.");

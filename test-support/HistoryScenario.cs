@@ -1,4 +1,3 @@
-using Azure;
 using Moq;
 using Niobium.Invoicing.History;
 
@@ -91,7 +90,7 @@ internal sealed class HistoryScenario
         typeof(T).GetProperty("ETag")!.SetValue(saved, Guid.NewGuid().ToString("N"));
         typeof(T).GetProperty("Timestamp")!.SetValue(saved, DateTimeOffset.UtcNow);
         if (!store.TryAdd(key, saved))
-            throw new RequestFailedException(409, "Synthetic immutable history already exists");
+            throw new RepositoryFailureException(RepositoryFailureKind.AlreadyExists, RepositoryWriteOutcome.NotCommitted);
         return Copy(saved);
     }
 

@@ -1,4 +1,3 @@
-using Azure;
 using Moq;
 using Niobium.Invoicing.Core.Tests.Support;
 using Niobium.Invoicing.Drafts;
@@ -15,7 +14,7 @@ public sealed class InvoiceIssueOperationDomainTests
         InvoiceIssueOperation winner = f.Operation(f.Id - 1);
         f.MockCheckpointReads(winner);
         f.Operations.Setup(repository => repository.CreateAsync(It.IsAny<IEnumerable<InvoiceIssueOperation>>(),
-            false, null, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestFailedException(409, "Exact concurrent insert"));
+            false, null, It.IsAny<CancellationToken>())).ThrowsAsync(new RepositoryFailureException(RepositoryFailureKind.AlreadyExists, RepositoryWriteOutcome.NotCommitted));
         f.MockParent(winner.InvoiceId, null);
 
         InvoiceIssueDecision decision = await f.Domain.ReserveAsync(f.Intent, f.Id, f.Review, default);
@@ -50,7 +49,7 @@ public sealed class InvoiceIssueOperationDomainTests
                 Assert.AreEqual(f.Id - 1, next.InvoiceId);
                 Assert.AreEqual(1, next.Attempt);
                 Assert.AreEqual(reservation.ETag, next.ETag);
-            }).ThrowsAsync(new RequestFailedException(412, "A worker already advanced this slot"));
+            }).ThrowsAsync(new RepositoryFailureException(RepositoryFailureKind.StaleVersion, RepositoryWriteOutcome.NotCommitted));
 
         InvoiceIssueDecision result = await f.Domain.ResolveAsync(f.Intent, default);
         Assert.AreEqual(InvoiceIssueStep.Prepare, result.Step);
@@ -79,7 +78,7 @@ public sealed class InvoiceIssueOperationDomainTests
         InvoiceIssueOperation allocation = f.Operation(f.Id);
         f.MockCheckpointReads(f.Operation(f.Id - 1).MarkCompleted());
         f.Operations.Setup(repository => repository.UpdateAsync(It.IsAny<IEnumerable<InvoiceIssueOperation>>(),
-            true, false, It.IsAny<CancellationToken>())).ThrowsAsync(new RequestFailedException(412, "Stale completion"));
+            true, false, It.IsAny<CancellationToken>())).ThrowsAsync(new RepositoryFailureException(RepositoryFailureKind.StaleVersion, RepositoryWriteOutcome.NotCommitted));
 
         ApplicationException conflict = await Assert.ThrowsExactlyAsync<ApplicationException>(() =>
             f.Domain.AfterPreparationAsync(f.Intent, allocation, null, default));

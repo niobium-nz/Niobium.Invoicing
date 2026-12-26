@@ -1,5 +1,3 @@
-using System.Net;
-using Azure;
 using Microsoft.Extensions.Options;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Browsing;
@@ -50,7 +48,7 @@ public sealed class BilleeDirectoryFlow(IRepository<Billee> billees, IRepository
                 cancellationToken: cancellationToken);
         }
         catch (Exception error) when (cursor != null && (error is FormatException or ArgumentException
-            || error is RequestFailedException { Status: 400 } or HttpRequestException { StatusCode: HttpStatusCode.BadRequest }))
+            || error is RepositoryFailureException { Kind: RepositoryFailureKind.Rejected, WriteOutcome: RepositoryWriteOutcome.NotApplicable }))
         {
             throw Invalid();
         }

@@ -1,5 +1,3 @@
-using Azure;
-using System.Net;
 using Niobium.Invoicing.History;
 
 namespace Niobium.Invoicing.Domains;
@@ -285,11 +283,7 @@ public partial class InvoiceDomain
                 }
             }
         }
-        catch (RequestFailedException error) when (error.Status is 409 or 412)
-        {
-            throw Conflict("Invoice was changed by another request.");
-        }
-        catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed)
+        catch (RepositoryFailureException error) when (error is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict or RepositoryFailureKind.StaleVersion })
         {
             throw Conflict("Invoice was changed by another request.");
         }
