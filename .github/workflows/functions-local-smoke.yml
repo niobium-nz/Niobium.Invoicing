@@ -8,7 +8,7 @@ on:
         type: boolean
         default: true
   push:
-    branches: ['wip/inv-authoritative-profile-proof']
+    branches: ['wip/inv-operator-entitlement-proof']
   pull_request:
     branches: [main]
     paths:
@@ -31,7 +31,7 @@ jobs:
     name: Build and exercise the real loopback Functions host
     # No deployment environment, OIDC identity or repository secrets. A fork cannot
     # select this repository's manually triggered diagnostic.
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-authoritative-profile-proof') || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-operator-entitlement-proof') || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -170,7 +170,7 @@ jobs:
   # is deliberately not the main workflow and never deploys any service.
   local-regression:
     name: Full isolated cumulative operations and Identity regression
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-authoritative-profile-proof'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-operator-entitlement-proof'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -219,7 +219,7 @@ jobs:
 
   contracts-readback-proof:
     name: Verify actual official Contracts release using new readback code
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-authoritative-profile-proof'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-operator-entitlement-proof'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -253,7 +253,7 @@ jobs:
 
   exact-combined-package:
     name: Package combined candidate without deployment credentials
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-authoritative-profile-proof'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-operator-entitlement-proof'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -276,7 +276,7 @@ jobs:
 
   retained-recovery-report-proof:
     name: Read back the exact earlier synthetic TEST recovery receipt without Azure
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-authoritative-profile-proof'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-operator-entitlement-proof'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:

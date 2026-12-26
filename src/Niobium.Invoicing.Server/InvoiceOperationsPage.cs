@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Niobium.Channel.Identity;
 using Niobium.Platform.Identity;
+using Niobium.Invoicing.Operations;
 using OpenTelemetry;
 using ChannelOptions = Niobium.Channel.Identity.IdentityServiceOptions;
 using PlatformOptions = Niobium.Platform.Identity.IdentityServiceOptions;
@@ -93,20 +94,24 @@ public sealed class InvoiceOperationsPage(
 
     [Function(nameof(InvoiceOperationsPageHtml))]
     public IActionResult InvoiceOperationsPageHtml([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "operations")] HttpRequest request)
-        => Asset(request, "html", "text/html; charset=utf-8");
+        => Asset(request, "OperationsPage", "html", "text/html; charset=utf-8");
 
     [Function(nameof(InvoiceOperationsPageScript))]
     public IActionResult InvoiceOperationsPageScript([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "operations/page.js")] HttpRequest request)
-        => Asset(request, "js", "text/javascript; charset=utf-8");
+        => Asset(request, "OperationsPage", "js", "text/javascript; charset=utf-8");
 
     [Function(nameof(InvoiceOperationsPageStyle))]
     public IActionResult InvoiceOperationsPageStyle([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "operations/page.css")] HttpRequest request)
-        => Asset(request, "css", "text/css; charset=utf-8");
+        => Asset(request, "OperationsPage", "css", "text/css; charset=utf-8");
 
-    private static IActionResult Asset(HttpRequest request, string suffix, string contentType)
+    [Function(nameof(InvoiceEntitlementsPageHtml))]
+    public IActionResult InvoiceEntitlementsPageHtml([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "operations/entitlements")] HttpRequest request)
+        => Asset(request, "EntitlementsPage", "html", "text/html; charset=utf-8");
+
+    private static IActionResult Asset(HttpRequest request, string page, string suffix, string contentType)
     {
         Protect(request.HttpContext.Response);
-        using Stream asset = typeof(InvoiceOperationsPage).Assembly.GetManifestResourceStream($"Niobium.Invoicing.OperationsPage.{suffix}")
+        using Stream asset = typeof(InvoiceOperationsPage).Assembly.GetManifestResourceStream($"Niobium.Invoicing.{page}.{suffix}")
             ?? throw new InvalidOperationException("Missing packaged operations page.");
         using StreamReader reader = new(asset);
         return new ContentResult { Content = reader.ReadToEnd(), ContentType = contentType };
@@ -156,8 +161,17 @@ public sealed class InvoiceOperationsPage(
     }
 
     [Function(nameof(InvoiceOperationsPageSession))]
-    public async Task<IActionResult> InvoiceOperationsPageSession(
+    public Task<IActionResult> InvoiceOperationsPageSession(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "operations/session")] HttpRequest request, CancellationToken cancellationToken)
+        => SessionAsync(request, administerEntitlements: false, cancellationToken);
+
+    [Function(nameof(InvoiceEntitlementsPageSession))]
+    public Task<IActionResult> InvoiceEntitlementsPageSession(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "operations/entitlements/session")] HttpRequest request, CancellationToken cancellationToken)
+        => SessionAsync(request, administerEntitlements: true, cancellationToken);
+
+    private async Task<IActionResult> SessionAsync(HttpRequest request, bool administerEntitlements,
+        CancellationToken cancellationToken)
     {
         Protect(request.HttpContext.Response);
         OperationsLoginSettings? settings = Settings();
@@ -187,7 +201,16 @@ public sealed class InvoiceOperationsPage(
             // each subsequent operation. Do not return a token to an ordinary
             // biller or a different management group even when exchange succeeds.
             ClaimsPrincipal principal = await parser.ParseAsync(bearer, cancellationToken);
-            if (InvoiceOperationsAuthorization.Authorize(principal, invoiceIdentity.Value, out Guid group) != 200 || group != input.Application)
+            if (administerEntitlements)
+            {
+                // This is the same shared token exchange. The issued admin
+                // role only permits returning a session; every administration
+                // request subsequently verifies current stored authority.
+                if (InvoiceOperationsAuthorization.IdentifyApplicationActor(principal, invoiceIdentity.Value, out var actor) != 200
+                    || actor?.Application != input.Application || !principal.IsInRole(InvoiceOperationsRoles.Admin))
+                    return new StatusCodeResult(StatusCodes.Status403Forbidden);
+            }
+            else if (InvoiceOperationsAuthorization.Authorize(principal, invoiceIdentity.Value, out Guid group) != 200 || group != input.Application)
                 return new StatusCodeResult(StatusCodes.Status403Forbidden);
             return new JsonResult(new
             {
@@ -223,7 +246,7 @@ public sealed class InvoiceOperationsPage(
         error is HttpRequestException or IOException or JsonException or InvalidOperationException or TimeoutException ||
         error is OperationCanceledException && !cancellationToken.IsCancellationRequested;
 
-    private static async Task<T?> ReadInput<T>(HttpRequest request, CancellationToken cancellationToken) where T : class
+    internal static async Task<T?> ReadInput<T>(HttpRequest request, CancellationToken cancellationToken) where T : class
     {
         if (request.QueryString.HasValue || !request.HasJsonContentType() || request.ContentLength is > 1024)
             return null;
@@ -248,7 +271,7 @@ public sealed class InvoiceOperationsPage(
         }
     }
 
-    private static void Protect(HttpResponse response)
+    internal static void Protect(HttpResponse response)
     {
         InvoiceOperationsApi.NoStore(response);
         response.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";

@@ -14,6 +14,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
 using Niobium.Identity;
+using Niobium.Platform.Identity;
+using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Operations;
 using OpenTelemetry;
 
@@ -25,7 +27,7 @@ namespace Niobium.Invoicing.Server;
 /// </summary>
 public sealed class InvoiceOperationsEntitlementDescriptor : IEntitlementDescriptor
 {
-    public const string Role = "INVOICING.OPERATIONS.READ";
+    public const string Role = InvoiceOperationsRoles.Read;
     internal const string Resource = "invoicing-operations";
     internal const string Permission = "READ";
 
@@ -43,9 +45,9 @@ public sealed class InvoiceOperationsEntitlementDescriptor : IEntitlementDescrip
 
 internal static class InvoiceOperationsAuthorization
 {
-    internal static int Authorize(ClaimsPrincipal principal, InvoiceIdentityOptions configured, out Guid group)
+    internal static int IdentifyApplicationActor(ClaimsPrincipal principal, InvoiceIdentityOptions configured, out EntitlementProvisioningActor? current)
     {
-        group = Guid.Empty;
+        current = null;
         if (principal.Identity?.IsAuthenticated != true)
             return StatusCodes.Status401Unauthorized;
         Claim[] subjects = principal.FindAll(ClaimTypes.Sid).Take(2).ToArray();
@@ -56,6 +58,20 @@ internal static class InvoiceOperationsAuthorization
             resources.Length != 1 || String.IsNullOrWhiteSpace(configured.ExchangeResource) ||
             resources[0].Value != configured.ExchangeResource || !configured.IsValid() || !configured.Applications.Contains(tenant))
             return StatusCodes.Status403Forbidden;
+
+        current = new(tenant, actor);
+        return StatusCodes.Status200OK;
+    }
+
+    internal static int Authorize(ClaimsPrincipal principal, InvoiceIdentityOptions configured, out Guid group)
+    {
+        group = Guid.Empty;
+        int authentication = IdentifyApplicationActor(principal, configured, out EntitlementProvisioningActor? current);
+        if (authentication != StatusCodes.Status200OK)
+            return authentication;
+        if (current == null)
+            return StatusCodes.Status403Forbidden;
+        Guid tenant = current.Application;
 
         Claim[] grants = principal.FindAll(InvoiceOperationsEntitlementDescriptor.ClaimType(tenant)).Take(2).ToArray();
         if (!principal.IsInRole(InvoiceOperationsEntitlementDescriptor.Role) || grants.Length != 1 ||
@@ -86,6 +102,10 @@ public static class InvoiceOperationsComposition
             client.MaxResponseContentBufferSize = 65536;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
         services.TryAddEnumerable(ServiceDescriptor.Transient<IEntitlementDescriptor, InvoiceOperationsEntitlementDescriptor>());
+        services.AddTransient<IEntitlementProvisioningPolicy>(provider => new InvoiceOperationsRolePolicy(
+            provider.GetRequiredService<ICurrentActorStoredRoleMembership>(), provider.GetRequiredService<IRepository<BillerHome>>(),
+            provider.GetRequiredService<IBillingProfiles>(), provider.GetRequiredService<IOptions<InvoiceIdentityOptions>>().Value.Applications));
+        services.AddEntitlementProvisioning([InvoiceOperationsRoles.Read], [InvoiceOperationsRoles.Admin]);
         return services;
     }
 }

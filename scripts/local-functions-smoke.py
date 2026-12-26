@@ -27,6 +27,8 @@ HTTP_FUNCTIONS = (
     "DeploymentInfo", "GetHTMLInvoice", "NewInvoice", "DebugInvoice",
     "RegisterBiller", "InvoiceMcp", "InvoiceMcpProtectedResource", "InvoiceMcpOAuthAuthorizationServer", "Auth", "RSAS",
     "QueryOwnedBillees", "LookupOwnedBillee", "QueryOwnedInvoices", "LookupOwnedInvoice",
+    "InvoiceEntitlementsPageHtml", "ReadInvoiceOperatorEntitlement", "ChangeInvoiceOperatorEntitlement",
+    "ReconcileInvoiceOperatorEntitlement",
 )
 termination_signal = None
 
@@ -206,6 +208,16 @@ def verify_http(port, signing_key):
         headers, _ = expect_status(f"Disabled OAuth discovery at {path}", 404, request(port, "GET", path))
         if headers.get("cache-control") != "no-store":
             raise RuntimeError("Disabled OAuth metadata must return a non-cacheable response from the handler.")
+
+    headers, body = expect_status("Operator access page contains no private state", 200,
+                                  request(port, "GET", "/operations/entitlements"))
+    if b"Operator access" not in body or headers.get("cache-control") != "no-store":
+        raise RuntimeError("Operator access page did not render the protected static form.")
+    for action in ("read", "change", "reconcile"):
+        headers, _ = expect_status("Unauthenticated operator administration is denied", 401,
+                                   request(port, "POST", "/operations/entitlements/" + action, {}))
+        if headers.get("cache-control") != "no-store":
+            raise RuntimeError("Operator administration must not cache denials.")
 
     # Exercise actual Functions routes and shared application bearer parser, not
     # fabricated HttpContext. Invalid typed inputs must stop before storage.
