@@ -1,5 +1,3 @@
-using System.Net;
-using Azure;
 
 namespace Niobium.Invoicing.Authentication;
 
@@ -51,11 +49,7 @@ public sealed partial class OAuthTransactionDomain(IRepository<OAuthTransaction>
             _ = await repository.CreateAsync([admission], replaceIfExist: false, cancellationToken: cancellationToken);
             return true;
         }
-        catch (RequestFailedException error) when (error.Status == 409)
-        {
-            return false;
-        }
-        catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.Conflict)
+        catch (RepositoryFailureException error) when (error is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict })
         {
             return false;
         }
@@ -240,11 +234,7 @@ public sealed partial class OAuthTransactionDomain(IRepository<OAuthTransaction>
             _ = await repository.UpdateAsync([entity], preconditionCheck: true, mergeIfExists: false, cancellationToken: cancellationToken);
             return true;
         }
-        catch (RequestFailedException error) when (error.Status is 404 or 409 or 412)
-        {
-            return false;
-        }
-        catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict or HttpStatusCode.PreconditionFailed)
+        catch (RepositoryFailureException error) when (error is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.Missing or RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict or RepositoryFailureKind.StaleVersion })
         {
             return false;
         }

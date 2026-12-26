@@ -1,4 +1,3 @@
-using Azure;
 using FluentAssertions;
 using Moq;
 using Niobium.Invoicing.Core.Tests.Support;
@@ -150,9 +149,7 @@ public class InvoiceReplayTests
     }
 
     [TestMethod]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task Definite_item_failure_blocks_notification_and_exact_retry_recovers(bool delete)
+    public async Task Definite_item_delete_rejection_before_any_line_write_allows_exact_retry()
     {
         IssuanceScenario scenario = new();
         await scenario.RunAsync();
@@ -161,19 +158,60 @@ public class InvoiceReplayTests
         InvoiceItem extra = IssuanceScenario.Copy(scenario.Request.InvoiceItems[0]);
         extra.ID = 2;
         scenario.Request.InvoiceItems.Add(extra);
-        scenario.FailDelete = delete;
-        scenario.FailCreate = !delete;
+        scenario.FailDelete = true;
         Func<Task> action = () => scenario.RunAsync();
-        await action.Should().ThrowAsync<RequestFailedException>();
+        (await action.Should().ThrowAsync<RepositoryFailureException>()).Which.WriteOutcome.Should().Be(RepositoryWriteOutcome.NotCommitted);
         scenario.Stored!.GetPreparationStage().Should().Be(InvoicePreparationStage.Retryable);
         scenario.Stored.Token.Should().BeNull();
         scenario.Messages.Should().BeEmpty();
-        scenario.FailDelete = scenario.FailCreate = false;
+        scenario.FailDelete = false;
         await scenario.RunAsync();
         scenario.Items.Should().HaveCount(2);
         scenario.Stored!.GrandTotalCents.Should().Be(46000);
         scenario.Stored.GetPreparationStage().Should().Be(InvoicePreparationStage.Frozen);
         scenario.Messages.Should().HaveCount(1);
+    }
+
+    [TestMethod]
+    public async Task Definite_create_rejection_of_new_empty_invoice_allows_exact_retry()
+    {
+        IssuanceScenario scenario = new() { FailCreateBeforeWrite = true };
+        scenario.Request.NotifyBillee = true;
+        Func<Task> action = () => scenario.RunAsync();
+        (await action.Should().ThrowAsync<RepositoryFailureException>()).Which.WriteOutcome.Should().Be(RepositoryWriteOutcome.NotCommitted);
+        scenario.Stored!.GetPreparationStage().Should().Be(InvoicePreparationStage.Retryable);
+        scenario.Items.Should().BeEmpty();
+        scenario.Messages.Should().BeEmpty();
+        scenario.FailCreateBeforeWrite = false;
+        await scenario.RunAsync();
+        scenario.Items.Should().HaveCount(1);
+        scenario.Stored.GetPreparationStage().Should().Be(InvoicePreparationStage.Frozen);
+        scenario.Messages.Should().HaveCount(1);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Prior_delete_or_partial_create_preserves_preparation_fence(bool failAfterCreate)
+    {
+        IssuanceScenario scenario = new();
+        await scenario.RunAsync();
+        scenario.Request.NotifyBillee = true;
+        scenario.Request.InvoiceItems[0].UnitPriceCents = 20000;
+        InvoiceItem extra = IssuanceScenario.Copy(scenario.Request.InvoiceItems[0]);
+        extra.ID = 2;
+        scenario.Request.InvoiceItems.Add(extra);
+        scenario.FailCreate = failAfterCreate;
+        scenario.FailCreateBeforeWrite = !failAfterCreate;
+        Func<Task> action = () => scenario.RunAsync();
+        (await action.Should().ThrowAsync<RepositoryFailureException>()).Which.WriteOutcome.Should().Be(RepositoryWriteOutcome.PossiblyCommitted);
+        scenario.Stored!.GetPreparationStage().Should().Be(InvoicePreparationStage.Preparing);
+        scenario.Stored.Token.Should().BeNull();
+        scenario.Messages.Should().BeEmpty();
+        scenario.FailCreate = scenario.FailCreateBeforeWrite = false;
+        Func<Task> retry = () => scenario.RunAsync();
+        (await retry.Should().ThrowAsync<ApplicationException>()).Which.ErrorCode.Should().Be(409);
+        scenario.Messages.Should().BeEmpty();
     }
 
     [TestMethod]
@@ -184,7 +222,7 @@ public class InvoiceReplayTests
             FailCreate = true
         };
         Func<Task> first = () => scenario.RunAsync();
-        await first.Should().ThrowAsync<RequestFailedException>();
+        await first.Should().ThrowAsync<RepositoryFailureException>();
         scenario.FailCreate = false;
         scenario.Request.InvoiceItems[0].Subject = "Different content";
         Func<Task> retry = () => scenario.RunAsync();
@@ -196,9 +234,9 @@ public class InvoiceReplayTests
     {
         IssuanceScenario scenario = new();
         scenario.ItemRepo.Setup(r => r.CreateAsync(It.IsAny<IEnumerable<InvoiceItem>>(), false, null, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new TimeoutException("Synthetic unknown storage outcome"));
+            .ThrowsAsync(new RepositoryFailureException(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.PossiblyCommitted));
         Func<Task> first = () => scenario.RunAsync();
-        await first.Should().ThrowAsync<TimeoutException>();
+        (await first.Should().ThrowAsync<RepositoryFailureException>()).Which.WriteOutcome.Should().Be(RepositoryWriteOutcome.PossiblyCommitted);
         scenario.Stored!.GetPreparationStage().Should().Be(InvoicePreparationStage.Preparing);
         Func<Task> retry = () => scenario.RunAsync();
         (await retry.Should().ThrowAsync<ApplicationException>()).Which.ErrorCode.Should().Be(409);

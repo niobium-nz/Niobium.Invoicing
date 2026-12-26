@@ -11,6 +11,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Niobium.Invoicing.Integration.Tests" />
     <ProjectReference Include="../Niobium.Invoicing.Core/Niobium.Invoicing.Core.csproj" />
+    <PackageReference Include="Niobium.Database.StorageTable" Version="5.0.160" />
     <PackageReference Include="Azure.Data.Tables" Version="12.12.0" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
   </ItemGroup>

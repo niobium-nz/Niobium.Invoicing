@@ -1,4 +1,3 @@
-using Azure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -70,6 +69,7 @@ internal sealed class IssuanceScenario
     {
         get; set;
     }
+    internal bool FailCreateBeforeWrite { get; set; }
     internal bool FailInvoiceWrite
     {
         get; set;
@@ -130,7 +130,7 @@ internal sealed class IssuanceScenario
                 Seen(token);
                 if (FailInvoiceWrite || (Stored != null && !replace))
                 {
-                    throw new RequestFailedException(409, "Synthetic create conflict");
+                    throw new RepositoryFailureException(RepositoryFailureKind.AlreadyExists, RepositoryWriteOutcome.NotCommitted);
                 }
                 return Persist(values.Single());
             });
@@ -142,7 +142,7 @@ internal sealed class IssuanceScenario
                 Invoice input = values.Single();
                 if (FailInvoiceWrite || Stored == null || input.ETag != Stored.ETag)
                 {
-                    throw new RequestFailedException(412, "Synthetic stale ETag");
+                    throw new RepositoryFailureException(RepositoryFailureKind.StaleVersion, RepositoryWriteOutcome.NotCommitted);
                 }
                 return Persist(input);
             });
@@ -154,7 +154,7 @@ internal sealed class IssuanceScenario
                 Seen(token);
                 if (FailDelete)
                 {
-                    throw new RequestFailedException(400, "Synthetic item deletion rejection");
+                    throw new RepositoryFailureException(RepositoryFailureKind.Rejected, RepositoryWriteOutcome.NotCommitted);
                 }
                 ItemWrites++;
                 foreach (InvoiceItem item in values)
@@ -167,18 +167,23 @@ internal sealed class IssuanceScenario
             .ReturnsAsync((IEnumerable<InvoiceItem> values, bool replace, DateTimeOffset? _, CancellationToken token) =>
             {
                 Seen(token);
+                if (FailCreateBeforeWrite)
+                    throw new RepositoryFailureException(RepositoryFailureKind.Rejected, RepositoryWriteOutcome.NotCommitted);
                 ItemWrites++;
+                bool anyCreated = false;
                 foreach (InvoiceItem item in values)
                 {
                     if (!replace && Items.Any(i => i.ID == item.ID))
                     {
-                        throw new RequestFailedException(409, "Synthetic duplicate item");
+                        throw new RepositoryFailureException(RepositoryFailureKind.AlreadyExists,
+                            anyCreated ? RepositoryWriteOutcome.PossiblyCommitted : RepositoryWriteOutcome.NotCommitted);
                     }
                     Items.RemoveAll(i => i.ID == item.ID);
                     Items.Add(Copy(item));
+                    anyCreated = true;
                     if (FailCreate)
                     {
-                        throw new RequestFailedException(400, "Synthetic partial item creation rejection");
+                        throw new RepositoryFailureException(RepositoryFailureKind.Rejected, RepositoryWriteOutcome.PossiblyCommitted);
                     }
                 }
                 return values;

@@ -255,9 +255,9 @@ public sealed partial class StorageFlowTests
 
         await RunWithScopedPilot("test", async () =>
         {
-            RequestFailedException collision = await Assert.ThrowsAsync<RequestFailedException>(() =>
+            RepositoryFailureException collision = await Assert.ThrowsAsync<RepositoryFailureException>(() =>
                 upsert.RunAsync(request, null, default));
-            Assert.AreEqual(409, collision.Status);
+            Assert.IsTrue(collision.Kind is RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict);
         });
 
         Invoice parent = (await services.GetRequiredService<IRepository<Invoice>>().RetrieveAsync(

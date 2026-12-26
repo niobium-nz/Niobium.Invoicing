@@ -227,6 +227,8 @@ internal static class Program
 
     internal sealed class ScopedFactory(TableServiceClient service) : IAzureTableClientFactory
     {
+        public bool ReportSemanticFailures => true;
+
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table,
             string? partition=null,CancellationToken cancellationToken=default)
         {

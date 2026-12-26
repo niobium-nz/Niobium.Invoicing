@@ -26,6 +26,35 @@ public sealed class OAuthRefreshFamilyTableInventory : IOAuthRefreshFamilyInvent
     public async IAsyncEnumerable<StorageKey> GetActiveFamilyKeysAsync(DateTimeOffset cutoff,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        await using IAsyncEnumerator<StorageKey> rows = ReadKeysAsync(cutoff, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        while (true)
+        {
+            bool available;
+            try
+            {
+                available = await rows.MoveNextAsync();
+            }
+            catch (RequestFailedException failure)
+            {
+                // This is a direct, narrow, read-only storage adapter (not a
+                // generic repository mapper). Keep native provider details here.
+                throw new RepositoryFailureException(
+                    failure.Status is 401 or 403 ? RepositoryFailureKind.AccessDenied : RepositoryFailureKind.Unavailable,
+                    RepositoryWriteOutcome.NotApplicable, failure);
+            }
+            catch (Exception failure) when (failure is HttpRequestException or IOException or TimeoutException)
+            {
+                throw new RepositoryFailureException(RepositoryFailureKind.Unavailable,
+                    RepositoryWriteOutcome.NotApplicable, failure);
+            }
+            if (!available) yield break;
+            yield return rows.Current;
+        }
+    }
+
+    private async IAsyncEnumerable<StorageKey> ReadKeysAsync(DateTimeOffset cutoff,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         for (int index = 0; index < 256; index++)
         {
             string shard = index.ToString("X2", CultureInfo.InvariantCulture);

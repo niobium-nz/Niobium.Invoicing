@@ -948,6 +948,10 @@ public sealed partial class OAuthTransactionStorageTests
 
     private sealed class Factory(TableServiceClient service) : IAzureTableClientFactory
     {
+        public bool ReportSemanticFailures => true;
+        // The isolated emulator factory constructs the SDK client with zero retries.
+        public bool GuaranteesSingleAttemptWrites => true;
+
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table,
             string? partition = null, CancellationToken cancellationToken = default) => Task.FromResult(service);
     }

@@ -1,7 +1,5 @@
-using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using Azure;
 
 namespace Niobium.Invoicing.Authentication;
 
@@ -71,17 +69,14 @@ public sealed partial class OAuthTransactionDomain
                 _ = await repository.CreateAsync([row], replaceIfExist: false, cancellationToken: cancellationToken);
                 return CimdReplayResult.Consumed;
             }
-            catch (RequestFailedException error) when (error.Status == 409)
-            {
-                return CimdReplayResult.Repeated;
-            }
-            catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.Conflict)
+            catch (RepositoryFailureException error) when (error is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict })
             {
                 return CimdReplayResult.Repeated;
             }
         }
-        catch (Exception error) when (error is RequestFailedException or HttpRequestException or IOException or TimeoutException or InvalidDataException)
+        catch (Exception error) when (error is RepositoryFailureException or IOException or TimeoutException or InvalidDataException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // No retry that could accept an uncertain duplicate after a
             // committed write. Client must mint a new assertion for retry.
             return CimdReplayResult.Unavailable;

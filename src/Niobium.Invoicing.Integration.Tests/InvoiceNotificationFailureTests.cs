@@ -164,9 +164,10 @@ public sealed partial class StorageFlowTests
         await ReceiveFailure(failures, failure);
 
         NotificationDeliveryEvent delivered = Receipt(request, NotificationDeliveryKind.Delivered, "delivered", at.AddSeconds(2));
-        RequestFailedException conflict = await Assert.ThrowsExactlyAsync<RequestFailedException>(() =>
+        RepositoryFailureException conflict = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(() =>
             stale.RecordAsync(delivered, request.BillerID, request.InvoiceID, default));
-        Assert.AreEqual(412, conflict.Status);
+        Assert.AreEqual(RepositoryFailureKind.StaleVersion, conflict.Kind);
+        Assert.AreEqual(RepositoryWriteOutcome.NotCommitted, conflict.WriteOutcome);
         await Receive(receipts, delivered);
         InvoiceLifecycleStatus status = await host.Services.GetRequiredService<InvoiceLifecycleFlow>()
             .GetAsync(request.BillerID, request.InvoiceID, request.Tenant);

@@ -1,5 +1,3 @@
-using System.Net;
-using Azure;
 
 namespace Niobium.Invoicing.Billees;
 
@@ -93,8 +91,7 @@ public sealed class BilleeDisablementStore(IRepository<BilleeDisablement> marker
         {
             await markers.CreateAsync([proposed], replaceIfExist: false, cancellationToken: cancellationToken);
         }
-        catch (Exception conflict) when (conflict is RequestFailedException { Status: 409 }
-            or HttpRequestException { StatusCode: HttpStatusCode.Conflict })
+        catch (RepositoryFailureException conflict) when (conflict is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict })
         {
             // Another concurrent disable wins permanently; return its actual durable receipt.
         }

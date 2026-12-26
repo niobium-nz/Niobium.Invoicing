@@ -78,8 +78,20 @@ public sealed partial class StorageFlowTests
             ["SERVICE_NAME"] = "Niobium.Invoicing.Integration.Tests"
         });
         builder.AddInvoicing();
-        builder.Services.Replace(ServiceDescriptor.Singleton<IAzureTableClientFactory>(new LocalFactory(
-            new PrefixedTableService(uri, new TableSharedKeyCredential("devstoreaccount1", EmulatorKey), options))));
+        TableServiceClient scopedClient = new PrefixedTableService(uri, new TableSharedKeyCredential("devstoreaccount1", EmulatorKey), options);
+        builder.Services.Replace(ServiceDescriptor.Singleton<IAzureTableClientFactory>(new LocalFactory(scopedClient)));
+        // Historical binaries retained their native failure contract. Execute
+        // their copied prior-version domain with a separate legacy adapter,
+        // while the actual current service and its tests use semantic failures.
+        LocalFactory legacyFactory = new(scopedClient, semantic: false);
+        RegisterLegacy<Legacy.Invoice>();
+        RegisterLegacy<LegacyLifecycleV1.Invoice>();
+        RegisterLegacy<LegacyLifecycleV2.Invoice>();
+        RegisterLegacy<LegacyLifecycleV2.History.InvoiceRevision>();
+        RegisterLegacy<LegacyLifecycleV2.History.InvoiceRevisionPart>();
+        void RegisterLegacy<T>() where T : class, new()
+            => builder.Services.AddTransient<IRepository<T>>(_ =>
+                new CloudTableRepository<T>(legacyFactory, Microsoft.Extensions.Logging.Abstractions.NullLogger<CloudTableRepository<T>>.Instance));
         Mock<IProfileService<Biller>> profile = new(MockBehavior.Strict);
         profile.Setup(p => p.RetrieveAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Guid tenant, Guid biller, bool _, CancellationToken cancellation) =>
@@ -134,8 +146,9 @@ public sealed partial class StorageFlowTests
         Invoice after = (await repo.RetrieveAsync(Invoice.BuildPartitionKey(request.BillerID), Invoice.BuildRowKey(request.InvoiceID)))!;
         Assert.AreEqual(23000, after.GrandTotalCents);
         Assert.AreNotEqual(before.ETag, after.ETag);
-        RequestFailedException conflict = await Assert.ThrowsAsync<RequestFailedException>(() => repo.UpdateAsync([before]));
-        Assert.AreEqual(412, conflict.Status);
+        RepositoryFailureException conflict = await Assert.ThrowsAsync<RepositoryFailureException>(() => repo.UpdateAsync([before]));
+        Assert.AreEqual(RepositoryFailureKind.StaleVersion, conflict.Kind);
+        Assert.AreEqual(RepositoryWriteOutcome.NotCommitted, conflict.WriteOutcome);
     }
 
     [TestMethod]
@@ -412,8 +425,12 @@ public sealed partial class StorageFlowTests
         };
     }
 
-    private sealed class LocalFactory(TableServiceClient client) : IAzureTableClientFactory
+    private sealed class LocalFactory(TableServiceClient client, bool semantic = true) : IAzureTableClientFactory
     {
+        public bool ReportSemanticFailures => semantic;
+        // The test constructs both clients with SDK MaxRetries=0 above.
+        public bool GuaranteesSingleAttemptWrites => semantic;
+
         public Task<TableServiceClient> CreateClientAsync(IEnumerable<DatabasePermissions> permissions, string table, string? partition = null, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();

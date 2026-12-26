@@ -1,5 +1,3 @@
-using System.Net;
-using Azure;
 
 namespace Niobium.Invoicing.Billees;
 
@@ -32,7 +30,7 @@ internal sealed class BilleeDirectoryDomain(IRepository<Billee> billees, BilleeD
         {
             await billees.CreateAsync([proposed], replaceIfExist: false, cancellationToken: cancellationToken);
         }
-        catch (Exception error) when (error is RequestFailedException { Status: 409 } or HttpRequestException { StatusCode: HttpStatusCode.Conflict })
+        catch (RepositoryFailureException error) when (error is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict })
         {
             // Create-only, never upsert: distinguish an exact retry from an unrelated or legacy row.
         }
@@ -116,8 +114,7 @@ internal sealed class BilleeDirectoryDomain(IRepository<Billee> billees, BilleeD
             await billees.UpdateAsync([row], preconditionCheck: true, mergeIfExists: false, cancellationToken: cancellationToken);
             return true;
         }
-        catch (Exception error) when (error is RequestFailedException { Status: 404 or 409 or 412 }
-            or HttpRequestException { StatusCode: HttpStatusCode.Conflict or HttpStatusCode.NotFound or HttpStatusCode.PreconditionFailed })
+        catch (RepositoryFailureException error) when (error is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.Missing or RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict or RepositoryFailureKind.StaleVersion })
         {
             return false;
         }

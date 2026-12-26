@@ -33,9 +33,10 @@ public sealed partial class StorageFlowTests
         Assert.IsFalse(raw.ContainsKey(nameof(InvoicePayment.ID)));
 
         InvoicePayment conflicting = InvoicePayment.Capture(invoice, entry with { AmountCents = 1 });
-        RequestFailedException duplicate = await Assert.ThrowsExactlyAsync<RequestFailedException>(
+        RepositoryFailureException duplicate = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(
             () => repository.CreateAsync([conflicting], replaceIfExist: false));
-        Assert.AreEqual(409, duplicate.Status);
+        Assert.AreEqual(RepositoryFailureKind.AlreadyExists, duplicate.Kind);
+        Assert.AreEqual(RepositoryWriteOutcome.NotCommitted, duplicate.WriteOutcome);
         InvoicePayment unchanged = (await repository.RetrieveAsync(key.PartitionKey, key.RowKey))!;
         Assert.AreEqual(stored.ETag, unchanged.ETag);
         Assert.AreEqual(entry, unchanged.Read());

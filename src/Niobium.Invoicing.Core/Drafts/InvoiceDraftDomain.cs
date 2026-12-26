@@ -1,6 +1,4 @@
-using Azure;
 using Niobium.Invoicing.Billees;
-using System.Net;
 
 namespace Niobium.Invoicing.Drafts;
 
@@ -42,8 +40,7 @@ public sealed class InvoiceDraftDomain(Lazy<IRepository<InvoiceDraft>> repositor
             await SaveAsync([proposed], cancellationToken: cancellationToken);
             return proposed.Read();
         }
-        catch (Exception conflict) when (conflict is RequestFailedException { Status: 409 }
-            or HttpRequestException { StatusCode: HttpStatusCode.Conflict })
+        catch (RepositoryFailureException conflict) when (conflict is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict })
         {
             // A concurrent creation can win the same draft ID.
             await ReloadAsync(cancellationToken);

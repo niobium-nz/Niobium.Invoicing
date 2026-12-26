@@ -1,4 +1,3 @@
-using Azure;
 using Moq;
 using Niobium.Invoicing.Billees;
 
@@ -30,12 +29,12 @@ public sealed class BilleeDisablementTests
         Mock<IRepository<BilleeDisablement>> repository = new(MockBehavior.Strict);
         StorageKey key = BilleeDisablement.Key(marker.Biller, marker.BilleeId);
         repository.Setup(r => r.RetrieveAsync(key.PartitionKey, key.RowKey, null, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new RequestFailedException(503, "Synthetic storage outage"));
+            .ThrowsAsync(new RepositoryFailureException(RepositoryFailureKind.Unavailable, RepositoryWriteOutcome.NotApplicable));
 
         BilleeDisablementStore store = new(repository.Object);
-        RequestFailedException failed = await Assert.ThrowsExactlyAsync<RequestFailedException>(
+        RepositoryFailureException failed = await Assert.ThrowsExactlyAsync<RepositoryFailureException>(
             () => store.RequireNewUseAsync(marker.Biller, marker.BilleeId, null, default));
-        Assert.AreEqual(503, failed.Status);
+        Assert.AreEqual(RepositoryFailureKind.Unavailable, failed.Kind);
     }
 
     private static BilleeDisablement NewMarker()

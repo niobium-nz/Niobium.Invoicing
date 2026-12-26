@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Azure;
 
 namespace Niobium.Invoicing.Authentication;
 
@@ -162,21 +161,20 @@ public sealed partial class OAuthTransactionDomain
             failed++;
             failure = OAuthReconciliationFailure.Interrupted;
         }
+        catch (RepositoryFailureException error) when (error.Kind == RepositoryFailureKind.Cancelled && cancellationToken.IsCancellationRequested)
+        {
+            failed++;
+            failure = OAuthReconciliationFailure.Interrupted;
+        }
         catch (InvalidDataException)
         {
             failed++;
             failure = OAuthReconciliationFailure.InvalidFamily;
         }
-        catch (Exception error) when (error is RequestFailedException or HttpRequestException or IOException or TimeoutException)
+        catch (Exception error) when (error is RepositoryFailureException or IOException or TimeoutException)
         {
             failed++;
-            var status = error switch
-            {
-                RequestFailedException azure => azure.Status,
-                HttpRequestException request => (int?)request.StatusCode,
-                _ => null,
-            };
-            failure = status is 401 or 403
+            failure = error is RepositoryFailureException { Kind: RepositoryFailureKind.AccessDenied }
                 ? OAuthReconciliationFailure.StoragePermissionDenied : OAuthReconciliationFailure.StorageUnavailable;
         }
 

@@ -1,4 +1,3 @@
-using Azure;
 using Niobium.Invoicing.Payments;
 
 namespace Niobium.Invoicing.Domains;
@@ -116,7 +115,7 @@ public partial class InvoiceDomain
             {
                 await paymentIndexRepository.CreateAsync([node], replaceIfExist: false, cancellationToken: cancellationToken);
             }
-            catch (RequestFailedException failure) when (failure.Status == 409) { }
+            catch (RepositoryFailureException failure) when (failure is { WriteOutcome: RepositoryWriteOutcome.NotCommitted, Kind: RepositoryFailureKind.AlreadyExists or RepositoryFailureKind.Conflict }) { }
             StorageKey key = node.GetKey();
             InvoicePaymentIndex stored = await paymentIndexRepository.RetrieveAsync(key.PartitionKey, key.RowKey, cancellationToken: cancellationToken)
                 ?? throw Conflict("Payment index read-back is missing.");
