@@ -1,86 +1,48 @@
-using System.Net;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
-using System.Text.Json;
-using Azure.Core;
-using Azure.Identity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Niobium.Invoicing.Authentication;
+using Niobium.Profile;
 
 namespace Niobium.Invoicing.Server;
 
-/// <summary>Retains HTTP outcomes lost by the SDK's cached read and unconditional merge helper.</summary>
-public sealed class BillingProfiles(HttpClient client, TokenCredential workload, Guid resource) : IBillingProfiles
+/// <summary>Maps the shared authoritative Profile capability to invoice registration's product rules.</summary>
+public sealed class BillingProfiles(IAuthoritativeProfileService<Biller> profiles) : IBillingProfiles
 {
     public async Task<BillingProfileResult> GetAsync(BillerAccount account, CancellationToken cancellationToken)
     {
-        try
-        {
-            using HttpResponseMessage response = await SendAsync(account, null, cancellationToken);
-            if (response.StatusCode == HttpStatusCode.NotFound
-                && response.Headers.TryGetValues("Niobium-Profile", out var markers)
-                && markers.SequenceEqual(["missing"], StringComparer.Ordinal))
-                return new(RegistrationStatus.Missing);
-            if (response.StatusCode != HttpStatusCode.OK)
-                return new(RegistrationStatus.Unavailable);
-
-            Biller? biller = await response.Content.ReadFromJsonAsync<Biller>(cancellationToken);
-            if (biller == null || biller.PartitionKey != account.ApplicationId || biller.RowKey != account.UserId)
-                return new(RegistrationStatus.Conflict);
-            BillerRegistration details = BillerRegistration.From(biller);
-            return details.Validate().Count == 0 ? new(RegistrationStatus.Active, details) : new(RegistrationStatus.Conflict);
-        }
-        catch (JsonException)
-        {
+        ProfileReadResult<Biller> result = await profiles.ReadAuthoritativeAsync(
+            account.ApplicationId, account.UserId, cancellationToken);
+        if (result.Outcome == ProfileOutcome.Missing)
+            return new(RegistrationStatus.Missing);
+        if (result.Outcome is ProfileOutcome.InvalidResponse or ProfileOutcome.Conflict)
             return new(RegistrationStatus.Conflict);
-        }
-        catch (Exception error) when (IsServiceFailure(error, cancellationToken))
-        {
+        if (result.Outcome != ProfileOutcome.Found)
             return new(RegistrationStatus.Unavailable);
-        }
+
+        Biller? biller = result.Profile;
+        // The shared transport already authenticates and binds authority and
+        // subject. The owning domain still validates product-specific identity
+        // and profile content rather than assuming every Found is eligible.
+        if (biller == null || biller.PartitionKey != account.ApplicationId || biller.RowKey != account.UserId)
+            return new(RegistrationStatus.Conflict);
+        BillerRegistration details = BillerRegistration.From(biller);
+        return details.Validate().Count == 0 ? new(RegistrationStatus.Active, details) : new(RegistrationStatus.Conflict);
     }
 
     public async Task<RegistrationStatus> CreateAsync(BillerAccount account, BillerRegistration details, CancellationToken cancellationToken)
     {
-        try
+        ProfileOutcome outcome = await profiles.CreateIfAbsentAsync(
+            account.ApplicationId, account.UserId, details, cancellationToken);
+        // Neither a transport failure nor an uncertain write is permission to
+        // overwrite. Registration retains its authoritative re-read and group
+        // reservation; a caller's exact retry re-reads the current profile.
+        return outcome switch
         {
-            using HttpResponseMessage response = await SendAsync(account, details, cancellationToken);
-            return response.StatusCode switch
-            {
-                HttpStatusCode.Created => RegistrationStatus.Created,
-                HttpStatusCode.PreconditionFailed => RegistrationStatus.Conflict,
-                _ => RegistrationStatus.Unavailable,
-            };
-        }
-        catch (Exception error) when (IsServiceFailure(error, cancellationToken))
-        {
-            return RegistrationStatus.Unavailable;
-        }
-    }
-
-    private static bool IsServiceFailure(Exception error, CancellationToken cancellationToken)
-        => error is HttpRequestException or IOException or AuthenticationFailedException or Azure.RequestFailedException
-            || (error is OperationCanceledException && !cancellationToken.IsCancellationRequested);
-
-    private async Task<HttpResponseMessage> SendAsync(BillerAccount account, BillerRegistration? details, CancellationToken cancellationToken)
-    {
-        if (resource == Guid.Empty || account.UserId == Guid.Empty || account.ApplicationId == Guid.Empty
-            || client.BaseAddress is not { Scheme: "https", AbsolutePath: "/", UserInfo: "", Query: "", Fragment: "" })
-            throw new InvalidOperationException("An authorized Profile resource and account are required.");
-
-        AccessToken token = await workload.GetTokenAsync(new TokenRequestContext([$"api://{resource:D}/.default"]), cancellationToken);
-        using HttpRequestMessage request = new(details == null ? HttpMethod.Get : HttpMethod.Put,
-            $"/profile/{account.ApplicationId:D}/{account.UserId:D}");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
-        request.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
-        if (details != null)
-        {
-            request.Headers.IfNoneMatch.Add(EntityTagHeaderValue.Any);
-            request.Content = JsonContent.Create(details, options: JsonSerializerOptions.Default);
-        }
-        return await client.SendAsync(request, cancellationToken);
+            ProfileOutcome.Created => RegistrationStatus.Created,
+            ProfileOutcome.Conflict => RegistrationStatus.Conflict,
+            _ => RegistrationStatus.Unavailable,
+        };
     }
 }
 
@@ -96,29 +58,30 @@ public static class BillerRegistrationComposition
         services.AddTransient<IBillerRegistration>(provider => new BillerRegistrationDomain(
             provider.GetRequiredService<IBillingProfiles>(), provider.GetRequiredService<IRepository<BillerHome>>(),
             provider.GetRequiredService<IOptions<InvoiceIdentityOptions>>().Value.Applications));
-        services.AddHttpClient("BillingProfiles", client =>
+        bool hasApplications = section.GetSection("Applications").GetChildren().Any();
+        // Reuse the host's existing assigned workload ID and Profile resource,
+        // not a second transport or additional manually maintained secret.
+        // Keep unconfigured local legacy callers on their existing behavior.
+        services.PostConfigure<ProfileOptions>(options =>
         {
-            client.BaseAddress = new Uri(configuration["ProfileOptions:ProfileServiceHost"]!);
-            client.Timeout = TimeSpan.FromSeconds(20);
-            client.MaxResponseContentBufferSize = 1024 * 1024;
-        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false, UseCookies = false, MaxResponseHeadersLength = 16,
-        }).RedactLoggedHeaders(["Authorization", "Cookie", "Set-Cookie"]);
-        // Resolve the cloud credential only for a configured application, never for local mocks.
-        services.AddSingleton<IBillingProfiles>(provider =>
-        {
-            if (section.GetSection("Applications").GetChildren().Any())
+            if (hasApplications && Guid.TryParse(configuration["AzureWebJobsStorage:clientId"], out Guid caller)
+                && caller != Guid.Empty)
             {
-                string? caller = configuration["AzureWebJobsStorage:clientId"];
-                string? resource = configuration["ProfileOptions:ProfileAppID"];
-                if (!Guid.TryParse(caller, out Guid clientId) || clientId == Guid.Empty
-                    || !Guid.TryParse(resource, out Guid api) || api == Guid.Empty)
-                    throw new InvalidOperationException("The Profile API resource and workload client ID are required.");
-                var credential = new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId.ToString("D")));
-                return new BillingProfiles(provider.GetRequiredService<IHttpClientFactory>().CreateClient("BillingProfiles"), credential, api);
+                if (!String.IsNullOrWhiteSpace(options.WorkloadIdentityClientId)
+                    && (!Guid.TryParse(options.WorkloadIdentityClientId, out Guid selected) || selected != caller))
+                    throw new InvalidOperationException("Profile workload identity must match the existing assigned host identity.");
+                options.WorkloadIdentityClientId = caller.ToString("D");
+                options.AuthoritativeTimeout = TimeSpan.FromSeconds(20);
             }
-            return new DisabledProfiles();
+        });
+        services.AddTransient<IBillingProfiles>(provider =>
+        {
+            if (!hasApplications)
+                return new DisabledProfiles();
+            if (!Guid.TryParse(configuration["AzureWebJobsStorage:clientId"], out Guid clientId) || clientId == Guid.Empty
+                || !Guid.TryParse(configuration["ProfileOptions:ProfileAppID"], out Guid resource) || resource == Guid.Empty)
+                throw new InvalidOperationException("The Profile API resource and workload client ID are required.");
+            return new BillingProfiles(provider.GetRequiredService<IAuthoritativeProfileService<Biller>>());
         });
         return services;
     }

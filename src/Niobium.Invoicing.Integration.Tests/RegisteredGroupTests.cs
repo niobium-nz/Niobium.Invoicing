@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Azure.Messaging.ServiceBus;
 using Azure.Data.Tables;
@@ -12,6 +10,7 @@ using Moq;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Flows;
 using Niobium.Invoicing.Server;
+using Niobium.Profile;
 
 namespace Niobium.Invoicing.Integration.Tests;
 
@@ -22,13 +21,29 @@ public sealed partial class StorageFlowTests
     {
         using InvoiceIdentityExchangeTests.Fixture fixture = new(host!.Services.GetRequiredService<IAzureTableClientFactory>());
         fixture.Bindings.Applications = [fixture.App, fixture.OtherApp];
-        Guid resource = Guid.NewGuid();
         HashSet<Guid> permitted = [fixture.App, fixture.OtherApp];
-        using HttpClient http = new(new OAuthTransactionStorageTests.ProfileHandler(Respond))
-        {
-            BaseAddress = new Uri("https://identity.example.invalid/"),
-        };
-        BillingProfiles client = new(http, new OAuthTransactionStorageTests.Workload(resource), resource);
+        Mock<IAuthoritativeProfileService<Biller>> authority = new(MockBehavior.Strict);
+        authority.Setup(r => r.ReadAuthoritativeAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid app, Guid user, CancellationToken ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!permitted.Contains(app)) return new ProfileReadResult<Biller>(ProfileOutcome.AccessDenied);
+                return profiles.TryGetValue((app, user), out Biller? saved)
+                    ? new ProfileReadResult<Biller>(ProfileOutcome.Found, saved)
+                    : new ProfileReadResult<Biller>(ProfileOutcome.Missing);
+            });
+        authority.Setup(r => r.CreateIfAbsentAsync(It.IsAny<Guid>(), It.IsAny<Guid>(),
+                It.IsAny<BillerRegistration>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid app, Guid user, BillerRegistration details, CancellationToken ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!permitted.Contains(app)) return ProfileOutcome.AccessDenied;
+                Biller profile = JsonSerializer.Deserialize<Biller>(JsonSerializer.SerializeToUtf8Bytes(details))!;
+                profile.PartitionKey = app;
+                profile.RowKey = user;
+                return profiles.TryAdd((app,user), profile) ? ProfileOutcome.Created : ProfileOutcome.Conflict;
+            });
+        BillingProfiles client = new(authority.Object);
         BillerRegistrationDomain registrations = new(client, host!.Services.GetRequiredService<IRepository<BillerHome>>(),
             fixture.Bindings.Applications);
         fixture.Registration.Setup(r => r.CheckAsync(It.IsAny<BillerAccount>(), It.IsAny<CancellationToken>()))
@@ -92,31 +107,10 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(RegistrationStatus.Unavailable, await registrations.CheckAsync(first, default));
         Assert.AreEqual(RegistrationStatus.Active, await registrations.CheckAsync(second, default));
 
-        // Simulate only the remote Profile service. The real registration client, Table repository,
-        // signed assertion validation, token exchange, preview and issuance run against one fixture.
-        async Task<HttpResponseMessage> Respond(HttpRequestMessage request)
-        {
-            Assert.AreEqual("Bearer synthetic-workload", request.Headers.Authorization!.ToString());
-            string[] segments = request.RequestUri!.AbsolutePath.Split('/');
-            Assert.AreEqual("profile", segments[1]);
-            Guid app = Guid.Parse(segments[2]), user = Guid.Parse(segments[3]);
-            if (!permitted.Contains(app))
-                return new(HttpStatusCode.Forbidden);
-            if (request.Method == HttpMethod.Put)
-            {
-                Assert.AreEqual("*", request.Headers.IfNoneMatch.Single().Tag);
-                var profile = await request.Content!.ReadFromJsonAsync<Biller>();
-                Assert.IsNotNull(profile);
-                profile.PartitionKey = app;
-                profile.RowKey = user;
-                return new(profiles.TryAdd((app, user), profile) ? HttpStatusCode.Created : HttpStatusCode.PreconditionFailed);
-            }
-            if (profiles.TryGetValue((app, user), out Biller? saved))
-                return new(HttpStatusCode.OK) { Content = JsonContent.Create(saved) };
-            HttpResponseMessage missing = new(HttpStatusCode.NotFound);
-            missing.Headers.Add("Niobium-Profile", "missing");
-            return missing;
-        }
+        // The shared framework's signed authoritative transport has its own
+        // wire/authority/freshness tests. Here the fake shared authority exercises
+        // the real product adapter, Table repository, token exchange, preview and issuance.
+
     }
 
     [TestMethod]
