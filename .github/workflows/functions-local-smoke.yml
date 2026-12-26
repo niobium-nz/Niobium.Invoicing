@@ -20,7 +20,15 @@ jobs:
         run: |
           set -euo pipefail
           pkg="$RUNNER_TEMP/niobium.invoicing.contracts.2.0.133.nupkg"
-          curl --fail --silent --show-error --location --proto '=https' --retry 2 --max-time 60 -o "$pkg" https://api.nuget.org/v3-flatcontainer/niobium.invoicing.contracts/2.0.133/niobium.invoicing.contracts.2.0.133.nupkg
+          url=https://api.nuget.org/v3-flatcontainer/niobium.invoicing.contracts/2.0.133/niobium.invoicing.contracts.2.0.133.nupkg
+          for attempt in $(seq 1 12); do
+            code=$(curl --silent --show-error --location --proto '=https' --max-time 30 -w '%{http_code}' -o "$pkg" "$url") || exit 1
+            if [ "$code" = 200 ]; then break; fi
+            if [ "$code" != 404 ]; then echo "Official package read failed: HTTP $code"; exit 1; fi
+            if [ "$attempt" = 12 ]; then echo "Accepted release still not indexed after bounded wait"; exit 1; fi
+            echo "Awaiting official NuGet indexing ($attempt/12)"
+            sleep 30
+          done
           dotnet nuget verify --all "$pkg"
           python3 - "$pkg" <<'PY'
           import hashlib, sys, xml.etree.ElementTree as ET, zipfile
