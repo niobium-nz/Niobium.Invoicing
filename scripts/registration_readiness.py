@@ -207,18 +207,28 @@ def selected_subscription(env):
 def arm_site_and_store(service, stage, subscription):
     group = f"rg-niobium-{service}-{stage}"
     name = f"niobium{service}-func-{stage}"
-    site = azure("functionapp", "show", "--resource-group", group, "--name", name,
-                 "--query", "{id:id,hosts:hostNames}")
     site_id = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.Web/sites/{name}"
+    # The functionapp CLI command can project hostNames as null. The ARM
+    # Microsoft.Web/sites GET has the authoritative properties.hostNames array.
+    site = azure("resource", "show", "--ids", site_id, "--api-version", "2024-11-01",
+                 "--query", "{id:id,hosts:properties.hostNames}")
     current = ("test." if stage == "test" else "") + f"api.{service}.niobium.co.nz"
     opposite = ("test." if stage == "prod" else "") + f"api.{service}.niobium.co.nz"
-    if site["id"].lower() != site_id.lower() or current not in site["hosts"] or opposite in site["hosts"]:
+    if not isinstance(site, dict) or not isinstance(site.get("id"), str):
+        raise Unverified("unexpected ARM site identifier shape")
+    hosts = site.get("hosts")
+    if not isinstance(hosts, list) or not hosts or not all(isinstance(host, str) and host for host in hosts):
+        raise Unverified("unexpected ARM site hostname array shape")
+    normalized = {host.lower() for host in hosts}
+    if site["id"].lower() != site_id.lower() or current not in normalized or opposite in normalized:
         raise Unverified("wrong Azure Function resource or canonical hostname binding")
     account = f"niobium{service}std{stage}"
     storage = azure("storage", "account", "show", "--resource-group", group, "--name", account,
                     "--query", "{id:id,table:primaryEndpoints.table}")
     storage_id = f"/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.Storage/storageAccounts/{account}"
-    if storage["id"].lower() != storage_id.lower() or not endpoint(storage["table"], account+".table.core.windows.net"):
+    if not isinstance(storage, dict) or not isinstance(storage.get("id"), str):
+        raise Unverified("unexpected ARM storage account identifier shape")
+    if storage["id"].lower() != storage_id.lower() or not endpoint(storage.get("table"), account+".table.core.windows.net"):
         raise Unverified("wrong same-tier data storage account or Table endpoint")
 
 

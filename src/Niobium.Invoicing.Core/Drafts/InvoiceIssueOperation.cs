@@ -182,14 +182,21 @@ public sealed class InvoiceIssueOperation
 
     internal InvoiceIssueReceipt ReadReceipt()
     {
-        if (!Completed || String.IsNullOrEmpty(ReviewedQuote) || ReviewedQuote.Length > MaximumQuoteCharacters)
+        if (!Completed)
+            throw Conflict("A valid completed issuance receipt is required.");
+        return new(InvoiceId, ReadReviewedQuote());
+    }
+
+    internal InvoiceIssueQuote ReadReviewedQuote()
+    {
+        if (String.IsNullOrEmpty(ReviewedQuote) || ReviewedQuote.Length > MaximumQuoteCharacters)
             throw Conflict("A valid completed issuance receipt is required.");
         try
         {
             LegacyInvoicePersistence.IssueQuote? quote = JsonSerializer.Deserialize<LegacyInvoicePersistence.IssueQuote>(ReviewedQuote, Codec);
             return quote is { CustomerId: var billee } && billee != Guid.Empty && quote.CustomerName != null
                 && IsReviewRevision(quote.ReviewRevision)
-                ? new(InvoiceId, quote.ToQuote())
+                ? quote.ToQuote()
                 : throw Conflict("Stored issuance receipt is unavailable.");
         }
         catch (JsonException)
