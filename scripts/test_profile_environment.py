@@ -27,14 +27,17 @@ class ProfileEnvironmentTests(unittest.TestCase):
 
     def test_registration_table_is_provisioned_once_even_with_an_operator_override(self):
         template = (ROOT / "infra/main.bicep").read_text()
-        reserved = re.search(r"!contains\((\[.*?\]), toLower\(tableName\)\)", template)
-        self.assertIsNotNone(reserved)
-        tables = re.search(r"concat\(configuredStorageTables, (\[.*?\]), invoiceMcpOAuthTables\)", template)
-        self.assertIsNotNone(tables)
-        names = re.findall(r"'([a-zA-Z]+)'", tables[1])
+        required = re.search(r"var requiredStorageTables = (\[.*?\])", template)
+        self.assertIsNotNone(required)
+        names = re.findall(r"'([a-zA-Z]+)'", required[1])
         self.assertEqual(1, names.count("BillerHome"))
         self.assertEqual(1, names.count("BilleeDisablement"))
-        self.assertCountEqual([name.lower() for name in names], re.findall(r"'([a-z]+)'", reserved[1]))
+        self.assertEqual(1, names.count("Role"))
+        self.assertEqual(1, names.count("RoleProvisioningOperation"))
+        self.assertEqual(len(names), len(set(name.lower() for name in names)))
+        self.assertIn("var requiredStorageTableNames = map(requiredStorageTables, requiredName => toLower(requiredName))", template)
+        self.assertIn("!contains(requiredStorageTableNames, toLower(tableName))", template)
+        self.assertIn("concat(configuredStorageTables, requiredStorageTables, invoiceMcpOAuthTables)", template)
 
     def test_deployment_inputs_and_authoritative_precedence(self):
         # A raw host is unnecessary; if the current workflow supplies one, it must agree.
