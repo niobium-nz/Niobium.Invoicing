@@ -285,12 +285,14 @@ class OwnedCommandCustodyTests(unittest.TestCase):
             "authority":"registered-application-owned","semanticsVersion":1,"manualContract":"fictional owned command",
             "parameterBindings":[{"name":"request","type":"Synthetic.HttpRequest","binding":"http-request","alias":None,
             "nullable":"NotNull","hasDefault":False}],"request":[cmd],"response":[receipt]})
-        if previous is not None:
-            with self.assertRaises(previous.CustodyError):
-                digest(previous,meta,desc)
         actual=digest(module,meta,desc)
         self.assertNotEqual(original,actual)
         self.assertEqual(actual,digest(module,meta,desc))
+        if previous is not None:
+            # Owned-command is already part of the active reviewed contract.
+            # An unrelated staged custody helper must preserve that codec
+            # and its exact canonical digest, not reassert its old upgrade.
+            self.assertEqual(actual,digest(previous,meta,desc))
         bad=[]
         copy_doc=copy.deepcopy(desc); copy_doc["models"][1]["serializer"]="unknown-command"; bad.append((meta,copy_doc))
         for key,value in (("allowDuplicateProperties",True),("propertyNameCaseInsensitive",True),
@@ -301,7 +303,11 @@ class OwnedCommandCustodyTests(unittest.TestCase):
         copy_doc=copy.deepcopy(desc); copy_doc["functions"][1]["response"]=[]; bad.append((meta,copy_doc))
         copy_meta=copy.deepcopy(meta); copy_meta[1]["bindings"][0]["methods"]=["get"]; bad.append((copy_meta,desc))
         copy_doc=copy.deepcopy(desc); copy_doc["functions"][1]["request"]=[cmd,receipt]; bad.append((meta,copy_doc))
-        for index,(candidate_metadata,candidate_descriptor) in enumerate(bad):
-            with self.subTest(case=index),self.assertRaises(module.CustodyError):
-                digest(module,candidate_metadata,candidate_descriptor)
+        parsers=[("selected",module)]
+        if previous is not None:
+            parsers.append(("active-predecessor",previous))
+        for label,parser in parsers:
+            for index,(candidate_metadata,candidate_descriptor) in enumerate(bad):
+                with self.subTest(parser=label,case=index),self.assertRaises(parser.CustodyError):
+                    digest(parser,candidate_metadata,candidate_descriptor)
 
