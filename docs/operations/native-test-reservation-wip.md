@@ -20,7 +20,21 @@ before supplying the pure normalized inputs in this proposal.
 - **Reserve** only a distinct exact current, ready, independently approved
   active prior feature PR with both actual suites passed on current pinned
   publisher, resolved conversations, a genuine current exact native squash
-  merge intention and verified TEST native deployment/health. A pending
+  merge intention and verified TEST native deployment/health. Cross-bind
+  actual native deployment/status association, immutable release SHA/run/
+  attempt/publisher, canonical health coordinates, both tests' exact current
+  source/publisher/run/attempt/deployment and protected exact context/status
+  ID/target/attempt. Same SHA from another run or attempt is uncertainty, not
+  proof. The later trusted controller must establish the status-to-attempt
+  and native deployment-to-release associations independently; run URL alone
+  is insufficient. Reuse existing approvedHead / independentApproval and
+  bind stable designated 5he11 User ID 965517, exact latest review ID/head,
+  current permission and distinct actual PR author's stable identity. No
+  login/boolean/selection metadata alone establishes authority.
+  The current [reviewed public health helper](https://github.com/niobium-nz/Niobium.Invoicing/blob/afb38ccb0ee3d9d4a6e8e8cf9e199538fa7b1619/scripts/deployment_identity.py#L541)
+  projects releaseRun/releaseAttempt/releasePublisher, and [existing approvedHead](https://github.com/niobium-nz/Niobium.Invoicing/blob/afb38ccb0ee3d9d4a6e8e8cf9e199538fa7b1619/scripts/delivery-policy.cjs#L48-L66)
+  owns stable designated-reviewer decision checks. This proposal does not
+  establish live access to or sufficiency of native association evidence. A pending
   protected status after successful exact suites may briefly reserve, never
   permit merge. Native rules/status/active deployment and genuine 5he11 remain
   the final gate. Recheck immediately before any future real publication,
@@ -55,8 +69,9 @@ only if needed, normal protected production verification) remains necessary.
 Fully unattended re-certification remains a separately supported identity
 and owner decision: no generic workflow actor or broad new credential.
 
-The 43 fictional in-memory cases exercise current/behind/stale/pending/
+The 71 fictional in-memory cases exercise current/behind/stale/pending/
 unknown, explicit negative observations, review/intent/source/health
-binding, stale selection, both actual-suite markers and fixed no-input
+binding, stable reviewer/author and review decision, stale selection, exact
+release/deployment/status/attempt cross-binding, both actual-suite markers and fixed no-input
 projection. No product authorization, deployment, API call or gate proof
 follows from those fictional observations.
