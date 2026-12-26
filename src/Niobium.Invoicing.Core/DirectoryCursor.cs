@@ -89,6 +89,8 @@ internal static class DirectoryCursor
     {
         Invoice = 1,
         Billee = 2,
+        ApplicationInvoice = 3,
+        ApplicationBillee = 4,
     }
 
     internal readonly record struct Binding(Kind Kind, Guid Biller, Guid Tenant, Guid? Billee, int Size,

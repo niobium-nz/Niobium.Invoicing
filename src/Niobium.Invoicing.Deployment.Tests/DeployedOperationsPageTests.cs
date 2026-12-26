@@ -70,6 +70,7 @@ public sealed partial class DeployedInvoiceTests
         Guid owner = account.User;
         Assert.AreNotEqual(Guid.Empty, owner);
         string plain = await ExchangeRegisteredAsync(account);
+        await VerifyOwnedApplicationQueriesAsync(account.Application, owner, plain, browser);
         using HttpResponseMessage ordinary = await Access(plain);
         Assert.AreEqual(HttpStatusCode.Forbidden, ordinary.StatusCode);
         Assert.IsNull(await PageSignIn(HttpStatusCode.Forbidden), "An ordinary biller is not an operations user.");

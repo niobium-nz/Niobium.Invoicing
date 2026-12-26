@@ -67,7 +67,7 @@ public partial class InvoiceDomain(
         {
             lifecycle = Lifecycle(entity);
         }
-        catch (ApplicationException error) when (!hasLegacyToken && error.ErrorCode == (int)InternalError.Conflict)
+        catch (ApplicationException error) when (!hasLegacyToken && error.ErrorCode == InternalError.Conflict)
         {
             // Without a saved legacy token, invalid state cannot establish a managed credential.
             throw InvalidRecipientToken(entity);
@@ -262,7 +262,7 @@ public partial class InvoiceDomain(
                     "Notification accepted by the queue", cancellationToken: cancellationToken);
                 return;
             }
-            catch (ApplicationException error) when (error.ErrorCode == (int)InternalError.Conflict && attempt < 2)
+            catch (ApplicationException error) when (error.ErrorCode == InternalError.Conflict && attempt < 2)
             {
                 // A fresh read on the next attempt retains the winning evidence.
                 // Unknown write responses and final conflicts propagate.

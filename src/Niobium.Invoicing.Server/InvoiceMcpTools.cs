@@ -27,6 +27,7 @@ internal sealed partial class InvoiceMcpTools
             && principal.TryGetClaim(ClaimTypes.GroupSid, out tenant) && tenant != Guid.Empty;
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Read, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "get_invoice_status", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Read the signed-in biller's invoice preparation, delivery and cancellation status.")]
     public static async Task<InvoiceLifecycleStatus> GetStatusAsync(
@@ -35,20 +36,11 @@ internal sealed partial class InvoiceMcpTools
     {
         (Guid biller, Guid tenant) = RequireReadAccess(context.User);
         InvoiceLifecycleFlow flow = context.Services!.GetRequiredService<InvoiceLifecycleFlow>();
-        try
-        {
-            return await flow.GetAsync(biller, invoiceId, tenant, cancellationToken);
-        }
-        catch (ApplicationException failure) when (failure.ErrorCode is 403 or 404)
-        {
-            throw new McpException("Invoice is unavailable to the signed-in biller.");
-        }
-        catch (ApplicationException failure) when (failure.ErrorCode == 400)
-        {
-            throw new McpException("A valid invoice identifier is required.");
-        }
+        return await InvoiceMcpFailurePolicy.InvokeAsync(InvoiceMcpUseCase.InvoiceStatus,
+            () => flow.GetAsync(biller, invoiceId, tenant, cancellationToken));
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Read, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "preview_invoice_draft", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Calculate a new invoice draft for one of the signed-in biller's billees using current tax and currency settings.")]
     public static async Task<InvoiceDraftPreview> PreviewAsync(
@@ -59,20 +51,11 @@ internal sealed partial class InvoiceMcpTools
     {
         (Guid biller, Guid tenant) = RequireReadAccess(context.User);
         InvoiceDraftPreviewFlow flow = context.Services!.GetRequiredService<InvoiceDraftPreviewFlow>();
-        try
-        {
-            return await flow.RunAsync(biller, tenant, billeeId, lines, dueBy, cancellationToken);
-        }
-        catch (ApplicationException failure) when (failure.ErrorCode is 403 or 404 or 409)
-        {
-            throw new McpException("Draft profiles are unavailable to the signed-in biller.");
-        }
-        catch (ApplicationException failure) when (failure.ErrorCode == 400)
-        {
-            throw new McpException("The draft does not satisfy invoice billing rules. Check the billee, due date and amounts.");
-        }
+        return await InvoiceMcpFailurePolicy.InvokeAsync(InvoiceMcpUseCase.DraftEstimate,
+            () => flow.RunAsync(biller, tenant, billeeId, lines, dueBy, cancellationToken));
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Read, InvoiceMcpActorBoundary.BillerRead)]
     [McpServerTool(Name = "get_invoice_draft", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Read a saved draft owned by the signed-in biller.")]
     public static async Task<SavedInvoiceDraft> GetDraftAsync(Guid draftId, RequestContext<CallToolRequestParams> context,
@@ -80,16 +63,11 @@ internal sealed partial class InvoiceMcpTools
     {
         (Guid biller, Guid tenant) = RequireReadAccess(context.User);
         InvoiceDraftFlow flow = context.Services!.GetRequiredService<InvoiceDraftFlow>();
-        try
-        {
-            return await flow.GetAsync(biller, tenant, draftId, cancellationToken);
-        }
-        catch (ApplicationException failure) when (failure.ErrorCode is 400 or 403 or 404)
-        {
-            throw new McpException("The draft is unavailable to the signed-in biller.");
-        }
+        return await InvoiceMcpFailurePolicy.InvokeAsync(InvoiceMcpUseCase.ReadDraft,
+            () => flow.GetAsync(biller, tenant, draftId, cancellationToken));
     }
 
+    [InvoiceMcpCapabilityAttribute(InvoiceMcpCapability.Draft, InvoiceMcpActorBoundary.AttributedBillerWrite)]
     [McpServerTool(Name = CreateDraftTool, ReadOnly = false, Destructive = false,
         Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("Save a new invoice draft for one of the signed-in biller's billees. Retrying the same draft ID and input returns the saved draft.")]
@@ -106,18 +84,8 @@ internal sealed partial class InvoiceMcpTools
             && (!Guid.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out actor) || actor == Guid.Empty))
             throw new McpException("The signed-in account could not be attributed to the draft.");
         InvoiceDraftFlow flow = context.Services!.GetRequiredService<InvoiceDraftFlow>();
-        try
-        {
-            return await flow.CreateAsync(biller, tenant, draftId, actor, draft, cancellationToken);
-        }
-        catch (ApplicationException failure) when (failure.ErrorCode is 400 or 403 or 404)
-        {
-            throw new McpException("Check the draft ID, billee and line input.");
-        }
-        catch (ApplicationException failure) when (failure.ErrorCode == 409)
-        {
-            throw new McpException("This draft ID is already in use.");
-        }
+        return await InvoiceMcpFailurePolicy.InvokeAsync(InvoiceMcpUseCase.SaveDraft,
+            () => flow.CreateAsync(biller, tenant, draftId, actor, draft, cancellationToken));
     }
 
     private static (Guid Biller, Guid Tenant) RequireReadAccess(ClaimsPrincipal? principal)

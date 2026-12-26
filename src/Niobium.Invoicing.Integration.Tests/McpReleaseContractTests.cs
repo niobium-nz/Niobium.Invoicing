@@ -127,8 +127,12 @@ public sealed class McpReleaseContractTests
             // fail export rather than become a falsely compatible contract.
             RequireMonotoneVisibility(grants, selected, unique);
             if (mask == (1 << optional.Length) - 1)
+            {
                 CollectionAssert.AreEquivalent(descriptions.Keys.ToArray(), unique.ToArray(),
                     "A full valid scope grant must expose every available tool.");
+                CollectionAssert.AreEquivalent(InvoiceMcpToolPermissions.ClassifiedNames.ToArray(), unique.ToArray(),
+                    "Every actual SDK tool must have an explicit capability.");
+            }
         }
 
         Assert.IsTrue(descriptions.Count > 0);

@@ -25,6 +25,7 @@ pipeline. Production data mutations and migrations remain outside this authority
 | Every PR candidate push, review/comment/update | Start exhaustive independent code and security review for the exact pushed head; handle feedback; repeat feature deployment/tests and current-head review/approval after each push and relevant updated base |
 | PR closed **with `merged: true`** into main | Deploy the merge commit to production, then run read-only production integration; publish changed Contracts packages using the existing release rules |
 | PR closed without merging | No production deployment or package publication |
+| `Azure Deployment` manual dispatch on reviewed `main`, selected existing TEST/PROD, default unchecked incompatible-session option | Apply current approved environment settings to the eligible current release and run its corresponding integration/read-only proof; no new package publication or ordinary session mutation |
 | Direct push to main | Prohibited. It is not a deployment trigger; branch protection must prevent it. |
 
 The owner authorized normal production deployment after reviewed merges
@@ -35,7 +36,7 @@ turning on public OAuth or bypassing repository protections. An external
 tool may still require explicit authorization for a specific action. A tool
 permission check is separate from GitHub's formal PR review.
 
-The production job has no dependency on a second review/verification gate. Its trigger is the merged-PR event and it checks out that event's merge SHA. Production deployment and its tests share the production concurrency lock. Feature pushes never select production. Manual dispatch is not configured. Test, production and package-release concurrency groups all use `cancel-in-progress: false` and `queue: max`, preserving running and pending work instead of replacing an earlier pending run. GitHub supports up to 100 pending entries per group; overflow is a platform cancellation that must be reported, not treated as success. Queue order is entry order, not a guarantee about dispatch timing.
+The production job has no dependency on a second review/verification gate. Its trigger is the merged-PR event and it checks out that event's merge SHA. Production deployment and its tests share the production concurrency lock. Feature pushes never select production. Only repository-owned `feature/**` pushes enter the TEST deployment queue; WIP branches do not. The manual dispatch is for the existing tier and exact eligible reviewed current release, not an arbitrary source or historical run. Its incompatible-session option is reserved and currently unavailable; leave it unchecked. Test, production and package-release concurrency groups all use `cancel-in-progress: false` and `queue: max`, preserving running and pending work instead of replacing an earlier pending run. GitHub supports up to 100 pending entries per group; overflow is a platform cancellation that must be reported, not treated as success. Queue order is entry order, not a guarantee about dispatch timing.
 
 The package workflow fetches the merge commit and its first parent, then compares their Contracts trees with `git diff`. Additions, deletions and renames into or out of Contracts are detected without the PR-files API's 3,000-file response cap. Missing history fails instead of silently skipping publication. Feature prerelease publication remains removed.
 
@@ -45,7 +46,7 @@ After an accepted Contracts upload, a separate credential-free `Verify signed pu
 
 [`scripts/delivery-policy.cjs`](../scripts/delivery-policy.cjs) implements exact-feature-run evidence, readiness status and pre-merge eligibility. It contains no PR-creation path. Its pre-merge check verifies recorded independent `5he11` approval of the current head, successful test deployment and a main ancestor without running as an independent production gate. The branch author owns PR creation and reviewer assignment. The agent must additionally handle review comments, including actionable conversation comments that cannot be classified automatically. It must not submit an approval merely to end its own wait for review.
 
-[`pr-readiness.yml`](../.github/workflows/pr-readiness.yml) owns workflow readiness-status writes. Its token permits contents/actions reads and status writes, with no pull-request permission. Its checkout is pinned to `github.workflow_sha`, the immutable main commit defining that controller. It never executes feature code or downloaded artifacts. Feature deployment jobs have no status/PR write permission. The controller checks the run's repository, SHA, push event and workflow path, then compares the Git blob identities of `azure-deploy.yml`, `azure.yaml`, `check-coverage.py`, `test-resources.py`, `report-storage-recovery.py` and `deployment_identity.py` with its trusted main commit. Only then does it accept successful build/deployment jobs, candidate integration and the separate trusted integration step pinned to that same main SHA. Green feature tests cannot replace the reviewed harness, and a failed triggering run cannot borrow success from an older run. If main advances between harness selection and certification, repeat verification against current main.
+[`pr-readiness.yml`](../.github/workflows/pr-readiness.yml) owns workflow readiness-status writes. Its token permits contents/actions reads and status writes, with no pull-request permission. Its checkout is pinned to `github.workflow_sha`, the immutable main commit defining that controller. It never executes feature code or downloaded artifacts. Feature deployment jobs have no status/PR write permission. The controller checks the run's repository, SHA, push event and workflow path, then compares the actual Git blob identities of the full canonical `PIPELINE_FILES` registry in the immutable reviewed [delivery policy](../scripts/delivery-policy.cjs) with its trusted main commit. A separately reviewed exact staged replacement is the only one-use transition from that registry; the controller authenticates the complete unchanged predecessor and exact changed paths. Only then does it accept successful build/deployment jobs, candidate integration and the separate trusted integration step pinned to that same main SHA. Green feature tests cannot replace the reviewed harness, and a failed triggering run cannot borrow success from an older run. If main advances between harness selection and certification, repeat verification against current main.
 
 Keep implementation and formal approval in separate sessions. The owner chose independent agent-driven review through the genuine authorized `5he11` connection. Use actual GPT-6.2 Astra / Ultra normally, and record the actual reviewer model and effort in the review. Independent reviewer must cover all changed files and relevant source/configuration context with separate exhaustive code and security reviews, verify exact CI evidence, record limitations and findings across material priorities and decide whether approval is warranted, not rubber-stamp the author. Follow the handoff guide on every candidate push; do not treat a prior review as current. Native automatic code/security review is supplementary, not the required executor or substitute formal approval. Follow [the versioned handoff procedure](pr-approval-handoff.md), continue independent work during pending checks and verify actual review identity/state/current commit before merge.
 
@@ -192,7 +193,7 @@ Removing a group changes authorization and leaves existing records intact.
 The `test` environment supplies deployment settings. No required deployment
 reviewer or **Prevent self-review** setting is needed. GitHub still honors any
 rules an administrator chooses to enable. Request `5he11` for PRs authored by
-`niobium-nz`. Any permitted reviewer can provide the one current-head PR
+`niobium-nz`. GitHub's platform rule accepts one eligible current-head PR
 approval. A PR review and a deployment decision are separate events.
 This supersedes the proposed mandatory TEST deployment review. Check
 the publication restrictions below before enabling shared TEST sign-in.
@@ -307,11 +308,13 @@ writes a new version only when needed. The Function App uses an explicit
 versioned reference. Confirm readback and keep key material out of logs.
 
 To activate or change access, set `MCP_OAUTH_ACCESS` in the Invoicing
-`prod` environment after verifying all inputs. Deploy through the normal
-merged-PR workflow. For a settings-only change, use **Re-run all jobs** on
-the Azure Deployment production run for the current merge commit on `main`.
-Confirm the workflow in that revision includes the production OAuth settings.
-An old run can redeploy obsolete code and a feature push selects TEST.
+`prod` environment after verifying all inputs. Deploy through the normal merged-PR workflow. For a settings-only change,
+open **Azure Deployment → Run workflow** on `main`, select the existing tier,
+and leave `revoke_incompatible_sessions` unchecked (default false). The
+publisher resolves the eligible current reviewed release automatically.
+Confirm the workflow's exact current-source admission, selected tier and
+corresponding verification. Do not use historical workflow reruns to apply
+settings or switch branches to select production.
 Avoid editing the Function App directly because provisioning replaces those
 settings.
 
@@ -506,7 +509,7 @@ Q28 requires inventorying actual backup settings and proving restores in the exi
 
 The accepted downstream B02 policy retries uncertain provider submissions multiple times with exponential backoff and jitter within the 24-hour window using the same key and frozen payload. Hold unresolved outcomes afterward for investigation and an explicit resend decision when evidence is inconclusive. Retain confirmed-send suppression beyond the provider window; queue SDK retries do not implement this business recovery. Keep Q21's abandoned-writer safety rule. Before these changes in Niobium.Notification, establish equivalent feature/test/review/merge/production safeguards and appropriate reviewer permissions there (Q28 #5). Source approval does not configure external rules or authorize unsafe PR-triggered production jobs.
 
-The staged [verified release restoration workflow](release-rollback.md) defines automated exact-package compatibility and custody checks, with a default read-only check and a separate explicitly selected restore. It is not an instruction to rerun an old deployment or an assertion that the staged controller is active: install the reviewed publisher and verify both same-tier package receipts and the hosted TEST restoration drill first. Package publication, credentials and storage changes are not automatically reversible. Feature changes retain normal TEST verification and reviewed PR merges retain production deployment and read-only verification.
+The [verified release restoration workflow](release-rollback.md) provides the separate exact-package compatibility and custody path, with a default read-only check and a separate explicitly selected restore. Retained package presence is not successful restore acceptance: require two compatible accepted same-tier releases and an actual hosted TEST restoration drill before relying on recovery. Do not rerun an old deployment. Package publication, credentials and storage changes are not automatically reversible. Feature changes retain normal TEST verification and reviewed PR merges retain production deployment and read-only verification.
 
 ### Proposed TEST backup schedule
 

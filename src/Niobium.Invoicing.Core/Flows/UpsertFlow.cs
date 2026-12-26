@@ -40,7 +40,7 @@ public class UpsertFlow(
         CancellationToken cancellationToken)
         => await PrepareAsync(request, billee, origin, null, null, cancellationToken);
 
-    internal Task RunMcpAsync(IssueInvoiceRequest request, Billee billee, Biller biller, Guid operationId,
+    internal Task RunReviewedAsync(IssueInvoiceRequest request, Billee billee, Biller biller, Guid operationId,
         InvoiceChangeOrigin origin, CancellationToken cancellationToken)
         => PrepareAsync(request, billee, origin, operationId, biller, cancellationToken);
 
@@ -115,7 +115,10 @@ public class UpsertFlow(
             Reason = request.ChangeReason?.Trim() ?? caller.Reason
         });
         // MCP always claims isolated line storage from its first committed preparation.
-        bool initializeScopedItems = stored == null && (mcpOperation.HasValue || itemRepo.UseBillerScopedItemsForNewInvoices);
+        InvoiceItemCreationIntent creationIntent = mcpOperation.HasValue
+            ? InvoiceItemCreationIntent.ReviewedOperation : InvoiceItemCreationIntent.Ordinary;
+        bool initializeScopedItems = stored == null
+            && itemRepo.LayoutForNewInvoice(creationIntent) == InvoiceItemLayout.BillerScoped;
         InvoiceItem[] existing;
         if (initializeScopedItems)
         {

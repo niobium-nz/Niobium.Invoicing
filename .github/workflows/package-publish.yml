@@ -5,9 +5,7 @@ on:
     branches: [main]
     types: [closed]
 
-permissions:
-  id-token: write
-  contents: read
+permissions: {}
   
 env:  
   nugetFeedUrl: "https://api.nuget.org/v3/index.json"
@@ -16,6 +14,11 @@ env:
 
 jobs:
   prod-release:
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      published_version: ${{ steps.publish.outputs.version }}
     if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     concurrency:
@@ -61,6 +64,7 @@ jobs:
         user: ${{ secrets.NUGET_USER }}
     
     - name: NuGet Publish
+      id: publish
       if: steps.changes.outputs.contracts == 'true'
       run: |
         set -euo pipefail
@@ -71,7 +75,51 @@ jobs:
           echo "Publishing $project."
           dotnet nuget push "$project/bin/Release/*.nupkg" --source "$NUGET_FEED_URL" --api-key "$NUGET_API_KEY"
         done <<< "$NUGET_PROJECTS"
+        printf 'version=%s\n' "$BUILD_VERSION" >> "$GITHUB_OUTPUT"
       env:
+        BUILD_VERSION: ${{ env.buildVersion }}
         NUGET_FEED_URL: ${{ env.nugetFeedUrl }}
         NUGET_PROJECTS: ${{ env.nugetProjects }}
         NUGET_API_KEY: ${{steps.login.outputs.NUGET_API_KEY}}
+
+  # Publication and eventual public readback are distinct outcomes. A failed
+  # verification job is rerunnable without acquiring a publisher token again.
+  verify-published-contracts:
+    name: Verify signed public Contracts package
+    needs: prod-release
+    if: needs.prod-release.result == 'success' && needs.prod-release.outputs.published_version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PACKAGE_VERSION: ${{ needs.prod-release.outputs.published_version }}
+      SOURCE_REVISION: ${{ github.event.pull_request.merge_commit_sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_REVISION }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x.x'
+      - name: Test the read-only verification contract
+        run: python3 -m unittest discover -s scripts -p test_verify_published_contracts.py
+      - name: Verify the exact official release
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+          python3 scripts/verify-published-contracts.py \
+            --version "$PACKAGE_VERSION" --commit "$SOURCE_REVISION" \
+            --project src/Niobium.Invoicing.Contracts/Niobium.Invoicing.Contracts.csproj \
+            --report "$RUNNER_TEMP/published-contracts-verification.json"
+      - name: Retain public package provenance or fixed failure category
+        if: always() && (steps.verify.outcome == 'success' || steps.verify.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-contracts-${{ env.PACKAGE_VERSION }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/published-contracts-verification.json
+          if-no-files-found: error
+          retention-days: 14

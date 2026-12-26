@@ -1,4 +1,4 @@
-# Reviewed TEST promotion (proposed staged activation, #156)
+# Reviewed TEST promotion (#156)
 
 A successful old TEST run does not satisfy GitHub's required **active**
 deployment rule after another candidate has deployed to the same environment.
@@ -7,10 +7,12 @@ protected TEST verification and independent 5he11 approval, but native
 expected-head squash merge returned `Missing successful active test deployment`.
 The normal exact latest rerun is required; no protection bypass.
 
-This source is inactive review material; do not enable it until the two-phase
-reviewed publisher and controller installation is complete, with independent
-exact-head tests/approval. Existing rules, workflows and any prior approved
-candidate remain in effect.
+The reviewed release controller is installed through the two-phase exact
+preparation/activation procedure. Normal feature verification and protected
+independent review remain in effect. The optional promotion mode must remain
+disabled until the actual supported separate-identity review/merge/production
+path is qualified. Installation alone does not prove a two-candidate promotion
+or independently authorize a new App or repository setting.
 
 ## Ordinary operation
 

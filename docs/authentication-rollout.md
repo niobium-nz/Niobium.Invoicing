@@ -304,10 +304,15 @@ manually disconnect or recreate their plugin.
    linked provider/callback, connect and scan the staged tools, review findings,
    and publish the verified update when authorized. Keep the live server
    compatible with the currently approved tool definition while tools are
-   held/cached. OpenAI documents that a published staged OAuth update prompts
-   a user to reconnect in chat the next time new authorization is necessary;
-   the user need not reinstall the plugin. A compatible tool-only update may
-   be scanned without changing the grant. Do not publish publicly merely to
+   held/cached. OpenAI documents that publishing a staged MCP configuration change,
+   including a URL-only change, prompts an OAuth user to reconnect in chat
+   when fresh authorization is needed; existing access tokens can work until
+   renewal and metadata can be cached. Users do not need to reinstall. At the
+   same URL and unchanged authentication settings, eligible hosted tool updates
+   are scanned daily and can become available without a new package upload;
+   keep incompatible changes off the live server until ready because staging
+   does not pause the live scan. The supported changed-configuration path is
+   currently documented in the existing plugin dashboard. Do not publish publicly merely to
    test this procedure, and do not represent the private TEST procedure as a
    verified published customer UX.
 4. **Run and verify.** Confirm exact deployment commit, OAuth discovery and
@@ -379,18 +384,24 @@ policy versions. Counts remain private; the hosted log records only outcome,
 source/attempt and digest. Short-lived access JWTs still expire naturally.
 
 Ordinary deploy, compatible tool/schema refresh, and individual customer
-reauthentication remain separate. Exact hosted TEST acceptance of the staged
-release controller and a real published same-plugin client-update rehearsal
-are required before claiming the new release procedure or client experience as
-verified. The currently active deployment workflow is not this staged design.
+reauthentication remain separate. The reviewed release-controller workflow
+supports explicit current-release settings deployment. The incompatible-session
+selector remains reserved and unavailable while exact representative client
+reconnect readiness and indeterminate-intent recovery are not qualified. The
+published same-plugin staged-update rehearsal remains a separate actual client
+acceptance requirement. Source/hosted server tests alone cannot verify that
+customer experience.
 
 ### OAuth maintenance
 
 If the confidential client secret is lost, generate a replacement and save
 the same new value privately in ChatGPT and `MCP_OAUTH_CLIENT_SECRET` in
 the matching GitHub environment. GitHub cannot display a saved secret.
-Redeploy the current eligible revision with **Re-run all jobs**, verify the
-running commit and discovery, then disconnect the stale session and reconnect.
+Open **Azure Deployment → Run workflow** on reviewed `main`, select the
+matching existing environment, and leave the reserved incompatible-session
+option unchecked. Verify the resolved current release and discovery, then
+use the configured client's supported reconnect flow if new authorization is
+required. Do not rerun a historical release solely to apply a setting.
 A GitHub edit alone leaves the deployed digest unchanged. Keep the callback
 exactly aligned if the plugin was recreated. No signing-key change is needed
 for a client-secret rotation.

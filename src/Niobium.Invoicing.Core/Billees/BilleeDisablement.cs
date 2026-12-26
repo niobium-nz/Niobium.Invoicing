@@ -84,7 +84,7 @@ public sealed class BilleeDisablementStore(IRepository<BilleeDisablement> marker
     {
         BilleeDisablement? marker = await ReadAsync(biller, billee, cancellationToken);
         if (marker != null || row?.DisabledAt.HasValue == true)
-            throw new ApplicationException(InternalError.Conflict, "This billee is disabled for new invoices.");
+            throw InvoiceApplicationFailure.Conflict(InvoiceApplicationOutcome.BilleeUnavailable, "This billee is disabled for new invoices.");
     }
 
     internal async Task<BilleeDisablement> DisableAsync(BilleeDisablement proposed, CancellationToken cancellationToken)

@@ -566,6 +566,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.restore.outputs.artifactId }}
           path: ${{ runner.temp }}/current-recovery
+          merge-multiple: true
       - name: Find the newest previous completed and cleaned synthetic rehearsal
         if: needs.restore.result != 'success' || needs.cleanup.result != 'success'
         id: previous
@@ -582,6 +583,7 @@ jobs:
           run-id: ${{ steps.previous.outputs.runId }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/previous-recovery
+          merge-multiple: true
       - name: Measure actual runner occupation
         id: occupation
         uses: actions/github-script@v8

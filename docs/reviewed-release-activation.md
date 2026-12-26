@@ -6,6 +6,33 @@ review, exact-head deployed suites and production/package workflows remain
 unchanged. Do not introduce active pipeline bytes by direct push or run a
 historical/unreviewed workflow.
 
+## Installation receipts
+
+The two-phase installation was performed as separate protected reviewed
+changes:
+
+- Preparation [#168](https://github.com/niobium-nz/Niobium.Invoicing/pull/168),
+  merged `ac294844dba08a34eccf95dcfeaec9443cc4466f`, [independent exact-head
+  approval](https://github.com/niobium-nz/Niobium.Invoicing/pull/168#pullrequestreview-6512157783),
+  both actual TEST suites 118/118 and [standard PROD read-only
+  acceptance](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51891896645).
+- Activation [#169](https://github.com/niobium-nz/Niobium.Invoicing/pull/169),
+  merged `cdd45fba22503a6b9e3e662961a2013be67f700f`, the exact five-path
+  tested tree `5b65835bd1ea14482740f4745748236793b13ae8`,
+  [independent exact-head approval](https://github.com/niobium-nz/Niobium.Invoicing/pull/169#pullrequestreview-6512386563),
+  both actual [TEST suites](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51892547126)
+  118/118 each. The actual private TEST release package was retained and
+  independently observed via the bounded public digest receipt and exact
+  running release provenance. [Standard PROD delivery](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51897975489)
+  then passed all five exact-merge read-only checks and retained the private
+  package receipt. The existing configured fixture credential fallback passed;
+  automatic stored-credential read access remains unqualified (#137).
+
+The installation did not enable optional incompatible-session mutation,
+reviewed promotion, signed-client activation, rollback or new application
+configuration. The corresponding current-release manual operation, actual
+restoration and external-client acceptance remain distinct gates.
+
 ## Prepare the reviewed publisher once
 
 Choose a `feature/reviewed-release-*` preparation branch from the actual

@@ -62,7 +62,7 @@ internal sealed class BilleeDirectoryDomain(IRepository<Billee> billees, BilleeD
             throw Conflict();
         // The installed adapter may lose the new ETag. Do not return the version of unrelated newer content.
         Billee current = await ReadAsync(biller, billeeId, cancellationToken);
-        if (current.DirectoryActor != actor || BilleeDetails.From(current) != details)
+        if (current.DirectoryActor != actor || BilleeDetailsRules.From(current) != details)
             throw Conflict();
         DateTimeOffset? currentDisabled = await disablements.DisabledAtAsync(current, cancellationToken);
         return new(current.ID, RequireVersion(current), currentDisabled);
