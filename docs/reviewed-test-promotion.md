@@ -90,47 +90,83 @@ to merge. A later failed deployment does not by itself erase an older
 still-successful native record, but real running health and final native
 rules must agree.
 
-## One-time identity, no permanent key
+## Optional promotion identity: actual repository feasibility
 
-Use a dedicated organization-owned private GitHub App installed **only** on
-Niobium.Invoicing, with repo permissions Contents write (the native merge API
-requires it), Actions write (exact rerun), Pull requests read, Deployments
-read, Commit statuses read, implicit Metadata read. No admin, review-write,
-secrets, ruleset bypass, Azure or package-publish permission. Configure
-[GitHub App workload federation](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/workload-federation-in-github-apps)
-for the immutable default-branch `.github/workflows/pr-promotion.yml` in this
-repository, only `workflow_run` and `workflow_dispatch` events. GitHub currently
-marks the federation feature public preview; verify it is available before
-adoption. This provides short-lived installation tokens via
-`actions/create-github-app-token@v3`, without a persistent app key. The
-review controller uses that App only after read-only admission, and repeats
-exact checks immediately before merge/rerun. Native GitHub still enforces all
-branch rules. Its bot account may trigger a retry only if exact configured actor,
-a distinct maintainer originally pushed it, actual GitHub retry identity matches,
-and either exact current independent PR approval is still valid or the immediately
-preceding exact attempt was a successful authenticated public build explicitly
-deferred before any Azure job. The latter can resume ordinary TEST only.
+A read-only GitHub repository metadata check on 26 December 2026 returned the
+current repository owner's type as **User**, not Organization. GitHub's
+[workload-federation policy prerequisite](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app)
+requires an **organization-owned private GitHub App**. The previously proposed
+keyless federation cannot be enabled for this personal owner. A personal
+account can [register a private App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
+and [install it only on this repository](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app),
+but that is not native keyless federation. Do not transfer the repository,
+create an App, add a key, use a broad PAT or enable the optional promotion mode
+merely to satisfy the proposed design. Keep `REVIEWED_TEST_PROMOTION_ENABLED`
+unset/false until a supported, reviewed identity and actual workflow proof
+exist. This does not prevent reviewed installation of the publisher or its
+other default-off features.
 
-After actual reviewed staged source installation and a bounded hosted test:
-- Set repository variable `REVIEWED_TEST_PROMOTION_APP_CLIENT_ID` to the
-  installed private App's client ID, and
-  `REVIEWED_TEST_PROMOTION_APP_ACTOR` to its actual bot login (for example
-  `your-promotion-app[bot]`; verify actual identity, do not invent it).
-- Enable `REVIEWED_TEST_PROMOTION_ENABLED=true` only after tests prove
-  token scope, actual approval signal context, exact retry, active deployment/
-  merge and normal merged-PR downstream workflows.
-- If the workload federation preview is not offered, do not silently replace
-  it with a broad long-lived token or impersonate the owner. Record the precise
-  alternative and get the relevant owner decision.
+### Current no-new-credential approach (recommended)
 
-Unlike merges using an ordinary GITHUB_TOKEN, a GitHub App installation access
-token can trigger the normal existing PR-close production and package workflows
-([GitHub trigger documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)).
-The actual first native approved merge must prove both standard downstream
-workflows run; do not assume production/package release from a successful
-merge alone. No extra automatic session invalidation or package publication
-is introduced. Keep `#134` manual reviewed redeployment separately authorized,
-with optional OAuth reconciliation explicitly false for ordinary releases.
+Use the existing authorized implementation agent's normal expected-head
+protected merge after independent candidate/pinned-main evidence, current
+active successful deployment and separate formal approval are verified.
+The new publisher's exact stale-head admission and feature-only workflow
+trigger still eliminate obsolete WIP runs. If TEST is displaced before native
+merge, the agent requests ordinary exact re-certification rather than
+manufacturing a status or carrying stale evidence forward.
+
+[GitHub native auto-merge](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-auto-merge-for-pull-requests-in-your-repository)
+is supported on this public personal repository. Its repository option must
+first be enabled (currently disabled). The owner can elect that one-time
+non-bypassing setting; a write-authorized agent then requests it for an exact
+current PR, and GitHub waits for all required checks and protection, including
+the native required environment deployment. It does **not** re-certify an
+inactive/displaced deployment or carry an old review across changed source.
+Verify an actual authorized first merge and its ordinary PROD and package
+workflows: ordinary user-authorized auto-merge is expected to emit the usual
+merged PR event, but its actual downstream attribution must be measured here.
+This option reduces the timing gap without introducing a new credential.
+Native organization-only merge queue and GitHub App federation are not assumed
+available under the personal owner.
+
+### Future fully unattended promotion (requires separate identity decision)
+
+If the owner expressly chooses a scoped personal private GitHub App with secure
+private-key custody/rotation, implement and review that distinct supported
+authentication method before enabling automation. Install it **only** on
+Niobium.Invoicing, with Contents write (native merge API), Actions write (exact
+rerun), Pull requests read, Deployments read, Commit statuses read, implicit
+Metadata read. No admin, review-write, secret administration, ruleset bypass,
+Azure or package-publish permission. Do not record a raw key in source,
+workflow inputs, logs or public artifacts. The existing candidate implements
+the future organization-owned keyless federation path only; it is not evidence
+that personal private-key operation has been implemented or approved.
+
+If an eligible organization-owned private App becomes available, the existing
+[workload federation design](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/workload-federation-in-github-apps)
+applies to the exact immutable default-branch `.github/workflows/pr-promotion.yml`
+with only `workflow_run` and `workflow_dispatch` events.
+Federation is a public-preview feature; verify actual availability. Its
+short-lived installation tokens from `actions/create-github-app-token@v3`
+require no permanent key. The controller uses that App only after read-only
+admission, repeats exact checks before merge/rerun, and native GitHub still
+enforces all branch rules. Its authenticated bot actor may retry only the exact
+current source with the required approval or explicit prior source-only TEST
+deferral evidence.
+
+After actual reviewed source installation and a separately authorized supported
+identity proof, configure `REVIEWED_TEST_PROMOTION_APP_CLIENT_ID` and the exact
+`REVIEWED_TEST_PROMOTION_APP_ACTOR` and enable only when the exact promotion,
+recertification, active deployment, protected merge and normal merged-PR
+downstream workflows are demonstrated. A GitHub App installation token may
+trigger the normal merged-PR events; verify the actual PROD and package runs.
+A `GITHUB_TOKEN` merge does not provide ordinary workflow chaining;
+`workflow_dispatch` and `repository_dispatch` are documented exceptions
+([trigger behavior](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)).
+Explicit dispatch would materially change the release provenance and package
+flow, so do not silently substitute it. Any alternative trusted normal release
+trigger requires its own reviewed exact-source and actual downstream proof.
 
 ## Acceptance still required
 
@@ -138,8 +174,10 @@ Synthetic tests cover native active/inactive status, exact review and current
 source, missing/foreign/stale signals, exact run and entry job selection, no
 retry for actual failed builds/tests, prior active slot reservation, deferral
 pending status and stale attempt race, scoped app rerun identity, normal native
-squash and lost acknowledgement readback. Actual GitHub App federation,
-workflow event payload, active native deployment API behavior, two eligible
-PRs with normal protected merges, normal PROD/package trigger and measured
-queue reduction require hosted acceptance before enabling. No real App,
-permissions or repository setting has been created by this proposed source.
+squash and lost acknowledgement readback. Actual supported promotion identity (if chosen), workflow event payload,
+active native deployment API behavior, two eligible PRs with normal protected
+merges, normal PROD/package trigger and measured queue reduction require hosted
+acceptance before enabling optional automation. The personal-owner federation
+limitation is verified; native auto-merge versus a new scoped personal private
+App remains an explicit owner decision. No real App, permissions or repository
+setting has been created by this proposed source.
