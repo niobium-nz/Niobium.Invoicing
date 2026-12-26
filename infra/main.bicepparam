@@ -17,4 +17,7 @@ param serviceBusQueueNames = readEnvironmentVariable('SERVICE_BUS_QUEUE_NAMES', 
 param storageTableNames = readEnvironmentVariable('STORAGE_TABLE_NAMES', 'Invoice,InvoiceItem,Billee,Billable,InvoiceRevision,InvoiceRevisionPart,InvoicePayment,InvoicePaymentPosting,InvoicePaymentIndex,InvoiceNotificationDelivery')
 param isInteractiveDeployer = bool(readEnvironmentVariable('IS_INTERACTIVE_DEPLOYER', 'true'))
 // The protected hosted publisher must explicitly validate this same variable before provisioning.
-param useBillerScopedItemsForNewInvoices = bool(readEnvironmentVariable('USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES', 'false'))
+// Ordinary provision requires the same explicit reviewed selection. The template
+// and application retain their independent legacy defaults; this parameter file cannot
+// silently substitute one if the hosted publisher loses its declared value.
+param useBillerScopedItemsForNewInvoices = bool(readEnvironmentVariable('USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES'))

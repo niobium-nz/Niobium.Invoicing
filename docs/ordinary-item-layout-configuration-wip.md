@@ -40,9 +40,12 @@ TEST `true`, PROD `false`. The values are not implemented as tier defaults.
 The hosted publisher must reject absence, an empty value or anything other
 than the exact lower-case strings `true` and `false` before the Azure-bearing
 steps; a missing hosted setting must never be silently interpreted as a
-change to the previously certified placement. Manual local infrastructure
-parameterization and the application's absent Boolean may default to false
-(legacy). Explicit invalid input fails. There is one projection: Bicep
+change to the previously certified placement. The independent Bicep template parameter and the application's absent Boolean
+may default to false (legacy) when addressed independently. The ordinary
+`.bicepparam` file deliberately requires the declared environment variable,
+including explicit `false`; it cannot substitute the template default if
+Azd loses the input. The publisher rejects absent, empty or noncanonical
+values before any Azure-bearing step. Explicit invalid input fails. There is one projection: Bicep
 parameter `useBillerScopedItemsForNewInvoices` becomes
 `BillingOptions__UseBillerScopedItemsForNewInvoices`; the server reads that
 same bound option. The existing reserved-setting filter continues to prevent
@@ -60,8 +63,10 @@ behavior, queues, storage grants, data conversion, or shared package graph.
 The runtime/infrastructure patch in this WIP cannot safely be admitted
 until the ordinary reviewed publisher uses the declared setting. Do not
 deploy it now, dispatch manually around a failed gate, or create a
-suite-specific host override. The protected changes are a **separate**
-reviewed preparation and activation after the current #136 one-use
+suite-specific host override. The protected changes are separately captured in the inert publisher
+source handoff at `4fe71c9fc6307e97e28ed8bc560db6e1e44031c8` (19 pure
+in-memory test cases; actual CLI/Azd and hosted qualification pending).
+They require a **separate** reviewed preparation and activation after the current #136 one-use
 activation work is settled; two competing activation manifests are invalid.
 
 1. Inventory the two environment variable names/approved existing values
@@ -104,14 +109,25 @@ activation work is settled; two competing activation manifests are invalid.
    that exact input (no tier parameter in layout selection). Validate it
    at the start of publish before any provision or preparation making
    changes, pass the same canonical value to Azd provisioning, and
-   derive the manifest's existing `itemLayout` from that value.
+   derive the manifest's existing `itemLayout` from that value. Before
+   admitting the later runtime/infrastructure source, prove the actual hosted
+   Azd parameter transport resolves the exact declared value for both
+   current intended choices before provision. The `.bicepparam` required
+   environment-variable read refuses absence even when the desired value
+   would have been false; a source default or child-environment assertion is
+   insufficient. Missing or invalid resolution stops before provision; no
+   fallback or effective setting change is allowed.
    A staged preparation entry point imports the *current main* custody
    module; do not introduce an unconditional import of a
    successor-only helper into that path. The actual publish checkout
    has both promoted files. Require exactly one applicable projected
    app setting matching the requested existing selection and manifest
-   before preparation/provision, immediately before actual provision,
-   and in the existing post-provision and post-deployment verification;
+   before preparation/provision, immediately before actual provision, after
+   provision, after immutable custody retention and immediately before
+   package deployment, after deployment and before/after any existing wire
+   fence reopening and its wait, and after final exact package health;
+   this is repeated observation under the existing publisher lock, not an
+   atomic exclusion claim;
    reject duplicate normalized aliases/null/malformed values or disagreement,
    and do not print settings or credentials. Never infer selected mode
    from `AZURE_ENV_NAME`. Preserve current compatibility checks and
@@ -151,9 +167,13 @@ activation work is settled; two competing activation manifests are invalid.
   shared fixture initially binds no layout setting, and must default
   to legacy. The matrix changes the environmental label only to show
   it has no influence on actual composed service behavior.
-- Verify Bicep parameterization for both labels/explicit values and
-  its false absent default with the ordinary compiled template and
-  synthetic inputs; the app-settings alias reservation still applies.
+- Verify Bicep parameterization for both labels and explicit values, and
+  the independent template's false default with synthetic inputs. The
+  actual ordinary parameter file must fail closed on an omitted value,
+  including in a synthetic false configuration. Demonstrate actual Azd
+  resolution into the ordinary provision input before mutation, not just
+  a local compilation or environment variable in a child process. The
+  app-settings alias reservation still applies.
 - Verify the actual TEST service still has the same selected ordinary
   layout; the normal candidate and independent pinned-main suites
   must both pass, including existing first scoped write and legacy
