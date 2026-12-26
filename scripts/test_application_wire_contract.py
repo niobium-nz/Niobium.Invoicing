@@ -1,5 +1,8 @@
 import copy, json, unittest
-from application_wire_contract import ApplicationContractError, canonical_surface, canonical_contract
+from test_application_release_custody import custody
+ApplicationContractError=custody.CustodyError
+canonical_surface=custody.canonical_surface
+canonical_contract=custody.canonical_contract
 def row(name,trigger):
     return {"name":name,"entryPoint":"F."+name,"scriptFile":"Niobium.Invoicing.Server.dll","bindings":[trigger]}
 def fixture():

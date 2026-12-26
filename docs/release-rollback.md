@@ -93,29 +93,36 @@ and that the current cutover fence is not closed. It checks actual registered st
 when a release changes the corresponding contract incompatibly. Equal source SHA or successful
 health alone is not evidence of schema or session compatibility.
 
-The current manifest does not yet independently classify normal application
-HTTP capabilities. In particular a package predating the owned Billee/invoice
-queries must not be selected after a client depends on those routes merely
-because the MCP and durable compatibility fields match. Until [the application
-contract gate](https://github.com/niobium-nz/Niobium.Invoicing/issues/136#issuecomment-8084459593)
-is implemented and independently verified, restrict controlled TEST restoration
-to accepted packages with separately established equivalent current application
-and queue/client contracts. A successful mechanical drill is not a general
-cross-version restoration guarantee. Do not rely on an incompatible older
-package beyond what the currently verified contracts actually establish.
+Application/queue compatibility is required in addition to the earlier MCP,
+storage, OAuth and configuration ABIs. The reviewed preparation installs
+a fail-closed check-only/restore guard: historical schema-1 custody is still
+strictly readable and original receipts remain byte-identical, but it has no
+verified application descriptor and is **not** an eligible restoration target,
+even if the older MCP/storage fields match. The exact separately activated
+publisher produces schema-2 custody only after the normal credential-free
+package hook emits the compiled application/model descriptor. The actual
+package's generated Functions metadata (route/verb/host-auth, bindings and
+queue/timer declarations) and the typed JSON schemas, serializer options and
+explicit semantic classifications from the normal compiled integration test
+are canonicalized and bound together. Manual/non-JSON/MCP/OAuth/document
+semantics retain their existing separately reviewed contracts and explicit
+semantic classification. Update that classification/revision for a changed
+manual, converter-specific or business wire meaning; a JSON schema alone does
+not prove all semantics. The descriptor contains schema/provenance only,
+never real example records or credential content.
 
-For the outstanding general rollback gate, derive a deterministic versioned
-application/queue capability contract from canonical compiled endpoints and
-public DTO/command contracts, using the normal credential-free release proof
-rather than a manually maintained operator input. Verify its completeness
-against the actual registered application surface. Bind the resulting exact
-contract provenance to the independently authenticated package/receipt when the
-reviewed publisher is updated; the existing MCP comparison is complementary,
-not evidence of all ordinary application routes. Do not retroactively add
-unverified evidence to historical custody records. A missing required capability,
-unknown contract or non-comparable target must produce an explicit incompatible
-check-only/restore result before deploying. Initially retain conservative
-equivalence; broader documented compatibility needs reviewed consumer proof.
+The private manifest and bounded authenticated public digest carry the
+application contract schema and SHA-256; package readback recomputes the
+binding from exact ZIP bytes without executing old application code.
+Missing, unknown, incomplete or different application/queue/serializer
+contracts cause check-only and restoration to refuse before deployment.
+Initial equivalence is intentionally conservative: equal verified canonical
+contract, plus all existing configuration, storage, OAuth, MCP and exact
+deployment/receipt checks. Broader compatibility needs independently reviewed
+consumer evidence, not runtime health alone or a manual bypass. No previously
+retained package is retroactively given descriptor evidence. Until two
+distinct accepted compatible schema-2 releases exist and actual controlled TEST
+restoration succeeds, general cross-version rollback remains unqualified.
 The ordinary one-click operator path should still select the accepted release,
 not require a separate script, digest paste or client inventory. This change to
 the protected release compatibility contract follows its own exact reviewed

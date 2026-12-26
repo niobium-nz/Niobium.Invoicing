@@ -21,6 +21,7 @@ import release_custody as custody
 
 FIELDS={"schema","environment","source","publisher","run","attempt","manifestSha256","packageSha256","packageBytes",
         "wire","privatePersistence","storageContract","oauthContract","configurationContract","itemLayout"}
+APPLICATION_RECEIPT_FIELDS={"applicationContractSchema","applicationContractSha256"}
 SELECTED={"tier","source","publisher","run","attempt","artifact","digest"}
 SELECTION={"tier","action","current","target"}
 
@@ -68,8 +69,15 @@ def read_receipt(path, selected):
                     0<entries[0].file_size<=8192 and not entries[0].flag_bits&1 and
                     not stat.S_ISLNK(entries[0].external_attr>>16),"invalid digest receipt archive")
             receipt=json_bytes(archive.read(entries[0]))
-        require(isinstance(receipt,dict) and set(receipt)==FIELDS and type(receipt["schema"]) is int and
-                receipt["schema"]==custody.SCHEMA and receipt["environment"]==selected["tier"] and
+        require(isinstance(receipt,dict) and type(receipt.get("schema")) is int and receipt["schema"] in (1,2),
+                "unknown release receipt schema")
+        expected=FIELDS if receipt["schema"]==1 else FIELDS|APPLICATION_RECEIPT_FIELDS
+        require(set(receipt)==expected,"release receipt fields do not match its schema")
+        if receipt["schema"]==2:
+            require(type(receipt["applicationContractSchema"]) is int and receipt["applicationContractSchema"]==1 and
+                    isinstance(receipt["applicationContractSha256"],str) and custody.DIGESTS.fullmatch(receipt["applicationContractSha256"]),
+                    "missing or unknown application release receipt contract")
+        require(receipt["environment"]==selected["tier"] and
                 all(receipt[key]==selected[key] for key in ("source","publisher","run","attempt")) and
                 all(type(receipt[key]) is int for key in ("run","attempt","packageBytes","wire","privatePersistence",
                     "storageContract","oauthContract","configurationContract")) and
@@ -140,6 +148,12 @@ def exact_list(value,expected):
 
 
 def compatible_configuration(env,current,target):
+    # The preparation can be installed with the old active custody helper:
+    # legacy receipts remain inspectable but cannot establish an application
+    # or queue contract, so neither checking nor deploying is permitted.
+    application_compatible=getattr(custody,"application_compatible",None)
+    require(callable(application_compatible) and application_compatible(current,target),
+            "missing or incompatible application/queue release contract; use reviewed roll-forward")
     require(custody.compatible(current,target),"incompatible wire, storage, OAuth, configuration ABI or write layout; use reviewed roll-forward")
     require(current.wire==2 and current.privatePersistence==1 and
             current.storageContract==custody.STORAGE_CONTRACT and current.oauthContract==custody.OAUTH_CONTRACT and

@@ -180,4 +180,5 @@ remains active work.
 - Preserve existing namespaces, symbols (including legacy spelling), nullable intent, attributes and formatting within the task.
 - Trace cancellation through inherited implementations; accepting a token does not mean every operation observes it.
 - Trace serialization, persisted keys and compatibility before modifying contracts.
+- A changed ordinary HTTP, queue payload or manual wire semantic must be represented in the compiled application release contract and appropriate semantic revision; use actual serializer settings and tests, not an operator-maintained digest. Retain existing MCP/storage/OAuth ABI checks and reject missing/unknown historic compatibility. The reviewed package hook generates the descriptor automatically; never execute an older package merely to establish rollback compatibility.
 - Use source paths plus symbols and stable decision IDs. Keep detailed background in `docs/`.

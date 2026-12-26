@@ -14,12 +14,15 @@ import struct
 import release_custody as c
 
 
-def make_archive(path,extra=(),required=True):
+def make_archive(path,extra=(),required=True,include_application=True):
     with ZipFile(path,"w") as archive:
         if required:
             archive.writestr("host.json",json.dumps({"version":"2.0","extensions":{"http":{"routePrefix":""}}}))
             archive.writestr("functions.metadata",json.dumps([{"name":"DeploymentInfo","scriptFile":c.WORKER_DLL,
-                "entryPoint":c.WORKER+".DeploymentInfo.Run","bindings":[{"type":"httpTrigger","route":"health","methods":["get"]}]}]))
+                "entryPoint":c.WORKER+".DeploymentInfo.Run","bindings":[{"type":"httpTrigger","route":"health","methods":["get"],"authLevel":"Anonymous","direction":"In"}]}]))
+            if include_application:
+                archive.writestr("application-release-contract.json",json.dumps({"schema":1,"functions":[{
+                    "name":"DeploymentInfo","classification":"health","semanticsVersion":1,"request":[],"response":[]}],"models":[]}))
             archive.writestr("worker.config.json",json.dumps({"description":{"language":"dotnet-isolated","defaultExecutablePath":"dotnet","defaultWorkerPath":c.WORKER_DLL}}))
             archive.writestr(c.WORKER+".runtimeconfig.json",json.dumps({"runtimeOptions":{"tfm":"net10.0"}}))
             archive.writestr(c.WORKER+".deps.json",json.dumps({"runtimeTarget":{"name":".NETCoreApp,Version=v10.0/linux-x64"}}))

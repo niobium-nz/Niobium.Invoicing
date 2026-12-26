@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import sys
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,9 +11,19 @@ import unittest
 import release_custody as custody
 from test_release_custody import env, make_archive
 
+# The protected helper is exercised while inert during preparation, then
+# the exact activated bytes are exercised under the normal active path.
+staged_custody=Path(__file__).resolve().parents[1]/".github/reviewed-pipelines/protected/scripts/release_custody.py"
+if staged_custody.is_file():
+    source=importlib.util.spec_from_file_location("staged_release_custody",staged_custody)
+    custody=importlib.util.module_from_spec(source)
+    sys.modules[source.name]=custody
+    source.loader.exec_module(custody)
+
 spec=importlib.util.spec_from_file_location("rollback_release",Path(__file__).with_name("rollback-release.py"))
 module=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+module.custody=custody
 # Stage one tests load the exact inactive reviewed replacement, while the
 # actual active predecessor remains untouched until controlled activation.
 staged=Path(__file__).resolve().parents[1]/".github/reviewed-pipelines/deployment_identity.py"
@@ -103,6 +114,21 @@ class RollbackContractTests(unittest.TestCase):
                 private.restore_bytes.assert_not_called()
                 deploy.assert_not_called()
             self.assertIn("incompatible",json.loads(report.read_text())["reason"])
+
+    def test_legacy_or_changed_application_contract_refuses_before_download_or_deployment(self):
+        for change in (lambda x:replace(x,schema=1,applicationContractSchema=None,applicationContractSha256=None),
+                       lambda x:replace(x,applicationContractSha256="f"*64)):
+            for action in ("check","rollback"):
+                with self.subTest(action=action), TemporaryDirectory() as root:
+                    current,target,p,q,settings,report=fixture(root,action,change)
+                    private=Mock()
+                    private.load_manifest.side_effect=[current,target]
+                    with patch.object(module.custody,"AzureCustody",return_value=private), \
+                         patch.object(module,"deploy_exact") as deploy,patch("builtins.print"):
+                        self.assertEqual(1,module.main(settings,p,q,report,False))
+                        private.restore_bytes.assert_not_called()
+                        deploy.assert_not_called()
+                    self.assertIn("application/queue release contract",json.loads(report.read_text())["reason"])
 
     def test_restore_uses_exact_private_package_and_same_configuration_readback(self):
         with TemporaryDirectory() as root:
