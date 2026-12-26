@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import re
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -170,6 +171,8 @@ class RollbackContractTests(unittest.TestCase):
                 origin="https://"+delivery.HOSTS[stage]
                 prefix="INVOICEMCPOAUTHOPTIONS__"
                 values={delivery.FENCE:"false",delivery.OAUTH_ENABLED:str(enabled).lower(),prefix+"CLEANUPENABLED":"true",
+                        "AzureWebJobs.InvoiceMcpOAuthCleanup.Disabled":"false",
+                        "AzureWebJobs_InvoiceMcpOAuthCleanup_Disabled":"false",
                         "BillingOptions__UseBillerScopedItemsForNewInvoices":"true" if stage=="test" else "false"}
                 if enabled:
                     values.update({prefix+"ISSUER":origin,prefix+"RESOURCE":origin+"/mcp",prefix+"MAXIMUMSTARTSPERMINUTE":"16",
@@ -217,9 +220,28 @@ class RollbackContractTests(unittest.TestCase):
                         return snapshot
                     else:
                         with self.assertRaises(custody.CustodyError): module.compatible_configuration(configured,selected,other)
-            exercise()
+            cleanup_dot="AzureWebJobs.InvoiceMcpOAuthCleanup.Disabled"
+            cleanup_underscore="AzureWebJobs_InvoiceMcpOAuthCleanup_Disabled"
+            cleanup="INVOICEMCPOAUTHOPTIONS__CLEANUPENABLED"
+            snapshot=exercise()
+            self.assertEqual("false",snapshot[module.setting_key(cleanup_dot)])
+            self.assertEqual("false",snapshot[module.setting_key(cleanup_underscore)])
             exercise(signed=True)
             exercise(enabled=False)
+            snapshot=exercise(enabled=False,change=lambda x:x.update({
+                cleanup:"false",cleanup_dot:"true",cleanup_underscore:"true"}))
+            self.assertEqual("true",snapshot[module.setting_key(cleanup_dot)])
+            self.assertEqual("true",snapshot[module.setting_key(cleanup_underscore)])
+            for missing in (cleanup_dot,cleanup_underscore,cleanup):
+                exercise(change=lambda x,k=missing:x.pop(k),valid=False)
+            for changed in ({cleanup_dot:"true"}, {cleanup_underscore:"true"},
+                            {cleanup_dot:"true",cleanup_underscore:"true"},
+                            {cleanup:"invalid"}, {cleanup_dot:"not-boolean"},
+                            {cleanup:"false",cleanup_dot:"true",cleanup_underscore:"true"},
+                            {cleanup_dot.lower():"false"},
+                            {"KV_"+cleanup_dot:"false"},
+                            {"AzureWebJobs.InvoiceMcpOAuthCleanup_Disabled":"false"}):
+                exercise(change=lambda x,v=changed:x.update(v),valid=False)
             exercise(signed=True,stage="prod",valid=False)
             for field,value in (("CLIENTS__1__CLIENTID","https://other.example.invalid/client"),("CLIENTS__1__REDIRECTURIS__0","https://other.example.invalid/callback"),
                                 ("CLIENTS__1__ALLOWEDSCOPES","invoicing.mcp.issue"),("CLIENTS__1__CLIENTSECRETSHA256","3"*64),
@@ -249,6 +271,15 @@ class RollbackContractTests(unittest.TestCase):
                 exercise(change=lambda x,k=name:x.update({k:"true"}),valid=False)
             exercise(change=lambda x:x.update({"AzureWebJobs.FictionalCleanup.Disabled":"false",
                                                "AzureWebJobs_FictionalCleanup_Disabled":"false"}),valid=False)
+
+    def test_reviewed_cleanup_disabled_setting_pair_matches_bicep(self):
+        source=(Path(__file__).resolve().parents[1]/"infra/main.bicep").read_text()
+        expected={"AzureWebJobs.InvoiceMcpOAuthCleanup.Disabled",
+                  "AzureWebJobs_InvoiceMcpOAuthCleanup_Disabled"}
+        self.assertEqual({module.setting_key(name) for name in expected},module.OAUTH_CLEANUP_DISABLED_KEYS)
+        for name in expected:
+            expression=re.findall(r"name:\s*'"+re.escape(name)+r"'\s+value:\s*([^\r\n]+)",source)
+            self.assertEqual(["invoiceMcpOAuthCleanupEnabled ? 'false' : 'true'"],expression)
 
     def test_changed_configuration_after_restore_is_not_reported_as_success(self):
         with TemporaryDirectory() as root:
