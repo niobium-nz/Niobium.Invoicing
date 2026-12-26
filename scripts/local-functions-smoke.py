@@ -27,6 +27,8 @@ HTTP_FUNCTIONS = (
     "DeploymentInfo", "GetHTMLInvoice", "NewInvoice", "DebugInvoice",
     "RegisterBiller", "InvoiceMcp", "InvoiceMcpProtectedResource", "InvoiceMcpOAuthAuthorizationServer", "Auth", "RSAS",
     "QueryOwnedBillees", "LookupOwnedBillee", "QueryOwnedInvoices", "LookupOwnedInvoice",
+    "InvoiceOperationsPageHtml", "InvoiceEntitlementsPageHtml", "InvoiceEntitlementsPageSession",
+    "ReadInvoiceOperatorEntitlement", "ChangeInvoiceOperatorEntitlement", "ReconcileInvoiceOperatorEntitlement",
 )
 termination_signal = None
 
