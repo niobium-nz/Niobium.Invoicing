@@ -49,8 +49,8 @@ public sealed class ApplicationReleaseContractTests
         host.ConfigureFunctionsWebApplication();
         using ServiceProvider services = host.Services.BuildServiceProvider();
         JsonSerializerOptions mvc = services.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
-        JsonSerializerOptions ownedQuery = ReadOptions(typeof(OwnedInvoicingQueries), "QueryJson");
-        JsonSerializerOptions ownedResponse = ReadOptions(typeof(OwnedInvoicingQueries), "ResponseJson");
+        JsonSerializerOptions ownedQuery = ReadOptions(typeof(OwnedInvoicingHttp), "QueryJson");
+        JsonSerializerOptions ownedResponse = ReadOptions(typeof(OwnedInvoicingHttp), "ResponseJson");
         JsonSerializerOptions registration = ReadOptions(typeof(BillerRegistrationApi), "RequestJson");
         JsonSerializerOptions itemResponse = ReadOptions(typeof(InvoiceLifecycleFunctions), "ItemJson");
         JsonSerializerOptions operations = ReadOptions(typeof(InvoiceOperationsPage), "InputJson");
@@ -185,6 +185,9 @@ public sealed class ApplicationReleaseContractTests
         Add("NewInvoice", "application-json", "application-biller-owned", 1, "Normal authenticated Biller/group issuance and typed body; existing ordinary notification policy.", [M<IssueInvoiceRequest>()]);
         Add("QueryOwnedBillees", "application-json", "registered-application-owned", 1, "Verified registered application/group owner; bounded exact JSON, no query, owner-scoped page.", [Request<BilleeDirectoryQuery>()], [Response<BilleeApplicationPage>()]);
         Add("LookupOwnedBillee", "application-json", "registered-application-owned", 1, "Verified registered application/group owner; bounded exact JSON, no query, owned record.", [Request<BilleeLookupQuery>()], [Response<BilleeRecord>()]);
+        Add("CreateOwnedBillee", "application-json", "registered-application-owned", 1, "Verified registered application/group owner and actor; strict JSON at most 8192 bytes, create-only exact replay, minimal receipt.", [Request<BilleeCreateRequest>()], [Response<BilleeMutationReceipt>()]);
+        Add("UpdateOwnedBillee", "application-json", "registered-application-owned", 1, "Verified registered application/group owner and actor; strict JSON at most 8192 bytes, replace only active exact version, minimal receipt.", [Request<BilleeUpdateRequest>()], [Response<BilleeMutationReceipt>()]);
+        Add("DisableOwnedBillee", "application-json", "registered-application-owned", 1, "Verified registered application/group owner and actor; strict JSON at most 8192 bytes, exact-version durable soft-disable, no invoice mutation, minimal receipt.", [Request<BilleeDisableRequest>()], [Response<BilleeMutationReceipt>()]);
         Add("QueryOwnedInvoices", "application-json", "registered-application-owned", 1, "Verified registered application/group owner; bounded exact JSON, no query, owned invoice page.", [Request<InvoiceDirectoryQuery>()], [Response<InvoiceApplicationPage>()]);
         Add("LookupOwnedInvoice", "application-json", "registered-application-owned", 1, "Verified registered application/group owner; bounded exact JSON, no query, logical owned detail.", [Request<InvoiceLookupQuery>()], [Response<InvoiceApplicationDetails>()]);
         Add("Auth", "shared-identity", "shared-identity-exchange", 1, "Existing shared application exchange path and placeholder transport; separate identity/OAuth ABI.");
