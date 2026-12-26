@@ -1,12 +1,18 @@
 import importlib.util
+import errno
+import http.client
+import io
 import json
 import re
+import socket
+import ssl
 import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
+from urllib import error
 from zipfile import ZipFile
 import unittest
 
@@ -353,6 +359,102 @@ class RollbackAzdBoundaryTests(unittest.TestCase):
         with patch.object(module.subprocess,"run"),patch.object(module.delivery,"await_evidence",side_effect=SystemExit("private fixture")):
             with self.assertRaisesRegex(custody.CustodyError,"^rollback deployed package identity could not be verified$"):
                 module.deploy_exact(self.fixture(),"test",Path("fictional.zip"),Mock())
+
+
+class PublicTransportObservationTests(unittest.TestCase):
+    # Actual shared parser and request boundary; wholly mocked opener.
+    def setUp(self):
+        self.delivery=module.delivery
+        self.url="https://"+self.delivery.HOSTS["test"]+"/health"
+
+    def response(self,body,*,url=None,status=200,content_type="application/json"):
+        response=MagicMock()
+        response.__enter__.return_value=response
+        response.geturl.return_value=url or self.url
+        response.status=status
+        response.read.return_value=body
+        response.headers.get_content_type.return_value=content_type
+        opener=Mock()
+        opener.open.return_value=response
+        return opener,response
+
+    def test_strict_http_success_exact_transport_and_bounded_read(self):
+        opener,response=self.response(b'{"status":"ready"}')
+        with patch.object(self.delivery.request,"build_opener",return_value=opener):
+            observed=self.delivery.strict_public_response("test","/health",timeout=2.5)
+        self.assertEqual(self.delivery.PublicObservation(self.delivery.PublicResponseKind.HTTP,200,{"status":"ready"}),observed)
+        response.read.assert_called_once_with(4097)
+        sent=opener.open.call_args.args[0]
+        self.assertEqual(self.url,sent.full_url)
+        self.assertEqual("application/json",sent.get_header("Accept"))
+        self.assertEqual("no-cache",sent.get_header("Cache-control"))
+        self.assertEqual({"timeout":2.5},opener.open.call_args.kwargs)
+
+    def test_malformed_success_and_off_origin_are_invalid_not_unavailable(self):
+        specimens=(
+            (b'{broken',{}),
+            (b'{"status":"ready","status":"ready"}',{}),
+            (b'{"a":{"k":1,"k":2}}',{}),
+            (b'{"commit":NaN}',{}),
+            (b'['*1600+b']'*1600,{}),
+            (b' '*4097,{}),
+            (b'{"status":"ready"}',{"url":"https://fictional.example.invalid/health"}),
+            (b'{"status":"ready"}',{"content_type":"text/html"}),
+        )
+        for body,options in specimens:
+            with self.subTest(options=options,bytes=len(body)):
+                opener,_=self.response(body,**options)
+                with patch.object(self.delivery.request,"build_opener",return_value=opener):
+                    observed=self.delivery.strict_public_response("test","/health")
+                self.assertEqual(self.delivery.PublicObservation(self.delivery.PublicResponseKind.INVALID),observed)
+        opener,_=self.response(b'null')
+        with patch.object(self.delivery.request,"build_opener",return_value=opener):
+            self.assertEqual(self.delivery.PublicObservation(self.delivery.PublicResponseKind.INVALID),
+                             self.delivery.strict_public_response("test","/health"))
+
+    def test_only_classified_transient_transport_is_unavailable(self):
+        transient=(TimeoutError("private"),ConnectionResetError("private"),
+                   error.URLError(socket.gaierror(socket.EAI_AGAIN,"private")),
+                   error.URLError(OSError(errno.EHOSTUNREACH,"private")))
+        invalid=(error.URLError(ssl.SSLCertVerificationError("private")),
+                 error.URLError(socket.gaierror(socket.EAI_NONAME,"private")),
+                 error.URLError("unknown private failure"),
+                 http.client.IncompleteRead(b"private"), ValueError("private"))
+        for symptoms,kind in ((transient,self.delivery.PublicResponseKind.UNAVAILABLE),
+                              (invalid,self.delivery.PublicResponseKind.INVALID)):
+            for failure in symptoms:
+                with self.subTest(failure=type(failure).__name__):
+                    opener=Mock()
+                    opener.open.side_effect=failure
+                    with patch.object(self.delivery.request,"build_opener",return_value=opener):
+                        observed=self.delivery.strict_public_response("test","/health")
+                    self.assertEqual(self.delivery.PublicObservation(kind),observed)
+
+    def test_exact_http_error_keeps_status_without_reading_body(self):
+        for url,kind,status in ((self.url,self.delivery.PublicResponseKind.HTTP,503),
+                                ("https://fictional.example.invalid/health",self.delivery.PublicResponseKind.INVALID,None)):
+            payload=io.BytesIO(b"private")
+            opener=Mock()
+            opener.open.side_effect=error.HTTPError(url,503,"private",{},payload)
+            with patch.object(self.delivery.request,"build_opener",return_value=opener):
+                observed=self.delivery.strict_public_response("test","/health")
+            self.assertEqual(self.delivery.PublicObservation(kind,status),observed)
+            self.assertTrue(payload.closed)
+
+    def test_legacy_public_response_remains_compatible(self):
+        for body,options,expected in ((b'{"a":1,"a":2}',{},(200,{"a":2})),
+                                      (b'{broken',{},(None,None)),
+                                      (b' '*4097,{},(None,None)),
+                                      (b'{}',{"url":"https://fictional.example.invalid/health"},(None,None))):
+            opener,_=self.response(body,**options)
+            with patch.object(self.delivery.request,"build_opener",return_value=opener):
+                self.assertEqual(expected,self.delivery.public_response("test","/health"))
+            self.assertEqual({"timeout":10},opener.open.call_args.kwargs)
+        with patch.object(self.delivery.request,"build_opener") as opener:
+            for timeout in (0,11,True):
+                with self.assertRaises(SystemExit):
+                    self.delivery.strict_public_response("test","/health",timeout=timeout)
+            opener.assert_not_called()
 
 
 if __name__=="__main__":
