@@ -29,6 +29,15 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(Required("TEST_EXPECTED_COMMIT"), verifiedTestCommit);
         Assert.IsTrue(owner != Guid.Empty && owner != biller && owner != referenceBiller && group == FirstApplication);
 
+        // A valid MCP credential must never authorize the normal application channel.
+        using (HttpRequestMessage wrongChannel = new(HttpMethod.Post, "/billees/query"))
+        {
+            wrongChannel.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", baseline);
+            wrongChannel.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+            using HttpResponseMessage denied = await transport.SendAsync(wrongChannel);
+            Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+        }
+
         grants.TryGetValue("directory", out string? directory);
         grants.TryGetValue(McpBilleeWire.Selected.Permission, out string? management);
         grants.TryGetValue("issue", out string? issue);

@@ -26,6 +26,7 @@ CLAIMS_2008 = "http://schemas.microsoft.com/ws/2008/06/identity/claims/"
 HTTP_FUNCTIONS = (
     "DeploymentInfo", "GetHTMLInvoice", "NewInvoice", "DebugInvoice",
     "RegisterBiller", "InvoiceMcp", "InvoiceMcpProtectedResource", "InvoiceMcpOAuthAuthorizationServer", "Auth", "RSAS",
+    "QueryOwnedBillees", "LookupOwnedBillee", "QueryOwnedInvoices", "LookupOwnedInvoice",
 )
 termination_signal = None
 
@@ -205,6 +206,23 @@ def verify_http(port, signing_key):
         headers, _ = expect_status(f"Disabled OAuth discovery at {path}", 404, request(port, "GET", path))
         if headers.get("cache-control") != "no-store":
             raise RuntimeError("Disabled OAuth metadata must return a non-cacheable response from the handler.")
+
+    # Exercise actual Functions routes and shared application bearer parser, not
+    # fabricated HttpContext. Invalid typed inputs must stop before storage.
+    application = token(signing_key, biller, group)
+    wrong = token(secrets.token_hex(32), biller, group)
+    for route, invalid in (
+        ("/billees/query", {"limit": 0}),
+        ("/billees/get", {"billeeId": "invalid-guid"}),
+        ("/invoices/query", {"pageSize": 0}),
+        ("/invoices/get", {"invoiceId": 0}),
+    ):
+        for label, status, bearer in (("anonymous", 401, None), ("wrong signature", 401, wrong),
+                                      ("valid signer, invalid input", 400, application)):
+            headers, _ = expect_status(f"Owned query {route} {label}", status,
+                                       request(port, "POST", route, invalid, bearer))
+            if bearer == application and headers.get("cache-control") != "no-store":
+                raise RuntimeError("Owned query invalid-input response must not be cached.")
 
     tools_list = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     headers, _ = expect_status("MCP without a bearer", 401, request(port, "POST", "/mcp", tools_list))
