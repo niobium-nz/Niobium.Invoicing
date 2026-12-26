@@ -1,0 +1,54 @@
+name: Fictional row-aware MTP runner grammar proof
+
+on:
+  push:
+    branches: ['wip/inv156-fictional-row-proof-4c7d']
+
+permissions:
+  contents: read
+
+jobs:
+  fictional:
+    if: github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/wip/inv156-fictional-row-proof-4c7d' && github.event_name == 'push' && github.event.created == true && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_CLI_USE_MSBUILD_SERVER: '0'
+      MSBUILDDISABLENODEREUSE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.405'
+      - name: Run one disposable four-invocation fictional fixture
+        working-directory: proofs/fictional-mtp-row-profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          source_dir="$PWD"
+          task="$(mktemp -d /tmp/fictional-mtp-rows.XXXXXX)"
+          trap 'rm -r -- "$task"' EXIT
+          mkdir -m 700 "$task/home" "$task/packages" "$task/http" "$task/tmp" "$task/results" "$task/pipe" "$task/fixture"
+          for name in Toy.csproj ToyTests.cs NuGet.Config global.json; do
+            install -m 600 -- "$source_dir/$name" "$task/fixture/$name"
+          done
+          cd "$task/fixture"
+          isolated=(env -i "PATH=$PATH" "HOME=$task/home" "TMPDIR=$task/tmp" "DOTNET_CLI_HOME=$task/home" "DOTNET_ROOT=${DOTNET_ROOT:-}" "NUGET_PACKAGES=$task/packages" "NUGET_HTTP_CACHE_PATH=$task/http" "TESTINGPLATFORM_PIPE_DIRECTORY=$task/pipe" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_CLI_USE_MSBUILD_SERVER=0 MSBUILDDISABLENODEREUSE=1)
+          if ! "${isolated[@]}" dotnet --version | grep -qx '10.0.405'; then
+            echo 'fictional SDK version mismatch'; exit 1
+          fi
+          if ! timeout 180s "${isolated[@]}" dotnet restore Toy.csproj --configfile NuGet.Config --disable-parallel -m:1 >"$task/restore.log" 2>&1; then
+            echo 'fictional public restore unavailable'; exit 1
+          fi
+          echo 'fictional public restore passed'
+          if ! timeout 180s "${isolated[@]}" dotnet test --project Toy.csproj --configuration Release --no-restore --report-trx --results-directory "$task/results" >"$task/suite.log" 2>&1; then
+            echo 'fictional runner failed'; exit 1
+          fi
+          echo 'fictional runner command passed'
+          env -i "PATH=$PATH" "HOME=$task/home" timeout 45s python3 -B "$source_dir/verify_toy_trx.py" "$task/results"
