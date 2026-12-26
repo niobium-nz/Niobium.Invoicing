@@ -8,7 +8,7 @@ on:
         type: boolean
         default: true
   push:
-    branches: ['wip/inv-combined-release-architecture-proof']
+    branches: ['wip/inv-authoritative-profile-proof']
   pull_request:
     branches: [main]
     paths:
@@ -31,7 +31,7 @@ jobs:
     name: Build and exercise the real loopback Functions host
     # No deployment environment, OIDC identity or repository secrets. A fork cannot
     # select this repository's manually triggered diagnostic.
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-combined-release-architecture-proof') || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-authoritative-profile-proof') || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -170,7 +170,7 @@ jobs:
   # is deliberately not the main workflow and never deploys any service.
   local-regression:
     name: Full isolated cumulative operations and Identity regression
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-combined-release-architecture-proof'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-authoritative-profile-proof'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -219,7 +219,7 @@ jobs:
 
   contracts-readback-proof:
     name: Verify actual official Contracts release using new readback code
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-combined-release-architecture-proof'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-authoritative-profile-proof'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -233,11 +233,17 @@ jobs:
         with:
           dotnet-version: '10.x.x'
       - run: python3 -m unittest discover -s scripts -p test_verify_published_contracts.py
+      - name: Read independently accepted historical project contract
+        uses: actions/checkout@v4
+        with:
+          ref: 204fa39b310819d7e30866e13d2a54c996ec8279
+          path: accepted-published-source
+          persist-credentials: false
       - name: Read exact independently accepted signed release
         run: |
           python3 scripts/verify-published-contracts.py \
             --version 2.0.133 --commit 204fa39b310819d7e30866e13d2a54c996ec8279 \
-            --project src/Niobium.Invoicing.Contracts/Niobium.Invoicing.Contracts.csproj \
+            --project accepted-published-source/src/Niobium.Invoicing.Contracts/Niobium.Invoicing.Contracts.csproj \
             --report "$RUNNER_TEMP/published-contracts-verification.json"
       - uses: actions/upload-artifact@v4
         with:
@@ -247,7 +253,7 @@ jobs:
 
   exact-combined-package:
     name: Package combined candidate without deployment credentials
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-combined-release-architecture-proof'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-authoritative-profile-proof'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -270,7 +276,7 @@ jobs:
 
   retained-recovery-report-proof:
     name: Read back the exact earlier synthetic TEST recovery receipt without Azure
-    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-combined-release-architecture-proof'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/wip/inv-authoritative-profile-proof'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:
