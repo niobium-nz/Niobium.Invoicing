@@ -148,6 +148,7 @@ class ItemLayoutContractTests(unittest.TestCase):
         env={INPUT:"true","AZURE_ENV_NAME":"prod","AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-prod",
              "CUSTOM_DOMAIN_NAME":p.HOSTS["prod"],"SourceRevisionId":"a"*40}
         with (patch.object(p,"reviewed_version",return_value=2),
+              patch.object(p,"verified_layout_azd",return_value="azd"),
               patch.object(p,"user_settings",return_value={}),
               patch.object(p,"access",return_value="read"),
               patch.object(p,"read_existing_item_layout",return_value="false") as read,
@@ -206,6 +207,8 @@ class ItemLayoutContractTests(unittest.TestCase):
             env = {INPUT: "true", "AZURE_ENV_NAME": stage, "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-" + stage,
                    "CUSTOM_DOMAIN_NAME": p.HOSTS[stage], "SourceRevisionId": "a"*40}
             with TemporaryDirectory() as directory, ExitStack() as stack:
+                if stage == "prod":
+                    stack.enter_context(patch.object(p,"verified_layout_azd",return_value="azd"))
                 stale = Path(directory) / "stale"
                 stale.write_text("existing")
                 alias = Path(directory) / "alias"
@@ -238,7 +241,7 @@ class ItemLayoutContractTests(unittest.TestCase):
             self.assertEqual([0, 0, 0, 0, 0], rest)
 
     def _test_publish(self, readbacks, *, prepared="true", layout="biller-scoped-write", observed=(2,"a"*40),
-                      collision=None):
+                      collision=None, compiler=None):
         p=self.policy
         env={INPUT:"true",
             "REVIEWED_ITEM_LAYOUT_VALUE":prepared,
@@ -263,6 +266,9 @@ class ItemLayoutContractTests(unittest.TestCase):
             m("clean_build_environment",return_value=nullcontext({}))
             m("deployed_identity",return_value=observed)
             m("fence_settings",return_value={})
+            m("verified_layout_azd",return_value="azd")
+            m("provision_layout_compiler",return_value=nullcontext("/synthetic/bound-bicep"))
+            m("require_compiled_item_layout",side_effect=compiler)
             m("create_manifest",return_value=manifest)
             m("observed_package_identity",return_value=("a"*40,"1","1","b"*40))
             read=m("read_existing_item_layout",side_effect=readbacks)
@@ -273,7 +279,9 @@ class ItemLayoutContractTests(unittest.TestCase):
             receipt=m("write_receipt")
             stack.enter_context(patch.object(p.tempfile,"TemporaryDirectory",return_value=nullcontext("/fictional")))
             def observe(args, **kwargs):
+                self.assertEqual("test", args[args.index("--environment")+1])
                 if args[1] == "provision":
+                    self.assertEqual("/synthetic/bound-bicep",kwargs["env"]["AZD_BICEP_TOOL_PATH"])
                     self.assertEqual("test:true", binding.read_text())
                     self.assertEqual("true", kwargs["env"][INPUT])
                 else:
@@ -296,6 +304,246 @@ class ItemLayoutContractTests(unittest.TestCase):
                 self.assertFalse(binding.exists())
             return (refused,[call.args[0][:2] for call in command.call_args_list],read.call_count,
                     fence.call_count,guard.call_count,reconcile.call_count,custody.call_count,receipt.call_count)
+
+    def test_compilation_refusal_prevents_legacy_fence_and_any_write(self):
+        for blocked, expected in ((1, []), (2, [["azd","package"]])):
+            seen = []
+            def compiler(stage, value, env):
+                seen.append((stage, value))
+                if len(seen) == blocked:
+                    raise SystemExit("Unverified compiled ordinary invoice placement.")
+            refusal,commands,reads,*rest = self._test_publish(["true"], observed=(1,"a"*40), compiler=compiler)
+            self.assertIn("Unverified compiled", refusal)
+            self.assertEqual(expected, commands)
+            self.assertEqual([("test","true")]*blocked, seen)
+            self.assertEqual([0,0,0,0,0], rest)
+
+    def test_prepare_checks_compilation_before_any_signing_write(self):
+        p=self.policy
+        for stage, value in (("test","false"),("prod","true")):
+            env = {"AZURE_ENV_NAME":stage, INPUT:value}
+            with (TemporaryDirectory() as directory,
+                  patch.object(p, "ITEM_LAYOUT_BINDING", Path(directory)/"binding"),
+                  patch.object(p,"reviewed_version",return_value=2),
+                  patch.object(p,"user_settings",return_value={}),
+                  patch.object(p,"require_current_item_layout",return_value=value),
+                  patch.object(p,"require_compiled_item_layout",side_effect=SystemExit("no cutover")) as verify,
+                  patch.object(p,"signing_reference") as signing,
+                  patch.object(p,"digest") as digest):
+                with self.assertRaisesRegex(SystemExit, "no cutover"):
+                    p.prepare(env)
+                verify.assert_called_once_with(stage, value, env)
+                signing.assert_not_called()
+                digest.assert_not_called()
+
+    def test_azd_selected_state_is_refused_without_reading_contents_or_compiling(self):
+        p=self.policy
+        with TemporaryDirectory() as directory, patch.object(p, "LAYOUT_AZD_ROOT", Path(directory)):
+            candidate=Path(directory)/"test"
+            candidate.mkdir()
+            (candidate/".env").write_text("USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES=false")
+            with patch.object(p.subprocess,"run") as command, self.assertRaisesRegex(SystemExit,"unshadowed hosted"):
+                p.require_compiled_item_layout("test","true",{})
+            command.assert_not_called()
+
+    def test_actual_azd_packaging_empty_tier_marker_is_not_an_override(self):
+        p=self.policy
+        with TemporaryDirectory() as directory, patch.object(p,"LAYOUT_AZD_ROOT",Path(directory)):
+            for stage in ("test","prod"):
+                p.require_unshadowed_layout_environment(stage)
+                path=Path(directory)/stage
+                path.mkdir()
+                (path/".env").write_bytes(f'AZURE_ENV_NAME="{stage}"\n'.encode())
+                (path/".env.lock").write_bytes(b"")
+                (path/"config.json").write_bytes(b"{}")
+                p.require_unshadowed_layout_environment(stage)
+                for wrong in (b'AZURE_ENV_NAME="dev"\n',b'USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES=true\n'):
+                    marker=path/".env"; good=marker.read_bytes();marker.write_bytes(wrong)
+                    with self.assertRaisesRegex(SystemExit,"unshadowed hosted"):
+                        p.require_unshadowed_layout_environment(stage)
+                    marker.write_bytes(good)
+                (path/"config.json").write_bytes(b'{"pipeline":"unexpected"}')
+                with self.assertRaisesRegex(SystemExit,"unshadowed hosted"):
+                    p.require_unshadowed_layout_environment(stage)
+
+    def test_new_repository_compiler_configs_require_review_instead_of_silent_override(self):
+        import os
+        p=self.policy
+        original=Path.cwd()
+        with TemporaryDirectory() as directory:
+            try:
+                os.chdir(directory)
+                (Path("infra")/"nested").mkdir(parents=True)
+                for path in (Path("bicepconfig.json"),Path("infra/nested/bicepconfig.json")):
+                    for missing_link in (False,True):
+                        if missing_link: path.symlink_to("absent")
+                        else: path.write_text("{}")
+                        with self.assertRaisesRegex(SystemExit,"default Bicep configuration"):
+                            p.require_compiled_item_layout("test","true",{})
+                        path.unlink()
+            finally:
+                os.chdir(original)
+
+    def test_public_module_snapshot_rejects_unreviewed_bytes_and_drops_other_files(self):
+        import hashlib
+        p=self.policy
+        with TemporaryDirectory() as temporary:
+            base=Path(temporary)
+            compiler=base/"bicep"
+            source=base/"public-home/.bicep/br/mcr.microsoft.com"
+            folder=source/"synthetic/1$"
+            folder.mkdir(parents=True)
+            digest=hashlib.sha256()
+            for name in ("main.json","manifest","metadata"):
+                content=("public-"+name).encode()
+                (folder/name).write_bytes(content)
+                digest.update(("synthetic/1$/"+name).encode()+b"\0"+hashlib.sha256(content).digest())
+            (folder/"unrelated").write_text("not part of the signed input")
+            with patch.object(p,"LAYOUT_PUBLIC_MODULES",["synthetic/1$"]), patch.object(p,"LAYOUT_MODULE_SNAPSHOT_SHA256",digest.hexdigest()):
+                good=base/"good"
+                p.copy_verified_layout_modules(compiler,good)
+                target=good/".bicep/br/mcr.microsoft.com/synthetic/1$"
+                self.assertEqual({"main.json","manifest","metadata"},{x.name for x in target.iterdir()})
+                (folder/"metadata").write_bytes(b"changed")
+                with self.assertRaisesRegex(SystemExit,"reviewed public layout module snapshot"):
+                    p.copy_verified_layout_modules(compiler,base/"tampered")
+                (folder/"metadata").unlink()
+                (folder/"metadata").symlink_to(folder/"manifest")
+                with self.assertRaisesRegex(SystemExit,"pinned public layout module"):
+                    p.copy_verified_layout_modules(compiler,base/"alias")
+
+    def test_publisher_refuses_absent_actual_azd_compile_receipt(self):
+        p=self.policy
+        with self.assertRaisesRegex(SystemExit,"actual verified Azd parameter compilation"):
+            with p.provision_layout_compiler("test","true",{"REVIEWED_LAYOUT_COMPILER":"/synthetic/bicep"}) as wrapper:
+                self.assertTrue(Path(wrapper).is_file())
+                self.assertFalse(Path(wrapper).is_symlink())
+        self.assertFalse(Path(wrapper).exists())
+
+    def test_actual_azd_compiler_checks_arguments_and_inputs_before_returning_parameters(self):
+        import io
+        p=self.policy
+        target=Path("infra/main.bicepparam").resolve()
+        with TemporaryDirectory() as home:
+            outfile=Path(home)/"receipt"
+            env={"AZURE_ENV_NAME":"test",INPUT:"true","CUSTOM_DOMAIN_NAME":"fixture.test",
+                 "APPSETTING_PUBLIC":"fictional","APPSETTING_KV_PRIVATE":"synthetic-must-not-reach-bicep",
+                 "AppSetting_kv_MixedCase":"must-never-enter-bicep",
+                 "ACTIONS_ID_TOKEN_REQUEST_TOKEN":"fictional-oidc","AZURE_CLIENT_SECRET":"fictional-auth"}
+            args=["build-params",str(target),"--stdout"]
+            with patch.object(p,"require_compiled_item_layout",return_value=b"verified-json") as proof:
+                for badargs,badenv in ((["build",str(target),"--stdout"],env),(["build-params","other","--stdout"],env),
+                                       (args,env|{INPUT:"false"}),(args,env|{"AZURE_ENV_NAME":"prod"})):
+                    out=io.BytesIO()
+                    with self.assertRaises(SystemExit):
+                        p.emit_azd_item_layout("test","true","/synthetic/compiler",str(target),str(outfile),badargs,badenv,out)
+                    self.assertEqual(b"",out.getvalue())
+                    self.assertFalse(outfile.exists())
+                proof.assert_not_called()
+                out=io.BytesIO()
+                p.emit_azd_item_layout("test","true","/synthetic/compiler",str(target),str(outfile),args,env,out)
+                proof.assert_called_once_with("test","true",{"REVIEWED_LAYOUT_COMPILER":"/synthetic/compiler"},
+                                              actual_inputs={"CUSTOM_DOMAIN_NAME":"fixture.test","APPSETTING_PUBLIC":"fictional"})
+                self.assertEqual(b"verified-json",out.getvalue())
+                self.assertEqual(b"test:true",outfile.read_bytes())
+
+    def test_optional_azd_validation_snapshot_never_overwrites_or_accepts_other_modes(self):
+        p=self.policy
+        with TemporaryDirectory() as directory:
+            source=Path(directory)/"main.bicepparam"; source.write_text("fictional")
+            path=source.with_suffix(".snapshot.json")
+            for args in (["--location"], ["--config","bad"], ["--location","bad/param"],
+                         ["--resource-group","rg-niobium-invoicing-prod"],
+                         ["--location","westus2","--location","other"]):
+                with self.assertRaisesRegex(SystemExit,"snapshot option"):
+                    p.require_ordinary_azd_snapshot("test","true","missing",str(source),args,{})
+                self.assertFalse(path.exists())
+            for link in (False,True):
+                if link: path.symlink_to(source)
+                else: path.write_text("existing")
+                with self.assertRaisesRegex(SystemExit,"fresh local Azd validation"):
+                    p.require_ordinary_azd_snapshot("test","true","missing",str(source),[],{})
+                self.assertEqual("fictional" if link else "existing",path.read_text())
+                path.unlink()
+            with self.assertRaisesRegex(SystemExit,"pinned ordinary layout compiler"):
+                p.require_ordinary_azd_snapshot("test","true","missing",str(source),[],{})
+            self.assertFalse(path.exists())
+
+    def test_missing_or_unpinned_azd_binary_is_not_accepted(self):
+        p=self.policy
+        with TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(SystemExit,"installed reviewed Azure Developer CLI"):
+                p.verified_layout_azd({"PATH":directory})
+            binary=Path(directory)/"azd";binary.write_bytes(b"not azure developer cli");binary.chmod(0o500)
+            with self.assertRaisesRegex(SystemExit,"pinned Azure Developer CLI"):
+                p.verified_layout_azd({"REVIEWED_LAYOUT_AZD":str(binary)})
+            alias=Path(directory)/"alias";alias.symlink_to(binary)
+            with self.assertRaisesRegex(SystemExit,"installed reviewed Azure Developer CLI"):
+                p.verified_layout_azd({"REVIEWED_LAYOUT_AZD":str(alias)})
+
+    def test_workflow_primes_only_fixed_public_modules_before_any_azure_login(self):
+        p=self.policy
+        sections=re.split(r"(?m)^  ([a-z][a-z0-9-]*):[ ]*$",self.workflow)
+        jobs=dict(zip(sections[1::2],sections[2::2]))
+        names={"prepare","deploy-test","prod","manual-test","manual-prod"}
+        self.assertEqual(names,{name for name,s in jobs.items() if "install_layout_compiler" in s})
+        expected={relative.split("/")[0].replace("bicep$","").replace("$","/")+":"+relative.split("/")[1][:-1]
+                  for relative in p.LAYOUT_PUBLIC_MODULES}
+        for name in names:
+            step=jobs[name]
+            marker="      - &install_layout_compiler" if name=="prepare" else "      - *install_layout_compiler"
+            self.assertEqual(1,step.count(marker))
+            self.assertLess(step.index(marker),step.index("uses: azure/login@v3"))
+            if name != "prepare":
+                marker = "&install_reviewed_azd" if name=="deploy-test" else "*install_reviewed_azd"
+                self.assertLess(step.index(marker), step.index("uses: azure/login@v3"))
+                self.assertLess(step.index("uses: azure/login@v3"), step.index("login_reviewed_azd"))
+                self.assertNotIn("setup-azd",step)
+        deploy=jobs["deploy-test"]
+        install_azd=deploy.split("      - &install_reviewed_azd",1)[1].split("\n      - ",1)[0]
+        login_azd=deploy.split("        run: &login_reviewed_azd",1)[1].split("\n      - ",1)[0]
+        self.assertIn("azure-dev-cli_1.41.0/azd-linux-amd64.tar.gz",install_azd)
+        self.assertLess(install_azd.index("sha256sum --check"),install_azd.index("tar -xOzf"))
+        self.assertLess(install_azd.index(p.LAYOUT_AZD_SHA256),install_azd.index("chmod 500"))
+        self.assertLess(login_azd.index(p.LAYOUT_AZD_SHA256),login_azd.index('"$REVIEWED_LAYOUT_AZD" auth login'))
+        self.assertNotIn("azd auth login",login_azd)
+        install=jobs["prepare"].split("      - &install_layout_compiler",1)[1].split("\n      - ",1)[0]
+        self.assertIn(p.LAYOUT_COMPILER_SHA256,install)
+        self.assertEqual(expected,set(re.findall(r"br/public:([^']+)'",install)))
+        self.assertIn('"restore", str(folder/"public-modules.bicep")',install)
+        self.assertNotIn("azd provision",install)
+
+    def test_real_compiler_projection_policy_accepts_only_proved_layout_paths_and_types(self):
+        p=self.policy
+        from copy import deepcopy
+        sample=json.loads((ROOT/"scripts/fixtures/ordinary-layout-compiled.json").read_text())
+        for stage in ("test","prod"):
+            for desired in ("false","true"):
+                legacy=deepcopy(sample)
+                params={"environmentName":{"value":stage}}
+                if (stage=="test") == (desired=="true"):
+                    p.require_compiled_layout_contract(stage,desired,params,legacy)
+                else:
+                    with self.assertRaisesRegex(SystemExit,"no cutover"):
+                        p.require_compiled_layout_contract(stage,desired,params,legacy)
+                k="useBillerScopedItemsForNewInvoices"
+                explicit=deepcopy(sample)
+                explicit["parameters"][k]={"type":"bool"}
+                explicit["variables"]["scopedItemPilotSettings"][0]["value"] = "[if(parameters('useBillerScopedItemsForNewInvoices'), 'true', 'false')]"
+                tested=params|{k:{"value":desired=="true"}}
+                p.require_compiled_layout_contract(stage,desired,tested,explicit)
+                for bad in (params,params|{k:{"value":desired}},params|{k:{"value":desired!="true"}},
+                            tested|{"environmentName":{"value":"different"}}):
+                    with self.assertRaises(SystemExit):
+                        p.require_compiled_layout_contract(stage,desired,bad,explicit)
+                for edit in (
+                    lambda x:x["variables"].update(scopedItemPilotSetting="different"),
+                    lambda x:x["resources"]["app"]["properties"]["parameters"]["appSettings"].update(value="wrong"),
+                    lambda x:x["resources"]["app"]["properties"]["template"]["resources"]["functionApp"]["properties"]["parameters"]["configs"].update(value=[]),
+                    lambda x:x["parameters"][k].update(defaultValue=True)):
+                    wrong=deepcopy(explicit); edit(wrong)
+                    with self.assertRaises(SystemExit):
+                        p.require_compiled_layout_contract(stage,desired,tested,wrong)
 
     def test_publish_rejects_preparation_drift_before_any_read_or_package(self):
         self.assertEqual(("Missing or invalid same prepared TEST invoice item writer mode.",[],0,0,0,0,0,0),

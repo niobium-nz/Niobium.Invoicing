@@ -154,6 +154,56 @@ absent or malformed selections in a credential-free compiler test before
 runtime admission. The predecessor template still selects layout by tier
 and ignores this file. Staging alone changes no deployment behavior.
 
+Before acting in a checkout, the publisher compiles its actual parameter file with
+the nonsecret tier and layout in a fresh private home. Before Azure login a
+checksum-pinned Bicep binary restores seven fixed public Microsoft modules. Each
+preflight snapshots their approved module bodies, manifests and metadata, verifies
+their digest, and compiles offline. Both the mandatory build and optional native
+snapshot use an explicit clean Bicep configuration; this repository has no
+custom Bicep configuration. A new one needs separate review. It uses no login, cloud settings or production
+home. A new public module or a changed Function App settings projection requires
+review of the corresponding constraint. Application-only changes do not.
+
+The legacy template preserves only TEST=true and PROD=false. The explicit
+template must compile the reviewed Boolean. The publisher refuses a changed or
+unknown mapping. It also refuses unexpected local Azd state rather than loading
+arbitrary saved configuration. A fresh checkout or Azd's empty generated tier
+marker, configuration and lock are supported. Provisioning explicitly selects
+the checked environment.
+
+The publisher rechecks after packaging, before any legacy fence, and immediately
+before provisioning. The bound runtime template still enforces its independent
+selection at actual compilation; the existing live post-checks also remain.
+These checks do not exclude an independent external writer.
+
+Azd's own [1.41.0 compiler selection](https://github.com/Azure/azure-dev/blob/azure-dev-cli_1.41.0/cli/azd/pkg/tools/bicep/bicep.go)
+honors `AZD_BICEP_TOOL_PATH` for its `build-params` invocation. The publisher
+checks the official Linux release archive before extraction and the binary before
+any execution. It uses the verified absolute binary for federated login and
+rechecks it for publishing; no downloaded installer or PATH-selected Azd runs.
+Package, provision and deploy each select the reviewed tier explicitly. During provision only, Azd invokes a
+private adapter that accepts its exact parameter-file command, checks the
+actual stage and Boolean, and runs the same pinned Bicep binary against the
+same digest-verified public module snapshot. It returns only validated,
+ordinary compiler output to Azd, records the observed invocation, and is
+removed afterwards. Azd’s normal local provision validation also uses the pinned
+compiler to compute its private, transient snapshot; Azd reads and deletes that
+file as usual. Azd 1.41.0 treats an unavailable native local snapshot as
+optional and can skip that local validation; a successful provision receipt is
+not proof that it ran. This does not relax its mandatory compiled-layout check
+or Azure-side checks. Run `scripts/verify-item-layout-compiler.py --help` for the
+credential-free real-tool exercise across both template generations. Raw settings
+and generated parameters are not logged or written to an artifact; raw Key Vault inputs and Azure/GitHub credentials are
+not compiler inputs. A missing adapter invocation or changed projection is not
+evidence of success. This is not a second publisher or an independent grant.
+
+The existing TEST signing preparation checks its pinned main checkout. It does
+not execute or certify candidate code. A later candidate-only mismatch stops that
+candidate's fencing and provisioning, but cannot undo an earlier authorized
+trusted-main signing action. A completely side-effect-free hosted failure claim
+would also require independent credential-free candidate proof ahead of prepare.
+No compile evidence replaces deployed suites, approval or separate activation.
+
 Retain the complete protected predecessor and activate the exact reviewed
 pair and helpers separately. Establish current equivalent environment
 values through the separately authorized configuration process first.

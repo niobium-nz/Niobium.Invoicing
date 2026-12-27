@@ -22,12 +22,12 @@
     {
       "path": ".github/workflows/azure-deploy.yml",
       "staged": ".github/reviewed-pipelines/azure-deploy.yml",
-      "sha": "2d2f9c6f4b69b35ab0d59b75286b93da4ff8a2ab"
+      "sha": "62aafe6a44c73a87a7b5aebe4b946f9d6730f1d0"
     },
     {
       "path": "scripts/deployment_identity.py",
       "staged": ".github/reviewed-pipelines/deployment_identity.py",
-      "sha": "37361249f209b000613cb17529ad7279615692df"
+      "sha": "c21069375f2db2c83242d920f40515086f7f7ced"
     },
     {
       "path": "scripts/release_custody.py",
