@@ -449,7 +449,8 @@ Every compilation of `infra/main.bicepparam` compares the exact lowercase
 Boolean and selected tier with the publisher's temporary
 `infra/.reviewed-item-layout` file. A missing input, a conflicting Azd
 environment override or a different tier stops compilation. Never create
-this file by hand. Bicep projects the validated value as
+this file by hand. The cloud template requires an explicit Boolean and
+projects the validated value as
 `BillingOptions__UseBillerScopedItemsForNewInvoices`. An independently
 composed host without that setting retains the legacy default. Existing
 invoices retain their committed layout on edit and retry.

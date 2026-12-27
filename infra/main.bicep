@@ -31,8 +31,8 @@ param enableNotificationSubmissionFailures bool = false
 @description('Names of storage tables, separated by comma.')
 param storageTableNames string = ''
 
-@description('Select biller-scoped items for ordinary new invoices; no environment-name default.')
-param useBillerScopedItemsForNewInvoices bool = false
+@description('Select the line layout for ordinary new invoices explicitly in every deployment.')
+param useBillerScopedItemsForNewInvoices bool
 
 @description('Continue expiring stored MCP transactions while the OAuth authority is off.')
 param maintainMcpOAuthTransactions bool = false

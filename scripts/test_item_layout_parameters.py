@@ -20,7 +20,7 @@ class OrdinaryLayoutParameterTests(unittest.TestCase):
 
     def test_template_projects_only_the_bound_option_and_reserves_its_name(self):
         template = (ROOT / "infra/main.bicep").read_text()
-        self.assertIn("param useBillerScopedItemsForNewInvoices bool = false", template)
+        self.assertIn("param useBillerScopedItemsForNewInvoices bool", template.splitlines())
         self.assertEqual(1, template.casefold().count("billingoptions__usebillerscopeditemsfornewinvoices"))
         self.assertIn("var scopedItemPilotSetting = 'BillingOptions__UseBillerScopedItemsForNewInvoices'", template)
         self.assertIn("var scopedItemPilotSettings = [ { name: scopedItemPilotSetting "

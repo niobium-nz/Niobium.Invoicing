@@ -94,6 +94,14 @@ for later suite counts and the scope of the deployed checks.
 
 ## Biller-scoped item layout
 
+The [compiler matrix](../scripts/verify-item-layout-compiler.py) exercises the
+Azd preprovision hook and Bicep parameter compilation in disposable projects
+with synthetic inputs. It needs Azd, PowerShell, Bicep and access to the public
+Bicep modules. It checks both Boolean choices for each environment and requires
+compilation to fail for missing, shadowed, malformed or mismatched selections.
+The matrix supplies a fictional publisher selection. It never provisions
+infrastructure, invokes the secret hook or reads a real Azd environment.
+
 [Ordinary placement tests](../src/Niobium.Invoicing.Integration.Tests/OrdinaryInvoicePlacementTests.cs)
 build independent hosts over the same disposable Tables. They cross the explicit
 Boolean with `test`, `prod`, `Development` and an absent Functions label, and

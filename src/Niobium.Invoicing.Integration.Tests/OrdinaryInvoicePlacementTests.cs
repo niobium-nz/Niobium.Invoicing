@@ -74,7 +74,7 @@ public sealed partial class StorageFlowTests
             services.GetRequiredService<InvoiceQueueTelemetry>());
     }
 
-    private static async Task<(string? Parent, Azure.ETag Line)> AssertOrdinaryRows(
+    private static async Task<(string Parent, Azure.ETag Line)> AssertOrdinaryRows(
         IssueInvoiceRequest request, bool scoped, int quantity)
     {
         string invoiceKey = Invoice.BuildRowKey(request.InvoiceID);
@@ -97,6 +97,10 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(request.InvoiceItems[0].Subject, line.GetString(nameof(InvoiceItem.Subject)));
         Assert.AreEqual(quantity, line.GetInt32(nameof(InvoiceItem.Quantity)));
         Assert.AreEqual(10000L * quantity, line.GetInt64(nameof(InvoiceItem.LineTotalCents)));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(saved.ETag));
+        Assert.AreNotEqual("*", saved.ETag);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(line.ETag.ToString()));
+        Assert.AreNotEqual(Azure.ETag.All, line.ETag);
         return (saved.ETag, line.ETag);
     }
 }
