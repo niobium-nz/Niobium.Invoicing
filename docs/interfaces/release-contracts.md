@@ -69,20 +69,20 @@ For source pins see [Niobium integration](../niobium-integration.md).
 
 | Package | Direct references | Server resolution |
 | --- | --- | --- |
-| Niobium.Abstractions | Contracts 5.0.139 | 5.0.139 |
-| Niobium.Channel | Transitive | 5.0.139 |
-| Niobium.Channel.Identity | Server 5.0.142 | 5.0.142 |
-| Niobium.Database.StorageTable | Core 5.0.142 | 5.0.142 |
-| Niobium.Finance | Contracts 5.0.139 | 5.0.139 |
-| Niobium.Helper | Contracts 5.0.139 | 5.0.139 |
-| Niobium.Identity | Core 5.0.142 | 5.0.142 |
-| Niobium.Messaging | Core 5.0.139 | 5.0.139 |
-| Niobium.Messaging.ServiceBus | Transitive | 5.0.142 |
+| Niobium.Abstractions | Contracts 5.0.160 | 5.0.160 |
+| Niobium.Channel | Transitive | 5.0.160 |
+| Niobium.Channel.Identity | Server 5.0.164 | 5.0.164 |
+| Niobium.Database.StorageTable | Core 5.0.164 | 5.0.164 |
+| Niobium.Finance | Contracts 5.0.160 | 5.0.160 |
+| Niobium.Helper | Contracts 5.0.160 | 5.0.160 |
+| Niobium.Identity | Core 5.0.164 | 5.0.164 |
+| Niobium.Messaging | Core 5.0.160 | 5.0.160 |
+| Niobium.Messaging.ServiceBus | Transitive | 5.0.164 |
 | Niobium.Notification.Contracts | Core 2.0.26 | 2.0.26 |
-| Niobium.Platform | Transitive | 5.0.139 |
-| Niobium.Platform.Functions | Server 5.0.139 | 5.0.139 |
-| Niobium.Platform.Identity | Server 5.0.142 | 5.0.142 |
-| Niobium.Platform.Profile | Server 5.0.142 | 5.0.142 |
-| Niobium.Platform.ServiceBus | Server 5.0.142 | 5.0.142 |
-| Niobium.Platform.StorageTable | Server 5.0.142 | 5.0.142 |
-| Niobium.Profile | Contracts 5.0.142, Core 5.0.142 | 5.0.142 |
+| Niobium.Platform | Transitive | 5.0.169 |
+| Niobium.Platform.Functions | Server 5.0.169 | 5.0.169 |
+| Niobium.Platform.Identity | Server 5.0.169 | 5.0.169 |
+| Niobium.Platform.Profile | Server 5.0.172 | 5.0.172 |
+| Niobium.Platform.ServiceBus | Server 5.0.169 | 5.0.169 |
+| Niobium.Platform.StorageTable | Server 5.0.169 | 5.0.169 |
+| Niobium.Profile | Contracts 5.0.172, Core 5.0.172 | 5.0.172 |
