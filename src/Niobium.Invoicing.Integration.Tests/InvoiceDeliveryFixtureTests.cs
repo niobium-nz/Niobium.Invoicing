@@ -8,6 +8,20 @@ namespace Niobium.Invoicing.Integration.Tests;
 public sealed partial class StorageFlowTests
 {
     [TestMethod]
+    public async Task Release_guard_after_notification_drain_preserves_parent_and_receipt()
+    {
+        (TableClient invoices, TableClient receipts, TableEntity owned) = await SeedDeliveryCleanupFixture();
+        bool waited=false, parentDeleted=false;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>InvoiceDeliveryFixture.RemoveAsync(receipts,owned.PartitionKey,owned.RowKey,true,true,
+            async observe=> { DateTimeOffset submitted=DateTimeOffset.UtcNow; await receipts.AddEntityAsync(new TableEntity(owned.PartitionKey,owned.RowKey)
+                { ["Version"]=1,["SubmittedAt"]=submitted,["DeliveredAt"]=submitted.AddSeconds(1) }); Assert.IsTrue(await observe());waited=true; },
+            ()=> {parentDeleted=true;return Task.CompletedTask;}, ()=> {Assert.IsTrue(waited);return Task.FromException(new InvalidOperationException("synthetic drift")); }));
+        Assert.IsFalse(parentDeleted);
+        Assert.IsTrue((await invoices.GetEntityIfExistsAsync<TableEntity>(owned.PartitionKey,owned.RowKey)).HasValue);
+        Assert.IsTrue((await receipts.GetEntityIfExistsAsync<TableEntity>(owned.PartitionKey,owned.RowKey)).HasValue);
+    }
+
+    [TestMethod]
     public async Task Delivery_fixture_claim_refuses_a_previous_projection_at_the_exact_invoice_key()
     {
         TableClient receipts = tableService!.GetTableClient(prefix + InvoiceDeliveryFixture.Table);

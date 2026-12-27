@@ -76,10 +76,12 @@ public sealed partial class DeployedInvoiceTests
             if (management != null)
             {
                 object request = McpBilleeWire.Selected.Arguments(id, ("details", Details(initialName, omittedAddress)));
+                RememberSyntheticCleanup(owner,null,id,null,"MCP-billee",false);
                 await ExpectDenied(baseline, McpBilleeWire.Selected.Create, request, "invoicing.mcp." + McpBilleeWire.Selected.Permission);
                 JsonElement created = await Mutate(management, McpBilleeWire.Selected.Create, request);
                 string firstVersion = VerifyMutationReceipt(created, id, disabled: false);
                 mayRemoveCustomer = true;
+                RememberSyntheticCleanup(owner,null,id,null,"MCP-billee",true);
 
                 JsonElement same = await Mutate(management, McpBilleeWire.Selected.Create, request);
                 Assert.AreEqual(firstVersion, VerifyMutationReceipt(same, id, disabled: false),
@@ -112,7 +114,10 @@ public sealed partial class DeployedInvoiceTests
                     Culture = "en-NZ", TimeZone = "Pacific/Auckland", Country = "NZ",
                 };
                 uncertainMutation = true;
-                await repo.CreateAsync([seed], replaceIfExist: false);
+                await AdmitSyntheticCreateAsync(RequireRetainedTestReleaseAsync,
+                    () => RememberSyntheticCleanup(owner,null,id,null,"MCP-billee",false),
+                    () => repo.CreateAsync([seed], replaceIfExist: false),
+                    () => RememberSyntheticCleanup(owner,null,id,null,"MCP-billee",true));
                 uncertainMutation = false;
                 mayRemoveCustomer = true;
             }
@@ -138,6 +143,7 @@ public sealed partial class DeployedInvoiceTests
                 Assert.AreEqual(dueBy, preview.GetProperty("dueBy").GetDateTimeOffset());
                 Assert.AreEqual(initialParents, await CountOwnInvoices(parentTable, billerPartition), "A preview cannot persist an invoice.");
                 Assert.IsFalse(preview.TryGetProperty("htmlPreview", out _));
+                RememberSyntheticCleanup(owner,null,id,null,"MCP-visual-preview-request",false);
                 JsonElement visualPreview = await Call(directory, "preview_invoice_issue", new { input, includeHtmlLink = true });
                 Assert.AreEqual(preview.GetProperty("reviewRevision").GetString(), visualPreview.GetProperty("reviewRevision").GetString());
                 Assert.AreEqual(preview.GetProperty("grandTotalCents").GetInt64(), visualPreview.GetProperty("grandTotalCents").GetInt64());
@@ -153,11 +159,16 @@ public sealed partial class DeployedInvoiceTests
                     operationId = operation, input, reviewedDueBy = preview.GetProperty("dueBy").GetDateTimeOffset(),
                     reviewRevision = preview.GetProperty("reviewRevision").GetString(),
                 };
+                RememberSyntheticCleanup(owner,null,id,operation,"MCP-issue",false);
                 await ExpectDenied(directory, "issue_invoice", issueRequest, "invoicing.mcp.issue");
+                Assert.IsFalse((await operationTable.GetEntityIfExistsAsync<TableEntity>(billerPartition,operation.ToString("D"))).HasValue);
+                Assert.AreEqual(initialParents,await CountOwnInvoices(parentTable,billerPartition));
+                ForgetSyntheticCleanup(owner,null,id,operation,"MCP-issue");
 
                 if (issue != null)
                 {
                     checkedIssue = true;
+                    RememberSyntheticCleanup(owner,null,id,operation,"MCP-issue",false);
                     string reviewedRevision = preview.GetProperty("reviewRevision").GetString()!;
                     string staleRevision = reviewedRevision[..^1] + (reviewedRevision[^1] == 'A' ? 'B' : 'A');
                     // Same exclusively owned, fresh operation ID: a stale quote must not allocate or issue.
@@ -172,6 +183,8 @@ public sealed partial class DeployedInvoiceTests
                     JsonElement receipt = await Mutate(issue, "issue_invoice", issueRequest);
                     issuedId = receipt.GetProperty("invoiceId").GetInt64();
                     Assert.IsTrue(issuedId > 0);
+                    ForgetSyntheticCleanup(owner,null,id,operation,"MCP-issue");
+                    RememberSyntheticCleanup(owner,issuedId,id,operation,"MCP-issue",false);
                     Assert.IsTrue(JsonElement.DeepEquals(preview, receipt.GetProperty("quote")));
                     TableEntity persistedOperation = (await operationTable.GetEntityAsync<TableEntity>(
                         billerPartition, operation.ToString("D"))).Value;
@@ -200,9 +213,13 @@ public sealed partial class DeployedInvoiceTests
                     Assert.IsFalse(lifecycle.TryGetProperty("confirmedDeliveredAt", out JsonElement delivered) && delivered.ValueKind != JsonValueKind.Null);
 
                     TableEntity parent = await Read(issuedId.Value, owner);
+                    Assert.AreEqual(!restoredAdmission, InvoiceCheckpoint.HasBillerScopedItems(parent));
+                    if (restoredAdmission)
+                        await VerifyFreshAdmission(owner, group, issuedId.Value, operation.ToString("D"));
                     Assert.AreEqual(operation.ToString("D"), parent.GetString(WorkflowOperationProperty));
                     Assert.AreEqual(group, parent.GetGuid(nameof(Invoice.Tenant)));
                     Assert.AreEqual(id, parent.GetGuid(nameof(Invoice.Billee)));
+                    RememberSyntheticCleanup(owner,issuedId,id,operation,"MCP-issue",true);
                     Assert.AreEqual(PreparationCheckpoint.Ready, InvoiceCheckpoint.ReadActive(parent), "An issued invoice must be prepared but not frozen for notification.");
                     Assert.IsNull(parent.GetDateTimeOffset(nameof(Invoice.Delivered)));
                     Assert.IsTrue(String.IsNullOrEmpty(parent.GetString(nameof(Invoice.Token)))
@@ -215,6 +232,7 @@ public sealed partial class DeployedInvoiceTests
                     await CheckInvoiceDirectory(directory, id, issuedId.Value);
                     ownedBefore = await Call(directory, "get_invoice", new { invoiceId = issuedId });
                     Assert.IsFalse(ownedBefore.TryGetProperty("htmlView", out _));
+                    RememberSyntheticCleanup(owner,issuedId,id,null,"MCP-visual-invoice-request",false);
                     JsonElement visualInvoice = await Call(directory, "get_invoice", new { invoiceId = issuedId, includeHtmlLink = true });
                     string actualDocument = await ReadVisualLink(visualInvoice.GetProperty("htmlView"), issuedId.Value);
                     StringAssert.Contains(actualDocument, subject);
@@ -273,6 +291,7 @@ public sealed partial class DeployedInvoiceTests
                     [nameof(Billee.TimeZone)] = "Pacific/Auckland", [nameof(Billee.Country)] = "NZ",
                 };
                 uncertainMutation = true;
+                await RequireRetainedTestReleaseAsync();
                 await customerTable.UpdateEntityAsync(legacyReplacement, original.ETag, TableUpdateMode.Replace);
                 uncertainMutation = false;
                 DateTimeOffset disabledAt = disabled.GetProperty("disabledAt").GetDateTimeOffset();
@@ -299,6 +318,7 @@ public sealed partial class DeployedInvoiceTests
                     if (issue != null)
                     {
                         Guid blockedOperation = Guid.NewGuid();
+                        RememberSyntheticCleanup(owner,null,id,blockedOperation,"MCP-denied-issue",false);
                         int beforeNewIssue = await CountOwnInvoices(parentTable, billerPartition);
                         await ExpectDenied(issue, "issue_invoice", new
                         {
@@ -308,6 +328,7 @@ public sealed partial class DeployedInvoiceTests
                         Assert.AreEqual(beforeNewIssue, await CountOwnInvoices(parentTable, billerPartition));
                         Assert.IsFalse((await operationTable.GetEntityIfExistsAsync<TableEntity>(
                             owner.ToString("D"), blockedOperation.ToString("D"))).HasValue);
+                        ForgetSyntheticCleanup(owner,null,id,blockedOperation,"MCP-denied-issue");
                     }
                     if (issuedId.HasValue)
                     {
@@ -339,7 +360,7 @@ public sealed partial class DeployedInvoiceTests
             finally
             {
                 if (uncertainMutation)
-                    TestContext.WriteLine($"Retained uncertain synthetic MCP fixture: owner={owner:D} customer={id:D} operation={operation:D}.");
+                    TestContext.WriteLine("Retained uncertain synthetic MCP fixture; separate exact reconciliation required.");
                 else
                     await RemoveOwnWorkflowFixtureAsync(owner, group, id, operation, subject, checkedIssue, issuedId, mayRemoveCustomer,
                         customerTable, disablementTable, operationTable, parentTable);
@@ -362,6 +383,8 @@ public sealed partial class DeployedInvoiceTests
             string digest = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(handle)));
             string shard = digest[..2];
             visualLinks.Add((shard, digest));
+            RememberRawCleanup("InvoiceVisualLink",shard,digest+".h","MCP-visual-link",false);
+            ForgetSyntheticCleanup(owner,invoiceId,id,null,invoiceId.HasValue ? "MCP-visual-invoice-request" : "MCP-visual-preview-request");
             TableClient cache = tables.GetTableClient("InvoiceVisualLink");
             TableEntity header = (await cache.GetEntityAsync<TableEntity>(shard, digest + ".h")).Value;
             Assert.AreEqual(owner, header.GetGuid("Biller"));
@@ -369,6 +392,7 @@ public sealed partial class DeployedInvoiceTests
             Assert.AreEqual(invoiceId, header.GetInt64("InvoiceId"));
             Assert.AreEqual(invoiceId == null ? "preview" : "invoice", header.GetString("Kind"));
             Assert.IsTrue(ValidETag(header));
+            RememberRawCleanup("InvoiceVisualLink",shard,digest+".h","MCP-visual-link",true);
             using HttpClient browser = new(new HttpClientHandler { AllowAutoRedirect = false });
             using HttpResponseMessage opening = await browser.GetAsync(endpoint);
             Assert.AreEqual(HttpStatusCode.OK, opening.StatusCode);
@@ -393,12 +417,25 @@ public sealed partial class DeployedInvoiceTests
 
         async Task RemoveOwnVisualLinks()
         {
+            await RequireRetainedTestReleaseAsync();
             TableClient cache = tables.GetTableClient("InvoiceVisualLink");
             foreach ((string shard, string digest) in visualLinks)
             {
                 NullableResponse<TableEntity> headerResponse = await cache.GetEntityIfExistsAsync<TableEntity>(shard, digest + ".h");
                 if (!headerResponse.HasValue)
-                    continue; // Expiry retention can remove an already expired link.
+                {
+                    // The service expires rows individually. A removed header
+                    // does not establish that its exact digest parts are gone.
+                    // Read keys only; never delete an orphan without its owned
+                    // header or drop private custody on an uncertain observation.
+                    string prefix = digest + ".", exclusiveEnd = digest + "/";
+                    string expiredFilter = TableClient.CreateQueryFilter($"PartitionKey eq {shard} and RowKey ge {prefix} and RowKey lt {exclusiveEnd}");
+                    using CancellationTokenSource deadline = new(TimeSpan.FromSeconds(15));
+                    await ConfirmEmptyVisualLinkRangeAsync(cache.QueryAsync<TableEntity>(expiredFilter,maxPerPage:1,
+                        select:["PartitionKey","RowKey"],cancellationToken:deadline.Token),
+                        () => ForgetRawCleanup(cache.Name,shard,digest+".h","MCP-visual-link"));
+                    continue;
+                }
                 TableEntity header = headerResponse.Value!;
                 Assert.AreEqual(owner, header.GetGuid("Biller"));
                 Assert.AreEqual(group, header.GetGuid("ManagementGroup"));
@@ -418,7 +455,9 @@ public sealed partial class DeployedInvoiceTests
                     deletions.Add(new(TableTransactionActionType.Delete, row, row.ETag));
                 }
                 Assert.IsEmpty(expected, "The owned synthetic visual-link cache is incomplete.");
+                await RequireRetainedTestReleaseAsync();
                 await cache.SubmitTransactionAsync(deletions);
+                ForgetRawCleanup(cache.Name,shard,digest+".h","MCP-visual-link");
             }
         }
 
@@ -511,6 +550,7 @@ public sealed partial class DeployedInvoiceTests
 
         async Task<JsonElement> Mutate(string token, string name, object arguments)
         {
+            await RequireRetainedTestReleaseAsync();
             uncertainMutation = true;
             JsonElement result = await RequestTool(token, name, arguments);
             Assert.IsFalse(IsError(result), $"The TEST tool {name} refused its owned fixture.");
@@ -595,6 +635,7 @@ public sealed partial class DeployedInvoiceTests
         bool checkedIssue, long? issuedId, bool mayRemoveCustomer, TableClient customerTable, TableClient disablementTable,
         TableClient operationTable, TableClient parentTable)
     {
+        await RequireRetainedTestReleaseAsync();
         if (checkedIssue)
         {
             string partition = owner.ToString("D"), key = operationId.ToString("D");
@@ -610,13 +651,18 @@ public sealed partial class DeployedInvoiceTests
                 long invoice = issuedId.Value;
                 TableEntity parent = await Read(invoice, owner);
                 Assert.IsTrue(parent.GetGuid(nameof(Invoice.Tenant)) == group && parent.GetGuid(nameof(Invoice.Billee)) == customerId
-                    && parent.GetString(WorkflowOperationProperty) == key && InvoiceCheckpoint.HasBillerScopedItems(parent)
+                    && parent.GetString(WorkflowOperationProperty) == key && InvoiceCheckpoint.HasBillerScopedItems(parent) == !restoredAdmission
                     && InvoiceCheckpoint.ReadActive(parent) == PreparationCheckpoint.Ready && ValidETag(parent),
                     "Refusing to remove any invoice not owned by this completed TEST fixture.");
+                RememberSyntheticCleanup(owner,invoice,customerId,operationId,"MCP-issue",true);
                 await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
                     parent.PartitionKey, parent.RowKey);
-                TableClient items = tables.GetTableClient(nameof(BillerInvoiceItem));
-                string partitionItems = BillerInvoiceItem.BuildPartitionKey(owner, invoice);
+                await RequireUnsharedFixtureParent(owner, invoice, parent.ETag);
+                TableEntity? admissionClaim = restoredAdmission
+                    ? await VerifyFreshAdmission(owner, group, invoice, key) : null;
+                TableClient items = tables.GetTableClient(restoredAdmission ? nameof(InvoiceItem) : nameof(BillerInvoiceItem));
+                string partitionItems = restoredAdmission ? InvoiceItem.BuildPartitionKey(invoice)
+                    : BillerInvoiceItem.BuildPartitionKey(owner, invoice);
                 List<TableEntity> lines = [];
                 await foreach (TableEntity line in items.QueryAsync<TableEntity>(TableClient.CreateQueryFilter($"PartitionKey eq {partitionItems}")))
                     lines.Add(line);
@@ -626,13 +672,23 @@ public sealed partial class DeployedInvoiceTests
                 await InvoiceHistoryFixture.RemoveAsync(tables.GetTableClient(InvoiceHistoryFixture.RevisionsTable),
                     tables.GetTableClient(InvoiceHistoryFixture.PartsTable), parent, owner, invoice, customerId, async () =>
                     {
-                        await parentTable.DeleteEntityAsync(parent.PartitionKey, parent.RowKey, parent.ETag);
+                        await RequireRetainedTestReleaseAsync();
+                        Response removed = await parentTable.DeleteEntityAsync(parent.PartitionKey, parent.RowKey, parent.ETag);
+                        Assert.AreEqual((int)HttpStatusCode.NoContent, removed.Status);
+                        await RequireRetainedTestReleaseAsync();
                         await items.DeleteEntityAsync(single.PartitionKey, single.RowKey, single.ETag);
-                    });
+                    }, verifyRelease: RequireRetainedTestReleaseAsync);
+                await RequireRetainedTestReleaseAsync();
                 await operationTable.DeleteEntityAsync(operation.PartitionKey, operation.RowKey, operation.ETag);
+                if (admissionClaim != null)
+                    await VerifyRetainedAdmissionClaim(admissionClaim, owner, group, invoice);
+                ForgetSyntheticCleanup(owner,invoice,customerId,operationId,"MCP-issue");
             }
             else
+            {
                 Assert.IsFalse(checkpoint.HasValue, "Retain an unresolved issue operation for diagnosis.");
+                ForgetSyntheticCleanup(owner,null,customerId,operationId,"MCP-issue");
+            }
         }
         if (mayRemoveCustomer)
         {
@@ -648,12 +704,24 @@ public sealed partial class DeployedInvoiceTests
                     && marker.GetGuid("ManagementGroup") == group && marker.GetGuid("Actor") == owner
                     && marker.GetDateTimeOffset("DisabledAt").HasValue, "Refusing to remove an unrecognized disablement marker.");
 
+            await RequireRetainedTestReleaseAsync();
             await customerTable.DeleteEntityAsync(row.PartitionKey, row.RowKey, row.ETag);
             if (marker != null)
+            {
+                await RequireRetainedTestReleaseAsync();
                 await disablementTable.DeleteEntityAsync(marker.PartitionKey, marker.RowKey, marker.ETag);
+            }
             Assert.IsFalse((await customerTable.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
             Assert.IsFalse((await disablementTable.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
+            ForgetSyntheticCleanup(owner,null,customerId,null,"MCP-billee");
         }
+    }
+
+    internal static async Task ConfirmEmptyVisualLinkRangeAsync(IAsyncEnumerable<TableEntity> rows,Action verifiedEmpty)
+    {
+        await foreach (TableEntity _ in rows)
+            throw new InvalidOperationException("The exact expired visual-link range may retain parts; keep private fixture custody.");
+        verifiedEmpty();
     }
 
     private static bool ValidETag(TableEntity row) => row.ETag != ETag.All && !String.IsNullOrWhiteSpace(row.ETag.ToString());

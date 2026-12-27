@@ -48,20 +48,25 @@ def env(stage="test", layout="true"):
             "HOME":"/tmp/synthetic"}
 
 
+def immutable_metadata(module, source, publisher, run, attempt, storage="1"):
+    identity=(source,publisher,run,attempt)
+    return identity+(storage,) if hasattr(module,"RESTORED_STORAGE_CONTRACT") else identity
+
+
 class ReleaseCustodyTests(unittest.TestCase):
     def setUp(self):
         # Mock only the trusted metadata-reader boundary for fake transport
         # ZIP fixtures. Separate negative and actual published artifact proofs
         # exercise the actual non-executing reader.
         self.real_reader=c.read_worker_metadata
-        self.patch=patch.object(c,"read_worker_metadata",return_value=("a"*40,"b"*40,"123","2"))
+        self.patch=patch.object(c,"read_worker_metadata",return_value=immutable_metadata(c,"a"*40,"b"*40,"123","2"))
         self.reader=self.patch.start()
         self.addCleanup(self.patch.stop)
 
     def test_structural_decoy_and_wrong_assembly_provenance_are_rejected(self):
         with tempfile.TemporaryDirectory() as root:
             path=Path(root)/"decoy.zip"; make_archive(path)
-            self.reader.return_value=("a"*40,"b"*40,"123","3")
+            self.reader.return_value=immutable_metadata(c,"a"*40,"b"*40,"123","3")
             with self.assertRaisesRegex(c.CustodyError,"assembly metadata differs"):
                 c.create_manifest(path,env(),2)
             # Even when all manifests and PE header look plausible, a real
@@ -108,10 +113,14 @@ class ReleaseCustodyTests(unittest.TestCase):
             path=Path(root)/"package.zip";make_archive(path)
             current=c.create_manifest(path,env(),2)
             self.assertTrue(c.compatible(current,replace(current,source="b"*40)))
-            for target in (replace(current,wire=1),replace(current,environment="prod"),
-                           replace(current,configurationContract=c.CONFIGURATION_CONTRACT+1),replace(current,storageContract=2),
-                           replace(current,oauthContract=c.OAUTH_CONTRACT+1),replace(current,itemLayout="legacy-write")):
+            for target in (replace(current,wire=1),replace(current,environment="prod",itemLayout="legacy-write"),
+                           replace(current,configurationContract=c.CONFIGURATION_CONTRACT+1),replace(current,storageContract=2,itemLayout="legacy-write"),
+                           replace(current,oauthContract=c.OAUTH_CONTRACT+1)):
                 self.assertFalse(c.compatible(current,target))
+            if hasattr(c,"RESTORED_STORAGE_CONTRACT"):
+                with self.assertRaises(c.CustodyError): c.compatible(current,replace(current,itemLayout="legacy-write"))
+            else:
+                self.assertFalse(c.compatible(current,replace(current,itemLayout="legacy-write")))
             for bad in (replace(current,source="../index"),replace(current,sha256="x"*64),
                         replace(current,bytes=-1),replace(current,schema=True)):
                 with self.assertRaises(c.CustodyError):

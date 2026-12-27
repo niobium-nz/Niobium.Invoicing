@@ -88,12 +88,12 @@
   },
   {
     "id": "placement",
-    "decisions": ["Q16", "Q28-8"],
+    "decisions": ["Q02", "Q16", "Q28-8"],
     "title": "Select item storage and keys",
     "guide": "invoice-item-isolation.md",
-    "terms": ["item storage", "item partition", "item layout", "line placement", "scoped lines", "invoice item", "invoice items", "invoice lines", "direct storage", "scoped layout", "issue_invoice", "MCP invoice issuance", "MCP issuance", "MCP issue", "retry an MCP invoice"],
-    "paths": ["*InvoiceItem*", "*/Items/*", "*UpsertFlow*", "*InvoiceMcpIssue*", "*InvoiceMcpTools.Issue.cs", "*.Server/DependencyModule.cs", "*item-layout*", "*item_layout*", "infra/main.bicepparam", "docs/direct-storage-retirement.md", "*LegacyItemInventory*", "*BillingOptions.cs"],
-    "tests": ["src/Niobium.Invoicing.Core.Tests/InvoiceItemPlacementPolicyTests.cs", "src/Niobium.Invoicing.Integration.Tests/InvoiceMcpIssueStorageTests.cs"]
+    "terms": ["item storage", "item partition", "item layout", "line placement", "scoped lines", "invoice item", "invoice items", "invoice lines", "direct storage", "scoped layout", "issue_invoice", "MCP invoice issuance", "MCP issuance", "MCP issue", "retry an MCP invoice", "invoice ID collision", "invoice ID conflict", "original invoice keys", "original item keys", "conflicting invoice", "ordinary invoice"],
+    "paths": ["*InvoiceItem*", "*/Items/*", "*UpsertFlow*", "*InvoiceMcpIssue*", "*InvoiceMcpTools.Issue.cs", "*.Server/DependencyModule.cs", "*item-layout*", "*item_layout*", "infra/main.bicepparam", "docs/direct-storage-retirement.md", "*LegacyItemInventory*", "*BillingOptions.cs", "*RestoredInvoiceAdmissionContract*", "scripts/test_restored_storage_contract.py"],
+    "tests": ["src/Niobium.Invoicing.Core.Tests/InvoiceItemPlacementPolicyTests.cs", "src/Niobium.Invoicing.Integration.Tests/InvoiceMcpIssueStorageTests.cs", "src/Niobium.Invoicing.Deployment.Tests/ReviewedRollbackEnvironmentTests.cs", "scripts/test_restored_storage_contract.py"]
   },
   {
     "id": "grants",
@@ -222,8 +222,8 @@
     "title": "Choose tests and isolation",
     "guide": "integration-tests.md",
     "terms": ["integration test", "integration tests", "unit tests", "coverage", "azurite", "local smoke", "deployed tests", "test fixture", "test fixtures"],
-    "paths": ["*.Deployment.Tests/*", "test-support/*", "scripts/*coverage*", "*functions-smoke*", "docs/testing-and-conventions.md", "*MSTestSettings*", "*DeployedHostDiagnostics*", "*HttpBoundaryTests*", "*test_delivery_tools*", "*functions-local-smoke*", "*portal-live-test*", "*local_functions_smoke*"],
-    "tests": ["scripts/test_local_functions_smoke.py"]
+    "paths": ["*.Deployment.Tests/*", "test-support/*", "scripts/*coverage*", "*functions-smoke*", "docs/testing-and-conventions.md", "*MSTestSettings*", "*DeployedHostDiagnostics*", "*HttpBoundaryTests*", "*test_delivery_tools*", "*functions-local-smoke*", "*portal-live-test*", "*local_functions_smoke*", "scripts/test_fixture_mutation_admission.py"],
+    "tests": ["scripts/test_local_functions_smoke.py", "scripts/test_fixture_mutation_admission.py", "src/Niobium.Invoicing.Deployment.Tests/ReviewedRollbackEnvironmentTests.cs"]
   },
   {
     "id": "infrastructure",
@@ -274,8 +274,8 @@
     "title": "Check release and wire compatibility",
     "guide": "release-rollback.md",
     "terms": ["wire", "rollback", "release custody", "release package", "release identity", "health endpoint", "serializer", "queue payload", "HTTP contract", "API change"],
-    "paths": ["*rollback*", "*release_custody*", "*release-package*", "*DeploymentInfo*", "*ApplicationReleaseContract*", "*NewInvoice.cs", "*.Contracts/*", "*OwnedInvoicing*", "*OwnedBillee*", "*InvoiceNotification*Consumer*", "*IssueInvoiceCommand*", "*.Server/*Functions.cs", "*application_wire*", "*ordinary-layout*", "*reviewed-manual-release*", "*release_package_only*", "*mcp_release*", "*InvoiceApplicationFailure*", "*HttpBoundaryTests*"],
-    "tests": ["src/Niobium.Invoicing.Integration.Tests/ApplicationReleaseContractTests.cs", "scripts/test_rollback_release.py"]
+    "paths": ["*rollback*", "*release_custody*", "*release-package*", "*DeploymentInfo*", "*ApplicationReleaseContract*", "*NewInvoice.cs", "*.Contracts/*", "*OwnedInvoicing*", "*OwnedBillee*", "*InvoiceNotification*Consumer*", "*IssueInvoiceCommand*", "*.Server/*Functions.cs", "*application_wire*", "*ordinary-layout*", "*reviewed-manual-release*", "*release_package_only*", "*mcp_release*", "*InvoiceApplicationFailure*", "*HttpBoundaryTests*", "scripts/test_restored_storage_contract.py", "*RestoredInvoiceAdmissionContract*"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/ApplicationReleaseContractTests.cs", "scripts/test_rollback_release.py", "scripts/test_restored_storage_contract.py"]
   },
   {
     "id": "activation",

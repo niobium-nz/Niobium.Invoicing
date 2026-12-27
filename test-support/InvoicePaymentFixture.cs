@@ -26,20 +26,30 @@ internal static class InvoicePaymentFixture
         string Index, string Currency, long OpeningSettledCents, long SettledCents);
 
     internal static async Task RemoveAsync(TableClient payments, TableClient postings, TableClient indexes, TableEntity owned,
-        Guid biller, long invoice, Guid billee, Func<Task> deleteOwnedInvoice, CancellationToken cancellationToken = default)
+        Guid biller, long invoice, Guid billee, Func<Task> deleteOwnedInvoice, CancellationToken cancellationToken = default, Func<Task>? verifyRelease = null)
     {
         ArgumentNullException.ThrowIfNull(deleteOwnedInvoice);
         var rows = await ReadOwnedAsync(payments, postings, indexes, owned, biller, invoice, billee, cancellationToken: cancellationToken);
 
         // The callback validates history before conditionally deleting the observed
         // parent. Failed or unknown parent writes must leave all payment evidence intact.
+        if (verifyRelease is not null) await verifyRelease();
         await deleteOwnedInvoice();
         foreach (TableEntity row in rows.Postings)
+        {
+            if (verifyRelease is not null) await verifyRelease();
             await postings.DeleteEntityAsync(row.PartitionKey, row.RowKey, row.ETag, cancellationToken);
+        }
         foreach (TableEntity row in rows.Indexes)
+        {
+            if (verifyRelease is not null) await verifyRelease();
             await indexes.DeleteEntityAsync(row.PartitionKey, row.RowKey, row.ETag, cancellationToken);
+        }
         foreach (TableEntity row in rows.Receipts)
+        {
+            if (verifyRelease is not null) await verifyRelease();
             await payments.DeleteEntityAsync(row.PartitionKey, row.RowKey, row.ETag, cancellationToken);
+        }
     }
 
     internal static async Task<(List<TableEntity> Receipts, List<TableEntity> Postings, List<TableEntity> Indexes)> ReadOwnedAsync(

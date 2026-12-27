@@ -96,3 +96,7 @@ failed required checks or unresolved business decision. Do not ask the
 owner to repeat standing routine authority. Production business-data
 mutations, historical migrations and unrelated notifications still require
 their applicable distinct authorization.
+
+## Standing delivery scope
+
+On 27 December 2026 NZDT the owner renewed standing permission for routine isolated TEST configuration/deployment/restart, synthetic creation and cleanup, reviewed TEST rollback/return and promotion rehearsal, and needed TEST-only key/reference reconciliation. On 28 December he confirmed ordinary reviewed Invoicing source/PROD publication during this phase needs no separate routine approval. This applies to the documented feature, independent exact code/security review, candidate and pinned-main TEST, current approval/checks, protected merge, applicable ordinary package and read-only PROD verification sequence. It is not approval to intentionally ship a broken change, bypass native checks, deploy stale code, mutate production business data, migrate/delete records, expand permissions, publish unrelated external artifacts, contact real people, disclose credentials, or repeat a separately stopped/denied action. Preserve exact tier isolation, existing authorized TEST recipients, and supported custody; independently verify the exact scope of any storage writer transition.

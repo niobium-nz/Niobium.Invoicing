@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import release_custody as custody
-from test_release_custody import env,make_archive
+from test_release_custody import env,make_archive,immutable_metadata
 
 staged=Path(__file__).resolve().parents[1]/".github/reviewed-pipelines/protected/scripts/release_custody.py"
 if staged.is_file():
@@ -21,7 +21,7 @@ if staged.is_file():
 
 class ApplicationReleaseCustodyTests(unittest.TestCase):
     def setUp(self):
-        proof=patch.object(custody,"read_worker_metadata",return_value=("a"*40,"b"*40,"123","2"))
+        proof=patch.object(custody,"read_worker_metadata",return_value=immutable_metadata(custody,"a"*40,"b"*40,"123","2"))
         proof.start()
         self.addCleanup(proof.stop)
 

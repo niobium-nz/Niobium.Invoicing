@@ -1,4 +1,4 @@
-"""Pure mocked contract for the proposed explicit ordinary item writer mode.
+"""Pure mocked contract for the fixed predecessor compiler and toolchain safety.
 
 The actual repository tests may run this only after the coupled publisher,
 custody, package verifier and workflow sources have been independently read
@@ -44,7 +44,7 @@ def selected_modules(root):
         raise RuntimeError("Incomplete reviewed publisher pair.")
     # Follow the existing paired publisher selection and independently
     # reviewed protected-helper staging. The contract checks below fail if
-    # a selected predecessor is missing the explicit-layout contract; they
+    # a selected predecessor is missing the fixed predecessor-layout guard; they
     # do not forbid later unrelated helper-only reviewed preparation.
     helper=staged_helper if staged_helper.is_file() else root/"scripts/deployment_identity.py"
     workflow=staged_workflow if staged_workflow.is_file() else root/".github/workflows/azure-deploy.yml"
@@ -69,33 +69,26 @@ class ItemLayoutContractTests(unittest.TestCase):
         return json.dumps([{"name":"FictionalUnrelatedSetting","value":False},
                            {"name":SETTING,"value":value}] + (extra or []))
 
-    def test_request_is_explicit_and_independent_of_tier(self):
-        for stage in ("test","prod"):
-            for raw in ("true","false"):
-                with self.subTest(stage=stage, value=raw):
-                    self.assertEqual(raw, self.policy.requested_item_layout({"AZURE_ENV_NAME":stage,INPUT:raw}))
-        for invalid in (None,"","TRUE","False"," true","false\n",True,0,[]):
-            with self.subTest(value=invalid), self.assertRaises(SystemExit):
-                self.policy.requested_item_layout({INPUT:invalid})
-        with patch.object(self.policy,"read_existing_item_layout") as read:
-            with self.assertRaises(SystemExit):
-                self.policy.require_current_item_layout({})
-            read.assert_not_called()
+    def test_request_is_fixed_by_tier_and_rejects_any_obsolete_selection(self):
+        for stage, expected in (("test", "true"), ("prod", "false")):
+            self.assertEqual(expected, self.policy.requested_item_layout({"AZURE_ENV_NAME":stage}))
+            for obsolete in (None,"",expected,"false" if expected=="true" else "true",True):
+                with self.assertRaisesRegex(SystemExit,"no selectable invoice writer setting"):
+                    self.policy.requested_item_layout({"AZURE_ENV_NAME":stage, INPUT:obsolete})
+        with self.assertRaises(SystemExit):
+            self.policy.requested_item_layout({})
 
     def test_readback_uses_one_value_projection_and_exact_boolean(self):
-        for stage in ("test","prod"):
-            for value in ("true","false"):
-                env={INPUT:value,"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-"+stage,
-                     "CUSTOM_DOMAIN_NAME":self.policy.HOSTS[stage]}
-                # Exercise actual pinned target and command construction with
-                # entirely fictional projected output; no Azure operation.
-                with patch.object(self.policy.subprocess,"run",return_value=
-                                  subprocess.CompletedProcess([],0,stdout=self.rows(value))) as command:
-                    self.assertEqual(value,self.policy.require_current_item_layout(env))
-                    command.assert_called_once_with(["az","functionapp","config","appsettings","list",
-                        "--resource-group",env["AZURE_RESOURCE_GROUP"],"--name","niobiuminvoicing-func-"+stage,
-                        "--only-show-errors","--query","[].{name:name,value:(name=='"+SETTING+"' && value)}",
-                        "--output","json"],capture_output=True,text=True,timeout=90)
+        for stage, value in (("test","true"),("prod","false")):
+            env={"AZURE_ENV_NAME":stage,"AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-"+stage,
+                 "CUSTOM_DOMAIN_NAME":self.policy.HOSTS[stage]}
+            with patch.object(self.policy.subprocess,"run",return_value=
+                              subprocess.CompletedProcess([],0,stdout=self.rows(value))) as command:
+                self.assertEqual(value,self.policy.require_current_item_layout(env))
+                command.assert_called_once_with(["az","functionapp","config","appsettings","list",
+                    "--resource-group",env["AZURE_RESOURCE_GROUP"],"--name","niobiuminvoicing-func-"+stage,
+                    "--only-show-errors","--query","[].{name:name,value:(name=='"+SETTING+"' && value)}",
+                    "--output","json"],capture_output=True,text=True,timeout=90)
 
     def test_invalid_readback_does_not_admit_aliases_or_show_provider_values(self):
         for invalid in (self.rows("true",[{"name":SETTING,"value":"true"}]),
@@ -122,10 +115,10 @@ class ItemLayoutContractTests(unittest.TestCase):
                     self.policy.read_existing_item_layout({})
 
     def test_different_current_mode_refuses_without_overriding(self):
-        for raw, actual in (("true","false"),("false","true")):
+        for stage, actual in (("test","false"),("prod","true")):
             with patch.object(self.policy,"read_existing_item_layout",return_value=actual) as read:
                 with self.assertRaisesRegex(SystemExit,"no cutover"):
-                    self.policy.require_current_item_layout({INPUT:raw})
+                    self.policy.require_current_item_layout({"AZURE_ENV_NAME":stage})
                 read.assert_called_once()
 
     def test_preparation_with_active_custody_checks_before_registration(self):
@@ -138,20 +131,33 @@ class ItemLayoutContractTests(unittest.TestCase):
               patch.object(p,"signing_reference") as signing,
               patch.object(p,"oauth_settings") as oauth):
             with self.assertRaisesRegex(SystemExit,"no cutover"):
-                p.prepare({INPUT:"true"})
+                p.prepare({"AZURE_ENV_NAME":"test"})
             digest.assert_not_called()
             signing.assert_not_called()
             oauth.assert_not_called()
 
+    def test_preparation_rechecks_layout_after_long_compiler_before_signing(self):
+        p=self.prepare_policy
+        env={"AZURE_ENV_NAME":"test"}
+        active=("historical-unmarked","a"*40,"b"*40,"1","1")
+        with (TemporaryDirectory() as root,patch.object(p,"ITEM_LAYOUT_BINDING",Path(root)/"binding"),
+              patch.object(p,"reviewed_version",return_value=2),patch.object(p,"user_settings",return_value={}),
+              patch.object(p,"observed_storage_identity",return_value=active),
+              patch.object(p,"read_existing_item_layout",side_effect=["true","false"]),
+              patch.object(p,"require_compiled_item_layout") as compile_,patch.object(p,"signing_reference") as sign):
+            with self.assertRaisesRegex(SystemExit,"no cutover"):p.prepare(env,active)
+            compile_.assert_called_once();sign.assert_not_called()
+
     def test_actual_prod_publisher_refuses_opposite_layout_before_signing_and_package(self):
         p=self.policy
-        env={INPUT:"true","AZURE_ENV_NAME":"prod","AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-prod",
+        env={"AZURE_ENV_NAME":"prod","AZURE_RESOURCE_GROUP":"rg-niobium-invoicing-prod",
              "CUSTOM_DOMAIN_NAME":p.HOSTS["prod"],"SourceRevisionId":"a"*40}
         with (patch.object(p,"reviewed_version",return_value=2),
               patch.object(p,"verified_layout_azd",return_value="azd"),
               patch.object(p,"user_settings",return_value={}),
               patch.object(p,"access",return_value="read"),
-              patch.object(p,"read_existing_item_layout",return_value="false") as read,
+              patch.object(p,"observed_storage_identity",return_value=("historical-unmarked","a"*40,"b"*40,"1","1")),
+              patch.object(p,"read_existing_item_layout",return_value="true") as read,
               patch.object(p,"digest") as digest,
               patch.object(p,"signing_reference") as signing,
               patch.object(p,"oauth_settings") as oauth,
@@ -164,14 +170,16 @@ class ItemLayoutContractTests(unittest.TestCase):
             oauth.assert_not_called()
             command.assert_not_called()
 
-    def test_legacy_rollback_readback_does_not_require_new_publish_input(self):
-        for raw, label in (("true","biller-scoped-write"),("false","legacy-write")):
-            with patch.object(self.policy,"read_existing_item_layout",return_value=raw) as read:
-                self.policy.verify_release_item_layout({},SimpleNamespace(itemLayout=label))
-                read.assert_called_once_with({})
+    def test_legacy_and_restored_custody_keep_the_exact_predecessor_setting(self):
+        for stage, raw in (("test","true"),("prod","false")):
+            for storage in (1,2):
+                label="biller-scoped-write" if storage==1 and stage=="test" else "legacy-write"
+                with patch.object(self.policy,"read_existing_item_layout",return_value=raw) as read:
+                    self.policy.verify_release_item_layout({},SimpleNamespace(environment=stage,storageContract=storage,itemLayout=label))
+                    read.assert_called_once_with({})
         with patch.object(self.policy,"read_existing_item_layout",return_value="false"):
             with self.assertRaises(SystemExit):
-                self.policy.verify_release_item_layout({},SimpleNamespace(itemLayout="biller-scoped-write"))
+                self.policy.verify_release_item_layout({},SimpleNamespace(environment="test",storageContract=2,itemLayout="legacy-write"))
 
     def test_compiler_binding_is_exact_exclusive_and_removed_after_failure(self):
         p = self.policy
@@ -179,32 +187,31 @@ class ItemLayoutContractTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             target = Path(directory) / "binding"
             with patch.object(p, "ITEM_LAYOUT_BINDING", target):
-                for stage in ("test", "prod"):
-                    for value in ("true", "false"):
-                        with self.assertRaisesRegex(RuntimeError, "synthetic"):
-                            with p.bind_item_layout(stage, value):
-                                self.assertEqual(f"{stage}:{value}", target.read_text())
-                                raise RuntimeError("synthetic")
-                        self.assertFalse(target.exists())
-                for stage, value in (("dev", "true"), ("prod", "TRUE"), ("test", None)):
+                for stage, value in (("test","true"),("prod","false")):
+                    with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                        with p.bind_item_layout(stage, value):
+                            self.assertEqual(f"{stage}:{value}", target.read_text())
+                            raise RuntimeError("synthetic")
+                    self.assertFalse(target.exists())
+                for stage, value in (("dev", "true"), ("prod", "TRUE"), ("test", None),("test","false"),("prod","true")):
                     with self.assertRaises(SystemExit), p.bind_item_layout(stage, value):
                         self.fail("Invalid input reached provision")
                 self.assertFalse(target.exists())
                 target.write_text("stale")
-                with self.assertRaises(SystemExit), p.bind_item_layout("test", "false"):
+                with self.assertRaises(SystemExit), p.bind_item_layout("test", "true"):
                     self.fail("Stale binding reached provision")
                 self.assertEqual("stale", target.read_text())
                 alias = Path(directory) / "alias"
                 alias.symlink_to(target)
                 with patch.object(p, "ITEM_LAYOUT_BINDING", alias):
-                    with self.assertRaises(SystemExit), p.bind_item_layout("test", "false"):
+                    with self.assertRaises(SystemExit), p.bind_item_layout("test", "true"):
                         self.fail("Symlink reached provision")
                 self.assertTrue(alias.is_symlink())
                 self.assertEqual("stale", target.read_text())
 
     def test_invalid_binding_stops_preparation_and_prod_before_signing(self):
         for stage, p in (("test", self.prepare_policy), ("prod", self.policy)):
-            env = {INPUT: "true", "AZURE_ENV_NAME": stage, "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-" + stage,
+            env = {"AZURE_ENV_NAME": stage, "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-" + stage,
                    "CUSTOM_DOMAIN_NAME": p.HOSTS[stage], "SourceRevisionId": "a"*40}
             with TemporaryDirectory() as directory, ExitStack() as stack:
                 if stage == "prod":
@@ -216,7 +223,8 @@ class ItemLayoutContractTests(unittest.TestCase):
                 stack.enter_context(patch.object(p, "reviewed_version", return_value=2))
                 stack.enter_context(patch.object(p, "user_settings", return_value={}))
                 stack.enter_context(patch.object(p, "access", return_value="read"))
-                stack.enter_context(patch.object(p, "read_existing_item_layout", return_value="true"))
+                stack.enter_context(patch.object(p, "read_existing_item_layout", return_value="true" if stage=="test" else "false"))
+                stack.enter_context(patch.object(p, "observed_storage_identity", return_value=("historical-unmarked","a"*40,"b"*40,"1","1")))
                 signing = stack.enter_context(patch.object(p, "signing_reference"))
                 digest = stack.enter_context(patch.object(p, "digest"))
                 command = stack.enter_context(patch.object(p.subprocess, "run"))
@@ -232,101 +240,121 @@ class ItemLayoutContractTests(unittest.TestCase):
                 self.assertTrue(alias.is_symlink())
                 self.assertEqual("existing", stale.read_text())
 
-    def test_binding_created_during_build_stops_before_legacy_fence(self):
-        for kind in ("file", "symlink"):
-            refusal, commands, reads, *rest = self._test_publish(["true"], observed=(1, "a"*40), collision=kind)
-            self.assertIn("fresh invoice item binding", refusal)
-            self.assertEqual([["azd", "package"]], commands)
-            self.assertEqual(1, reads)
-            self.assertEqual([0, 0, 0, 0, 0], rest)
-
-    def _test_publish(self, readbacks, *, prepared="true", layout="biller-scoped-write", observed=(2,"a"*40),
-                      collision=None, compiler=None):
+    def _test_publish(self, *, stage="test", storage=1, target_storage=1, change=None, legacy_wire=False):
         p=self.policy
-        env={INPUT:"true",
-            "REVIEWED_ITEM_LAYOUT_VALUE":prepared,
-            "REVIEWED_OAUTH_ACCESS":"read",
-            "REVIEWED_OAUTH_WORKFLOW_PERMISSIONS":"",
-            "REVIEWED_OAUTH_TEST_SIGNED_CHATGPT":"false",
-            "SourceRevisionId":"a"*40, "REVIEWED_RELEASE_PUBLISHER_SHA":"b"*40,
-            "RUNNER_TEMP":"/fictional"}
-        manifest=Mock(itemLayout=layout,source="a"*40,run=1,attempt=1,publisher="b"*40)
+        active=("historical-unmarked" if storage==1 else "restored-marked","a"*40,"b"*40,"1","1")
+        expected=("historical-unmarked" if target_storage==1 else "restored-marked","c"*40,"d"*40,"2","1")
+        layout="true" if stage=="test" else "false"
+        env={"AZURE_ENV_NAME":stage,"REVIEWED_ITEM_LAYOUT_VALUE":layout,
+             "REVIEWED_PREDECESSOR_IDENTITY":":".join(map(str,active)),
+             "REVIEWED_OAUTH_ACCESS":"read", "REVIEWED_OAUTH_WORKFLOW_PERMISSIONS":"",
+             "REVIEWED_OAUTH_TEST_SIGNED_CHATGPT":"false", "SourceRevisionId":"c"*40,
+             "REVIEWED_RELEASE_PUBLISHER_SHA":"d"*40,"RUNNER_TEMP":"/fictional"}
+        manifest=Mock(environment=stage,storageContract=target_storage,
+                      itemLayout="biller-scoped-write" if target_storage==1 and stage=="test" else "legacy-write",
+                      source="c"*40,run=2,attempt=1,publisher="d"*40)
+        events=[]
         with ExitStack() as stack:
             def m(name,**kwargs):
                 return stack.enter_context(patch.object(p,name,**kwargs))
             binding = Path(stack.enter_context(TemporaryDirectory())) / "binding"
-            stack.enter_context(patch.object(p, "ITEM_LAYOUT_BINDING", binding))
-            m("deployment_target",return_value=("test","fixture"))
-            m("reviewed_version",return_value=2)
-            m("user_settings",return_value={})
-            m("access",return_value="read")
-            m("workflow_permissions",return_value="")
-            m("signed_client_enabled",return_value="false")
-            m("oauth_settings",return_value={})
+            stack.enter_context(patch.object(p,"ITEM_LAYOUT_BINDING",binding))
+            m("deployment_target",return_value=(stage,"fixture"))
+            m("reviewed_version",return_value=2); m("user_settings",return_value={})
+            m("access",return_value="read"); m("workflow_permissions",return_value="")
+            m("signed_client_enabled",return_value="false"); m("oauth_settings",return_value={})
+            m("digest",return_value="fictional")
             m("clean_build_environment",return_value=nullcontext({}))
-            m("deployed_identity",return_value=observed)
-            m("fence_settings",return_value={})
+            m("fence_settings",return_value={}); m("fence_closed",return_value=True)
             m("verified_layout_azd",return_value="azd")
             m("provision_layout_compiler",return_value=nullcontext("/synthetic/bound-bicep"))
-            m("require_compiled_item_layout",side_effect=compiler)
+            mutated = {"flag":False}
+            def compile_(stage_,layout_,env_):
+                if change=="during-postpackage-compiler" and "package" in events or change=="during-initial-compiler" and not events:
+                    mutated["flag"]=True
+                if change=="initial-compiler" or change=="postpackage-compiler" and "package" in events:
+                    raise SystemExit("unverified compiler")
+            m("require_compiled_item_layout",side_effect=compile_)
+            def live(stage_,**kwargs):
+                if change=="during-postprovision-health" and "provision" in events and kwargs.get("allow_unavailable"):
+                    mutated["flag"]=True
+                if "deploy" in events: return expected
+                if change=="postpackage-provenance" and "package" in events or change=="custody-provenance" and "custody" in events:
+                    return (*active[:3],"9",active[4])
+                return active
+            m("observed_storage_identity",side_effect=live)
+            m("deployed_identity",side_effect=lambda _: (2,"c"*40) if "deploy" in events else (1 if legacy_wire else 2,"a"*40))
+            def read(_):
+                if mutated["flag"] or change=="initial-flag" or change=="postpackage-flag" and "package" in events or change=="postprovision-flag" and "provision" in events or change=="custody-flag" and "custody" in events:
+                    return "false" if layout=="true" else "true"
+                return layout
+            m("read_existing_item_layout",side_effect=read)
+            m("prepare",side_effect=lambda *_:(events.append("signing") or ("fictional","fictional")))
             m("create_manifest",return_value=manifest)
-            m("observed_package_identity",return_value=("a"*40,"1","1","b"*40))
-            read=m("read_existing_item_layout",side_effect=readbacks)
-            fence=m("establish_fence")
-            guard=m("guard_billee_cutover")
-            reconcile=m("reconcile_authorization")
-            custody=m("AzureCustody")
-            receipt=m("write_receipt")
+            m("establish_fence",side_effect=lambda _:events.append("fence"));m("guard_billee_cutover")
+            m("reconcile_authorization",side_effect=lambda *_:events.append("reconcile"))
+            custody=m("AzureCustody");custody.return_value.retain.side_effect=lambda *_:events.append("custody")
+            m("write_receipt",side_effect=lambda *_:events.append("receipt"));m("restore_fence")
             stack.enter_context(patch.object(p.tempfile,"TemporaryDirectory",return_value=nullcontext("/fictional")))
-            def observe(args, **kwargs):
-                self.assertEqual("test", args[args.index("--environment")+1])
-                if args[1] == "provision":
+            def invoke(args, **kwargs):
+                self.assertEqual(stage,args[args.index("--environment")+1])
+                self.assertNotIn(INPUT,kwargs["env"])
+                if args[1]=="provision":
                     self.assertEqual("/synthetic/bound-bicep",kwargs["env"]["AZD_BICEP_TOOL_PATH"])
-                    self.assertEqual("test:true", binding.read_text())
-                    self.assertEqual("true", kwargs["env"][INPUT])
+                    self.assertEqual(f"{stage}:{layout}",binding.read_text())
                 else:
                     self.assertFalse(binding.exists())
-                    if collision == "file":
-                        binding.write_text("stale")
-                    elif collision == "symlink":
-                        binding.symlink_to(binding.parent / "absent")
-            command=stack.enter_context(patch.object(p.subprocess,"run",side_effect=observe))
-            refused=None
+                events.append(args[1])
+                if args[1]=="package" and change=="stale-binding": binding.write_text("stale")
+            stack.enter_context(patch.object(p.subprocess,"run",side_effect=invoke))
+            refusal=None
             try:
                 p.publish(env)
             except SystemExit as ex:
-                refused=str(ex)
-            if collision == "file":
-                self.assertEqual("stale", binding.read_text())
-            elif collision == "symlink":
-                self.assertTrue(binding.is_symlink())
-            else:
-                self.assertFalse(binding.exists())
-            return (refused,[call.args[0][:2] for call in command.call_args_list],read.call_count,
-                    fence.call_count,guard.call_count,reconcile.call_count,custody.call_count,receipt.call_count)
+                refusal=str(ex)
+            self.assertEqual(change=="stale-binding",binding.exists())
+            return refusal,events
 
-    def test_compilation_refusal_prevents_legacy_fence_and_any_write(self):
-        for blocked, expected in ((1, []), (2, [["azd","package"]])):
-            seen = []
-            def compiler(stage, value, env):
-                seen.append((stage, value))
-                if len(seen) == blocked:
-                    raise SystemExit("Unverified compiled ordinary invoice placement.")
-            refusal,commands,reads,*rest = self._test_publish(["true"], observed=(1,"a"*40), compiler=compiler)
-            self.assertIn("Unverified compiled", refusal)
-            self.assertEqual(expected, commands)
-            self.assertEqual([("test","true")]*blocked, seen)
-            self.assertEqual([0,0,0,0,0], rest)
+    def test_no_mutation_before_compatibility_and_effective_compiler(self):
+        for stage in ("test","prod"):
+            for change in ("initial-flag","initial-compiler","postpackage-flag","postpackage-provenance","stale-binding","during-postpackage-compiler"):
+                with self.subTest(stage=stage,change=change):
+                    refusal,events=self._test_publish(stage=stage,change=change,legacy_wire=True)
+                    self.assertIsNotNone(refusal)
+                    self.assertNotIn("fence",events);self.assertNotIn("provision",events)
+                    self.assertNotIn("signing",events)
+            for storage,target in ((1,2),(2,1),(2,2)):
+                refusal,events=self._test_publish(stage=stage,storage=storage,target_storage=target,legacy_wire=True)
+                self.assertIn("separate reviewed writer transition",refusal)
+                self.assertEqual(["package"] if storage==1 else [],events)
+            refusal,events=self._test_publish(stage=stage,change="postpackage-compiler",legacy_wire=True)
+            self.assertIsNotNone(refusal);self.assertNotIn("fence",events);self.assertNotIn("provision",events);self.assertNotIn("signing",events)
+
+    def test_postprovision_and_custody_drift_refuse_deploy(self):
+        for change in ("postprovision-flag","during-postprovision-health","custody-provenance","custody-flag"):
+            refusal,events=self._test_publish(change=change)
+            self.assertIsNotNone(refusal);self.assertIn("provision",events);self.assertNotIn("deploy",events)
+            if change in ("postprovision-flag","during-postprovision-health"):self.assertNotIn("reconcile",events)
+            else:self.assertIn("receipt",events)
+
+    def test_matching_same_contract_publish_preserves_stage_and_order(self):
+        for stage in ("test","prod"):
+            for storage in (1,):
+                refusal,events=self._test_publish(stage=stage,storage=storage,target_storage=storage)
+                self.assertIsNone(refusal)
+                self.assertEqual(["package"]+(["signing"] if stage=="prod" else [])+
+                                 ["provision","reconcile","custody","receipt","deploy"],events)
 
     def test_prepare_checks_compilation_before_any_signing_write(self):
         p=self.policy
-        for stage, value in (("test","false"),("prod","true")):
-            env = {"AZURE_ENV_NAME":stage, INPUT:value}
+        for stage, value in (("test","true"),("prod","false")):
+            env = {"AZURE_ENV_NAME":stage}
             with (TemporaryDirectory() as directory,
                   patch.object(p, "ITEM_LAYOUT_BINDING", Path(directory)/"binding"),
                   patch.object(p,"reviewed_version",return_value=2),
                   patch.object(p,"user_settings",return_value={}),
                   patch.object(p,"require_current_item_layout",return_value=value),
+                  patch.object(p,"observed_storage_identity",return_value=("historical-unmarked","a"*40,"b"*40,"1","1")),
                   patch.object(p,"require_compiled_item_layout",side_effect=SystemExit("no cutover")) as verify,
                   patch.object(p,"signing_reference") as signing,
                   patch.object(p,"digest") as digest):
@@ -426,7 +454,7 @@ class ItemLayoutContractTests(unittest.TestCase):
         target=Path("infra/main.bicepparam").resolve()
         with TemporaryDirectory() as home:
             outfile=Path(home)/"receipt"
-            env={"AZURE_ENV_NAME":"test",INPUT:"true","CUSTOM_DOMAIN_NAME":"fixture.test",
+            env={"AZURE_ENV_NAME":"test","CUSTOM_DOMAIN_NAME":"fixture.test",
                  "APPSETTING_PUBLIC":"fictional","APPSETTING_KV_PRIVATE":"synthetic-must-not-reach-bicep",
                  "AppSetting_kv_MixedCase":"must-never-enter-bicep",
                  "ACTIONS_ID_TOKEN_REQUEST_TOKEN":"fictional-oidc","AZURE_CLIENT_SECRET":"fictional-auth"}
@@ -513,37 +541,27 @@ class ItemLayoutContractTests(unittest.TestCase):
         self.assertIn('"restore", str(folder/"public-modules.bicep")',install)
         self.assertNotIn("azd provision",install)
 
-    def test_real_compiler_projection_policy_accepts_only_proved_layout_paths_and_types(self):
+    def test_compiler_accepts_only_fixed_predecessor_and_rejects_explicit_design(self):
         p=self.policy
         from copy import deepcopy
         sample=json.loads((ROOT/"scripts/fixtures/ordinary-layout-compiled.json").read_text())
-        for stage in ("test","prod"):
-            for desired in ("false","true"):
-                legacy=deepcopy(sample)
-                params={"environmentName":{"value":stage}}
-                if (stage=="test") == (desired=="true"):
-                    p.require_compiled_layout_contract(stage,desired,params,legacy)
-                else:
-                    with self.assertRaisesRegex(SystemExit,"no cutover"):
-                        p.require_compiled_layout_contract(stage,desired,params,legacy)
-                k="useBillerScopedItemsForNewInvoices"
-                explicit=deepcopy(sample)
-                explicit["parameters"][k]={"type":"bool"}
-                explicit["variables"]["scopedItemPilotSettings"][0]["value"] = "[if(parameters('useBillerScopedItemsForNewInvoices'), 'true', 'false')]"
-                tested=params|{k:{"value":desired=="true"}}
-                p.require_compiled_layout_contract(stage,desired,tested,explicit)
-                for bad in (params,params|{k:{"value":desired}},params|{k:{"value":desired!="true"}},
-                            tested|{"environmentName":{"value":"different"}}):
-                    with self.assertRaises(SystemExit):
-                        p.require_compiled_layout_contract(stage,desired,bad,explicit)
-                for edit in (
-                    lambda x:x["variables"].update(scopedItemPilotSetting="different"),
-                    lambda x:x["resources"]["app"]["properties"]["parameters"]["appSettings"].update(value="wrong"),
-                    lambda x:x["resources"]["app"]["properties"]["template"]["resources"]["functionApp"]["properties"]["parameters"]["configs"].update(value=[]),
-                    lambda x:x["parameters"][k].update(defaultValue=True)):
-                    wrong=deepcopy(explicit); edit(wrong)
-                    with self.assertRaises(SystemExit):
-                        p.require_compiled_layout_contract(stage,desired,tested,wrong)
+        for stage, desired in (("test","true"),("prod","false")):
+            params={"environmentName":{"value":stage}}
+            p.require_compiled_layout_contract(stage,desired,params,sample)
+            with self.assertRaisesRegex(SystemExit,"no cutover"):
+                p.require_compiled_layout_contract(stage,"false" if desired=="true" else "true",params,sample)
+            k="useBillerScopedItemsForNewInvoices"
+            explicit=deepcopy(sample)
+            explicit["parameters"][k]={"type":"bool"}
+            explicit["variables"]["scopedItemPilotSettings"][0]["value"]="[if(parameters('useBillerScopedItemsForNewInvoices'), 'true', 'false')]"
+            with self.assertRaisesRegex(SystemExit,"predecessor layout contract"):
+                p.require_compiled_layout_contract(stage,desired,params|{k:{"value":desired=="true"}},explicit)
+            for edit in (
+                lambda x:x["variables"].update(scopedItemPilotSetting="different"),
+                lambda x:x["resources"]["app"]["properties"]["parameters"]["appSettings"].update(value="wrong"),
+                lambda x:x["resources"]["app"]["properties"]["template"]["resources"]["functionApp"]["properties"]["parameters"]["configs"].update(value=[])):
+                wrong=deepcopy(sample);edit(wrong)
+                with self.assertRaises(SystemExit):p.require_compiled_layout_contract(stage,desired,params,wrong)
 
     def test_all_unresolved_setting_contributors_refuse_competing_layout_keys(self):
         from copy import deepcopy
@@ -583,143 +601,18 @@ class ItemLayoutContractTests(unittest.TestCase):
         unrelated["variables"]["fictionalResourceName"]="other"
         p.require_compiled_layout_contract("test","true",params,unrelated)
 
-    def test_publish_rejects_preparation_drift_before_any_read_or_package(self):
-        self.assertEqual(("Missing or invalid same prepared TEST invoice item writer mode.",[],0,0,0,0,0,0),
-            self._test_publish([],prepared="false"))
-
-    def test_publish_initial_existing_drift_before_package(self):
-        self.assertEqual(("Missing or invalid current invoice item writer mode (no cutover).",[],1,0,0,0,0,0),
-            self._test_publish(["false"]))
-
-    def test_publish_stops_before_provision_on_changed_current_or_custody_selection(self):
-        refusal,commands,reads,*rest=self._test_publish(["true","false"])
-        self.assertIn("no cutover",refusal)
-        self.assertEqual([["azd","package"]],commands)
-        self.assertEqual(2,reads)
-        self.assertEqual([0,0,0,0,0],rest)
-        refusal,commands,reads,*rest=self._test_publish(["true"],layout="legacy-write")
-        self.assertIn("custody invoice item writer mode",refusal)
-        self.assertEqual([["azd","package"]],commands)
-        self.assertEqual(1,reads)
-        self.assertEqual([0,0,0,0,0],rest)
-
-    def test_publish_stops_before_existing_wire_fence_on_layout_drift(self):
-        refusal,commands,reads,*rest=self._test_publish(["true","false"],observed=(1,"a"*40))
-        self.assertIn("no cutover",refusal)
-        self.assertEqual([["azd","package"]],commands)
-        self.assertEqual(2,reads)
-        self.assertEqual([0,0,0,0,0],rest)
-
-    def test_publish_stops_before_reconciliation_custody_or_deploy_on_postprovision_drift(self):
-        refusal,commands,reads,*rest=self._test_publish(["true","true","false"])
-        self.assertIn("reviewed invoice item writer mode",refusal)
-        self.assertEqual([["azd","package"],["azd","provision"]],commands)
-        self.assertEqual(3,reads)
-        self.assertEqual([0,0,0,0,0],rest)
-
-    def test_publish_stops_after_retained_custody_before_deploy_on_drift(self):
-        refusal,commands,reads,*rest=self._test_publish(["true"]*4+["false"])
-        self.assertIn("reviewed invoice item writer mode",refusal)
-        self.assertEqual([["azd","package"],["azd","provision"]],commands)
-        self.assertEqual(5,reads)
-        # Custody and its retained receipt are not an accepted release.
-        self.assertEqual([0,0,1,1,1],rest)
-
-    def test_publish_postdeploy_or_final_health_drift_never_declares_success(self):
-        for count in (5,7):
-            refusal,commands,reads,*rest=self._test_publish(["true"]*count+["false"])
-            self.assertIn("reviewed invoice item writer mode",refusal)
-            self.assertEqual([["azd","package"],["azd","provision"],["azd","deploy"]],commands)
-            self.assertEqual(count+1,reads)
-            self.assertEqual([0,0,1,1,1],rest)
-
-    def test_wire_reopening_checks_after_wait_immediately_before_and_after_setting(self):
-        p=self.policy
-        env={INPUT:"true"}
-        manifest=SimpleNamespace(itemLayout="biller-scoped-write")
-        for readbacks,sets,waits in ((["false"],0,1),(["true","false"],1,1),
-                                    (["true","true","false"],1,2)):
-            with (patch.object(p,"deployment_target",return_value=("test","fixture")),
-                  patch.object(p,"await_evidence") as wait,
-                  patch.object(p,"read_existing_item_layout",side_effect=readbacks),
-                  patch.object(p,"app_settings_command") as command,
-                  patch("builtins.print") as success):
-                with self.assertRaisesRegex(SystemExit,"reviewed invoice item writer mode"):
-                    p.restore_fence(env,{},"a"*40,manifest)
-                self.assertEqual(sets,command.call_count)
-                self.assertEqual(waits,wait.call_count)
-                success.assert_not_called()
-                if sets:
-                    command.assert_called_once_with(env,"set","--settings",p.FENCE+"=false",
-                                                    p.OAUTH_ENABLED+"=false","--output","none")
-
-    def test_publish_matching_observations_preserve_existing_ordinary_order(self):
-        refusal,commands,reads,*rest=self._test_publish(["true"]*8)
-        self.assertIsNone(refusal)
-        self.assertEqual([["azd","package"],["azd","provision"],["azd","deploy"]],commands)
-        self.assertEqual(8,reads)
-        self.assertEqual([0,0,1,1,1],rest)
-
-    def test_manifest_explicit_writer_independent_of_tier(self):
-        c=self.custody
-        env={"SourceRevisionId":"a"*40,"REVIEWED_RELEASE_PUBLISHER_SHA":"b"*40,
-             "GITHUB_RUN_ID":"1","GITHUB_RUN_ATTEMPT":"1","APPSETTING_SERVICE_VERSION":"1.0.0"}
-        with (patch.object(c,"inspect_package",return_value=("c"*64,128)) as inspect,
-              patch.object(c,"read_application_contract",return_value="d"*64),
-              patch.object(c,"verify_worker_identity"),
-              patch.object(c,"sha_file",return_value="c"*64)):
-            for stage in ("test","prod"):
-                for raw,label in (("true","biller-scoped-write"),("false","legacy-write")):
-                    manifest=c.create_manifest(Path("/fictional.zip"),env|{"AZURE_ENV_NAME":stage,INPUT:raw},2)
-                    self.assertEqual(label,manifest.itemLayout)
-                    self.assertEqual(stage,manifest.environment)
-            self.assertEqual(4,inspect.call_count)
-            for invalid in (None,True,"TRUE",""," false"):
-                with self.assertRaises(c.CustodyError):
-                    c.create_manifest(Path("/fictional.zip"),env|{"AZURE_ENV_NAME":"test",INPUT:invalid},2)
-            self.assertEqual(4,inspect.call_count)
-
     def test_clean_package_verifier_requires_flag_absent_from_build_children(self):
         self.assertIn(INPUT,self.package.FORBIDDEN)
 
-    def test_workflow_binds_explicit_mode_to_all_five_normal_publisher_jobs(self):
-        # The exact workflow uses the established two-space jobs, six-space
-        # steps and existing GitHub anchor conventions. Keep normal pure
-        # Python discovery dependency-free; YAML parsing is an additional
-        # reviewed source proof, not an implicit package install.
-        sections=re.split(r"(?m)^  ([a-z][a-z0-9-]*):[ ]*$",self.workflow)
-        jobs=dict(zip(sections[1::2],sections[2::2]))
-        names={"prepare","deploy-test","prod","manual-test","manual-prod"}
-        found={name for name,job in jobs.items() if "id: item-layout" in job or
-               "- *validate_ordinary_item_layout" in job}
-        self.assertEqual(names,found)
-        raw_line="          "+INPUT+": "+RAW
-        expected_bindings={"prepare":1,"deploy-test":1,"prod":1,"manual-test":2,"manual-prod":1}
-        for name in names:
-            job=jobs[name]
-            marker=("id: item-layout" if name in ("prepare","deploy-test")
-                    else "- *validate_ordinary_item_layout")
-            self.assertEqual(1,job.count(marker))
-            self.assertEqual(1,job.count("azure/login@"))
-            self.assertLess(job.index(marker),job.index("azure/login@"))
-            self.assertEqual(expected_bindings[name],job.count(raw_line))
-        prepare=jobs["prepare"]
-        self.assertIn("      - &validate_ordinary_item_layout",prepare)
-        self.assertIn("DECLARED_ITEM_LAYOUT: "+DECLARED,prepare)
-        self.assertIn('value not in ("true", "false")',prepare)
-        self.assertIn("expected is not None and expected != value",prepare)
-        self.assertIn("item-layout: ${{ steps.registration.outputs.item-layout }}",prepare)
-        auto=jobs["deploy-test"]
-        self.assertIn("DECLARED_ITEM_LAYOUT: "+DECLARED,auto)
-        self.assertIn("EXPECTED_PREPARED_ITEM_LAYOUT: ${{ needs.prepare.outputs.item-layout }}",auto)
-        self.assertIn("run: *validate_item_layout_value",auto)
-        self.assertIn("REVIEWED_ITEM_LAYOUT_VALUE: ${{ needs.prepare.outputs.item-layout }}",auto)
-        self.assertIn("REVIEWED_ITEM_LAYOUT_VALUE: ${{ steps.registration.outputs.item-layout }}",
-                      jobs["manual-test"])
-        grant=prepare.split("Grant the shared OIDC identity read access to the TEST Login table",1)[1]
-        self.assertIn(INPUT+": ${{ steps.registration.outputs.item-layout }}",grant)
+    def test_workflow_uses_fixed_tier_no_owner_layout_declaration(self):
+        self.assertNotIn("vars."+INPUT,self.workflow)
+        self.assertNotIn(INPUT+":",self.workflow)
+        self.assertIn("predecessor-identity: ${{ steps.registration.outputs.predecessor-identity }}",self.workflow)
+        self.assertIn("REVIEWED_PREDECESSOR_IDENTITY: ${{ needs.prepare.outputs.predecessor-identity }}",self.workflow)
+        self.assertIn("REVIEWED_ITEM_LAYOUT_VALUE: ${{ needs.prepare.outputs.item-layout }}",self.workflow)
+        grant=self.workflow.split("Grant the shared OIDC identity read access to the TEST Login table",1)[1]
+        self.assertIn("REVIEWED_PREDECESSOR_IDENTITY: ${{ steps.registration.outputs.predecessor-identity }}",grant)
         self.assertLess(grant.index("verify-item-layout"),grant.index("az deployment group create"))
-
 
 if __name__ == "__main__":
     unittest.main()

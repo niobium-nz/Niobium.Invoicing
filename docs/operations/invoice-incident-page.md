@@ -28,7 +28,7 @@ POST input is bounded JSON, not a URL, workflow argument, public log, persistent
 - Stable Ready/Frozen plus verified line fingerprint is evidence, not permission to retry a notification.
 - Preparing is an unknown in-progress writer: verify fencing/quiescence; do not recover solely because of elapsed time.
 - Retryable/pending reserved issue requires the unchanged original request and normal domain idempotency checks. A stale/changed version, malformed checkpoint, missing committed parent or incompatible fingerprint is not retry authority.
-- Legacy invoice-only lines are intentionally unverified; do not read other billers' lines.
+- Original invoice-ID line partitions (including fresh invoices after #164 restoration) are intentionally unverified by this existing diagnostic fence; do not read another biller's raw lines or broaden the ownership/credential scope. Any new exact admission-aware diagnostic evidence needs its own narrow review.
 - Queue accepted, provider submitted and confirmed delivered are different observations. Notification owns provider acceptance, failure and retry semantics; never blindly resend or report queue acceptance as delivery.
 - The page does not perform recovery mutations, issue an invoice, send, settle, alter customer/account data or revoke a session. Any future bounded safe action must use the normal verified domain and authorization, with its own conditional tests and exact operation consent.
 

@@ -1,6 +1,6 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {selectRollback,acceptedRelease}=require("./rollback-source.cjs");
+const {selectRollback,acceptedRelease,observedSource}=require("./rollback-source.cjs");
 const full="niobium-nz/Niobium.Invoicing";
 const main="a".repeat(40),head="b".repeat(40),merge="c".repeat(40),baseline="d".repeat(40),other="e".repeat(40);
 const ownerRepo={full_name:full};
@@ -106,4 +106,24 @@ test("historical green jobs cannot certify changed publisher or custody helper a
 test("another write collaborator's review does not admit the historical release",async()=>{
  const f=fixture({reviews:[{id:1,user:{login:'other-writer',id:8765,type:'User'},state:'APPROVED',commit_id:head}]});
  await assert.rejects(selectRollback(f));
+});
+
+
+test("read-only native current selection refuses every marked or ambiguous historical health shape",async()=>{
+ const url="https://test.api.invoicing.niobium.co.nz/health";
+ const known={status:"ready",commit:head,billeeWireVersion:2,privatePersistenceVersion:1,mcpOAuthChallengeVersion:1,releasePublisher:baseline,releaseRun:"123",releaseAttempt:"2"};
+ const response=raw=>async requested=>{assert.equal(requested,url);return {status:200,url,headers:new Headers({"content-type":"application/json"}),body:new Response(raw).body};};
+ assert.deepEqual(await observedSource("test",response(JSON.stringify(known))),{source:head,publisher:baseline,run:123,attempt:2});
+ for(const marker of [null,"2","1","unknown",2,1,false,[]])
+   await assert.rejects(observedSource("test",response(JSON.stringify({...known,invoiceIdAdmissionContract:marker}))),/Historical predecessor only/);
+ for(const [field,value] of [["InvoiceIdAdmissionContract","2"],["INVOICEIDADMISSIONCONTRACT",null],["ReleasePublisher",baseline],["BilleeWireVersion",2]])
+   await assert.rejects(observedSource("test",response(JSON.stringify({...known,[field]:value}))),/Historical predecessor only/);
+ const clean=JSON.stringify(known);
+ for(const value of ["2.0","2e0","true",'"2"'])
+   await assert.rejects(observedSource("test",response(clean.replace('"billeeWireVersion":2','"billeeWireVersion":'+value))),/Invalid running release/);
+ await assert.rejects(observedSource("test",response(JSON.stringify({...known,releaseAttempt:"12345"}))),/no exact immutable custody/);
+ await assert.rejects(observedSource("test",response(clean.slice(0,-1)+',"releaseRun":"123"}')),/Ambiguous running release/);
+ await assert.rejects(observedSource("test",response(clean.slice(0,-1)+',"\\u0072eleaseRun":"123"}')),/Ambiguous running release/);
+ await assert.rejects(observedSource("test",response(clean.slice(0,-1)+',"nested":{"x":1,"x":2}}')),/Ambiguous running release/);
+ await assert.rejects(observedSource("dev",response(clean)),/Unknown reviewed rollback tier/);
 });

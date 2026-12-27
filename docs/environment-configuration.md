@@ -235,8 +235,10 @@ Existing tokens do not gain access.
 Define the variable in the appropriate environment only, not at repository or
 organization level. The owner approved the separate PROD opt-in following
 deployed TEST acceptance: directory/billee access can be installed first;
-issue requires the compatible MCP-only scoped writer and Portal reader
-tracked in [#120](https://github.com/niobium-nz/Niobium.Invoicing/issues/120).
+issue requires the compatible reviewed writer and Portal reader. The former
+MCP-only scoped placement from [#120](https://github.com/niobium-nz/Niobium.Invoicing/issues/120)
+is historical; the restored contract uses original new invoice keys and
+keeps historical scoped readers.
 Automated PROD tests remain read-only. To withdraw authorization or
 roll back to a server that does not support these scopes, first clear the
 variable (or remove the affected scope) and redeploy TEST using the approved
@@ -458,16 +460,16 @@ It also includes `OAuthTransaction` when transaction cleanup is enabled.
 Preserve the other required [configured tables](../infra/main.bicepparam)
 when supplying an override.
 
-The active template sets
-`BillingOptions__UseBillerScopedItemsForNewInvoices` from the deployment
-environment. TEST pilots scoped issuance and production uses the legacy
-layout for ordinary new HTTP or queue invoices. New MCP issuance always selects
-biller-scoped storage regardless of the pilot; the separately granted MCP issue
-scope controls its availability. The deployed pilot uses the configured TEST biller
-and its existing management-group profile with a temporary billee.
-See [MCP configuration](invoice-mcp.md) and the [item storage pilot](invoice-item-isolation.md#staged-rollout-and-rollback).
-The [separate reviewed publisher preparation](reviewed-release-activation.md)
-does not change the active layout or authorize migration.
+The currently deployed historical writer uses `BillingOptions__UseBillerScopedItemsForNewInvoices`
+for the TEST ordinary pilot and selects scoped new MCP issuance until a separately accepted restoration.
+The 28 December restoration supersedes that design: no new tier-specific
+layout option is needed, and the planned restored application must create new invoices
+in the original layout regardless of the old flag. Existing scoped records
+and their table remain for compatibility. The active predecessor publisher still checks this historical setting.
+The prepared replacement preserves the fixed-tier compiler and pre-mutation
+readback checks; it never requests an owner-supplied layout variable. Leave
+current environments unchanged until a separately reviewed release transition. No new declaration is requested.
+[MCP configuration](invoice-mcp.md) · [Original layout and release gates](invoice-item-isolation.md#staged-rollout-and-rollback)
 
 ## Notification receipt consumer
 

@@ -125,6 +125,7 @@ public sealed partial class DeployedInvoiceTests
                 ["refresh_token"] = "invalid-synthetic-refresh",
                 ["resource"] = resource,
             });
+            await RequireRetainedTestReleaseAsync();
             using HttpResponseMessage refusedSigned = await oauth.PostAsync("/oauth/token", invalidSigned);
             Assert.AreEqual(HttpStatusCode.BadRequest, refusedSigned.StatusCode);
             using JsonDocument refused = JsonDocument.Parse(await refusedSigned.Content.ReadAsStreamAsync());
@@ -169,6 +170,7 @@ public sealed partial class DeployedInvoiceTests
             string verifier = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
             Dictionary<string, string?> query = AuthorizeQuery(verifier, InvoiceMcpReadRole);
             query["redirect_uri"] = "https://unregistered.example.invalid/callback";
+            await RequireRetainedTestReleaseAsync();
             using HttpResponseMessage unregistered = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", query));
             Assert.AreEqual(HttpStatusCode.BadRequest, unregistered.StatusCode);
             Assert.IsNull(unregistered.Headers.Location);
@@ -300,6 +302,7 @@ public sealed partial class DeployedInvoiceTests
                     var workflowQuery = AuthorizeQuery(workflowVerifier, scope);
                     if (!workflow.Contains(permission))
                     {
+                        await RequireRetainedTestReleaseAsync();
                         using HttpResponseMessage refusal = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", workflowQuery));
                         Assert.AreEqual(HttpStatusCode.SeeOther, refusal.StatusCode);
                         Assert.IsNotNull(refusal.Headers.Location);
@@ -337,6 +340,7 @@ public sealed partial class DeployedInvoiceTests
             if (mode == "read")
             {
                 var excessive = AuthorizeQuery(draftVerifier, draftScope);
+                await RequireRetainedTestReleaseAsync();
                 using HttpResponseMessage refusal = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", excessive));
                 Assert.AreEqual(HttpStatusCode.SeeOther, refusal.StatusCode);
                 Assert.IsNotNull(refusal.Headers.Location);
@@ -382,6 +386,7 @@ public sealed partial class DeployedInvoiceTests
 
             async Task<string> SignInAsync(Dictionary<string, string?> authorization, bool checkMissingCookie, bool browserCompletion = false)
             {
+                await RequireRetainedTestReleaseAsync();
                 using HttpResponseMessage pending = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", authorization));
                 Assert.AreEqual(HttpStatusCode.OK, pending.StatusCode);
                 Assert.IsTrue(pending.Headers.CacheControl?.NoStore == true);
@@ -468,6 +473,7 @@ public sealed partial class DeployedInvoiceTests
             {
                 string form = await pending.Content.ReadAsStringAsync();
                 Assert.IsTrue(form.Contains("Register as a biller", StringComparison.Ordinal));
+                await RequireRetainedTestReleaseAsync();
                 using HttpRequestMessage request = new(HttpMethod.Post, "/oauth/register");
                 request.Headers.TryAddWithoutValidation("Cookie", cookie);
                 if (browserCompletion)
@@ -483,6 +489,7 @@ public sealed partial class DeployedInvoiceTests
 
             async Task<HttpResponseMessage> PostLoginAsync(Dictionary<string, string> login, string? browserCookie, bool browserCompletion = false)
             {
+                await RequireRetainedTestReleaseAsync();
                 using HttpRequestMessage request = new(HttpMethod.Post, "/oauth/login");
                 if (browserCookie != null)
                     request.Headers.TryAddWithoutValidation("Cookie", browserCookie);
@@ -544,6 +551,10 @@ public sealed partial class DeployedInvoiceTests
 
             async Task<HttpResponseMessage> SendClientAsync(string path, Dictionary<string, string> values)
             {
+                // Exact already-created synthetic family revocation remains a
+                // separate credential-safety cleanup on the pinned TEST origin;
+                // no new token issuance after a latched release drift.
+                if (path != "/oauth/revoke") await RequireRetainedTestReleaseAsync();
                 using HttpRequestMessage request = new(HttpMethod.Post, path);
                 request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.ASCII.GetBytes(
                         WebUtility.UrlEncode(client) + ":" + WebUtility.UrlEncode(secret))));

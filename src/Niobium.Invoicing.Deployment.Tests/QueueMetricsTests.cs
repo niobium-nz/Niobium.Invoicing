@@ -45,6 +45,7 @@ public sealed partial class DeployedInvoiceTests
         };
         DateTimeOffset started = DateTimeOffset.UtcNow;
         await using ServiceBusSender sender = bus.CreateSender("issueinvoicecommand");
+        await RequireRetainedTestReleaseAsync();
         await sender.SendMessageAsync(new ServiceBusMessage(JsonMarshaller.Marshall(command))
         {
             MessageId = Guid.NewGuid().ToString(),

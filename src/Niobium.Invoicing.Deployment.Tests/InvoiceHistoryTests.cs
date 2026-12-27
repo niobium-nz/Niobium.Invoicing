@@ -58,6 +58,7 @@ public sealed partial class DeployedInvoiceTests
         InvoiceItem[] persisted = await items.GetAsync(InvoiceItem.BuildPartitionKey(id)).ToArrayAsync();
         Assert.IsTrue(InvoiceRevision.MatchesLines(proposal.Snapshot.Lines, persisted));
         persisted[0].Quantity = 9;
+        await RequireRetainedTestReleaseAsync();
         await items.UpdateAsync(persisted);
         Assert.AreEqual(version, (await Read(id)).ETag.ToString());
         using (HttpResponseMessage reconciled = await LifecycleRequest(id, "payment-history/reconcile",

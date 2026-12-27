@@ -75,7 +75,10 @@ public sealed partial class DeployedInvoiceTests
         {
             [nameof(InvoiceItem.Subject)] = itemSubject
         };
+        RememberRawCleanup(privileged.Name,partition,attempted.RowKey,"readonly-probe",false);
         Assert.AreEqual(403, await SasInsert(scoped, attempted), "A query-only item credential must reject writes.");
+        Assert.IsFalse((await privileged.GetEntityIfExistsAsync<TableEntity>(partition,attempted.RowKey)).HasValue);
+        ForgetRawCleanup(privileged.Name,partition,attempted.RowKey,"readonly-probe");
         Assert.AreEqual(before.ETag, (await privileged.GetEntityAsync<TableEntity>(partition, row)).Value.ETag);
     }
 
@@ -95,21 +98,25 @@ public sealed partial class DeployedInvoiceTests
         string insertProbe = $"isolation-insert-{fixture:N}";
         TableClient privileged = tables.GetTableClient(nameof(InvoiceItem));
         List<(string Partition, string Row)> attemptedRows = [];
+        HashSet<(string Partition,string Row)> terminalRows = [];
         try
         {
             foreach (string partition in partitions)
             {
                 foreach (string line in lines)
                 {
-                    attemptedRows.Add((partition, line));
+                    await RequireRetainedTestReleaseAsync();
+                    Attempt(partition,line);
                     await privileged.AddEntityAsync(new TableEntity(partition, line) { [ItemIsolationFixture] = fixture });
+                    terminalRows.Add((partition,line));
+                    RememberRawCleanup(privileged.Name,partition,line,"item-grant-probe",true);
                 }
-                // Include this probe in cleanup even if an unexpected authorization allows the insert.
-                attemptedRows.Add((partition, insertProbe));
             }
 
-            await VerifyProposedItemGrant(privileged, partitions[0], partitions[1], lines, fixture, insertProbe);
-            await VerifyProposedItemGrant(privileged, partitions[1], partitions[0], lines, fixture, insertProbe);
+            await VerifyProposedItemGrant(privileged, partitions[0], partitions[1], lines, fixture, insertProbe,
+                () => Attempt(partitions[0],insertProbe), status => TerminalProbe(partitions[0],status));
+            await VerifyProposedItemGrant(privileged, partitions[1], partitions[0], lines, fixture, insertProbe,
+                () => Attempt(partitions[1],insertProbe), status => TerminalProbe(partitions[1],status));
         }
         finally
         {
@@ -119,25 +126,52 @@ public sealed partial class DeployedInvoiceTests
                 try
                 {
                     NullableResponse<TableEntity> existing = await privileged.GetEntityIfExistsAsync<TableEntity>(partition, row);
-                    if (existing.HasValue && existing.Value!.GetGuid(ItemIsolationFixture) == fixture)
+                    if (existing.HasValue)
                     {
+                        // Never discharge an uncertain attempt just because some
+                        // unrelated row appeared at its exact coordinate.
+                        if (existing.Value!.GetGuid(ItemIsolationFixture) != fixture)
+                        {
+                            cleanupFailures++;
+                            continue;
+                        }
                         ETag version = existing.Value.ETag;
                         if (version == ETag.All || String.IsNullOrWhiteSpace(version.ToString()))
                         {
                             cleanupFailures++;
                             continue;
                         }
+                        RememberRawCleanup(privileged.Name,partition,row,"item-grant-probe",true);
+                        await RequireRetainedTestReleaseAsync();
                         await privileged.DeleteEntityAsync(partition, row, version);
+                        Assert.IsFalse((await privileged.GetEntityIfExistsAsync<TableEntity>(partition,row)).HasValue);
+                        ForgetRawCleanup(privileged.Name,partition,row,"item-grant-probe");
                     }
+                    else
+                        DischargeAbsentSyntheticAttempt(terminalRows.Contains((partition,row)),
+                            ()=>ForgetRawCleanup(privileged.Name,partition,row,"item-grant-probe"));
                 }
-                catch (Exception) { cleanupFailures++; }
+                catch (Exception error) when (error is not TestReleaseDriftException) { cleanupFailures++; }
             }
-            Assert.AreEqual(0, cleanupFailures, "The test must clean its marked invoice-item probe rows.");
+            Assert.AreEqual(0, cleanupFailures, "The test must clean its marked invoice-item probe rows or retain uncertain custody.");
+        }
+
+        void Attempt(string partition,string row)
+        {
+            attemptedRows.Add((partition,row));
+            RememberRawCleanup(privileged.Name,partition,row,"item-grant-probe",false);
+        }
+        void TerminalProbe(string partition,int status)
+        {
+            // Scoped client disables retries. Explicit 403 is a terminal
+            // denial; acknowledged success likewise ends transport ambiguity.
+            if (status==403 || status is >=200 and <300)
+                terminalRows.Add((partition,insertProbe));
         }
     }
 
     private static async Task VerifyProposedItemGrant(TableClient privileged, string partition, string otherPartition,
-        string[] lines, Guid fixture, string insertProbe)
+        string[] lines, Guid fixture, string insertProbe, Action attemptedInsert, Action<int> completedInsert)
     {
         TableSasBuilder grant = new()
         {
@@ -182,7 +216,10 @@ public sealed partial class DeployedInvoiceTests
         }
 
         TableEntity attempted = new(partition, insertProbe) { [ItemIsolationFixture] = fixture };
-        Assert.AreEqual(403, await SasInsert(scoped, attempted), "The range grant must be read-only.");
+        attemptedInsert();
+        int outcome = await SasInsert(scoped, attempted);
+        completedInsert(outcome);
+        Assert.AreEqual(403, outcome, "The range grant must be read-only.");
     }
 
     private static async Task<HttpResponseMessage> ItemResourceToken(string? partition, string? token,
@@ -229,6 +266,7 @@ public sealed partial class DeployedInvoiceTests
 
     private static async Task<int> SasInsert(TableClient client, TableEntity entity)
     {
+        await RequireRetainedTestReleaseAsync();
         try { return (await client.AddEntityAsync(entity)).Status; }
         catch (RequestFailedException error) { return error.Status; }
         catch (Exception)

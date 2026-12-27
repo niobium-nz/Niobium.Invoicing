@@ -111,6 +111,8 @@ class DocumentationTests(unittest.TestCase):
             "Apply Q28 #3": {"payment", "cancellation"},
             "MCP invoice issuance": {"issue", "mcp", "placement"},
             "Retry an MCP invoice after a timeout": {"issue", "mcp", "placement"},
+            "Restore original invoice keys and reject conflicting invoice IDs": {"placement"},
+            "Handle an invoice ID collision before creating invoice items": {"placement"},
             "Allow cancellation after a full reversal": {"cancellation", "payment"},
             "Null PaymentInstructions after an edit": {"defaults"},
             "Use a TEST-only SAS setting in the Function App": {"infrastructure", "grants"},
@@ -139,6 +141,22 @@ class DocumentationTests(unittest.TestCase):
         self.assertNotIn("links", self.matching("", "src/Niobium.Invoicing.Server/VisualLinks/InvoiceVisualLinkService.cs"))
         self.assertFalse(self.matching("Edit line endings"))
         self.assertFalse(self.matching("", "docs/evidence/implementation-progress.md"))
+
+    def test_owner_original_item_keys_are_the_current_placement_and_issue_rules(self):
+        routes = {rule["id"]: rule for rule in self.routes}
+        for key in ("placement", "issue"):
+            with self.subTest(rule=key):
+                active = routes[key]["rule"].lower()
+                self.assertIn("original", active)
+                self.assertIn("historical" if key == "placement" else "existing scoped", active)
+                self.assertNotRegex(active, r"(?:new mcp invoices always use|reviewed mcp issuance always selects) .*scoped")
+        self.assertIn("before header, history or item writes", routes["placement"]["rule"])
+        self.assertLessEqual({"placement", "release"}, self.matching("", "scripts/test_restored_storage_contract.py"))
+        self.assertIn("testing", self.matching("", "scripts/test_fixture_mutation_admission.py"))
+        self.assertLessEqual({"placement", "release", "testing"}, self.matching("", "src/Niobium.Invoicing.Deployment.Tests/RestoredInvoiceAdmissionContract.cs"))
+        output = context.hook(self.routes, {"hook_event_name": "UserPromptSubmit", "prompt": "Handle an invoice ID collision"})["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("before header, history or item writes", output)
+        self.assertNotIn("Reviewed MCP issuance always selects biller-scoped lines", output)
 
     def test_hook_events_and_privacy(self):
         event = {"hook_event_name": "UserPromptSubmit", "prompt": "issue_invoice sensitive-example"}

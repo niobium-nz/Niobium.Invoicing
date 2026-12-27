@@ -17,9 +17,8 @@ import tempfile
 from release_custody import CustodyError, create_manifest
 
 SOURCE = re.compile(r"[a-f0-9]{40}")
-FORBIDDEN = ("MCP_OAUTH_CLIENT_SECRET", "APPSETTING_SYNTHETIC_SENTINEL", "AZURE_SUBSCRIPTION_ID",
-             "AZURE_CLIENT_SECRET", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "GITHUB_TOKEN",
-             "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES")
+FORBIDDEN = ("USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES", "MCP_OAUTH_CLIENT_SECRET", "APPSETTING_SYNTHETIC_SENTINEL", "AZURE_SUBSCRIPTION_ID",
+             "AZURE_CLIENT_SECRET", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "GITHUB_TOKEN")
 SENTINEL = "fictional-release-package-must-not-inherit"
 DEV_GROUP = "rg-fictional-azd-package-dev"
 DEV_SUB = "11111111-1111-4111-8111-111111111111"
@@ -104,11 +103,10 @@ def main():
         wrapper.write_text(make_wrapper(real_dotnet, evidence))
         wrapper.chmod(0o700)
         coordinates = dict(env, PATH=str(wrapper_dir) + os.pathsep + env["PATH"],
-                           AZURE_ENV_NAME="test", USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES="true",
-                           SourceRevisionId=source,
+                           AZURE_ENV_NAME="test", SourceRevisionId=source,
                            REVIEWED_RELEASE_PUBLISHER_SHA="d"*40,
                            BUILD_BUILDNUMBER="2.0.123", APPSETTING_SERVICE_VERSION="2.0.123",
-                           MCP_OAUTH_CLIENT_SECRET=SENTINEL, APPSETTING_SYNTHETIC_SENTINEL=SENTINEL,
+                           USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES="true", MCP_OAUTH_CLIENT_SECRET=SENTINEL, APPSETTING_SYNTHETIC_SENTINEL=SENTINEL,
                            AZURE_CLIENT_SECRET=SENTINEL, ACTIONS_ID_TOKEN_REQUEST_TOKEN=SENTINEL,
                            GITHUB_TOKEN=SENTINEL,
                            AZURE_SUBSCRIPTION_ID="22222222-2222-4222-8222-222222222222")
@@ -117,7 +115,7 @@ def main():
             require(all(key not in clean for key in FORBIDDEN), "Build environment inherited prohibited credential/settings")
             require(all(value != SENTINEL for value in clean.values()), "Fictional secret entered the clean environment")
             package = root / "niobiuminvoicing.zip"
-            subprocess.run([real_azd, "package", "niobiuminvoicing", "--output-path", str(package), "--no-prompt"],
+            subprocess.run([real_azd, "package", "niobiuminvoicing", "--environment", "test", "--output-path", str(package), "--no-prompt"],
                            check=True, env=clean, timeout=1200)
             require(evidence.is_file() and evidence.stat().st_size <= 256*1024, "Missing bounded actual child proof")
             observed = [json.loads(row) for row in evidence.read_text().splitlines()]
@@ -133,6 +131,11 @@ def main():
             else:
                 raise ValueError("Actual ZIP unexpectedly accepted a mismatched attempt")
             manifest.verify_file(package)
+            # Both old and restored artifacts are independently classified by
+            # immutable PE metadata, not by runner layout input.
+            require(manifest.storageContract in (1,2),"Unknown compiled invoice storage contract")
+            require(manifest.itemLayout==("legacy-write" if manifest.storageContract==2 else "biller-scoped-write"),
+                    "TEST package does not match its compiled storage contract")
             version = subprocess.check_output([real_azd, "version"], env=clean, text=True, timeout=30).strip()
             require(len(version) <= 512, "Unexpected Azd version response")
             sdk = subprocess.check_output([real_dotnet, "--version"], env=clean, text=True, timeout=30).strip()

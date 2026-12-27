@@ -233,7 +233,10 @@ public sealed partial class DeployedInvoiceTests
             restoringCapturedVersion = true;
             // Restore the dependencies first so an invoice lookup sees the complete history and payment evidence.
             for (int index = restore.Length - 1; index >= 0; index--)
+            {
+                await RequireRetainedTestReleaseAsync();
                 await tables.GetTableClient(restore[index].TableName).AddEntityAsync(restore[index].BuildEntity());
+            }
 
             foreach (CapturedRestoreRow row in captured)
             {
@@ -302,9 +305,12 @@ public sealed partial class DeployedInvoiceTests
                 NullableResponse<TableEntity> existing = await row.Table.GetEntityIfExistsAsync<TableEntity>(
                     row.Backup.Partition, row.Backup.Row);
                 if (!existing.HasValue)
+                {
+                    await RequireRetainedTestReleaseAsync();
                     await row.Table.AddEntityAsync(row.Backup.BuildEntity());
+                }
             }
-            catch (Exception repairFailure)
+            catch (Exception repairFailure) when (repairFailure is not TestReleaseDriftException)
             {
                 failures.Add(repairFailure);
             }
@@ -329,6 +335,7 @@ public sealed partial class DeployedInvoiceTests
         {
             TableClient table = deletes.GetTableClient(row.Table.Name);
             Response response;
+            await RequireRetainedTestReleaseAsync();
             try
             {
                 response = await table.DeleteEntityAsync(row.Backup.Partition, row.Backup.Row, row.ETag);
