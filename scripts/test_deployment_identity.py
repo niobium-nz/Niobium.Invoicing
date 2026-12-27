@@ -1,6 +1,6 @@
 """Exercise the reviewed access policy with synthetic inputs and no Azure access."""
 import base64
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import hashlib
 import tempfile
 import textwrap
@@ -403,6 +403,12 @@ class ApplicationSettingsTests(unittest.TestCase):
     def test_only_a_digest_and_versioned_reference_reach_azd(self):
         for stage, layout in (("test", "true"), ("prod", "false")):
             with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+                binding = Path(directory) / "binding"
+                stack.enter_context(patch.object(policy, "ITEM_LAYOUT_BINDING", binding))
+                if hasattr(policy, "require_compiled_item_layout"):
+                    stack.enter_context(patch.object(policy, "require_compiled_item_layout"))
+                    stack.enter_context(patch.object(policy,"verified_layout_azd",return_value="azd"))
+                    stack.enter_context(patch.object(policy,"provision_layout_compiler",return_value=nullcontext("/synthetic/bound-bicep")))
                 env = self.package_coordinates(self.env(stage, layout), directory)
                 reference = self.reference(stage)
                 if stage == "test":
@@ -419,6 +425,10 @@ class ApplicationSettingsTests(unittest.TestCase):
                     if args[0] == "openssl":
                         return subprocess.CompletedProcess(args, 0)
                     commands.append(args[1])
+                    if args[1] == "provision":
+                        self.assertEqual(stage + ":" + layout, binding.read_text())
+                    else:
+                        self.assertFalse(binding.exists())
                     projected = kwargs["env"]
                     for value in self.credentials.values():
                         self.assertNotIn(value, projected.values())
@@ -482,6 +492,11 @@ class ApplicationSettingsTests(unittest.TestCase):
         match = re.search(r"^          " + key + r": '([^']+)'$", production, re.MULTILINE)
         self.assertIsNotNone(match)
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+            stack.enter_context(patch.object(policy, "ITEM_LAYOUT_BINDING", Path(directory) / "binding"))
+            if hasattr(policy, "require_compiled_item_layout"):
+                stack.enter_context(patch.object(policy, "require_compiled_item_layout"))
+                stack.enter_context(patch.object(policy,"verified_layout_azd",return_value="azd"))
+                stack.enter_context(patch.object(policy,"provision_layout_compiler",return_value=nullcontext("/synthetic/bound-bicep")))
             minimal = self.package_coordinates({"AZURE_ENV_NAME": "prod", "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-prod",
                        "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1],
                        "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES": "false"}, directory)

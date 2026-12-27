@@ -1,0 +1,73 @@
+{
+  "parameters": {},
+  "variables": {
+    "scopedItemPilotSetting": "BillingOptions__UseBillerScopedItemsForNewInvoices",
+    "scopedItemPilotSettings": [
+      {
+        "name": "[variables('scopedItemPilotSetting')]",
+        "value": "[if(equals(parameters('environmentName'), 'test'), 'true', 'false')]"
+      }
+    ],
+    "notificationFailureSettings": "[if(variables('useNotificationFailureQueue'), createArray(), createArray(createObject('name', 'AzureWebJobs.InvoiceNotificationFailureConsumer.Disabled', 'value', 'true')))]",
+    "testRecipientLinkSettings": "[if(equals(parameters('environmentName'), 'test'), createArray(createObject('name', 'KV_BILLINGOPTIONS__RECIPIENTLINKSIGNINGSECRETS__1', 'value', ''), createObject('name', 'BILLINGOPTIONS__MANAGEDRECIPIENTLINKSENABLED', 'value', 'true')), createArray())]",
+    "publicBillingEndpointSettings": "[if(and(equals(parameters('environmentName'), 'test'), not(empty(parameters('customDomainName')))), createArray(createObject('name', 'BILLINGOPTIONS__GETINVOICEENDPOINT', 'value', format('https://{0}', parameters('customDomainName')))), createArray())]",
+    "invoiceMcpOAuthSettings": [
+      {
+        "name": "INVOICEMCPOAUTHOPTIONS__ENABLED",
+        "value": "[if(variables('invoiceMcpOAuthEnabled'), 'true', 'false')]"
+      },
+      {
+        "name": "INVOICEMCPOAUTHOPTIONS__CLEANUPENABLED",
+        "value": "[if(variables('invoiceMcpOAuthCleanupEnabled'), 'true', 'false')]"
+      },
+      {
+        "name": "AzureWebJobs.InvoiceMcpOAuthCleanup.Disabled",
+        "value": "[if(variables('invoiceMcpOAuthCleanupEnabled'), 'false', 'true')]"
+      },
+      {
+        "name": "AzureWebJobs_InvoiceMcpOAuthCleanup_Disabled",
+        "value": "[if(variables('invoiceMcpOAuthCleanupEnabled'), 'false', 'true')]"
+      }
+    ],
+    "profileSettings": [
+      {
+        "name": "INVOICING_DEPLOYMENT_ENVIRONMENT",
+        "value": "[parameters('environmentName')]"
+      },
+      {
+        "name": "ProfileOptions__ProfileServiceHost",
+        "value": "[variables('effectiveProfileOrigin')]"
+      }
+    ]
+  },
+  "resources": {
+    "app": {
+      "properties": {
+        "parameters": {
+          "appSettings": {
+            "value": "[concat(filter(parameters('appSettings'), lambda('setting', not(contains(flatten(map(map(concat(variables('scopedItemPilotSettings'), variables('testRecipientLinkSettings'), variables('publicBillingEndpointSettings'), variables('invoiceMcpOAuthSettings'), variables('profileSettings'), if(equals(parameters('environmentName'), 'test'), createArray(createObject('name', 'AZURE_CLIENT_ID', 'value', reference('sharedManagedIdentity').outputs.clientId.value)), createArray())), lambda('setting', replace(toLower(lambdaVariables('setting').name), '__', ':'))), lambda('settingName', createArray(lambdaVariables('settingName'), if(startsWith(lambdaVariables('settingName'), 'kv_'), substring(lambdaVariables('settingName'), 3), format('kv_{0}', lambdaVariables('settingName'))))))), replace(toLower(lambdaVariables('setting').name), '__', ':'))))), createArray(createObject('name', 'AzureWebJobsServiceBus__fullyQualifiedNamespace', 'value', reference('serviceBus').outputs.fullyQualifiedNamespace.value), createObject('name', 'AzureWebJobsServiceBus__credential', 'value', 'managedidentity'), createObject('name', 'AzureWebJobsServiceBus__clientId', 'value', reference('sharedManagedIdentity').outputs.clientId.value)), if(variables('useNotificationDeliveryQueue'), createArray(createObject('name', 'NotificationQueueOptions__credential', 'value', 'managedidentity'), createObject('name', 'NotificationQueueOptions__clientId', 'value', reference('sharedManagedIdentity').outputs.clientId.value)), createArray(createObject('name', 'AzureWebJobs.InvoiceNotificationDeliveryConsumer.Disabled', 'value', 'true'))), variables('notificationFailureSettings'), createArray(createObject('name', 'AzureWebJobsStorage__blobServiceUri', 'value', reference('dataStorageAccount').outputs.serviceEndpoints.value.blob), createObject('name', 'AzureWebJobsStorage__tableServiceUri', 'value', reference('dataStorageAccount').outputs.serviceEndpoints.value.table), createObject('name', 'AzureWebJobsStorage__credential', 'value', 'managedidentity'), createObject('name', 'AzureWebJobsStorage__clientId', 'value', reference('sharedManagedIdentity').outputs.clientId.value)), concat(variables('scopedItemPilotSettings'), variables('testRecipientLinkSettings'), variables('publicBillingEndpointSettings'), variables('invoiceMcpOAuthSettings'), variables('profileSettings'), if(equals(parameters('environmentName'), 'test'), createArray(createObject('name', 'AZURE_CLIENT_ID', 'value', reference('sharedManagedIdentity').outputs.clientId.value)), createArray())))]"
+          }
+        },
+        "template": {
+          "resources": {
+            "functionApp": {
+              "properties": {
+                "parameters": {
+                  "configs": {
+                    "value": [
+                      {
+                        "name": "appsettings",
+                        "properties": "[union(reduce(parameters('appSettings'), createObject(), lambda('currentObj', 'nextItem', union(lambdaVariables('currentObj'), createObject(format('{0}', if(startsWith(lambdaVariables('nextItem').name, 'KV_'), substring(lambdaVariables('nextItem').name, 3), lambdaVariables('nextItem').name)), if(startsWith(lambdaVariables('nextItem').name, 'KV_'), format('@Microsoft.KeyVault(SecretUri=https://{0}.vault.azure.net/secrets/{1}/)', variables('keyVaultName'), replace(substring(lambdaVariables('nextItem').name, 3), '_', '-')), lambdaVariables('nextItem').value))))), createObject('AZURE_FUNCTIONS_ENVIRONMENT', parameters('environmentName'), 'APPLICATIONINSIGHTS_AUTHENTICATION_STRING', format('ClientId={0};Authorization=AAD', reference('sharedManagedIdentity').clientId), 'AzureFunctionsJobHost__logging__logLevel__default', 'Information'))]",
+                        "applicationInsightResourceId": "[reference('appInsights').outputs.resourceId.value]"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

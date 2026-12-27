@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import selectors
 import socket
 import subprocess
 import sys
@@ -19,7 +20,8 @@ from urllib import request, error
 from typing import NamedTuple
 from uuid import UUID
 
-from release_custody import AzureCustody, create_manifest, write_receipt
+if __name__ != "_bound_release_compiler":
+    from release_custody import AzureCustody, create_manifest, write_receipt
 
 HOSTS = {"test": "test.api.invoicing.niobium.co.nz", "prod": "api.invoicing.niobium.co.nz"}
 READ = "invoicing.mcp.read"
@@ -30,6 +32,29 @@ KEY_NAME = "INVOICEMCPOAUTHOPTIONS--SIGNINGKEY"
 SIGNED_SETTING = "MCP_OAUTH_TEST_SIGNED_CHATGPT"
 SIGNED_CLIENT = "https://chatgpt.com/oauth/client.json"
 SIGNED_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
+LAYOUT_AZD_SHA256 = "47280b59b6d3b34436f42b426ab1001e65244cca216be3f48248fba2013310ce"
+LAYOUT_COMPILER_SHA256 = "34ed5bae619f0f3ed2a131ea8b297a4a7236ca848ff31118a36732b52885a01f"
+LAYOUT_APP_PROJECTION_SHA256 = "55488c081d9714e4c6493bc857515e93892eb63466cb6b9540539377b60906db"
+LAYOUT_SITE_PROJECTION_SHA256 = "293af5c3333fa5c9ac38efc859f867aeb44b04b8df090b5ffd3e93b3fa2ca163"
+LAYOUT_CONTRIBUTOR_SHA256 = {
+    "notificationFailureSettings": "d1cb85304ab323ca42ff5d7580c502fae9580091acf9bf2199c394a5527f8a47",
+    "testRecipientLinkSettings": "441bfc5fbb661725a0f8c7813afe80de7a599fa283b354c90715fa2223b1d92a",
+    "publicBillingEndpointSettings": "244ac3bc430f248ab5a2f37bf297591425a8cf6566521f118997ef26ba9cdcdd",
+    "invoiceMcpOAuthSettings": "b609cee5ee875993099f03a991d76a6c086d25b2141a396b32bf8b01b212079b",
+    "profileSettings": "a733659d588420efed09a8458ea559f2244b89e1d229dc901b7f9e90fb1d660d",
+}
+LAYOUT_MODULE_SNAPSHOT_SHA256 = "313b8915f08d5f9bfd55b3788fb97bae994d2d4a55ad3c37d0f5ffb798ff5153"
+LAYOUT_PUBLIC_MODULES = [
+    "bicep$avm$res$insights$component/0.7.2$",
+    "bicep$avm$res$key-vault$vault/0.14.0$",
+    "bicep$avm$res$managed-identity$user-assigned-identity/0.6.0$",
+    "bicep$avm$res$operational-insights$workspace/0.15.1$",
+    "bicep$avm$res$storage$storage-account/0.32.0$",
+    "bicep$avm$res$web$serverfarm/0.7.0$",
+    "bicep$avm$res$web$site/0.24.0$"
+]
+LAYOUT_AZD_ROOT = Path(".azure")
+ITEM_LAYOUT_BINDING = Path("infra/.reviewed-item-layout")
 ITEM_LAYOUT_INPUT = "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES"
 ITEM_LAYOUT_SETTING = "BillingOptions__UseBillerScopedItemsForNewInvoices"
 
@@ -233,7 +258,11 @@ def prepare(env):
     user_settings(env)
     # This is a no-cutover release of an existing environment. Refuse a
     # mismatch before any signing-key/registration mutation.
-    require_current_item_layout(env)
+    layout = require_current_item_layout(env)
+    # Exercise exclusive creation in this checkout before registration or
+    # signing changes. The actual provision uses a fresh binding after build.
+    with bind_item_layout(env["AZURE_ENV_NAME"], layout):
+        require_compiled_item_layout(env["AZURE_ENV_NAME"], layout, env)
     if access(env) == "disabled":
         return "", ""
     hashed = digest(env)
@@ -557,6 +586,292 @@ def requested_item_layout(env):
     return value
 
 
+@contextmanager
+def bind_item_layout(stage, layout):
+    """Bind the reviewed choice independently of the environment Azd gives Bicep."""
+    require("reviewed invoice item placement", stage in HOSTS and layout in ("true", "false"))
+    path = ITEM_LAYOUT_BINDING
+    require("invoice item binding directory", path.parent.is_dir() and not path.parent.is_symlink())
+    # The one-use file contains only the tier and the validated public Boolean.
+    # Do not accept a stale input or follow a pre-existing file or link.
+    try:
+        binding = path.open("x", encoding="ascii")
+    except OSError:
+        raise SystemExit("Cannot create a fresh invoice item binding.") from None
+    try:
+        with binding:
+            binding.write(f"{stage}:{layout}")
+        yield
+    finally:
+        path.unlink()
+
+
+def require_unshadowed_layout_environment(stage):
+    root = LAYOUT_AZD_ROOT
+    selected = root / stage
+    require("unshadowed hosted invoice item compiler inputs", not root.is_symlink() and not selected.is_symlink())
+    require("unshadowed hosted invoice item compiler inputs", not root.exists() or root.is_dir())
+    config = root / "config.json"
+    if config.is_symlink() or config.exists():
+        require("unshadowed hosted Azd project configuration", not config.is_symlink() and config.is_file())
+        with config.open("rb") as stream:
+            raw = stream.read(257)
+        require("bounded hosted Azd project configuration", len(raw) <= 256)
+        try:
+            project = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise SystemExit("Unverified hosted Azd project configuration.") from None
+        require("unshadowed hosted Azd project configuration", isinstance(project,dict)
+                and set(project) == {"version","defaultEnvironment"} and type(project["version"]) is int
+                and project["version"] == 1 and project["defaultEnvironment"] in ("dev","test","prod"))
+    if not selected.exists():
+        return
+    # Real credential-free azd package may materialize precisely this empty environment.
+    # Do not load arbitrary dotenv/JSON: only admit the bounded byte shapes the CLI generated.
+    require("unshadowed hosted invoice item compiler inputs", selected.is_dir())
+    expected = {".env": (f'AZURE_ENV_NAME="{stage}"\n'.encode("ascii"),),
+                ".env.lock": (b"",), "config.json": (b"{}", b"{}\n")}
+    entries = {entry.name: entry for entry in selected.iterdir()}
+    require("unshadowed hosted invoice item compiler inputs", ".env" in entries and entries.keys() <= expected.keys())
+    for name, entry in entries.items():
+        allowed = expected[name]
+        require("unshadowed hosted invoice item compiler inputs", not entry.is_symlink() and entry.is_file()
+                and entry.stat().st_size <= max(map(len, allowed)))
+        with entry.open("rb") as stream:
+            require("unshadowed hosted invoice item compiler inputs", stream.read(max(map(len, allowed))+1) in allowed)
+
+
+def copy_verified_layout_modules(compiler, home):
+    # Compile from a fresh private snapshot with only the exact reviewed public inputs.
+    # Source archives, developer configuration, credentials and unreviewed cache entries are not copied.
+    source = compiler.parent / "public-home"
+    registry = source / ".bicep/br/mcr.microsoft.com"
+    require("isolated public layout module cache", not source.is_symlink() and source.is_dir()
+            and all(not part.is_symlink() for part in (source/".bicep", source/".bicep/br", registry)))
+    digest = hashlib.sha256()
+    for directory in LAYOUT_PUBLIC_MODULES:
+        folder = registry / directory
+        require("pinned public layout module", not folder.parent.is_symlink() and not folder.is_symlink())
+        for name in ("main.json", "manifest", "metadata"):
+            relative = Path(directory) / name
+            path = registry / relative
+            require("pinned public layout module", not path.is_symlink() and path.is_file())
+            with path.open("rb") as module:
+                content = module.read(4*1024*1024+1)
+            require("bounded public layout module", len(content) <= 4*1024*1024)
+            digest.update(relative.as_posix().encode() + b"\0" + hashlib.sha256(content).digest())
+            destination = home / ".bicep/br/mcr.microsoft.com" / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(content)
+    require("reviewed public layout module snapshot", digest.hexdigest() == LAYOUT_MODULE_SNAPSHOT_SHA256)
+
+
+def verified_layout_azd(env):
+    path = Path(env.get("REVIEWED_LAYOUT_AZD",""))
+    require("installed reviewed Azure Developer CLI", path.is_absolute() and path.is_file()
+            and not path.is_symlink() and os.access(path,os.X_OK))
+    with path.open("rb") as binary:
+        require("pinned Azure Developer CLI", hashlib.file_digest(binary, "sha256").hexdigest() == LAYOUT_AZD_SHA256)
+    return str(path)
+
+
+@contextmanager
+def provision_layout_compiler(stage, layout, env):
+    # Azd 1.41.0 honors AZD_BICEP_TOOL_PATH when resolving BuildBicepParam.
+    # Do not keep Azure credentials in a compiler home or rely on its global Bicep cache.
+    with tempfile.TemporaryDirectory(prefix="iv-azd-layout-") as directory:
+        root = Path(directory)
+        shim, observed = root/"bicep", root/"compiled"
+        module = Path(__file__).resolve()
+        expected = Path("infra/main.bicepparam").resolve()
+        compiler = env["REVIEWED_LAYOUT_COMPILER"]
+        code = (f"#!{sys.executable} -I\nimport os, runpy, sys\n"
+                f"policy = runpy.run_path({str(module)!r}, run_name='_bound_release_compiler')\n"
+                f"policy['emit_azd_item_layout']({stage!r}, {layout!r}, {compiler!r}, {str(expected)!r}, "
+                f"{str(observed)!r}, sys.argv[1:], os.environ, sys.stdout.buffer)\n")
+        shim.write_text(code, encoding="utf-8")
+        shim.chmod(0o500)
+        yield str(shim)
+        require("actual verified Azd parameter compilation", observed.is_file() and not observed.is_symlink()
+                and observed.read_bytes() == f"{stage}:{layout}".encode())
+
+
+def emit_azd_item_layout(stage, layout, compiler, expected, receipt, args, env, output):
+    build = len(args) == 3 and args[0] == "build-params" and args[2] == "--stdout"
+    snapshot = len(args) >= 2 and args[0] == "snapshot"
+    require("reviewed Azd Bicep call", (build or snapshot) and Path(args[1]).resolve() == Path(expected)
+            and Path("infra/main.bicepparam").resolve() == Path(expected))
+    require("same actual Azd placement", env.get("AZURE_ENV_NAME") == stage and env.get(ITEM_LAYOUT_INPUT) == layout)
+    # KV_ values become references in the existing hook and never enter compiler parameters.
+    # Only the application's ordinary parameter sources go to the actual compiler; no credentialed home or OIDC.
+    ordinary = {"APP_SHORT_NAME", "CUSTOM_DOMAIN_NAME", "SERVICE_BUS_QUEUE_NAMES",
+                "STORAGE_TABLE_NAMES", "IS_INTERACTIVE_DEPLOYER"}
+    inputs = {k:v for k,v in env.items() if k in ordinary or
+              (k.upper().startswith("APPSETTING_") and not k.upper().startswith("APPSETTING_KV_"))}
+    if snapshot:
+        # Azd's ordinary local validation asks the same binary for a snapshot after
+        # reading the verified build. Do not accidentally disable its native checks.
+        require("ordinary Azd snapshot after verified build", Path(receipt).is_file()
+                and Path(receipt).read_bytes() == f"{stage}:{layout}".encode())
+        require_ordinary_azd_snapshot(stage, layout, compiler, expected, args[2:], inputs)
+        return
+    payload = require_compiled_item_layout(stage, layout, {"REVIEWED_LAYOUT_COMPILER":compiler},
+                                           actual_inputs=inputs)
+    # Only Azd receives its ordinary compiler output through its named subprocess pipe, not CI logs.
+    output.write(payload)
+    output.flush()
+    Path(receipt).write_bytes(f"{stage}:{layout}".encode())
+
+
+def bounded_compiler_output(args, env):
+    # Actual parameters may contain protected ordinary settings. Keep output off disk, never log it.
+    with subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, umask=0o077) as process:
+        try:
+            deadline = time.monotonic()+180
+            output = bytearray()
+            with selectors.DefaultSelector() as ready:
+                ready.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    left = deadline-time.monotonic()
+                    require("timely ordinary layout compilation", left > 0 and ready.select(left))
+                    part = os.read(process.stdout.fileno(), 65536)
+                    if not part:
+                        break
+                    require("bounded layout compiler output", len(output)+len(part) <= 32*1024*1024)
+                    output.extend(part)
+            require("ordinary layout compiler success", process.wait(timeout=max(.01, deadline-time.monotonic())) == 0)
+            return bytes(output)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+
+@contextmanager
+def isolated_layout_compiler(stage, layout, location, inputs):
+    compiler = Path(location)
+    require("pinned ordinary layout compiler", compiler.is_absolute() and compiler.is_file()
+            and not compiler.is_symlink())
+    with compiler.open("rb") as source:
+        require("pinned ordinary layout compiler",
+                hashlib.file_digest(source, "sha256").hexdigest() == LAYOUT_COMPILER_SHA256)
+    with tempfile.TemporaryDirectory(prefix="iv-layout-") as home:
+        copy_verified_layout_modules(compiler, Path(home))
+        # Never discover a compiler config in an ancestor, repository or developer
+        # home that changes module aliases/cache/extension selection.
+        (Path(home)/"bicepconfig.json").write_text("{}", encoding="ascii")
+        child = {"HOME": home, "AZURE_CONFIG_DIR": str(Path(home) / "azure"),
+                 "DOTNET_BUNDLE_EXTRACT_BASE_DIR": str(Path(home) / "bundle"),
+                 "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "AZURE_ENV_NAME": stage,
+                 ITEM_LAYOUT_INPUT: layout}
+        if inputs is not None:
+            child.update(inputs)
+        yield str(compiler), child
+
+
+def require_ordinary_azd_snapshot(stage, layout, compiler, expected, args, inputs):
+    # Pinned Azd's local provision validation sends this subset only, never a cloud
+    # deploy command. It reads and removes the sibling snapshot produced by Bicep.
+    require("ordinary snapshot option pairs", len(args) % 2 == 0 and len(args) <= 6)
+    pairs = dict(zip(args[::2],args[1::2]))
+    require("ordinary snapshot options", len(pairs)*2 == len(args) and
+            set(pairs) <= {"--subscription-id","--resource-group","--location"} and
+            ("--subscription-id" not in pairs or re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",pairs["--subscription-id"])) and
+            ("--resource-group" not in pairs or pairs["--resource-group"] == "rg-niobium-invoicing-"+stage) and
+            ("--location" not in pairs or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 -]{0,63}",pairs["--location"])))
+    target = Path(expected).with_suffix(".snapshot.json")
+    # Never overwrite a stale output or follow a link. Limit ordinary transient
+    # snapshot visibility before Azd reads it, including when the compiler fails.
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError:
+        raise SystemExit("Cannot create a fresh local Azd validation snapshot.") from None
+    os.close(fd)
+    try:
+        with isolated_layout_compiler(stage, layout, compiler, inputs) as (binary, child):
+            bounded_compiler_output([binary,"snapshot",expected,*args,"--mode","overwrite",
+                                     "--config",str(Path(child["HOME"])/"bicepconfig.json")],child)
+        require("ordinary local validation snapshot", target.is_file() and not target.is_symlink()
+                and 0 < target.stat().st_size <= 64*1024*1024)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+
+
+def require_compiled_item_layout(stage, layout, env, *, actual_inputs=None):
+    """Certify the ordinary placement selected by this checkout, not just the live setting."""
+    require("canonical invoice item placement", stage in HOSTS and layout in ("true", "false"))
+    # Before any fence use only the known fresh project state. An in-progress Azd
+    # process may persist its normal location/subscription before invoking Bicep.
+    # At that boundary inspect the actual provided inputs and compiled output instead.
+    require("ordinary default Bicep configuration", not Path("bicepconfig.json").is_symlink()
+            and not Path("bicepconfig.json").exists() and not any(Path("infra").rglob("bicepconfig.json")))
+    if actual_inputs is None:
+        require_unshadowed_layout_environment(stage)
+        snapshot = Path("infra/main.snapshot.json")
+        require("fresh local validation output", not snapshot.exists() and not snapshot.is_symlink())
+    backup = Path("infra/main.bicepparam.backup")
+    source_param = Path("infra/main.bicepparam")
+    require("regular parameter source", source_param.is_file() and not source_param.is_symlink())
+    require("expected parameter hook boundary", not backup.is_symlink() and
+            (not backup.exists() if actual_inputs is None else backup.is_file()))
+    try:
+        with isolated_layout_compiler(stage, layout, env.get("REVIEWED_LAYOUT_COMPILER",""), actual_inputs) as (compiler, child):
+            raw = bounded_compiler_output([compiler, "build-params", "infra/main.bicepparam",
+                                           "--no-restore", "--stdout", "--config",
+                                           str(Path(child["HOME"])/"bicepconfig.json")], child)
+        envelope = json.loads(raw)
+        template = json.loads(envelope["templateJson"])
+        params = json.loads(envelope["parametersJson"])["parameters"]
+        require_compiled_layout_contract(stage, layout, params, template)
+        return raw if actual_inputs is not None else None
+    except (KeyError, IndexError, TypeError, OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        raise SystemExit("Unverified compiled ordinary invoice placement.") from None
+
+
+def require_compiled_layout_contract(stage, layout, params, template):
+    require("compiled invoice target", type(params) is dict and params.get("environmentName") == {"value":stage})
+    v = template["variables"]
+    rows = v.get("scopedItemPilotSettings")
+    require("reviewed compiled placement mapping", v.get("scopedItemPilotSetting") == ITEM_LAYOUT_SETTING
+            and type(rows) is list and len(rows) == 1 and type(rows[0]) is dict
+            and set(rows[0]) == {"name", "value"} and rows[0]["name"] == "[variables('scopedItemPilotSetting')]")
+    app = template["resources"]["app"]["properties"]
+    incoming = app["parameters"]["appSettings"]["value"]
+    configs = app["template"]["resources"]["functionApp"]["properties"]["parameters"]["configs"]["value"]
+    # Pin the two expressions that route and reserve the setting, then close their
+    # five indirect name-bearing contributions below. The other contributors have
+    # literal key names in these pinned expressions. Unrelated infra may still change.
+    require("reviewed compiled Function App settings projection", type(incoming) is str
+            and hashlib.sha256(incoming.encode()).hexdigest() == LAYOUT_APP_PROJECTION_SHA256
+            and hashlib.sha256(json.dumps(configs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            == LAYOUT_SITE_PROJECTION_SHA256)
+    # Do not trust just the projection text: ARM resolves these variables when
+    # concatenating settings. Another contributor could otherwise add the same key,
+    # a case/colon alias or a KV_ alias. Pin the complete definitions, including
+    # both conditional branches, without hashing independent template resources.
+    require("reviewed compiled Function App settings contributors", all(
+        name in v and hashlib.sha256(json.dumps(v[name], sort_keys=True,
+                                                separators=(",", ":")).encode()).hexdigest() == fingerprint
+        for name, fingerprint in LAYOUT_CONTRIBUTOR_SHA256.items()))
+    key = "useBillerScopedItemsForNewInvoices"
+    expr = rows[0]["value"]
+    if expr == "[if(equals(parameters('environmentName'), 'test'), 'true', 'false')]":
+        require("reviewed predecessor layout contract", key not in template["parameters"] and key not in params)
+        effective = stage == "test"
+    elif expr == "[if(parameters('useBillerScopedItemsForNewInvoices'), 'true', 'false')]":
+        entry = params.get(key)
+        declaration = template["parameters"].get(key)
+        require("explicit compiled Boolean layout contract",
+                type(declaration) is dict and declaration.get("type") == "bool" and "defaultValue" not in declaration
+                and type(entry) is dict and set(entry) == {"value"} and type(entry["value"]) is bool)
+        effective = entry["value"]
+    else:
+        raise SystemExit("Unverified compiled invoice placement expression.")
+    require("effective compiled invoice item writer mode (no cutover)", effective is (layout == "true"))
+
+
 def read_existing_item_layout(env):
     # One CLI-projected result: names are needed to detect normalized aliases
     # but only the exact canonical reviewed nonsecret setting may return its
@@ -658,6 +973,9 @@ def publish(env):
         require("same prepared TEST invoice item writer mode",
                 env.get("REVIEWED_ITEM_LAYOUT_VALUE") == requested_layout)
         require_current_item_layout(env)
+        # Preparation used the reviewed main checkout on a different runner.
+        with bind_item_layout(stage, requested_layout):
+            require_compiled_item_layout(stage, requested_layout, env)
     expected_commit = env.get("SourceRevisionId", "")
     capture_policy = env.get("CAPTURE_RELEASE_OAUTH_POLICY") == "true"
     if capture_policy:
@@ -667,6 +985,7 @@ def publish(env):
         require_legacy_predecessor(env)
     if version == 2:
         require("exact candidate source revision", bool(re.fullmatch("[a-fA-F0-9]{40}", expected_commit)))
+    azd = verified_layout_azd(env)
     if stage == "prod":
         # Validate credentials before touching the endpoint. No scope or key changes
         # are inferred from the manifest.
@@ -674,43 +993,50 @@ def publish(env):
     else:
         hashed, reference = env.get("REVIEWED_CLIENT_DIGEST", ""), env.get("REVIEWED_KEY_REFERENCE", "")
     settings.update(oauth_settings(env, hashed, reference))
-    environment = {name: value for name, value in env.items() if not name.startswith(("MCP_OAUTH_", "REVIEWED_", "TEST_"))}
+    environment = {name: value for name, value in env.items() if not name.startswith(("MCP_OAUTH_", "REVIEWED_", "TEST_")) and name != "AZD_BICEP_TOOL_PATH"}
     require("exact release publisher", bool(re.fullmatch("[a-f0-9]{40}", env.get("REVIEWED_RELEASE_PUBLISHER_SHA", ""))))
     with tempfile.TemporaryDirectory(prefix="release-package-", dir=env["RUNNER_TEMP"]) as directory:
         package = Path(directory) / "niobiuminvoicing.zip"
         with clean_build_environment(env, directory) as build_environment:
-            subprocess.run(["azd", "package", "niobiuminvoicing", "--output-path", str(package), "--no-prompt"],
+            subprocess.run([azd, "package", "niobiuminvoicing", "--environment", stage, "--output-path", str(package), "--no-prompt"],
                            check=True, env=build_environment)
         manifest = create_manifest(package, env, version)
         require("same requested and custody invoice item writer mode",
                 manifest_item_layout_value(manifest) == requested_layout)
-        cutover = False
-        if version == 1:
-            require_legacy_predecessor(env)
-        if version == 2:
-            observed = deployed_identity(stage)
-            require("existing deployed wire version", observed is not None)
-            if observed[0] == 1:
-                # Do not mutate the existing wire fence if the separately
-                # configured ordinary item layout became inconsistent.
-                require_current_item_layout(env)
-                establish_fence(env)
-                guard_billee_cutover(env)
-                cutover = True
-            elif fence_settings(env).get(FENCE, "").lower() == "true":
-                # A failed prior activation may leave the new binary behind its fence.
-                # Keep both gates closed until this exact revision is verified.
-                require("existing MCP fence", fence_closed(env))
-                cutover = True
-        staged = dict(settings)
-        if cutover:
-            staged["APPSETTING_" + FENCE] = "true"
-            staged["APPSETTING_" + OAUTH_ENABLED] = "false"
-        # Recheck immediately before infrastructure mutation. This is a
-        # fresh observation under the existing deployment lock, not a claim
-        # of atomic exclusion of external configuration writers.
-        require_current_item_layout(env)
-        subprocess.run(["azd", "provision", "--no-state", "--no-prompt"], check=True, env=environment | staged)
+        # Claim the path again after packaging and before any legacy fence
+        # mutation. Keep it for the entire provision, including recompilation.
+        with bind_item_layout(stage, requested_layout):
+            require_compiled_item_layout(stage, requested_layout, env)
+            cutover = False
+            if version == 1:
+                require_legacy_predecessor(env)
+            if version == 2:
+                observed = deployed_identity(stage)
+                require("existing deployed wire version", observed is not None)
+                if observed[0] == 1:
+                    # Do not mutate the existing wire fence if the separately
+                    # configured ordinary item layout became inconsistent.
+                    require_current_item_layout(env)
+                    establish_fence(env)
+                    guard_billee_cutover(env)
+                    cutover = True
+                elif fence_settings(env).get(FENCE, "").lower() == "true":
+                    # A failed prior activation may leave the new binary behind its fence.
+                    # Keep both gates closed until this exact revision is verified.
+                    require("existing MCP fence", fence_closed(env))
+                    cutover = True
+            staged = dict(settings)
+            if cutover:
+                staged["APPSETTING_" + FENCE] = "true"
+                staged["APPSETTING_" + OAUTH_ENABLED] = "false"
+            # Recheck immediately before infrastructure mutation. This is a
+            # fresh observation under the existing deployment lock, not a claim
+            # of atomic exclusion of external configuration writers.
+            require_current_item_layout(env)
+            require_compiled_item_layout(stage, requested_layout, env)
+            with provision_layout_compiler(stage, requested_layout, env) as compiler:
+                subprocess.run([azd, "provision", "--environment", stage, "--no-state", "--no-prompt"], check=True,
+                               env=environment | staged | {"AZD_BICEP_TOOL_PATH": compiler})
         verify_release_item_layout(env, manifest)
         reconcile_authorization(env, staged)
         if cutover:
@@ -728,7 +1054,7 @@ def publish(env):
         # Retaining and proving immutable custody may be slow. A newly
         # observed mismatch must refuse before releasing these bytes.
         verify_release_item_layout(env, manifest)
-        subprocess.run(["azd", "deploy", "niobiuminvoicing", "--from-package", str(package), "--no-prompt"],
+        subprocess.run([azd, "deploy", "niobiuminvoicing", "--environment", stage, "--from-package", str(package), "--no-prompt"],
                        check=True, env=environment | staged)
         manifest.verify_file(package)
         verify_release_item_layout(env, manifest)

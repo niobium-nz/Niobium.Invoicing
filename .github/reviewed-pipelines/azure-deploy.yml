@@ -278,6 +278,47 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print("value=" + value, file=output)
           PY
+      - &install_layout_compiler
+        name: Install verified credential-free ordinary layout compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/layout-compiler.XXXXXX")"
+          path="$dir/bicep"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --max-time 120 \
+            https://github.com/Azure/bicep/releases/download/v0.50.24/bicep-linux-x64 --output "$path"
+          printf '%s  %s\n' 34ed5bae619f0f3ed2a131ea8b297a4a7236ca848ff31118a36732b52885a01f "$path" | sha256sum --check --status
+          chmod 500 "$path"
+          mkdir -m 700 "$dir/public-home"
+          cat > "$dir/public-modules.bicep" <<'BICEP'
+          module dep0 'br/public:avm/res/insights/component:0.7.2' = { name: 'dep0' }
+          module dep1 'br/public:avm/res/key-vault/vault:0.14.0' = { name: 'dep1' }
+          module dep2 'br/public:avm/res/managed-identity/user-assigned-identity:0.6.0' = { name: 'dep2' }
+          module dep3 'br/public:avm/res/operational-insights/workspace:0.15.1' = { name: 'dep3' }
+          module dep4 'br/public:avm/res/storage/storage-account:0.32.0' = { name: 'dep4' }
+          module dep5 'br/public:avm/res/web/serverfarm:0.7.0' = { name: 'dep5' }
+          module dep6 'br/public:avm/res/web/site:0.24.0' = { name: 'dep6' }
+          BICEP
+          python3 - "$path" "$dir" <<'PY'
+          from pathlib import Path
+          import os, subprocess, sys
+          from urllib.parse import urlsplit
+          compiler, folder = sys.argv[1], Path(sys.argv[2])
+          clean = {"HOME": str(folder/"public-home"), "PATH": "/usr/bin:/bin", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+          # Permit a credential-free network proxy for public module restore, not a general environment.
+          for key in ("HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy"):
+              if value := os.environ.get(key):
+                  uri = urlsplit(value)
+                  if uri.scheme not in ("http","https") or not uri.hostname or uri.username is not None or uri.password is not None or uri.query or uri.fragment:
+                      raise SystemExit("Unsupported public module proxy.")
+                  clean[key] = value
+          result = subprocess.run([compiler, "restore", str(folder/"public-modules.bicep")], env=clean,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=180)
+          if result.returncode:
+              raise SystemExit("Public layout module restore failed.")
+          PY
+          printf 'REVIEWED_LAYOUT_COMPILER=%s\n' "$path" >> "$GITHUB_ENV"
       - name: Azure login
         uses: azure/login@v3
         with:
@@ -417,13 +458,28 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.x.x'
-      - uses: Azure/setup-azd@v2
+      - &install_reviewed_azd
+        name: Install checksum-pinned Azure Developer CLI before any Azure login
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/ordinary-azd.XXXXXX")"
+          archive="$dir/azd.tar.gz"
+          path="$dir/azd"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --max-time 120 \
+            https://github.com/Azure/azure-dev/releases/download/azure-dev-cli_1.41.0/azd-linux-amd64.tar.gz --output "$archive"
+          printf '%s  %s\n' fe64f8862ddc63516ab4a85df13c9fcbead36bbf09acb239291915434a725d55 "$archive" | sha256sum --check --status
+          tar -xOzf "$archive" azd-linux-amd64 > "$path"
+          printf '%s  %s\n' 47280b59b6d3b34436f42b426ab1001e65244cca216be3f48248fba2013310ce "$path" | sha256sum --check --status
+          chmod 500 "$path"
+          printf 'REVIEWED_LAYOUT_AZD=%s\n' "$path" >> "$GITHUB_ENV"
       - name: Validate same prepared ordinary invoice item writer mode
         id: item-layout
         env:
           DECLARED_ITEM_LAYOUT: ${{ vars.USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES }}
           EXPECTED_PREPARED_ITEM_LAYOUT: ${{ needs.prepare.outputs.item-layout }}
         run: *validate_item_layout_value
+      - *install_layout_compiler
       - name: Azure login
         uses: azure/login@v3
         with:
@@ -434,7 +490,10 @@ jobs:
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
-        run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
+        run: &login_reviewed_azd |
+          set -euo pipefail
+          printf '%s  %s\n' 47280b59b6d3b34436f42b426ab1001e65244cca216be3f48248fba2013310ce "$REVIEWED_LAYOUT_AZD" | sha256sum --check --status
+          "$REVIEWED_LAYOUT_AZD" auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
       - name: Load existing test signing configuration
         run: python scripts/test-resources.py configure
       - name: Publish
@@ -696,10 +755,10 @@ jobs:
         with:
           dotnet-version: '10.x.x'
 
-      - name: Install azd
-        uses: Azure/setup-azd@v2
+      - *install_reviewed_azd
 
       - *validate_ordinary_item_layout
+      - *install_layout_compiler
       - name: Azure login
         uses: azure/login@v3
         with:
@@ -711,7 +770,7 @@ jobs:
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
-        run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
+        run: *login_reviewed_azd
 
       - name: Publish
         id: publish
@@ -872,8 +931,9 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.x.x'
-      - uses: Azure/setup-azd@v2
+      - *install_reviewed_azd
       - *validate_ordinary_item_layout
+      - *install_layout_compiler
       - uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
@@ -883,7 +943,7 @@ jobs:
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
-        run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
+        run: *login_reviewed_azd
       - name: Resolve reviewed wire and compatible OAuth mode
         env:
           MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
@@ -1084,10 +1144,10 @@ jobs:
         with:
           dotnet-version: '10.x.x'
 
-      - name: Install azd
-        uses: Azure/setup-azd@v2
+      - *install_reviewed_azd
 
       - *validate_ordinary_item_layout
+      - *install_layout_compiler
       - name: Azure login
         uses: azure/login@v3
         with:
@@ -1099,7 +1159,7 @@ jobs:
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
-        run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
+        run: *login_reviewed_azd
 
       - *manual_release_guard
       - name: Publish reviewed current-main PROD
