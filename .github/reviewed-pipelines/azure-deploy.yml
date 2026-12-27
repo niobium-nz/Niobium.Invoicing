@@ -1,3 +1,5 @@
+# Exact reviewed publisher pair: custody binds compiled storage ABI and refuses
+# any nonhistorical writer before provisioning. No externally selectable layout.
 # Reviewed publisher pair: expose a strict read-only public observation contract for a later, separately reviewed rollback readiness consumer. Existing workflow invocations remain unchanged.
 name: Azure Deployment
 
@@ -213,6 +215,7 @@ jobs:
       workflow-permissions: ${{ steps.registration.outputs.workflow-permissions }}
       signed-chatgpt: ${{ steps.registration.outputs.signed-chatgpt }}
       item-layout: ${{ steps.registration.outputs.item-layout }}
+      predecessor-identity: ${{ steps.registration.outputs.predecessor-identity }}
       location: ${{ vars.AZURE_LOCATION }}
       issuer: ${{ vars.IDENTITY_ASSERTION_ISSUER }}
       public-key: ${{ vars.IDENTITY_ASSERTION_PUBLIC_KEY }}
@@ -262,21 +265,6 @@ jobs:
           scope += os.environ['PUBLISHER_EXCHANGE_RESOURCE'].encode('utf-8')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               print('fingerprint=' + sha256(scope).hexdigest(), file=out)
-          PY
-      - &validate_ordinary_item_layout
-        name: Validate explicit ordinary invoice item writer mode
-        id: item-layout
-        env:
-          DECLARED_ITEM_LAYOUT: ${{ vars.USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES }}
-        run: &validate_item_layout_value |
-          python3 - <<'PY'
-          import os
-          value = os.environ.get("DECLARED_ITEM_LAYOUT")
-          expected = os.environ.get("EXPECTED_PREPARED_ITEM_LAYOUT")
-          if value not in ("true", "false") or (expected is not None and expected != value):
-              raise SystemExit("Missing, invalid or changed declared invoice item writer mode.")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              print("value=" + value, file=output)
           PY
       - &install_layout_compiler
         name: Install verified credential-free ordinary layout compiler
@@ -329,7 +317,6 @@ jobs:
         name: Validate the client and resolve the versioned signing key
         env:
           AZURE_ENV_NAME: test
-          USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES: ${{ steps.item-layout.outputs.value }}
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           CUSTOM_DOMAIN_NAME: ${{ secrets.CUSTOM_DOMAIN_NAME }}
           IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
@@ -362,8 +349,8 @@ jobs:
           AZURE_ENV_NAME: test
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           CUSTOM_DOMAIN_NAME: ${{ secrets.CUSTOM_DOMAIN_NAME }}
-          USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES: ${{ steps.registration.outputs.item-layout }}
           VERIFIED_PUBLISHER_MODE: ${{ steps.verified-source.outputs.mode }}
+          REVIEWED_PREDECESSOR_IDENTITY: ${{ steps.registration.outputs.predecessor-identity }}
         run: |
           set -eu
           case "$VERIFIED_PUBLISHER_MODE" in
@@ -473,12 +460,6 @@ jobs:
           printf '%s  %s\n' 47280b59b6d3b34436f42b426ab1001e65244cca216be3f48248fba2013310ce "$path" | sha256sum --check --status
           chmod 500 "$path"
           printf 'REVIEWED_LAYOUT_AZD=%s\n' "$path" >> "$GITHUB_ENV"
-      - name: Validate same prepared ordinary invoice item writer mode
-        id: item-layout
-        env:
-          DECLARED_ITEM_LAYOUT: ${{ vars.USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES }}
-          EXPECTED_PREPARED_ITEM_LAYOUT: ${{ needs.prepare.outputs.item-layout }}
-        run: *validate_item_layout_value
       - *install_layout_compiler
       - name: Azure login
         uses: azure/login@v3
@@ -501,8 +482,8 @@ jobs:
         env:
           AZURE_LOCATION: ${{ needs.prepare.outputs.location }}
           AZURE_ENV_NAME: 'test'
-          USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES: ${{ steps.item-layout.outputs.value }}
           REVIEWED_ITEM_LAYOUT_VALUE: ${{ needs.prepare.outputs.item-layout }}
+          REVIEWED_PREDECESSOR_IDENTITY: ${{ needs.prepare.outputs.predecessor-identity }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           AZURE_RESOURCE_GROUP: ${{ needs.prepare.outputs.resource-group }}
@@ -609,6 +590,8 @@ jobs:
           TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
           TEST_MCP_OAUTH_SIGNED_CHATGPT: ${{ needs.prepare.outputs.signed-chatgpt }}
           TEST_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
+          TEST_EXPECTED_STORAGE_CONTRACT: "1"
+          TEST_EXPECTED_RELEASE_PUBLISHER: ${{ needs.publisher.outputs.main }}
           TEST_OAUTH_VERIFICATION: discovery
         run: &run_deployed_tests |
           dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --report-trx --results-directory artifacts/deployed
@@ -719,6 +702,8 @@ jobs:
           TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ needs.prepare.outputs.workflow-permissions }}
           TEST_MCP_OAUTH_SIGNED_CHATGPT: ${{ needs.prepare.outputs.signed-chatgpt }}
           TEST_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
+          TEST_EXPECTED_STORAGE_CONTRACT: "1"
+          TEST_EXPECTED_RELEASE_PUBLISHER: ${{ needs.publisher.outputs.main }}
           TEST_OAUTH_VERIFICATION: interactive
           TEST_MCP_OAUTH_CLIENT_ID: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && needs.prepare.outputs.client || '' }}
           TEST_MCP_OAUTH_CALLBACK: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && needs.prepare.outputs.callback || '' }}
@@ -757,7 +742,6 @@ jobs:
 
       - *install_reviewed_azd
 
-      - *validate_ordinary_item_layout
       - *install_layout_compiler
       - name: Azure login
         uses: azure/login@v3
@@ -777,7 +761,6 @@ jobs:
         env:
           AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
           AZURE_ENV_NAME: 'prod'
-          USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES: ${{ steps.item-layout.outputs.value }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
@@ -932,7 +915,6 @@ jobs:
         with:
           dotnet-version: '10.x.x'
       - *install_reviewed_azd
-      - *validate_ordinary_item_layout
       - *install_layout_compiler
       - uses: azure/login@v3
         with:
@@ -963,7 +945,6 @@ jobs:
       - name: Prepare current reviewed TEST registration
         id: registration
         env:
-          USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES: ${{ steps.item-layout.outputs.value }}
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
@@ -990,8 +971,8 @@ jobs:
         env:
           AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
           AZURE_ENV_NAME: 'test'
-          USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES: ${{ steps.item-layout.outputs.value }}
           REVIEWED_ITEM_LAYOUT_VALUE: ${{ steps.registration.outputs.item-layout }}
+          REVIEWED_PREDECESSOR_IDENTITY: ${{ steps.registration.outputs.predecessor-identity }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
@@ -1049,6 +1030,8 @@ jobs:
           TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ steps.registration.outputs.workflow-permissions }}
           TEST_MCP_OAUTH_SIGNED_CHATGPT: ${{ steps.registration.outputs.signed-chatgpt }}
           TEST_MCP_WIRE_VERSION: ${{ env.REVIEWED_MCP_WIRE_VERSION }}
+          TEST_EXPECTED_STORAGE_CONTRACT: "1"
+          TEST_EXPECTED_RELEASE_PUBLISHER: ${{ github.sha }}
           TEST_OAUTH_VERIFICATION: interactive
           TEST_MCP_OAUTH_CLIENT_ID: ${{ (steps.registration.outputs.access == 'read' || steps.registration.outputs.access == 'read-draft') && vars.MCP_OAUTH_CLIENT_ID || '' }}
           TEST_MCP_OAUTH_CALLBACK: ${{ (steps.registration.outputs.access == 'read' || steps.registration.outputs.access == 'read-draft') && vars.MCP_OAUTH_CALLBACK || '' }}
@@ -1146,7 +1129,6 @@ jobs:
 
       - *install_reviewed_azd
 
-      - *validate_ordinary_item_layout
       - *install_layout_compiler
       - name: Azure login
         uses: azure/login@v3
@@ -1168,7 +1150,6 @@ jobs:
           CAPTURE_RELEASE_OAUTH_POLICY: ${{ needs.manual-source.outputs.revoke }}
           AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
           AZURE_ENV_NAME: 'prod'
-          USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES: ${{ steps.item-layout.outputs.value }}
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}

@@ -171,9 +171,11 @@ public sealed partial class DeployedInvoiceTests
         InvoiceHistoryDomain history = new(new(() => services.GetRequiredService<IRepository<InvoiceRevision>>()),
             new(() => services.GetRequiredService<IRepository<InvoiceRevisionPart>>()), []);
         history.Initialize(prepared.Revision);
+        await RequireRetainedTestReleaseAsync();
         await history.RecordAsync(prepared);
         invoice.ReferenceHistory(prepared.Revision.ID);
         invoice.ReferenceRecipientLink(link);
+        await RequireRetainedTestReleaseAsync();
         await invoiceRows.UpdateAsync([invoice], preconditionCheck: true, mergeIfExists: false);
         return id;
     }

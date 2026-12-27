@@ -89,9 +89,11 @@ public sealed partial class DeployedInvoiceTests
                 {
                     var item = custody[index];
                     await RequireSeedAsync(item);
+                    await RequireRetainedTestReleaseAsync();
                     Response removed = await item.Table.DeleteEntityAsync(item.Partition, item.Row, item.Version);
                     Assert.AreEqual((int)HttpStatusCode.NoContent, removed.Status);
                     Assert.IsFalse((await item.Table.GetEntityIfExistsAsync<TableEntity>(item.Partition, item.Row)).HasValue);
+                    ForgetRawCleanup(item.Table.Name,item.Partition,item.Row,"owned-query-seed");
                 }
             }
             catch (Exception cleanupFailure) when (primaryFailure != null)
@@ -153,6 +155,7 @@ public sealed partial class DeployedInvoiceTests
             // Do not claim this record for cleanup unless the entire synthetic
             // command sequence, exact versions, and owned readback completed.
             // Any uncertain command result exits without another mutation.
+            RememberRawCleanup(recipients.Name,partition,key,"owned-billee-command",false);
             JsonElement created = await ReadAsync("/billees/create", new BilleeCreateRequest(id, initial));
             string version = Receipt(created, disabled: false);
             TableEntity createdRow = (await recipients.GetEntityAsync<TableEntity>(partition, key)).Value;
@@ -183,6 +186,7 @@ public sealed partial class DeployedInvoiceTests
             await ExpectAsync("/billees/disable", new BilleeDisableRequest(id, version), HttpStatusCode.Conflict);
             Assert.AreEqual(changedRow.ETag, (await recipients.GetEntityAsync<TableEntity>(partition, key)).Value.ETag);
 
+            RememberRawCleanup(disablements.Name,partition,key,"owned-billee-command",false);
             JsonElement disabled = await ReadAsync("/billees/disable", new BilleeDisableRequest(id, changedVersion));
             Assert.AreEqual(changedVersion, Receipt(disabled, disabled: true));
             DateTimeOffset at = disabled.GetProperty("disabledAt").GetDateTimeOffset();
@@ -215,6 +219,9 @@ public sealed partial class DeployedInvoiceTests
                 && final.GetString(nameof(Billee.Name)) == updated.Name
                 && marker.GetGuid("ManagementGroup") == group && marker.GetGuid("Actor") == owner);
             await RequireReadOnlySeedsAsync();
+            RememberRawCleanup(recipients.Name,partition,key,"owned-billee-command",true);
+            RememberRawCleanup(disablements.Name,partition,key,"owned-billee-command",true);
+            await RequireRetainedTestReleaseAsync();
             Response removedBillee = await recipients.DeleteEntityAsync(partition, key, disabledRow.ETag);
             Assert.AreEqual((int)HttpStatusCode.NoContent, removedBillee.Status);
             Assert.IsFalse((await recipients.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
@@ -228,8 +235,11 @@ public sealed partial class DeployedInvoiceTests
                 && stillDisabled.GetGuid("ManagementGroup") == group && stillDisabled.GetGuid("Actor") == owner
                 && stillDisabled.GetDateTimeOffset("DisabledAt") == at
                 && stillDisabled.GetString(McpBilleeWire.Selected.DisablementVersion) == changedVersion);
+            await RequireRetainedTestReleaseAsync();
             Response removedMarker = await disablements.DeleteEntityAsync(partition, key, disabledMarker.ETag);
             Assert.AreEqual((int)HttpStatusCode.NoContent, removedMarker.Status);
+            ForgetRawCleanup(recipients.Name,partition,key,"owned-billee-command");
+            ForgetRawCleanup(disablements.Name,partition,key,"owned-billee-command");
             Assert.IsFalse((await recipients.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
             Assert.IsFalse((await disablements.GetEntityIfExistsAsync<TableEntity>(partition, key)).HasValue);
             await RequireReadOnlySeedsAsync();
@@ -262,6 +272,8 @@ public sealed partial class DeployedInvoiceTests
                 Biller = billerId, ID = billeeId, Name = name, Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland",
                 Email = "synthetic@example.invalid", AddressLine1 = "Synthetic address",
             };
+            RememberRawCleanup(recipients.Name,recipientPartition,recipientRow,"owned-query-seed",false);
+            await RequireRetainedTestReleaseAsync();
             await recipientRepository.CreateAsync([recipient], replaceIfExist: false);
             await TrackAsync(recipients, recipientPartition, recipientRow, nameof(Billee.Name), name);
             Biller issuer = new()
@@ -275,6 +287,8 @@ public sealed partial class DeployedInvoiceTests
             invoice.GrandTotalCents = 100;
             // Parent only, with no historical line evidence. Never send or
             // read an ambiguous shared item partition for this test fixture.
+            RememberRawCleanup(invoices.Name,parentPartition,parentRow,"owned-query-seed",false);
+            await RequireRetainedTestReleaseAsync();
             await invoiceRepository.CreateAsync([invoice], replaceIfExist: false);
             await TrackAsync(invoices, parentPartition, parentRow, nameof(Invoice.Terms), name);
         }
@@ -284,6 +298,7 @@ public sealed partial class DeployedInvoiceTests
             TableEntity row = (await table.GetEntityAsync<TableEntity>(partition, rowKey)).Value;
             Assert.IsTrue(row.PartitionKey == partition && row.RowKey == rowKey && ValidETag(row) && row.GetString(column) == value);
             custody.Add((table, partition, rowKey, column, value, row.ETag));
+            RememberRawCleanup(table.Name,partition,rowKey,"owned-query-seed",true);
         }
 
         async Task<JsonElement> ReadAsync(string route, object input)
@@ -304,6 +319,7 @@ public sealed partial class DeployedInvoiceTests
 
         async Task<HttpResponseMessage> SendAsync(string route, object input)
         {
+            await RequireRetainedTestReleaseAsync();
             using HttpRequestMessage request = new(HttpMethod.Post, route) { Content = JsonContent.Create(input) };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
             return await transport.SendAsync(request);

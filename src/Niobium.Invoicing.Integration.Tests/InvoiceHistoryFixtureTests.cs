@@ -37,6 +37,21 @@ public sealed class InvoiceHistoryFixtureTests
     }
 
     [TestMethod]
+    [DataRow(1, false)]
+    [DataRow(2, true)]
+    public async Task Hosted_release_guard_stops_history_cleanup_at_the_exact_mutation_boundary(int driftCheck,bool parentExpected)
+    {
+        TableEntity root=Row(false), part=Row(true);
+        Mock<TableClient> roots=Table(root), parts=Table(part);
+        int checks=0;bool parentDeleted=false;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => InvoiceHistoryFixture.RemoveAsync(roots.Object,parts.Object,Anchored(),biller,invoice,billee,
+            ()=> { parentDeleted=true;return Task.CompletedTask; }, verifyRelease:()=>++checks==driftCheck ? Task.FromException(new InvalidOperationException("synthetic drift")) : Task.CompletedTask));
+        Assert.AreEqual(parentExpected,parentDeleted);
+        roots.Verify(t=>t.DeleteEntityAsync(It.IsAny<string>(),It.IsAny<string>(),It.IsAny<ETag>(),It.IsAny<CancellationToken>()),Times.Never);
+        parts.Verify(t=>t.DeleteEntityAsync(It.IsAny<string>(),It.IsAny<string>(),It.IsAny<ETag>(),It.IsAny<CancellationToken>()),Times.Never);
+    }
+
+    [TestMethod]
     [DataRow(1)]
     [DataRow(2)]
     [DataRow(3)]

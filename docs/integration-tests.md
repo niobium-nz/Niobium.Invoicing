@@ -94,6 +94,17 @@ for later suite counts and the scope of the deployed checks.
 
 ## Biller-scoped item layout
 
+These are historical compatibility scenarios, not the desired placement
+for new invoices. The owner superseded the scoped rollout on 28 December
+2026. Seed previously committed scoped synthetic documents explicitly for
+historical edit/history/render/grant/recovery proof. The restored writer
+must verify fresh HTTP, queue and MCP original key placement and reject
+conflicting IDs before the losing header, history or item exists. Include
+concurrent different owners, interrupted exact admission, orphan lines,
+malformed claims, existing wrong ownership and exact retries. No migration
+or live acceptance is implied by source tests. [Decision and gates](invoice-item-isolation.md).
+
+
 Local Table storage cases exercise equal invoice and line IDs under two billers,
 including the full `long` range. They verify persistence, edits, committed
 history, notification replay and both HTML readers. A pinned prior writer must
@@ -118,6 +129,15 @@ billee for the configured TEST biller. It issues through the regular HTTP
 endpoint and checks the scoped row, committed history and empty legacy
 partition. When both reference settings are absent, the same test verifies
 the first physical line write from a preselected scoped synthetic draft.
+That fallback is allowed only for historical contract 1. Restored contract 2
+requires a fresh actual TEST owner and original line + admission evidence.
+The trusted verifier independently reads the same exact package health marker.
+Its sanctioned synthetic registration case attempts a conflicting cross-owner
+ID with the actual valid owner bearer and checks the other owner's unchanged
+version, absent losing parent, unchanged history/parts and empty line
+partitions. Historical scoped checkpoint tests remain explicit fixture cases.
+The test runner deliberately retains exact synthetic admission reservations
+after verified business-fixture cleanup; it never deletes or releases them.
 The case records which path ran. Local cases verify a shared bare invoice
 ID, an unclaimed scoped partition and first-write collisions for both
 freshly selected invoices and seeded drafts. Scoped write collisions keep
@@ -621,3 +641,44 @@ records the limits of each result.
 The private TEST email-code provider [permits five challenges per mailbox in an hour](https://github.com/niobium-nz/Niobium.Identity/blob/7afabbc384c4aa7b05f20d99b7f5d46d4ca338bd/src/Niobium.Identity.API.Core/Login.Email.cs#L62-L75). The fully opted-in first biller spends one code on initial read-only sign-in, three on independent directory/billee/issue grants, and one on the legacy draft sign-in (or read-only sign-in when drafts are disabled). It verifies first issuance through MCP rather than spending a sixth code to repeat a backend-only exchange. Normal baseline and dedicated exchange tests still exercise application-token issuance. The second equally authorized biller's grant is used to verify its own independently labeled records at matching IDs, not to work around a code limit.
 
 An earlier TEST run completed the actual billee-to-invoice journey and then failed during legacy sign-in; its Invoicing 503 correlated with Identity 429 responses. Do not rotate accounts just to evade limits, increase Identity settings, or mistake that partial run for a full pass.
+
+For the restoration preparation, ordinary deployed integration verifies the
+actual GitHub run and attempt plus the exact health source/publisher/admission
+marker and typed supported wire/persistence/OAuth values. Critical health keys
+must use their canonical spelling, with no duplicate or ambiguous aliases.
+The suite rechecks that complete release tuple at ordinary mutation boundaries,
+including direct setup and destructive in-test/finally calls and the shared
+notification/history/payment deletion callbacks after their waits. Drift latches
+for the suite; later equal health does not admit new ordinary fixture mutations.
+A guard on a single domain call or provider batch is not a transaction with its
+internal writes. Repeated observations and exact ownership/version fences are
+not atomic exclusion of an independent administrator's deployment.
+Known synthetic storage creation coordinates are recorded before transport and
+kept unconfirmed until acknowledgement or exact independent verification. A
+failed initialization, uncertain result or final drift retains unresolved entries
+without claiming any pre-existing data or guessing an unacknowledged row exists.
+An absent row does not discharge a lost write acknowledgement for a synthetic
+role or item probe; require terminal transport, or exact owned version-fenced
+cleanup. A missing visual-cache header does not prove its parts expired: use a
+bounded key-only exact digest range observation and retain custody if nonempty
+or uncertain, without deleting residual parts based on a missing header.
+The new custody report exposes ledger-entry counts (not unique live-row counts)
+and a random correlation only. Its exact run-known synthetic/uncertain storage
+coordinates, including stable configured reference owner IDs where needed, are
+written only to a dedicated private TEST recovery Blob if conditional creation,
+privacy and exact readback succeed within a bounded deadline. No raw ID appears
+in this new report; existing explicit synthetic reference and recovery handoffs
+retain their separately documented formats. Unknown server-assigned objects are
+not fabricated from lost responses. Failure leaves private custody unconfirmed;
+no business row is changed just to preserve the receipt.
+Exact owned synthetic token-family revocation remains its separate narrow
+credential cleanup, never replacement sign-in. The historical rollback drill
+can rebind only its authenticated exact ABI1 target after its independently
+verified hosted receipt. The staged protected workflow additionally supplies the
+independently selected expected publisher SHA and fixed historical contract 1.
+The future reviewed ABI2 transition must supply its verified expected contract,
+not infer it from a missing marker. The current active predecessor
+workflow does not yet project this extra environment input; its existing
+trusted-main workflow protection and external native receipts remain necessary.
+Historical rollback and split recovery runs have independent provenance and
+must not be interpreted as ordinary current-run publication.

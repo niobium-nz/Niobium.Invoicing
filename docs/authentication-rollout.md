@@ -247,8 +247,9 @@ independently before treating the preview as a tax calculation test.
    `invoicing.mcp.billees`, and `invoicing.mcp.issue`. Keep the existing
    read/draft settings. The corresponding environment variable is
    `MCP_OAUTH_WORKFLOW_PERMISSIONS=directory,billees,issue`.
-   Enable issue only with the compatible scoped-layout writer and Portal
-   reader. An existing access/refresh token cannot expand its grant;
+   Enable issue only with the actual reviewed compatible writer and Portal
+   reader. The former scoped-new-write requirement is superseded by the
+   28 December original-layout decision; keep historical scoped readers. An existing access/refresh token cannot expand its grant;
    reconnect through the existing OAuth flow with explicit scopes. Verify
    recorded grant and tool discovery without creating real billees or
    invoices, payment, notification or cancellation.

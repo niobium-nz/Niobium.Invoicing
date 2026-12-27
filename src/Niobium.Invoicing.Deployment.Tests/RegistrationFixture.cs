@@ -59,6 +59,7 @@ public sealed partial class DeployedInvoiceTests
 
         internal static async Task<RegistrationFixture> StartAsync(Guid app)
         {
+            await RequireRetainedTestReleaseAsync();
             Assert.IsTrue(app != Guid.Empty && (app == FirstApplication || app == OtherApplication));
             using HttpClient client = Client();
             RegistrationFixture account = new(app);
@@ -89,6 +90,7 @@ public sealed partial class DeployedInvoiceTests
 
         internal async Task<string> AssertionAsync()
         {
+            await RequireRetainedTestReleaseAsync();
             using HttpClient client = Client();
             using HttpResponseMessage challenge = await client.PostAsJsonAsync($"/applications/{Application:D}/email-challenges",
                 new { email });
@@ -97,6 +99,7 @@ public sealed partial class DeployedInvoiceTests
             using JsonDocument body = JsonDocument.Parse(await challenge.Content.ReadAsStreamAsync());
             Assert.AreEqual(1, body.RootElement.EnumerateObject().Count());
             var login = await ReadCodeAsync(body.RootElement.GetProperty("challengeId").GetGuid());
+            await RequireRetainedTestReleaseAsync();
             using HttpRequestMessage request = new(HttpMethod.Post, "/auth");
             byte[] basic = Encoding.UTF8.GetBytes($"{Application:D}|{email}:EMAIL:{login.Challenge:N}:{login.Code}");
             try

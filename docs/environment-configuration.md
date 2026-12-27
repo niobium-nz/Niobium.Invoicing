@@ -223,8 +223,10 @@ Existing tokens do not gain access.
 Define the variable in the appropriate environment only, not at repository or
 organization level. The owner approved the separate PROD opt-in following
 deployed TEST acceptance: directory/billee access can be installed first;
-issue requires the compatible MCP-only scoped writer and Portal reader
-tracked in [#120](https://github.com/niobium-nz/Niobium.Invoicing/issues/120).
+issue requires the compatible reviewed writer and Portal reader. The former
+MCP-only scoped placement from [#120](https://github.com/niobium-nz/Niobium.Invoicing/issues/120)
+is historical; the restored contract uses original new invoice keys and
+keeps historical scoped readers.
 Automated PROD tests remain read-only. To withdraw authorization or
 roll back to a server that does not support these scopes, first clear the
 variable (or remove the affected scope) and redeploy TEST using the approved
@@ -432,16 +434,19 @@ See the [runtime configuration catalog](configuration-and-development.md#runtime
 
 Update this inventory and [agent memory](../AGENTS.md) when a setting's owner, consumer or scope changes. Record verification in the normal PR and delivery checkpoint; retain the [delivery process](delivery-and-operations.md) for documentation changes too.
 
-The application provisioning adds `InvoiceDraft`, `BillerInvoiceItem` and `BillerHome` when
-composing the storage table list, including deployments with a
-`STORAGE_TABLE_NAMES` override. It sets
-`BillingOptions__UseBillerScopedItemsForNewInvoices` from the deployment
-environment. TEST pilots scoped issuance and production uses the legacy
-layout for ordinary new HTTP or queue invoices. New MCP issuance always selects
-biller-scoped storage regardless of the pilot; the separately granted MCP issue
-scope controls its availability. The deployed pilot uses the configured TEST biller
-and its existing management-group profile with a temporary billee.
-[MCP configuration](invoice-mcp.md) · [Item storage pilot](invoice-item-isolation.md#staged-rollout-and-rollback)
+The existing provisioned tables include `InvoiceDraft`, `BillerInvoiceItem`,
+`InvoiceIssueOperation` and `BillerHome` even with a storage-table override.
+Historical deployed code used `BillingOptions__UseBillerScopedItemsForNewInvoices`
+for the TEST ordinary pilot and always selected scoped new MCP issuance.
+The 28 December restoration supersedes that design: no new tier-specific
+layout option is needed, and the planned restored application must create new invoices
+in the original layout regardless of the old flag. Existing scoped records
+and their table remain for compatibility. The active old protected publisher still checks its historical setting. The
+prepared replacement preserves the old fixed-tier compiler and pre-mutation
+readback checks; it never requests an owner-supplied layout variable. Leave
+current environments unchanged
+until a separately reviewed release transition. No new declaration is requested.
+[MCP configuration](invoice-mcp.md) · [Original layout and release gates](invoice-item-isolation.md#staged-rollout-and-rollback)
 
 ## Notification receipt consumer
 

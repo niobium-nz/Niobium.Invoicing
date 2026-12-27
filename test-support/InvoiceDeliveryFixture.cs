@@ -17,7 +17,7 @@ internal static class InvoiceDeliveryFixture
     }
 
     internal static async Task RemoveAsync(TableClient table, string billerKey, string invoiceKey,
-        bool notificationAttempted, bool listenerIndexed, Func<Func<Task<bool>>, Task> waitForFacts, Func<Task> removeOwnedInvoice)
+        bool notificationAttempted, bool listenerIndexed, Func<Func<Task<bool>>, Task> waitForFacts, Func<Task> removeOwnedInvoice, Func<Task>? verifyRelease = null)
     {
         TableEntity? receipt = await ReadAsync(table, billerKey, invoiceKey);
         if (notificationAttempted && (listenerIndexed || receipt != null))
@@ -31,11 +31,11 @@ internal static class InvoiceDeliveryFixture
                 throw new InvalidOperationException("The owned notification did not record both expected provider facts before cleanup.");
         }
 
-        await RemoveObservedAsync(table, billerKey, invoiceKey, receipt, expectedVersion: 1, removeOwnedInvoice);
+        await RemoveObservedAsync(table, billerKey, invoiceKey, receipt, expectedVersion: 1, removeOwnedInvoice, verifyRelease);
     }
 
     internal static async Task RemoveAfterMissingTemplateAsync(TableClient table, string billerKey, string invoiceKey,
-        DateTimeOffset failedAt, Func<Func<Task<bool>>, Task> waitForFacts, Func<Task> removeOwnedInvoice)
+        DateTimeOffset failedAt, Func<Func<Task<bool>>, Task> waitForFacts, Func<Task> removeOwnedInvoice, Func<Task>? verifyRelease = null)
     {
         TableEntity? evidence = null;
         await waitForFacts(async () =>
@@ -46,20 +46,24 @@ internal static class InvoiceDeliveryFixture
         if (!HasExpectedMissingTemplate(evidence, failedAt))
             throw new InvalidOperationException("The owned notification did not record the expected missing-template failure before cleanup.");
 
-        await RemoveObservedAsync(table, billerKey, invoiceKey, evidence, SubmissionFailureVersion, removeOwnedInvoice);
+        await RemoveObservedAsync(table, billerKey, invoiceKey, evidence, SubmissionFailureVersion, removeOwnedInvoice, verifyRelease);
     }
 
     private static async Task RemoveObservedAsync(TableClient table, string billerKey, string invoiceKey,
-        TableEntity? evidence, int expectedVersion, Func<Task> removeOwnedInvoice)
+        TableEntity? evidence, int expectedVersion, Func<Task> removeOwnedInvoice, Func<Task>? verifyRelease)
     {
         if (evidence != null && (evidence.PartitionKey != billerKey || evidence.RowKey != invoiceKey
             || evidence.GetInt32(nameof(InvoiceNotificationDelivery.Version)) != expectedVersion
             || evidence.ETag == ETag.All || String.IsNullOrWhiteSpace(evidence.ETag.ToString())))
             throw new InvalidOperationException("Refusing to remove delivery evidence without the owned invoice key and an observed version.");
 
+        if (verifyRelease is not null) await verifyRelease();
         await removeOwnedInvoice();
         if (evidence != null)
+        {
+            if (verifyRelease is not null) await verifyRelease();
             await table.DeleteEntityAsync(billerKey, invoiceKey, evidence.ETag);
+        }
         TableEntity? remaining = await ReadAsync(table, billerKey, invoiceKey);
         if (remaining != null)
             throw new InvalidOperationException("The owned invoice delivery projection must be absent after fixture cleanup.");

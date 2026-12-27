@@ -38,6 +38,6 @@ a separate compatibility rollout for existing public contracts.
 
 Before renaming it, trace profile JSON, `IProfile` consumers, published Contracts,
 tests and clients. Preserve stored reverse-time keys, existing invoice-link
-tokens, monetary values and wire identities. Keep the original research plan
-unchanged. No model, package, storage migration or runtime behavior changes with
+tokens, monetary values and wire identities. Treat the original research plan as historical, with the dated owner correction
+on original invoice-item keys and collision handling. No model, package, storage migration or runtime behavior changes with
 this documentation. The framework guide inventories other legacy APIs.

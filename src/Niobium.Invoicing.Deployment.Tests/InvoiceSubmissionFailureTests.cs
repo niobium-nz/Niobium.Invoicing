@@ -66,6 +66,8 @@ public sealed partial class DeployedInvoiceTests
         // An unacknowledged send can still reach the consumer. Wait for the
         // terminal failure evidence before removing the invoice and projection.
         Assert.IsTrue(invoices.Remove((failureBiller, id)));
+        RememberSyntheticCleanup(failureBiller,id,null,null,"missing-template-invoice",true);
+        await RequireRetainedTestReleaseAsync();
         await incoming.SendMessageAsync(message);
 
         InvoiceLifecycleStatus? status = null;
@@ -99,7 +101,8 @@ public sealed partial class DeployedInvoiceTests
         await InvoiceDeliveryFixture.RemoveAfterMissingTemplateAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
             Invoice.BuildPartitionKey(failureBiller), Invoice.BuildRowKey(id), failedAt,
             condition => Eventually(condition, "The cleanup could not verify the expected missing-template projection."),
-            () => DeleteOwnedInvoiceRows(failureBiller, id));
+            () => DeleteOwnedInvoiceRows(failureBiller, id), RequireRetainedTestReleaseAsync);
+        ForgetSyntheticCleanup(failureBiller,id,null,null,"missing-template-invoice");
         Assert.IsNotNull(InvoiceCheckpoint.ReadEvidence(owned).FrozenRecipientLink,
             "The missing-template evidence must correlate to a newly issued managed link.");
     }

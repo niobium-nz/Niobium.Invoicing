@@ -135,7 +135,8 @@ Default Server registrations ([DependencyModule](../src/Niobium.Invoicing.Server
 | --- | --- | --- |
 | Invoice | Query | Personalized to user/biller partition |
 | InvoiceItem | No table entitlement descriptor | Query for the specified legacy partition after checking the invoice under Sid and verifying its legacy layout |
-| BillerInvoiceItem | No table entitlement descriptor | Query for the server-derived biller-scoped partition after checking the invoice under Sid and GroupSid and verifying its scoped layout |
+| BillerInvoiceItem | No table entitlement descriptor | Historical committed scoped documents only: Query for the server-derived partition after checking Sid/GroupSid and its stored layout |
+| InvoiceIssueOperation | Existing server-private operation records; no direct entitlement descriptor | Explicit resource-token denial and immutable ID-admission metadata are planned in the separate restored runtime, not deployed by verifier preparation. |
 | Billee | Query, Add, Delete, Update | Personalized user/biller partition |
 | Billable | Query, Add, Delete | Personalized user/biller partition |
 

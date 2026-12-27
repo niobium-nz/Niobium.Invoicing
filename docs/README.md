@@ -33,9 +33,11 @@ The authorized security follow-up on **2026-10-30, Pacific/Auckland** starts fro
 
 Source links are relative and name symbols where useful. They follow the checkout; the central commit identifies the analyzed version. Framework links are commit-pinned. Tests support only what they actually assert.
 
-The [original research plan](invoicing-plan.md) is preserved unchanged as historical
-source material. Use the [acceptance ledger](implementation-progress.md) and later
-owner decisions for current implementation status and requirements.
+The [original research plan](invoicing-plan.md) is historical source material,
+retained unchanged in this preparation. Its earlier B05 key-migration proposal
+is superseded by the [28 December original-layout decision](invoice-item-isolation.md).
+Use the [acceptance ledger](implementation-progress.md) and later owner decisions
+for current implementation status and requirements.
 
 The research implementation starts from main `e2f7269676359d85cc7e4308d4babfd1f6f0b39c`. Its [acceptance ledger](implementation-progress.md), [billing rules](billing-validation.md), [recovery protocol](invoice-recovery.md) and [local integration guide](integration-tests.md) record current changes and limits. Discovery records above remain historical evidence.
 

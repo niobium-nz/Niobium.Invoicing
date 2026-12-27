@@ -68,13 +68,11 @@ The operation ID, saved draft ID and reverse-millisecond invoice ID have separat
 The operation checkpoint is conditionally stored in the new private `InvoiceIssueOperation`
 table, keyed by biller and operation UUID. The first invoice checkpoint conditionally creates the
 parent with a storage-only operation marker. An occupied invoice ID is never treated as a request
-to edit it, including when another writer had the same clock millisecond. The allocator advances
-to another ID only after reading a parent proven to occupy the candidate. Invoice preparation,
+to edit it, including when another writer had the same clock millisecond. The allocator advances to another ID only after reading a different parent proven to occupy the candidate or a definitive pre-business-write admission refusal with no matching parent. An uncertain outcome is not reallocation authority. Invoice preparation,
 audited content snapshots, item readiness and explicit no-notification behavior still use
 `IssueFlow`; MCP does not create invoice rows independently. The
 [issue-operation domain](../src/Niobium.Invoicing.Core/Drafts/InvoiceIssueOperationDomain.cs)
-owns the conditional checkpoint transitions. It advances a conflicted allocation
-only after verifying another invoice occupies it. It confirms completion from an
+owns the conditional checkpoint transitions and bounded slot advancement. It never advances an unresolved matching or uncertain allocation. It confirms completion from an
 acknowledged issue flow or an independently read ready invoice for that operation.
 
 New issue operations preserve the submitted line order in stored rows,
@@ -86,11 +84,14 @@ fingerprints, history and previously frozen notifications are not rewritten.
 Use a compatible publisher on rollback: older MCP issue code does not resume
 version-2 operation records.
 
-**Rollout boundary:** Fresh MCP-issued invoices always select biller-scoped
-line storage, in both TEST and PROD. Existing scope configuration controls
-access. Ordinary HTTP/queue issuance still follows its existing TEST-only scoped
-pilot; existing invoices keep their saved layouts. The legacy line partition
-contains only the timestamp-based invoice ID, so new MCP invoices must never
-use it. The old Portal line reader requires the compatible service-details path
-for scoped invoices. Rollback must retain a compatible layout reader and may
-withdraw the issue scope; never reset an issued invoice to the legacy layout.
+**Rollout boundary (28 December 2026 owner correction):** New MCP, HTTP and
+queue invoices must use the original invoice-ID item partition in the restored
+writer, with atomic ID admission before any conflicting invoice is created.
+A definitive pre-write collision may use another bounded MCP allocation slot;
+uncertain outcomes retain the original operation. The issue scope still
+controls access and does not select a layout. Previously issued scoped invoices
+keep their recorded layout and exact receipt/replay behavior; do not reset
+a committed checkpoint. The legacy Portal reader retains its compatible
+service-details route for existing scoped invoices. The new release contract
+and rollback fence need independent protected TEST evidence before activation.
+[Original layout](invoice-item-isolation.md).

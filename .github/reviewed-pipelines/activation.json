@@ -22,22 +22,27 @@
     {
       "path": ".github/workflows/azure-deploy.yml",
       "staged": ".github/reviewed-pipelines/azure-deploy.yml",
-      "sha": "62aafe6a44c73a87a7b5aebe4b946f9d6730f1d0"
+      "sha": "83923c3fb1a8083705c016cf1f072c711d775e71"
     },
     {
       "path": "scripts/deployment_identity.py",
       "staged": ".github/reviewed-pipelines/deployment_identity.py",
-      "sha": "daf9f497b412c7516401a14055f6a0b0f0c627f4"
+      "sha": "de34b82fce00eeded90e20fe511a8ac6b935bdeb"
     },
     {
       "path": "scripts/release_custody.py",
       "staged": ".github/reviewed-pipelines/protected/scripts/release_custody.py",
-      "sha": "2567e0b51ff02135e62fad4082f77952e28aa2b2"
+      "sha": "4d3aee035a3760ee4c4446d66b12f53924a52eab"
+    },
+    {
+      "path": "scripts/release-package-metadata.cs",
+      "staged": ".github/reviewed-pipelines/protected/scripts/release-package-metadata.cs",
+      "sha": "b69679506acc279a7f5fdb44beb7c44222a34344"
     },
     {
       "path": "scripts/verify-release-package-only.py",
       "staged": ".github/reviewed-pipelines/protected/scripts/verify-release-package-only.py",
-      "sha": "f0cfbf1279ba0491c861bfc79b7565573e1371ac"
+      "sha": "81e7f4a0d3e686bc2e86d2e0af150900b972f94f"
     }
   ]
 }

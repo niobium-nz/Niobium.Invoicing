@@ -246,16 +246,19 @@ For a one-off legacy-table transfer:
   notification enqueue timestamp. A legacy enqueue timestamp is not proof of
   successful delivery. Do not carry old public tokens or automatically issue or
   send anything. Keep original history/receipts and raw backup separately.
-- Plan the new biller/group and scoped line partitions. Create the new directory,
-  scoped lines and fresh revision proposal/verified baseline using the current
-  domain format. Verify source financial facts and independently reopen the
-  staged lines/history before creating the final invoice parents.
+- The 28 December 2026 owner correction withdraws the scoped-new-write
+  relocation design. Preserve the original business item key and any existing
+  historical scoped locations. A transfer that retains an invoice ID cannot
+  create a second live parent under that ID, overwrite its original lines or
+  repurpose an admission reservation. The earlier create-destination-then-delete
+  source proposal is not an eligible procedure under the restored contract.
+  Require a separately reviewed exact ownership-transfer plan, writer fence,
+  independently attributed history/lines, and explicit owner authorization.
 - Keep a protected, verified typed source backup (including unknown properties,
-  keys and original ETags) and an exact operation journal. Use create-only
-  destination rows and exact conditional source deletes only after all target
-  rows and original identities are independently verified. On uncertain write
-  responses, reconcile exact keys and stored ETags rather than blindly retrying.
-  Retained legacy lines/history/receipts are not part of source-parent removal.
+  keys and original ETags) and an exact operation journal. Reconcile uncertain
+  outcomes from exact keys and stored versions; never blindly retry, delete
+  the source or change a live reservation. Retained historical lines, history
+  and receipts are not part of an ordinary account-link repair.
 - Confirm the owner can browse the new complete directory and invoices through
   the current service. Verify the source live parents are retired and the
   retained source evidence is still present. Do not rewrite Identity Login,

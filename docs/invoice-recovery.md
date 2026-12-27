@@ -4,8 +4,11 @@ Current cancellation/payment-history behavior and the versioned checkpoint fence
 
 B01 uses the existing biller/invoice key and Niobium's ordinary conditional save.
 It does not make the invoice row, item partitions and queue transactional. Item
-keys remain unchanged under Q16. The same invoice ID under two billers can still
-share an item partition; this change does not resolve B05.
+keys remain unchanged under Q16. The original risk was a shared item
+partition across billers. The owner's later 28 December 2026 clarification
+requires atomic admission before a conflicting new invoice or items can exist;
+retain historical compatibility and the separate release/writer fence in
+[the restored layout plan](invoice-item-isolation.md).
 
 ## Preparation and freeze
 
@@ -53,9 +56,14 @@ single repository instance, including a newly built parent before persistence.
 Sharing that instance between simultaneous preparations could make a competing
 operation see an uncommitted parent while its authoritative Table read still finds
 nothing. Isolating each preparation keeps the existing conditional-write and
-operation-ownership checks intact; distinct contenders at the same invoice ID
-resolve the collision through the persisted parent and an allocated slot retry.
-Completed exact retries return their existing receipt without preparing again.
+operation-ownership checks intact. Under the restored layout, all new
+creations contend on one durable invoice-ID admission reservation before
+header/history/items. A definitive pre-write MCP admission conflict with no
+matching parent may advance to a different bounded slot. A malformed claim,
+uncertain write or matching incomplete parent never authorizes reallocation.
+Completed exact retries return the existing receipt without preparing again,
+including historical scoped documents. No reservation is automatically
+released or a historical committed layout changed. [Original-layout recovery](invoice-item-isolation.md).
 
 ## Failure handling
 

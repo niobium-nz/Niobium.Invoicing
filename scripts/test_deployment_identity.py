@@ -14,6 +14,8 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import importlib.util
+import release_custody
+from test_release_custody import immutable_metadata
 ROOT = Path(__file__).resolve().parents[1]
 STAGED = ROOT / ".github/reviewed-pipelines"
 def reviewed_pair(staged,root):
@@ -86,7 +88,8 @@ class ApplicationSettingsTests(unittest.TestCase):
     def env(self, stage, layout="true"):
         return dict(self.inputs, AZURE_ENV_NAME=stage, CUSTOM_DOMAIN_NAME=policy.HOSTS[stage],
                     AZURE_RESOURCE_GROUP="rg-niobium-invoicing-" + stage, REVIEWED_MCP_WIRE_VERSION="1",
-                    USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES=layout, REVIEWED_ITEM_LAYOUT_VALUE=layout)
+                    REVIEWED_ITEM_LAYOUT_VALUE=layout,
+                    REVIEWED_PREDECESSOR_IDENTITY=":".join(("historical-unmarked","a"*40,"b"*40,"123","1")))
 
     def reference(self, stage):
         return f"https://niobiuminvoicing-kv-{stage}.vault.azure.net/secrets/{policy.KEY_NAME}/" + "a" * 32
@@ -404,11 +407,14 @@ class ApplicationSettingsTests(unittest.TestCase):
         for stage, layout in (("test", "true"), ("prod", "false")):
             with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
                 binding = Path(directory) / "binding"
-                stack.enter_context(patch.object(policy, "ITEM_LAYOUT_BINDING", binding))
+                if hasattr(policy,"ITEM_LAYOUT_BINDING"):
+                    stack.enter_context(patch.object(policy, "ITEM_LAYOUT_BINDING", binding))
                 if hasattr(policy, "require_compiled_item_layout"):
                     stack.enter_context(patch.object(policy, "require_compiled_item_layout"))
                     stack.enter_context(patch.object(policy,"verified_layout_azd",return_value="azd"))
                     stack.enter_context(patch.object(policy,"provision_layout_compiler",return_value=nullcontext("/synthetic/bound-bicep")))
+                    if hasattr(policy,"observed_storage_identity"):
+                        stack.enter_context(patch.object(policy,"observed_storage_identity",return_value=("historical-unmarked","a"*40,"b"*40,"123","1")))
                 env = self.package_coordinates(self.env(stage, layout), directory)
                 reference = self.reference(stage)
                 if stage == "test":
@@ -425,7 +431,7 @@ class ApplicationSettingsTests(unittest.TestCase):
                     if args[0] == "openssl":
                         return subprocess.CompletedProcess(args, 0)
                     commands.append(args[1])
-                    if args[1] == "provision":
+                    if args[1] == "provision" and hasattr(policy,"ITEM_LAYOUT_BINDING"):
                         self.assertEqual(stage + ":" + layout, binding.read_text())
                     else:
                         self.assertFalse(binding.exists())
@@ -458,15 +464,18 @@ class ApplicationSettingsTests(unittest.TestCase):
                 stack.enter_context(patch.object(policy, "reconcile_authorization", side_effect=check_access))
                 # Existing mocked publisher path observes the exact fixture
                 # value; dedicated layout tests exercise the actual readback.
-                stack.enter_context(patch.object(policy, "read_existing_item_layout", return_value=layout))
+                if hasattr(policy,"read_existing_item_layout"):
+                    stack.enter_context(patch.object(policy, "read_existing_item_layout", return_value=layout))
                 vault = stack.enter_context(patch.object(policy, "signing_reference", return_value=reference))
                 stack.enter_context(patch.object(subprocess, "run", side_effect=run))
                 stack.enter_context(patch.object(policy, "require_legacy_predecessor"))
                 custody = None
                 if hasattr(policy, "create_manifest"):
-                    stack.enter_context(patch("release_custody.read_worker_metadata",return_value=("a"*40,"b"*40,"123","1")))
+                    stack.enter_context(patch("release_custody.read_worker_metadata",return_value=immutable_metadata(release_custody,"a"*40,"b"*40,"123","1")))
                     custody = stack.enter_context(patch.object(policy, "AzureCustody"))
                     stack.enter_context(patch.object(policy, "verify_release_item_layout"))
+                    if hasattr(policy,"require_writer_compatibility"):
+                        stack.enter_context(patch.object(policy,"verify_running_writer_contract"))
                     stack.enter_context(patch.object(policy, "await_evidence"))
                     def retain(manifest, path):
                         self.assertEqual(["package", "provision", "reconcile"], commands)
@@ -492,14 +501,16 @@ class ApplicationSettingsTests(unittest.TestCase):
         match = re.search(r"^          " + key + r": '([^']+)'$", production, re.MULTILINE)
         self.assertIsNotNone(match)
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
-            stack.enter_context(patch.object(policy, "ITEM_LAYOUT_BINDING", Path(directory) / "binding"))
+            if hasattr(policy,"ITEM_LAYOUT_BINDING"):
+                stack.enter_context(patch.object(policy, "ITEM_LAYOUT_BINDING", Path(directory) / "binding"))
             if hasattr(policy, "require_compiled_item_layout"):
                 stack.enter_context(patch.object(policy, "require_compiled_item_layout"))
                 stack.enter_context(patch.object(policy,"verified_layout_azd",return_value="azd"))
                 stack.enter_context(patch.object(policy,"provision_layout_compiler",return_value=nullcontext("/synthetic/bound-bicep")))
+                if hasattr(policy,"observed_storage_identity"):
+                    stack.enter_context(patch.object(policy,"observed_storage_identity",return_value=("historical-unmarked","a"*40,"b"*40,"123","1")))
             minimal = self.package_coordinates({"AZURE_ENV_NAME": "prod", "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-prod",
-                       "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1],
-                       "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES": "false"}, directory)
+                       "CUSTOM_DOMAIN_NAME": policy.HOSTS["prod"], key: match[1]}, directory)
             def run(args, **kwargs):
                 if args[1] == "package":
                     self.write_test_package(args)
@@ -513,12 +524,15 @@ class ApplicationSettingsTests(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0)
             observed = stack.enter_context(patch.object(subprocess, "run", side_effect=run))
             stack.enter_context(patch.object(policy, "reconcile_authorization"))
-            stack.enter_context(patch.object(policy, "read_existing_item_layout", return_value="false"))
+            if hasattr(policy,"read_existing_item_layout"):
+                stack.enter_context(patch.object(policy, "read_existing_item_layout", return_value="false"))
             stack.enter_context(patch.object(policy, "require_legacy_predecessor"))
             if hasattr(policy, "create_manifest"):
-                stack.enter_context(patch("release_custody.read_worker_metadata",return_value=("a"*40,"b"*40,"123","1")))
+                stack.enter_context(patch("release_custody.read_worker_metadata",return_value=immutable_metadata(release_custody,"a"*40,"b"*40,"123","1")))
                 fake = stack.enter_context(patch.object(policy, "AzureCustody"))
                 stack.enter_context(patch.object(policy, "verify_release_item_layout"))
+                if hasattr(policy,"require_writer_compatibility"):
+                    stack.enter_context(patch.object(policy,"verify_running_writer_contract"))
                 stack.enter_context(patch.object(policy, "await_evidence"))
             policy.publish(minimal)
             self.assertTrue(observed.called)
@@ -665,28 +679,13 @@ class ApplicationSettingsTests(unittest.TestCase):
         item_layout = "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES"
         if hasattr(policy, "ITEM_LAYOUT_INPUT"):
             self.assertEqual(item_layout, policy.ITEM_LAYOUT_INPUT)
-            # The layout setting alone also needs a fresh explicit lookup in
-            # deployment preflight: a changed value must refuse publication,
-            # rather than silently reusing the previously prepared value.
-            self.assertEqual(shared_inputs | {item_layout}, set(re.findall(r"vars\.(\w+)", deploy)))
-            self.assertEqual(shared_inputs, set(re.findall(r"vars\.(\w+)", candidate + trusted)))
-            variable = "vars." + item_layout
-            declared = "DECLARED_ITEM_LAYOUT: ${{ " + variable + " }}"
-            for job in (prepared, deploy):
-                self.assertEqual(1, job.count(variable))
-                self.assertIn(declared, job)
-                self.assertLess(job.index(declared), job.index("azure/login@"))
-            self.assertIn('if value not in ("true", "false") or (expected is not None and expected != value):', prepared)
-            self.assertIn("run: &validate_item_layout_value |", prepared)
-            self.assertIn("run: *validate_item_layout_value", deploy)
+            self.assertEqual(shared_inputs, set(re.findall(r"vars\.(\w+)", deploy + candidate + trusted)))
+            self.assertNotIn("vars."+item_layout, prepared+deploy)
             self.assertIn("item-layout: ${{ steps.registration.outputs.item-layout }}", prepared)
-            expected = "EXPECTED_PREPARED_ITEM_LAYOUT: ${{ needs.prepare.outputs.item-layout }}"
-            self.assertIn(expected, deploy)
-            self.assertLess(deploy.index(expected), deploy.index("azure/login@"))
-            publish = deploy.split("- name: Publish\n", 1)[1].split("run: python3 scripts/deployment_identity.py publish", 1)[0]
-            self.assertNotIn(variable, publish)
-            self.assertIn(item_layout + ": ${{ steps.item-layout.outputs.value }}", publish)
-            self.assertIn("REVIEWED_ITEM_LAYOUT_VALUE: ${{ needs.prepare.outputs.item-layout }}", publish)
+            self.assertIn("predecessor-identity: ${{ steps.registration.outputs.predecessor-identity }}", prepared)
+            publish=deploy.split("- name: Publish\n",1)[1].split("run: python3 scripts/deployment_identity.py publish",1)[0]
+            self.assertIn("REVIEWED_ITEM_LAYOUT_VALUE: ${{ needs.prepare.outputs.item-layout }}",publish)
+            self.assertIn("REVIEWED_PREDECESSOR_IDENTITY: ${{ needs.prepare.outputs.predecessor-identity }}",publish)
         else:
             self.assertEqual(shared_inputs, set(re.findall(r"vars\.(\w+)", deploy + candidate + trusted)))
         sources = dict(re.findall(r"^      ([a-z-]+): \$\{\{ vars\.(\w+) \}\}", prepared, re.M))

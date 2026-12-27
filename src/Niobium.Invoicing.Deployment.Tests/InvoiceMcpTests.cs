@@ -129,7 +129,10 @@ public sealed partial class DeployedInvoiceTests
         var customers = services.GetRequiredService<IRepository<Billee>>();
         Billee target = BuildFixtureBillee(owner);
         target.ID = Guid.NewGuid();
+        RememberSyntheticCleanup(owner,null,target.ID,null,"MCP-preview-billee",false);
+        await RequireRetainedTestReleaseAsync();
         await customers.CreateAsync([target], replaceIfExist: false);
+        RememberSyntheticCleanup(owner,null,target.ID,null,"MCP-preview-billee",true);
         Billee? created = await customers.RetrieveAsync(Billee.BuildPartitionKey(owner), Billee.BuildRowKey(target.ID));
         Assert.IsNotNull(created);
         Assert.IsTrue(created.Biller == owner && created.ID == target.ID
@@ -140,7 +143,9 @@ public sealed partial class DeployedInvoiceTests
         }
         finally
         {
+            await RequireRetainedTestReleaseAsync();
             await customers.DeleteAsync([created], preconditionCheck: true, successIfNotExist: false);
+            ForgetSyntheticCleanup(owner,null,target.ID,null,"MCP-preview-billee");
         }
     }
 
@@ -165,7 +170,11 @@ public sealed partial class DeployedInvoiceTests
         string customerRow = Billee.BuildRowKey(ownedCustomer.ID);
         Assert.IsNull(await customers.RetrieveAsync(customerPartition, customerRow));
 
+        RememberSyntheticCleanup(owner,null,ownedCustomer.ID,null,"MCP-draft-billee",false);
+        await RequireRetainedTestReleaseAsync();
         await customers.CreateAsync([ownedCustomer], replaceIfExist: false);
+        RememberSyntheticCleanup(owner,null,ownedCustomer.ID,null,"MCP-draft-billee",true);
+        RememberRawCleanup(nameof(InvoiceDraft),key.PartitionKey,key.RowKey,"MCP-draft",false);
         Billee? createdCustomer = await customers.RetrieveAsync(customerPartition, customerRow);
         Assert.IsNotNull(createdCustomer);
         Assert.IsTrue(createdCustomer.Biller == owner && createdCustomer.ID == ownedCustomer.ID
@@ -234,6 +243,7 @@ public sealed partial class DeployedInvoiceTests
                 .GetProperty("draftId").GetGuid());
             Assert.AreEqual(before.ETag, (await drafts.RetrieveAsync(key.PartitionKey, key.RowKey))?.ETag);
             confirmedDraft = before;
+            RememberRawCleanup(nameof(InvoiceDraft),key.PartitionKey,key.RowKey,"MCP-draft",true);
             mayCleanUp = true;
 
             string retrieve = JsonSerializer.Serialize(new
@@ -263,17 +273,22 @@ public sealed partial class DeployedInvoiceTests
         {
             if (mayCleanUp)
             {
+                await RequireRetainedTestReleaseAsync();
                 if (confirmedDraft != null)
                     await drafts.DeleteAsync([confirmedDraft], preconditionCheck: true, successIfNotExist: false);
                 InvoiceDraft? remaining = await drafts.RetrieveAsync(key.PartitionKey, key.RowKey);
                 Assert.IsNull(remaining, "Retain the customer while its draft exists.");
+                ForgetRawCleanup(nameof(InvoiceDraft),key.PartitionKey,key.RowKey,"MCP-draft");
+                await RequireRetainedTestReleaseAsync();
                 await customers.DeleteAsync([createdCustomer], preconditionCheck: true, successIfNotExist: false);
+                ForgetSyntheticCleanup(owner,null,ownedCustomer.ID,null,"MCP-draft-billee");
             }
         }
     }
 
     private static async Task<HttpResponseMessage> McpRequest(string json, string? credential, bool origin = false, HttpClient? transport = null)
     {
+        await RequireRetainedTestReleaseAsync();
         using HttpRequestMessage request = new(HttpMethod.Post, "/mcp")
         {
             Content = new StringContent(json, Encoding.UTF8, "application/json")

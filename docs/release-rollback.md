@@ -90,8 +90,17 @@ A compatible target needs equal public MCP wire version, private persisted ABI, 
 item/receipt/history storage contract, OAuth contract, configuration contract and item write
 layout. The tool verifies the actual current writer flag and supported authentication metadata
 and that the current cutover fence is not closed. It checks actual registered static/signed TEST client settings, exact tier issuer/resource and versioned signing reference, and matching authorization/protected-resource metadata (including signed-algorithm fields iff enabled). It rechecks the current complete applicable snapshot immediately after package download and again after restoration. The shared deployment lock serializes reviewed workflows; an independently changing external administrator is not made transactional by these checks. The staged v2 OAuth/configuration ABI includes the optional typed signed TEST client, stable signed refresh binding and version-4 assertion replay rows; activation must follow the signed-client source merge. Earlier packages lacking that capability are not eligible rollback targets of this publisher. Changing these ABI identifiers is required
-when a release changes the corresponding contract incompatibly. Equal source SHA or successful
-health alone is not evidence of schema or session compatibility.
+when a release changes the corresponding contract incompatibly. The 28 December
+2026 invoice-layout restoration requires storage contract 2, bound to the actual
+compiled worker metadata and exact running health identity rather than the old
+environment pilot flag. Historical packages without the explicit marker remain
+storage contract 1. They cannot be rollback/ordinary deployment targets after
+contract 2 becomes active, even though their readers understand old rows. The
+first same-contract custody activation leaves both existing tiers unchanged;
+a separate verified writer-stop/drain transition is needed before any 1-to-2
+publication. Do not turn a healthy marker or a package-only proof into
+operational admission. Equal source SHA or successful health alone is not
+evidence of schema or session compatibility.
 
 Application/queue compatibility is required in addition to the earlier MCP,
 storage, OAuth and configuration ABIs. The reviewed preparation installs
@@ -208,3 +217,18 @@ workflow exercises the actual C# environment filter and Python exact-command
 boundary with fictional inputs. A passing source test does not authorize or
 constitute another actual TEST restoration: obtain separately scoped permission
 after the normal reviewed source gates and current exact readiness are proven.
+
+The prepared restoration verifier's operational rollback remains restricted to
+historical ABI1 packages. Even equal ABI2 manifests are not operationally
+eligible until a separately reviewed writer transition independently verifies
+the actual active native custody receipt and retained immutable PE; missing
+health metadata is never general ABI1 evidence. The operational readiness
+classifier independently refuses any present admission marker, including null,
+unknown and numeric values, even when the selected historical source/run/attempt
+/publisher tuple otherwise matches or the active delivery helper is older. The
+read-only native selector likewise rejects duplicate/marked health before receipt
+selection. The reviewed actual deploy boundary rereads the exact historical
+predecessor and captured relevant configuration after local preparation and
+before package deployment.
+Offline receipt/PE inspection
+supports both formats and does not authorize restored-writer publication.

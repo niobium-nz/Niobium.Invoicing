@@ -126,10 +126,11 @@ public sealed partial class DeployedInvoiceTests
 
         // Issue a new invoice with no previous snapshot, so the service has to load
         // the newly saved Profile in this app. A seeded invoice could hide a failed lookup.
-        await VerifyFirstIssueAsync(owner, app, token, business, invoice);
+        await VerifyFirstIssueAsync(owner, app, token, business, invoice, (stranger, unrelated));
 
         async Task<HttpResponseMessage> RegisterAsync(string name, Guid selected)
         {
+            await RequireRetainedTestReleaseAsync();
             using HttpRequestMessage registration = new(HttpMethod.Post, "/biller/registration");
             registration.Headers.Authorization = new AuthenticationHeaderValue("Bearer", assertion);
             registration.Headers.Add("X-Invoicing-Application", selected.ToString("D"));
@@ -175,13 +176,15 @@ public sealed partial class DeployedInvoiceTests
         return token;
     }
 
-    private static async Task VerifyFirstIssueAsync(Guid owner, Guid app, string token, string business, long? historicalFixture = null)
+    private static async Task VerifyFirstIssueAsync(Guid owner, Guid app, string token, string business, long? historicalFixture = null,
+        (Guid Owner, long Id)? conflictingFixture = null)
     {
         long id = Invoice.ParseID(DateTimeOffset.UtcNow.AddMilliseconds(invoices.Count));
         string seller = Invoice.BuildPartitionKey(owner);
         string key = Invoice.BuildRowKey(id);
         string marker = "Synthetic registration " + Guid.NewGuid().ToString("N");
         await RequireUnsharedFixtureParent(owner, id, observedVersion: null);
+        await RequireNoAdmissionClaim(id);
         await AssertEmptyItemPartition(nameof(InvoiceItem), InvoiceItem.BuildPartitionKey(id));
         await AssertEmptyItemPartition(nameof(BillerInvoiceItem), BillerInvoiceItem.BuildPartitionKey(owner, id));
         await InvoiceDeliveryFixture.RequireUnclaimedAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table), seller, key);
@@ -189,7 +192,10 @@ public sealed partial class DeployedInvoiceTests
         Billee target = BuildFixtureBillee(owner, String.Empty);
         target.Name = marker;
         var billees = services.GetRequiredService<IRepository<Billee>>();
-        await billees.CreateAsync([target], replaceIfExist: false);
+        await AdmitSyntheticCreateAsync(RequireRetainedTestReleaseAsync,
+            () => RememberSyntheticCleanup(owner,null,target.ID,null,"registration-billee",false),
+            () => billees.CreateAsync([target], replaceIfExist: false),
+            () => RememberSyntheticCleanup(owner,null,target.ID,null,"registration-billee",true));
         Billee? created = await billees.RetrieveAsync(Billee.BuildPartitionKey(owner), Billee.BuildRowKey(target.ID));
         Assert.IsNotNull(created);
         Assert.IsTrue(created.Biller == owner && created.ID == target.ID && created.Name == marker
@@ -199,12 +205,19 @@ public sealed partial class DeployedInvoiceTests
         Exception? primaryFailure = null;
         try
         {
+            if (restoredAdmission)
+            {
+                Assert.IsNotNull(conflictingFixture);
+                var collision = conflictingFixture.Value;
+                await VerifyCrossOwnerCollision(collision.Owner, collision.Id, owner, app, target.ID, token);
+            }
             IssueInvoiceRequest request = Request(id);
             request.BillerID = owner;
             request.Tenant = app;
             request.BilleeID = target.ID;
             request.Terms = marker;
             request.NotifyBillee = false;
+            RememberSyntheticCleanup(owner,id,target.ID,null,"registration-invoice",false);
             using HttpResponseMessage issued = await Post(request, token);
             outcome = issued.StatusCode;
             Assert.AreEqual(HttpStatusCode.OK, outcome);
@@ -212,11 +225,14 @@ public sealed partial class DeployedInvoiceTests
             Assert.AreEqual(target.ID, persisted.GetGuid(nameof(Invoice.Billee)));
             Assert.AreEqual(app, persisted.GetGuid(nameof(Invoice.Tenant)));
             Assert.AreEqual(business, persisted.GetString(nameof(Invoice.BillerName)));
+            RememberSyntheticCleanup(owner,id,target.ID,null,"registration-invoice",true);
 
             // Reuse this existing synthetic first issue and actual normal
             // registered application bearer. No additional invoice or send.
-            Assert.IsTrue(InvoiceCheckpoint.HasBillerScopedItems(persisted),
-                "The configured TEST first issuance must exercise the scoped item layout.");
+            Assert.AreEqual(!restoredAdmission, InvoiceCheckpoint.HasBillerScopedItems(persisted),
+                "First issuance must use the exact running writer contract.");
+            if (restoredAdmission)
+                await VerifyFreshAdmission(owner, app, id, operation: "");
             using HttpRequestMessage ownedDetail = new(HttpMethod.Post, "/invoices/get")
             {
                 Content = JsonContent.Create(new { invoiceId = id })
@@ -254,6 +270,7 @@ public sealed partial class DeployedInvoiceTests
             {
                 // An interrupted POST can commit before the response is lost. Keep the
                 // billee when ownership or completion cannot be established.
+                await RequireRetainedTestReleaseAsync();
                 var row = await tables.GetTableClient(nameof(Invoice)).GetEntityIfExistsAsync<TableEntity>(seller, key);
                 bool removeBillee = !row.HasValue && outcome is HttpStatusCode.BadRequest or HttpStatusCode.NotFound
                     or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
@@ -262,22 +279,29 @@ public sealed partial class DeployedInvoiceTests
                     Assert.IsTrue(observed.GetGuid(nameof(Invoice.Billee)) == target.ID
                         && observed.GetGuid(nameof(Invoice.Tenant)) == app && observed.GetString(nameof(Invoice.Terms)) == marker,
                         "Cleanup requires this registration's exact synthetic invoice.");
+                    RememberSyntheticCleanup(owner,id,target.ID,null,"registration-invoice",true);
                     if (InvoiceCheckpoint.ReadActive(observed) != PreparationCheckpoint.Preparing)
                     {
                         bool scoped = InvoiceCheckpoint.HasBillerScopedItems(observed);
                         if (scoped)
                             Assert.IsTrue(scopedItemFixtures.Add((owner, id)));
                         await DeleteOwnedInvoice(owner, id);
+                        ForgetSyntheticCleanup(owner,id,target.ID,null,"registration-invoice");
                         if (scoped)
                             Assert.IsTrue(scopedItemFixtures.Remove((owner, id)));
                         removeBillee = true;
                     }
                 }
                 if (removeBillee && !historicalUnresolved)
+                {
+                    await RequireRetainedTestReleaseAsync();
                     await billees.DeleteAsync([created], preconditionCheck: true, successIfNotExist: false);
+                    ForgetSyntheticCleanup(owner,null,target.ID,null,"registration-billee");
+                    if (!row.HasValue) ForgetSyntheticCleanup(owner,id,target.ID,null,"registration-invoice");
+                }
                 else
                 {
-                    string message = $"Retained uncertain TEST issuance or historical fixture {id}/{historicalFixture} and its synthetic billee for reconciliation.";
+                    string message = "Retained uncertain TEST issuance or historical fixture and its synthetic billee for reconciliation.";
                     if (primaryFailure == null)
                         Assert.Fail(message);
                     else
@@ -299,6 +323,7 @@ public sealed partial class DeployedInvoiceTests
             // than letting generic ClassCleanup discover and delete new rows.
             historicalUnresolved = true;
             Assert.IsTrue(invoices.Remove((owner, historicalId)));
+            RememberSyntheticCleanup(owner,historicalId,null,null,"registration-historical",true);
             string historicalKey = Invoice.BuildRowKey(historicalId);
             string legacyPartition = InvoiceItem.BuildPartitionKey(historicalId);
             string scopedPartition = BillerInvoiceItem.BuildPartitionKey(owner, historicalId);
@@ -458,6 +483,7 @@ public sealed partial class DeployedInvoiceTests
             }
             await RequireRemainingEvidenceAsync();
             historicalUnresolved = false;
+            ForgetSyntheticCleanup(owner,historicalId,null,null,"registration-historical");
             Console.WriteLine("Verified committed legacy application read, exact unchanged physical/history versions and admitted no-delivery cleanup.");
 
             // There is no cross-table transaction here. Recheck the complete
@@ -520,6 +546,7 @@ public sealed partial class DeployedInvoiceTests
             static async Task DeleteAcceptedAsync(TableClient table, TableEntity accepted)
             {
                 Assert.IsTrue(ValidETag(accepted));
+                await RequireRetainedTestReleaseAsync();
                 Response deleted = await table.DeleteEntityAsync(accepted.PartitionKey, accepted.RowKey, accepted.ETag);
                 Assert.AreEqual((int)HttpStatusCode.NoContent, deleted.Status);
             }
@@ -534,6 +561,7 @@ public sealed partial class DeployedInvoiceTests
             parameters.Add("scope", scope);
         using HttpRequestMessage request = new(HttpMethod.Post, "/token") { Content = new FormUrlEncodedContent(parameters) };
         request.Headers.Add("X-Invoicing-Application", (app ?? FirstApplication).ToString("D"));
+        await RequireRetainedTestReleaseAsync();
         return await http.SendAsync(request);
     }
 }

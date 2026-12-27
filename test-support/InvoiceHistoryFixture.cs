@@ -13,7 +13,7 @@ internal static class InvoiceHistoryFixture
     private static readonly string[] IdentityFields = ["PartitionKey", "RowKey", "Version", "InvoiceCreated", "Revision"];
 
     internal static async Task RemoveAsync(TableClient revisions, TableClient parts, TableEntity owned,
-        Guid biller, long invoice, Guid billee, Func<Task> deleteOwnedInvoice, CancellationToken cancellationToken = default)
+        Guid biller, long invoice, Guid billee, Func<Task> deleteOwnedInvoice, CancellationToken cancellationToken = default, Func<Task>? verifyRelease = null)
     {
         if (biller == Guid.Empty || billee == Guid.Empty || owned.PartitionKey != Invoice.BuildPartitionKey(biller)
             || owned.RowKey != Invoice.BuildRowKey(invoice) || owned.GetGuid(nameof(Invoice.Billee)) != billee
@@ -38,14 +38,21 @@ internal static class InvoiceHistoryFixture
 
         // The caller deletes its owned lines and observed parent with conditional
         // versions. A failed or uncertain callback leaves every history row intact.
+        if (verifyRelease is not null) await verifyRelease();
         await deleteOwnedInvoice();
 
         // Validate the complete selected set before removing any child. No key
         // reconstruction, broad partition deletion, wildcard ETag or body logging.
         foreach (TableEntity part in partRows)
+        {
+            if (verifyRelease is not null) await verifyRelease();
             await parts.DeleteEntityAsync(part.PartitionKey, part.RowKey, part.ETag, cancellationToken);
+        }
         foreach (TableEntity revision in revisionRows)
+        {
+            if (verifyRelease is not null) await verifyRelease();
             await revisions.DeleteEntityAsync(revision.PartitionKey, revision.RowKey, revision.ETag, cancellationToken);
+        }
     }
 
     private static async Task<List<TableEntity>> ReadAsync(TableClient table, string biller, DateTimeOffset invoice,

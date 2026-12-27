@@ -138,82 +138,63 @@ just because the controller was activated.
 
 ## Ordinary invoice item placement (#164)
 
-The staged publisher checks exclusive creation of
-`infra/.reviewed-item-layout` before signing or packaging. It acquires the
-file afresh after validating the nonsecret selection against the release
-manifest, before any wire fence change, and retains it throughout ordinary
-provisioning. Only the target tier and the
-canonical Boolean enter this short-lived file. A stale file or symbolic
-link stops publication. The publisher removes its own file on normal exit
-and on exceptions. Never seed, commit or recover it for a later run.
+**Superseded, 28 December 2026 NZDT.** The prior explicit-tier/layout compiler
+binding from #185/#186 was inert preparation and did not activate scoped
+migration. Do not activate that staged layout program or request TEST/PROD
+environment layout declarations. The owner instructed restoration of the
+original invoice and item keys, preserving existing historical scoped data and
+rejecting conflicting IDs before business creation. See
+[the new contract and acceptance gates](invoice-item-isolation.md).
 
-The separate runtime change must compare this selection during every
-compilation of `main.bicepparam`. The selected Azd environment can shadow
-the runner's process variables. Verify agreement and rejection of opposite,
-absent or malformed selections in a credential-free compiler test before
-runtime admission. The predecessor template still selects layout by tier
-and ignores this file. Staging alone changes no deployment behavior.
-
-Before acting in a checkout, the publisher compiles its actual parameter file with
-the nonsecret tier and layout in a fresh private home. Before Azure login a
-checksum-pinned Bicep binary restores seven fixed public Microsoft modules. Each
-preflight snapshots their approved module bodies, manifests and metadata, verifies
-their digest, and compiles offline. Both the mandatory build and optional native
-snapshot use an explicit clean Bicep configuration; this repository has no
-custom Bicep configuration. A new one needs separate review. It uses no login, cloud settings or production
-home. A new public module or a changed Function App settings projection requires
-review of the corresponding constraint. The compiler also verifies all five
-indirect compiled setting-name contributions in that projection, including both
-branches of conditional definitions. A competing canonical, case/colon or Key
-Vault alias from any of those contributors is rejected before fencing and by
-the actual compiler. A deliberate change to one of these complete definitions
-requires review of its mapping; unrelated resources and application-only
-changes do not.
-
-The legacy template preserves only TEST=true and PROD=false. The explicit
-template must compile the reviewed Boolean. The publisher refuses a changed or
-unknown mapping. It also refuses unexpected local Azd state rather than loading
-arbitrary saved configuration. A fresh checkout or Azd's empty generated tier
-marker, configuration and lock are supported. Provisioning explicitly selects
-the checked environment.
-
-The publisher rechecks after packaging, before any legacy fence, and immediately
-before provisioning. The bound runtime template still enforces its independent
-selection at actual compilation; the existing live post-checks also remain.
-These checks do not exclude an independent external writer.
-
-Azd's own [1.41.0 compiler selection](https://github.com/Azure/azure-dev/blob/azure-dev-cli_1.41.0/cli/azd/pkg/tools/bicep/bicep.go)
-honors `AZD_BICEP_TOOL_PATH` for its `build-params` invocation. The publisher
-checks the official Linux release archive before extraction and the binary before
-any execution. It uses the verified absolute binary for federated login and
-rechecks it for publishing; no downloaded installer or PATH-selected Azd runs.
-Package, provision and deploy each select the reviewed tier explicitly. During provision only, Azd invokes a
-private adapter that accepts its exact parameter-file command, checks the
-actual stage and Boolean, and runs the same pinned Bicep binary against the
-same digest-verified public module snapshot. It returns only validated,
-ordinary compiler output to Azd, records the observed invocation, and is
-removed afterwards. Azd’s normal local provision validation also uses the pinned
-compiler to compute its private, transient snapshot; Azd reads and deletes that
-file as usual. Azd 1.41.0 treats an unavailable native local snapshot as
-optional and can skip that local validation; a successful provision receipt is
-not proof that it ran. This does not relax its mandatory compiled-layout check
-or Azure-side checks. Run `scripts/verify-item-layout-compiler.py --help` for the
-credential-free real-tool exercise across both template generations. Raw settings
-and generated parameters are not logged or written to an artifact; raw Key Vault inputs and Azure/GitHub credentials are
-not compiler inputs. A missing adapter invocation or changed projection is not
-evidence of success. This is not a second publisher or an independent grant.
-
-The existing TEST signing preparation checks its pinned main checkout. It does
-not execute or certify candidate code. A later candidate-only mismatch stops that
-candidate's fencing and provisioning, but cannot undo an earlier authorized
-trusted-main signing action. A completely side-effect-free hosted failure claim
-would also require independent credential-free candidate proof ahead of prepare.
-No compile evidence replaces deployed suites, approval or separate activation.
-
-Retain the complete protected predecessor and activate the exact reviewed
-pair and helpers separately. Establish current equivalent environment
-values through the separately authorized configuration process first.
-Neither the binding nor its tests authorize a layout switch or migration.
+The previous protected predecessor remains the active publisher until a
+separately reviewed compatible change. The local successor can inspect and classify offline old compiled packages
+without the marker and exact restored packages with immutable assembly metadata
+`InvoiceIdAdmissionContract=2`. The publisher and operational rollback are
+**historical predecessor only**. Before first activation, independently verify
+the actual current TEST and PROD historical native receipt and retained immutable
+PE as ABI1. A missing health marker is recorded as `historical-unmarked`, not
+classified as a general storage ABI. This controller itself can only publish
+verified ABI1 packages and must be replaced before ABI2 can ever be active; it
+refuses ABI2 even if observed and selected both report ABI2.
+The PEReader verifies the actual package and never executes it; package
+classification does not use the obsolete tier layout declaration. The
+successor keeps the historical predecessor configuration fixed (TEST `true`,
+PROD `false`), rejects obsolete selectable input, and preserves the previously
+reviewed credential-free Bicep/compiler module checks and checksum-pinned
+Azd installation before token-bearing login. Explicit stage and the exact
+compiler adapter bind the **actual** Azure compilation; compiler projections
+and all transitive name contributors refuse competing keys, and the optional
+native snapshot check retains its existing Azd failure semantics. No new
+placement option is introduced. Even contract 2 preserves this old configuration
+until a separately reviewed removal; its compiled writer ignores the flag.
+The strict, duplicate-safe health observation binds exact active writer marker
+state, source, run, attempt, and publisher. Recheck this tuple and canonical
+setting immediately after the potentially
+lengthy compilation or ready observation, before signing, fence, provision,
+reconciliation and again before deploying after lengthy custody; check
+exact new package provenance before any existing MCP fence reopening. PROD
+package ABI admission and compiled preflight precede signing-reference mutation;
+TEST's existing trusted-main prepare may still reapply its independently
+admitted TEST signing reference before the separate candidate package is built.
+The existing deployment lock plus repeated readbacks are not an atomic lock
+against independent Azure configuration/host writers. The prepared publisher
+refuses cross-ABI and same-ABI2 publication or rollback.
+A separately reviewed transition must authenticate the current exact native
+custody receipt and retained immutable PE, including distinguishing a missing
+health marker from a verified historical binary, before permitting any ABI2
+operation. An external administrative deployment is outside this protected
+predecessor-only invariant; stop and reconcile exact custody if it occurs. The separately reviewed stop/drain and cross-tier/external-writer
+operational gate remains deliberately closed; a later source change needs
+actual TEST verification before any normal restored production release. A new release storage-admission
+contract must bind the actual restored writer, package, trusted deployed
+test expectations and rollback eligibility. The previously reviewed staged compiler
+and configuration checks must not be bypassed or used to misreport the new
+placement. A staged source change or old historical TEST/PROD result does
+not authorize a cutover. A previous publisher that does not enforce the new
+reservation is not eligible for rollback after restored writes. Retain both
+historical readers and fail closed on unknown contract or drift. Exact
+publisher/test transition, independent reviews, native gates and separately
+authorized production effects remain mandatory.
 
 ## Source checkpoint versus release
 

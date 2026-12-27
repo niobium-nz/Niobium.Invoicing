@@ -312,6 +312,14 @@ publication.
 
 ## B05 invoice-item storage isolation
 
+**Historical evidence, superseded 28 December 2026 NZDT.** The owner withdrew
+new biller-scoped placement and migration. Restore original business keys
+and reject an invoice-ID conflict before business creation; retain already
+committed scoped records and old receipt/read compatibility. The historical
+PRs and counts below remain evidence of their own releases, not acceptance
+of the restored writer. [Current #164](invoice-item-isolation.md).
+
+
 The compatibility increment adds the biller-scoped line table and uses the
 parent checkpoint to route issuance edits, history, notification and HTML.
 New invoices start on the legacy layout. The candidate deployed case exercises
