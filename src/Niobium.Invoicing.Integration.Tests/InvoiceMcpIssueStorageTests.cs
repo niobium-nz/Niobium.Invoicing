@@ -33,7 +33,7 @@ public sealed partial class StorageFlowTests
             new(ClaimTypes.Role, InvoiceMcpScopePolicy.Issue),
         ], "test"));
 
-        await RunWithScopedPilot("test", async () =>
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, async () =>
         {
             JsonElement quote = await InvokeAsync("preview_invoice_issue", new
             {
@@ -189,7 +189,7 @@ public sealed partial class StorageFlowTests
             IssueInvoiceRequest fixture = await IssueFixtureAsync();
             IServiceProvider services = host!.Services;
             IssueFlow legacyIssuer = services.GetRequiredService<IssueFlow>();
-            await RunWithScopedPilot("prod", () => legacyIssuer.RunAsync(fixture, null, default));
+            await RunWithOrdinaryPlacement(InvoiceItemLayout.Legacy, () => legacyIssuer.RunAsync(fixture, null, default));
             Invoice? original = await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID);
             Assert.IsNotNull(original);
             using Barrier preparationBarrier = new(2);
@@ -199,7 +199,7 @@ public sealed partial class StorageFlowTests
             InvoiceIssueInput input = new(fixture.BilleeID, [new("Synthetic service", null, 100, 1)]);
             InvoiceIssueQuote quote = await flow.PreviewAsync(fixture.BillerID, fixture.Tenant, input, default);
             Assert.AreEqual(0, preparationCalls, "Preview must not construct an issuance flow.");
-            await RunWithScopedPilot("test", async () =>
+            await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, async () =>
             {
                 Guid firstId = Guid.NewGuid();
                 Guid secondId = Guid.NewGuid();
@@ -251,7 +251,7 @@ public sealed partial class StorageFlowTests
         InvoiceIssueInput input = new(fixture.BilleeID, [new("Synthetic service", null, 100, 1)]);
         InvoiceIssueQuote quote = await flow.PreviewAsync(fixture.BillerID, fixture.Tenant, input, default);
         Guid operation = Guid.NewGuid();
-        await RunWithScopedPilot("test", async () =>
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, async () =>
         {
             InvoiceIssueReceipt?[] results = await Task.WhenAll(AttemptAsync(), AttemptAsync());
             InvoiceIssueReceipt winner = results.OfType<InvoiceIssueReceipt>().First();
@@ -301,7 +301,7 @@ public sealed partial class StorageFlowTests
             typeof(InvoiceIssueOperation).GetProperty(nameof(InvoiceIssueOperation.ETag))!.SetValue(pending, null);
             await services.GetRequiredService<IRepository<InvoiceIssueOperation>>().CreateAsync([pending], replaceIfExist: false);
         }
-        await RunWithScopedPilot("test", async () =>
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, async () =>
         {
             InvoiceIssueReceipt issued = await RunAsync();
             Assert.IsEmpty(messages, "MCP issue itself cannot send a notification.");
@@ -375,10 +375,8 @@ public sealed partial class StorageFlowTests
             Billee = embedded,
         };
         command.InvoiceItems[0].Invoice = Invoice.ParseID(command.InvoiceID);
-        await RunWithScopedPilot("prod", async () =>
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.Legacy, async () =>
         {
-            services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Niobium.Invoicing.Options.BillingOptions>>()
-                .Value.UseBillerScopedItemsForNewInvoices = false;
             Assert.IsFalse(services.GetRequiredService<InvoiceItemStore>().UseBillerScopedItemsForNewInvoices);
             await issuer.RunAsync(legacy, null, default);
             await issuer.RunAsync(command, command.Billee, default);

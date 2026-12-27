@@ -138,7 +138,7 @@ public sealed partial class StorageFlowTests
         Assert.AreEqual(404, (await Browser(previewHandle, query: "?extra=1")).Status);
 
         long id = 0;
-        await RunWithScopedPilot("test", async () =>
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, async () =>
         {
             JsonElement receipt = await Invoke(principal, "issue_invoice", new
             {

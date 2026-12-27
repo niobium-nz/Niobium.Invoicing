@@ -37,7 +37,7 @@ public class BillingOptions
         get; set;
     }
 
-    /// <summary>Allows the TEST deployment to select biller-scoped items for new invoices.</summary>
+    /// <summary>Selects biller-scoped line storage for ordinary new invoices; false or absent uses legacy storage.</summary>
     public bool UseBillerScopedItemsForNewInvoices
     {
         get; set;

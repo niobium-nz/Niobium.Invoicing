@@ -46,8 +46,8 @@ public sealed partial class StorageFlowTests
 
         // Two billers can share numeric IDs. The ordinary query uses committed
         // owner snapshots, not a shared invoice-only storage lookup.
-        await RunWithScopedPilot("prod", () => issue.RunAsync(one, null, default));
-        await RunWithScopedPilot("test", () => issue.RunAsync(two, null, default));
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.Legacy, () => issue.RunAsync(one, null, default));
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, () => issue.RunAsync(two, null, default));
         IRepository<Invoice> invoiceRepository = provider.GetRequiredService<IRepository<Invoice>>();
         IRepository<Billee> billeeRepository = provider.GetRequiredService<IRepository<Billee>>();
         string invoiceKey = Invoice.BuildRowKey(one.InvoiceID);

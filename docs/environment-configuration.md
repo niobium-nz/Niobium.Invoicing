@@ -434,11 +434,28 @@ Update this inventory and [agent memory](../AGENTS.md) when a setting's owner, c
 
 The application provisioning adds `InvoiceDraft`, `BillerInvoiceItem` and `BillerHome` when
 composing the storage table list, including deployments with a
-`STORAGE_TABLE_NAMES` override. It sets
-`BillingOptions__UseBillerScopedItemsForNewInvoices` from the deployment
-environment. TEST pilots scoped issuance and production uses the legacy
-layout for ordinary new HTTP or queue invoices. New MCP issuance always selects
-biller-scoped storage regardless of the pilot; the separately granted MCP issue
+`STORAGE_TABLE_NAMES` override.
+
+### Ordinary new invoice line storage (#164)
+
+This source depends on the separately reviewed publisher and requires
+hosted qualification before adoption. The nonsecret GitHub environment
+variable `USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES` selects the layout for
+ordinary new HTTP and queue invoices. Preserve the current choices of
+`true` in TEST and `false` in PROD. Setting either variable requires
+separate authorization. An environment label cannot select the layout.
+
+Every compilation of `infra/main.bicepparam` compares the exact lowercase
+Boolean and selected tier with the publisher's temporary
+`infra/.reviewed-item-layout` file. A missing input, a conflicting Azd
+environment override or a different tier stops compilation. Never create
+this file by hand. Bicep projects the validated value as
+`BillingOptions__UseBillerScopedItemsForNewInvoices`. An independently
+composed host without that setting retains the legacy default. Existing
+invoices retain their committed layout on edit and retry.
+
+New MCP issuance always selects
+biller-scoped storage regardless of the ordinary setting. The separately granted MCP issue
 scope controls its availability. The deployed pilot uses the configured TEST biller
 and its existing management-group profile with a temporary billee.
 [MCP configuration](invoice-mcp.md) · [Item storage pilot](invoice-item-isolation.md#staged-rollout-and-rollback)

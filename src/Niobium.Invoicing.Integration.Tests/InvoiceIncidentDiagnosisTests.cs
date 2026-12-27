@@ -147,7 +147,7 @@ public sealed partial class StorageFlowTests
         InvoicePreparationStage stage, IncidentNextAction action)
     {
         IssueInvoiceRequest fixture = await NewRequest();
-        await RunWithScopedPilot("test", () => host!.Services.GetRequiredService<IssueFlow>().RunAsync(fixture, null, default));
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, () => host!.Services.GetRequiredService<IssueFlow>().RunAsync(fixture, null, default));
         IRepository<Invoice> repository = host!.Services.GetRequiredService<IRepository<Invoice>>();
         Invoice row = (await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID))!;
         row.SetPreparationStage(stage);
@@ -166,7 +166,7 @@ public sealed partial class StorageFlowTests
     public async Task Incident_mismatched_line_and_changed_parent_are_never_a_recovery_receipt()
     {
         IssueInvoiceRequest fixture = await NewRequest();
-        await RunWithScopedPilot("test", () => host!.Services.GetRequiredService<IssueFlow>().RunAsync(fixture, null, default));
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, () => host!.Services.GetRequiredService<IssueFlow>().RunAsync(fixture, null, default));
         Invoice parent = (await ReadMcpInvoiceAsync(fixture.BillerID, fixture.InvoiceID))!;
         string partition = BillerInvoiceItem.BuildPartitionKey(fixture.BillerID, fixture.InvoiceID);
         TableClient table = tableService!.GetTableClient(prefix + nameof(BillerInvoiceItem));
@@ -194,7 +194,7 @@ public sealed partial class StorageFlowTests
     public async Task Incident_queue_acceptance_and_duplicate_provider_receipt_never_mean_duplicate_send()
     {
         IssueInvoiceRequest fixture = await NewRequest();
-        await RunWithScopedPilot("test", () => host!.Services.GetRequiredService<IssueFlow>().RunAsync(fixture, null, default));
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, () => host!.Services.GetRequiredService<IssueFlow>().RunAsync(fixture, null, default));
         // Existing test host has a strictly in-memory broker, never real Service Bus or mail.
         await host!.Services.GetRequiredService<EmailFlow>().RunAsync(fixture.BillerID, fixture.InvoiceID, default);
         Assert.HasCount(1, messages);
@@ -225,7 +225,7 @@ public sealed partial class StorageFlowTests
     public async Task Incident_known_submission_failure_belongs_to_notification_owner_not_a_blind_resend()
     {
         IssueInvoiceRequest fixture = await NewRequest();
-        await RunWithScopedPilot("test", () => host!.Services.GetRequiredService<IssueFlow>().RunAsync(fixture, null, default));
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, () => host!.Services.GetRequiredService<IssueFlow>().RunAsync(fixture, null, default));
         var domains = host!.Services.GetRequiredService<IDomainRepository<InvoiceDomain, Invoice>>();
         InvoiceDomain owner = await domains.GetAsync(Invoice.BuildPartitionKey(fixture.BillerID), Invoice.BuildRowKey(fixture.InvoiceID), forceLoad: true);
         await owner.FreezeAsync(fixture.InvoiceItems.ToArray(), "synthetic-integration-salt", default);

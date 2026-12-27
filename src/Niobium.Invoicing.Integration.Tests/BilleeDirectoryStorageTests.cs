@@ -305,7 +305,7 @@ public sealed partial class StorageFlowTests
             await Assert.ThrowsExactlyAsync<ApplicationException>(() => previewFlow.RunAsync(fixture.BillerID, fixture.Tenant,
                 id, [new(100, 1)], null, default));
             await Assert.ThrowsExactlyAsync<ApplicationException>(() => reviewFlow.PreviewAsync(fixture.BillerID, fixture.Tenant, issueInput, default));
-            await RunWithScopedPilot("test", async () => await Assert.ThrowsExactlyAsync<ApplicationException>(
+            await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, async () => await Assert.ThrowsExactlyAsync<ApplicationException>(
                 () => reviewFlow.IssueAsync(fixture.BillerID, fixture.Tenant, fixture.BillerID, Guid.NewGuid(), issueInput,
                     reviewed.DueBy, reviewed.ReviewRevision, default)));
 

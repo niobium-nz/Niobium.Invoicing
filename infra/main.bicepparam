@@ -16,3 +16,11 @@ param customDomainName = readEnvironmentVariable('CUSTOM_DOMAIN_NAME', '')
 param serviceBusQueueNames = readEnvironmentVariable('SERVICE_BUS_QUEUE_NAMES', 'issueinvoicecommand')
 param storageTableNames = readEnvironmentVariable('STORAGE_TABLE_NAMES', 'Invoice,InvoiceItem,Billee,Billable,InvoiceRevision,InvoiceRevisionPart,InvoicePayment,InvoicePaymentPosting,InvoicePaymentIndex,InvoiceNotificationDelivery')
 param isInteractiveDeployer = bool(readEnvironmentVariable('IS_INTERACTIVE_DEPLOYER', 'true'))
+
+// A selected Azd environment can shadow process values. Each compilation must
+// agree with the publisher's independent, one-use selection, including false.
+var selectedLayout = readEnvironmentVariable('USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES')
+var reviewedLayout = loadTextContent('./.reviewed-item-layout')
+param useBillerScopedItemsForNewInvoices = (reviewedLayout == '${targetEnvironment}:${selectedLayout}' && (selectedLayout == 'true' || selectedLayout == 'false'))
+  ? selectedLayout == 'true'
+  : fail('Ordinary invoice item placement differs from the reviewed selection.')

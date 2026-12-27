@@ -69,17 +69,26 @@ public sealed partial class StorageFlowTests
             await tableService.CreateTableAsync(prefix + table);
         }
 
+        host = CreateStorageHost(new LocalFactory(
+            new PrefixedTableService(uri, new TableSharedKeyCredential("devstoreaccount1", EmulatorKey), options)),
+            "Production", null);
+    }
+
+    private static IHost CreateStorageHost(IAzureTableClientFactory tables, string? environment, bool? scoped)
+    {
         HostApplicationBuilder builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["BillingOptions:InvoiceTokenSecretSalt"] = "synthetic-integration-test-secret",
             ["BillingOptions:GetInvoiceEndpoint"] = "https://invoice.example.invalid",
-            ["AZURE_FUNCTIONS_ENVIRONMENT"] = "Production",
             ["SERVICE_NAME"] = "Niobium.Invoicing.Integration.Tests"
         });
+        if (environment != null)
+            builder.Configuration["AZURE_FUNCTIONS_ENVIRONMENT"] = environment;
+        if (scoped.HasValue)
+            builder.Configuration["BillingOptions:UseBillerScopedItemsForNewInvoices"] = scoped.Value ? "true" : "false";
         builder.AddInvoicing();
-        builder.Services.Replace(ServiceDescriptor.Singleton<IAzureTableClientFactory>(new LocalFactory(
-            new PrefixedTableService(uri, new TableSharedKeyCredential("devstoreaccount1", EmulatorKey), options))));
+        builder.Services.Replace(ServiceDescriptor.Singleton(tables));
         Mock<IProfileService<Biller>> profile = new(MockBehavior.Strict);
         profile.Setup(p => p.RetrieveAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Guid tenant, Guid biller, bool _, CancellationToken cancellation) =>
@@ -93,7 +102,7 @@ public sealed partial class StorageFlowTests
             .Callback<IEnumerable<MessagingEntry<NotifyCommand>>, CancellationToken>((entries, token) => { token.ThrowIfCancellationRequested(); messages.AddRange(entries); })
             .Returns(Task.CompletedTask);
         builder.Services.Replace(ServiceDescriptor.Singleton(broker.Object));
-        host = builder.Build();
+        return builder.Build();
     }
 
     [ClassCleanup]
@@ -212,7 +221,7 @@ public sealed partial class StorageFlowTests
         {
             IssueFlow issue = host!.Services.GetRequiredService<IssueFlow>();
             if (scopedItems)
-                await RunWithScopedPilot("test", () => issue.RunAsync(request, null, CancellationToken.None));
+                await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, () => issue.RunAsync(request, null, CancellationToken.None));
             else
                 await issue.RunAsync(request, null, CancellationToken.None);
             TableClient invoices = tableService!.GetTableClient(prefix + nameof(Invoice));

@@ -44,9 +44,9 @@ public sealed partial class StorageFlowTests
         second.InvoiceItems[0].Quantity = 8;
 
         IssueFlow issuing = host!.Services.GetRequiredService<IssueFlow>();
-        await RunWithScopedPilot("prod", () => issuing.RunAsync(legacy, null, default));
-        await RunWithScopedPilot("test", () => issuing.RunAsync(first, null, default));
-        await RunWithScopedPilot("test", () => issuing.RunAsync(second, null, default));
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.Legacy, () => issuing.RunAsync(legacy, null, default));
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, () => issuing.RunAsync(first, null, default));
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, () => issuing.RunAsync(second, null, default));
 
         TableClient parents = tableService!.GetTableClient(prefix + nameof(Invoice));
         TableClient items = tableService!.GetTableClient(prefix + nameof(BillerInvoiceItem));
@@ -122,7 +122,7 @@ public sealed partial class StorageFlowTests
         IssueInvoiceRequest empty = await NewRequest();
         empty.InvoiceItems = [];
         IssueFlow issuing = host!.Services.GetRequiredService<IssueFlow>();
-        await RunWithScopedPilot("test", () => issuing.RunAsync(empty, null, default));
+        await RunWithOrdinaryPlacement(InvoiceItemLayout.BillerScoped, () => issuing.RunAsync(empty, null, default));
 
         var repo = host.Services.GetRequiredService<IRepository<Invoice>>();
         string owner = Invoice.BuildPartitionKey(empty.BillerID);

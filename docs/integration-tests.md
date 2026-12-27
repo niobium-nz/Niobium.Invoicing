@@ -94,6 +94,16 @@ for later suite counts and the scope of the deployed checks.
 
 ## Biller-scoped item layout
 
+[Ordinary placement tests](../src/Niobium.Invoicing.Integration.Tests/OrdinaryInvoicePlacementTests.cs)
+build independent hosts over the same disposable Tables. They cross the explicit
+Boolean with `test`, `prod`, `Development` and an absent Functions label, and
+cover an omitted setting. The real HTTP handler and queue consumer use synthetic
+principals and messages. The tests inspect both physical tables, committed
+layout, totals, and notification suppression. An edit and a queue replay use
+the opposite configured default. Replay must preserve both stored versions.
+These cases exercise handlers directly. They do not contact a deployed
+Function, Service Bus or a real Profile authority.
+
 Local Table storage cases exercise equal invoice and line IDs under two billers,
 including the full `long` range. They verify persistence, edits, committed
 history, notification replay and both HTML readers. A pinned prior writer must

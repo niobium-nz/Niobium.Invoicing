@@ -55,14 +55,12 @@ namespace Niobium.Invoicing.Server
             builder.AddMessaging();
             builder.AddDatabase();
             builder.AddDatabaseResourceTokenSupport();
-            // Preserve current rollout: ordinary scoped placement is an explicitly enabled TEST
-            // pilot only. Reviewed operations always choose scoped placement in Core.
+            // The configured ordinary-write layout is independent of the host environment.
+            // Reviewed operations select scoped placement in Core.
             builder.Services.TryAddSingleton(provider =>
             {
                 IOptions<BillingOptions> billing = provider.GetRequiredService<IOptions<BillingOptions>>();
-                IConfiguration configuration = provider.GetRequiredService<IConfiguration>();
-                return new InvoiceItemPlacementPolicy(() => billing.Value.UseBillerScopedItemsForNewInvoices
-                    && String.Equals(configuration["AZURE_FUNCTIONS_ENVIRONMENT"], "test", StringComparison.OrdinalIgnoreCase));
+                return new InvoiceItemPlacementPolicy(() => billing.Value.UseBillerScopedItemsForNewInvoices);
             });
             builder.AddCore();
             builder.Services.AddInvoiceMcp();
