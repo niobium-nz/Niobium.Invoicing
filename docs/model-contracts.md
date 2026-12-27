@@ -45,5 +45,4 @@ a separate compatibility rollout for existing public contracts.
 
 Before renaming it, trace profile JSON, `IProfile` consumers, published Contracts,
 tests and clients. Preserve stored reverse-time keys, existing invoice-link
-tokens, monetary values and wire identities. Keep the original research plan
-unchanged. The framework guide inventories other legacy APIs.
+tokens, monetary values and wire identities. Keep the original research plan unchanged as historical evidence; the 28 December owner clarification supersedes its item-key migration proposal. No model or runtime change is implied by this verifier preparation. The framework guide inventories other legacy APIs.

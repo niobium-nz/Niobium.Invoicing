@@ -163,9 +163,11 @@ draft is subsequently prepared.
 `lifecycle-biller-lines-v1` selects the biller-scoped item table for an invoice
 with committed history. It shares the bounded lifecycle JSON representation
 and preserves the history reference. Subsequent lifecycle writes retain the
-stored checkpoint. The first preparation selects the layout once. Reviewed
-MCP issuance always uses scoped lines, including in production. The TEST
-pilot flag controls ordinary HTTP and queue creation only.
+stored checkpoint. The former TEST pilot and MCP reviewed issue initialized
+some new invoices in that layout. Under the 28 December 2026 decision, the
+planned restored writer initializes new invoices with the original item key.
+The historical scoped checkpoint is retained for already committed documents,
+never automatically downgraded or selected for another new document.
 [Item storage compatibility](invoice-item-isolation.md#compatible-key-and-access)
 
 The old framework adapter uses Replace. An old model can therefore erase a newly

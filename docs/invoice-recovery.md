@@ -3,13 +3,12 @@
 <a id="rule-replay"></a>
 
 <!-- rule:replay -->
-Q11/Q21 require conditional preparation, verified line read-back and freeze before enqueue. A scoped item conflict (409 or 412) keeps preparation claimed. Preserve the saved snapshots, endpoint and link. An eligible exact retry may republish the same `invoiceID@biller` and frozen payload. Notification owns downstream deduplication. Never force-save, thaw after an uncertain send or take over a preparation whose writer may still complete.
+Q11/Q21 require conditional preparation, verified line read-back and freeze before enqueue. A historical scoped item conflict (409 or 412) keeps an existing preparation claimed. Under the 28 December original-key decision, conflicting fresh IDs are rejected before creating invoice, history or items. Preserve the saved snapshots, endpoint and link. An eligible exact retry may republish the same `invoiceID@biller` and frozen payload. Notification owns downstream deduplication. Never force-save, thaw after an uncertain send or take over a preparation whose writer may still complete.
 <!-- /rule -->
 
 [Invoice lifecycle](invoice-lifecycle.md) describes cancellation, payment history
 and compatibility. Invoice, line and queue writes remain separate operations.
-Only the [legacy layout](invoice-item-isolation.md) shares a line partition
-when two billers use the same invoice ID.
+The [original layout and restored admission](invoice-item-isolation.md#rule-placement) retain the existing item key. Historical same-ID line evidence can be ambiguous; preserve it, refuse conflicting new creation, and never infer ownership from a single row or fall back across layouts.
 
 ## Preparation and freeze
 
@@ -61,9 +60,14 @@ single repository instance, including a newly built parent before persistence.
 Sharing that instance between simultaneous preparations could make a competing
 operation see an uncommitted parent while its authoritative Table read still finds
 nothing. Isolating each preparation keeps the existing conditional-write and
-operation-ownership checks intact; distinct contenders at the same invoice ID
-resolve the collision through the persisted parent and an allocated slot retry.
-Completed exact retries return their existing receipt without preparing again.
+operation-ownership checks intact. Under the restored layout, all new
+creations contend on one durable invoice-ID admission reservation before
+header/history/items. A definitive pre-write MCP admission conflict with no
+matching parent may advance to a different bounded slot. A malformed claim,
+uncertain write or matching incomplete parent never authorizes reallocation.
+Completed exact retries return the existing receipt without preparing again,
+including historical scoped documents. No reservation is automatically
+released or a historical committed layout changed. [Original-layout recovery](invoice-item-isolation.md).
 
 ## Failure handling
 

@@ -41,7 +41,7 @@ Evidence: [Invoice](../src/Niobium.Invoicing.Contracts/Invoice.cs), [InvoiceItem
 | Type / default table | Partition key | Row key | Access patterns |
 | --- | --- | --- | --- |
 | Invoice | `Invoice.BuildPartitionKey(biller)`: standard GUID string | `Created` mapped to reverse Unix milliseconds, padded to at least 12 characters; `BuildRowKey(id)` | Retrieve one biller+invoice; direct biller-partition query |
-| InvoiceItem (legacy) | Reverse invoice timestamp without biller or group | Decimal `ID` | Query only when the invoice selects legacy storage |
+| InvoiceItem (original, called legacy by the current software) | Reverse invoice timestamp without biller or group | Decimal `ID` | Query only when the invoice selects original storage |
 | [BillerInvoiceItem](../src/Niobium.Invoicing.Core/Items/BillerInvoiceItem.cs) | `InvoiceIdentity` combines the biller GUID, underscore and invoice row key | Decimal `ID` | Read or replace the selected biller-scoped partition |
 | Billee | `Biller.ToKey()` | `ID.ToKey()` | Retrieve billee within biller; direct personalized CRUD |
 | Billable | No key attributes or PartitionKey property declared | No key attribute or RowKey property declared | Direct resource entitlement exists; no app catalog flow or complete mapped schema established |
@@ -50,10 +50,7 @@ Evidence: [Invoice](../src/Niobium.Invoicing.Contracts/Invoice.cs), [InvoiceItem
 
 Default keys use hyphenated GUID strings. Framework legacy GUID formatting can differ, but this app does not enable it. Reverse invoice IDs use `anchorUnixMilliseconds - createdUnixMilliseconds`, with anchor **2100-01-01 UTC** in the matched default; a framework legacy option uses 2050. The app does not enable that option. `Invoice.ParseID` encodes/decodes; `GetFullID` is `invoiceID@biller`. Owner shorthand “timestamp ID” must not be substituted for this wire encoding. `InvoiceItem.BuildNew` uses ordinary Unix milliseconds for the line ID; its public `BuildRowKey` takes `int` even though ID is `long`.
 
-Q02 allows the same invoice ID under different billers. On legacy rows this
-can produce a shared line partition even though each biller belongs to exactly
-one group. Read the [placement and rollout rules](invoice-item-isolation.md)
-before changing storage or grants. Validation rejects mismatched line parents.
+Q02 establishes that global invoice-ID uniqueness is not guaranteed. Exactly one group per biller (Q12) does not add biller identity to item keys. Q16 originally accepted this risk. The 28 December 2026 owner clarification requires original keys and atomic rejection of a conflicting new invoice before invoice/history/item writes, not a new line layout. See [original-key restoration](invoice-item-isolation.md); prior scoped checkpoints remain historical compatibility. Do not invent relational foreign keys or transactions. Item inputs are not rewritten to the request invoice key by `UpsertFlow`. Validation rejects mismatched line parents.
 
 Mapping uses public properties, with `EntityKey` renaming the partition/row/timestamp/ETag properties. Keys are strings in storage; non-key scalar properties retain Azure-supported scalar types (such as GUID, integer, string and DateTimeOffset). Null properties are not stored as ordinary null-valued table columns. Timestamp is service metadata and is skipped on writes. ETag is separate SDK metadata. Ordinary JSON ignores table-key attributes: it uses model property names rather than renaming `Biller` to `partitionKey`.
 

@@ -52,6 +52,7 @@ public sealed partial class DeployedInvoiceTests
         // One initial sign-in + normal exchange + three page sign-ins exhaust that budget exactly.
         RegistrationFixture account = await RegistrationFixture.StartAsync(FirstApplication);
         string assertion = await account.AssertionAsync();
+        await RequireRetainedTestReleaseAsync();
         using HttpRequestMessage register = new(HttpMethod.Post, "/biller/registration")
         {
             Content = JsonContent.Create(new
@@ -80,16 +81,21 @@ public sealed partial class DeployedInvoiceTests
         TableClient roles = tables.GetTableClient("Role");
         // A fresh TEST environment can legitimately have no shared Role table.
         // Only provision the empty table; never seed a real grant or remove it.
+        await RequireRetainedTestReleaseAsync();
         await roles.CreateIfNotExistsAsync();
         string partition = account.Application.ToString("D"), row = owner.ToString("D");
         Assert.IsFalse((await roles.GetEntityIfExistsAsync<TableEntity>(partition, row)).HasValue);
-        bool attempted = false;
+        bool attempted = false, terminalCreate = false;
         try
         {
+            await RequireRetainedTestReleaseAsync();
             attempted = true;
+            RememberRawCleanup(roles.Name,partition,row,"synthetic-role",false);
             await roles.AddEntityAsync(new TableEntity(partition, row) { ["Roles"] = role });
+            terminalCreate = true;
             TableEntity added = (await roles.GetEntityAsync<TableEntity>(partition, row)).Value;
             Assert.IsTrue(added.GetString("Roles") == role && added.ETag != ETag.All);
+            RememberRawCleanup(roles.Name,partition,row,"synthetic-role",true);
             string operatorToken = await PageSignIn(HttpStatusCode.OK)
                 ?? throw new InvalidOperationException("The authorized synthetic operator must receive its shared access token.");
             using HttpResponseMessage authenticated = await Access(operatorToken);
@@ -124,9 +130,14 @@ public sealed partial class DeployedInvoiceTests
                     TableEntity owned = observed.Value!;
                     Assert.IsTrue(owned.GetString("Roles") == role && owned.ETag != ETag.All,
                         "Unrecognized synthetic role row retained rather than deleting another grant.");
+                    RememberRawCleanup(roles.Name,partition,row,"synthetic-role",true);
+                    await RequireRetainedTestReleaseAsync();
                     await roles.DeleteEntityAsync(partition, row, owned.ETag);
                     Assert.IsFalse((await roles.GetEntityIfExistsAsync<TableEntity>(partition, row)).HasValue);
+                    ForgetRawCleanup(roles.Name,partition,row,"synthetic-role");
                 }
+                else
+                    DischargeAbsentSyntheticAttempt(terminalCreate,()=>ForgetRawCleanup(roles.Name,partition,row,"synthetic-role"));
             }
         }
         Assert.IsNull(await PageSignIn(HttpStatusCode.Forbidden), "A fresh exchange after the synthetic role removal must deny operator access.");
@@ -164,6 +175,7 @@ public sealed partial class DeployedInvoiceTests
             request.Headers.Add("Sec-Fetch-Site", "same-origin");
             if (token != null)
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            await RequireRetainedTestReleaseAsync();
             return await browser.SendAsync(request);
         }
         async Task<HttpResponseMessage> Access(string bearer)

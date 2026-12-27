@@ -19,6 +19,21 @@ public sealed class InvoicePaymentFixtureTests
     }
 
     [TestMethod]
+    [DataRow(1,false)]
+    [DataRow(2,true)]
+    public async Task Hosted_release_guard_stops_payment_cleanup_at_the_exact_mutation_boundary(int driftCheck,bool parentExpected)
+    {
+        PaymentFixtureRows rows=new();
+        Mock<TableClient> receipts=Table(rows.Receipt), postings=Table(rows.Posting), indexes=Table(rows.Index);
+        int checks=0;bool parentDeleted=false;
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(()=>InvoicePaymentFixture.RemoveAsync(receipts.Object,postings.Object,indexes.Object,
+            rows.Owned,rows.Biller,rows.Invoice,rows.Billee,()=> {parentDeleted=true;return Task.CompletedTask;},
+            verifyRelease:()=>++checks==driftCheck ? Task.FromException(new InvalidOperationException("synthetic drift")) : Task.CompletedTask));
+        Assert.AreEqual(parentExpected,parentDeleted);
+        foreach (Mock<TableClient> table in new[]{receipts,postings,indexes})VerifyNoDeletes(table);
+    }
+
+    [TestMethod]
     public async Task Cleanup_validates_all_owned_records_before_conditionally_deleting_parent_then_children()
     {
         PaymentFixtureRows rows = new();

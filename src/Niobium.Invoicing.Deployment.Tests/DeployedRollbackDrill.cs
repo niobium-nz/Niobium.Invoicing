@@ -7,6 +7,7 @@ public sealed partial class DeployedInvoiceTests
 {
     private static async Task ApplyReviewedRollbackAsync()
     {
+        await RequireRetainedTestReleaseAsync();
         string root = Required("GITHUB_WORKSPACE");
         string temporary = Required("RUNNER_TEMP");
         string target = Required("TEST_ROLLBACK_TARGET_SOURCE");
@@ -60,6 +61,23 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual(target, evidence.GetProperty("target").GetString());
         Assert.IsTrue(evidence.GetProperty("verifiedHealth").GetBoolean());
         Assert.IsTrue(evidence.GetProperty("status").GetString() is "package_deployed" or "already_running");
+        // This deliberately selected historical rollback differs from ordinary
+        // release drift. Rebind class cleanup only after the reviewed native
+        // custody helper returned verified health and the complete target tuple
+        // agrees with the exact preselected original native receipt.
+        using JsonDocument selection = JsonDocument.Parse(Required("ROLLBACK_SELECTION"));
+        Assert.AreEqual("test", selection.RootElement.GetProperty("tier").GetString());
+        Assert.AreEqual("rollback", selection.RootElement.GetProperty("action").GetString());
+        JsonElement selected = selection.RootElement.GetProperty("target");
+        using JsonDocument? health = await ReadReleaseHealthAsync();
+        Assert.IsNotNull(health);
+        TestReleaseIdentity observed = ReadTestRelease(health.RootElement);
+        Assert.IsTrue(!observed.Restored && !restoredAdmission && observed.Commit == target &&
+            observed.Commit == selected.GetProperty("source").GetString() && observed.Publisher == selected.GetProperty("publisher").GetString() &&
+            observed.Run == selected.GetProperty("run").GetInt64().ToString(System.Globalization.CultureInfo.InvariantCulture) &&
+            observed.Attempt == selected.GetProperty("attempt").GetInt64().ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "The selected historical rollback package does not match its complete immutable target provenance.");
+        verifiedTestRelease = observed;
     }
 }
 

@@ -76,11 +76,14 @@ The owner approved the production opt-in after TEST synthetic acceptance
 ([#111](https://github.com/niobium-nz/Niobium.Invoicing/issues/111),
 [#112](https://github.com/niobium-nz/Niobium.Invoicing/issues/112),
 [#113](https://github.com/niobium-nz/Niobium.Invoicing/issues/113)).
-Directory/billee permissions can be enabled independently. New MCP
-issuances always use scoped lines ([#120](https://github.com/niobium-nz/Niobium.Invoicing/issues/120));
-ordinary HTTP/queue issuance keeps the existing layout policy. Enable the
-issue scope after the matching backend and local Portal scoped-reader repair
-are verified. Existing production rows are not migrated. Use only the
+Directory/billee permissions can be enabled independently. Historical MCP
+issuance used scoped lines ([#120](https://github.com/niobium-nz/Niobium.Invoicing/issues/120)).
+The 28 December owner clarification supersedes that new-write layout, not
+the scope authorization: the restored writer places new MCP, HTTP and queue
+lines in the original invoice-ID partition and refuses conflicting creation.
+Preserve compatible historical scoped readers and receipts. Existing
+production rows are not automatically migrated; deployment and writer-fence
+acceptance are separate. [Current storage decision](invoice-item-isolation.md). Use only the
 existing registered PROD client, separate from TEST, and retain the ordinary
 read-only production checks. No notifications, payment or cancellation scopes
 are included. See [production deployment](delivery-and-operations.md#production-mcp-oauth).

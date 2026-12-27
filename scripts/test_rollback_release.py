@@ -17,7 +17,7 @@ from zipfile import ZipFile
 import unittest
 
 import release_custody as custody
-from test_release_custody import env, make_archive
+from test_release_custody import env, make_archive, immutable_metadata
 
 # The protected helper is exercised while inert during preparation, then
 # the exact activated bytes are exercised under the normal active path.
@@ -68,8 +68,22 @@ def fixture(root,action="check",other=None):
 
 class RollbackContractTests(unittest.TestCase):
     def setUp(self):
-        provision=patch.object(custody,"read_worker_metadata",return_value=("a"*40,"b"*40,"123","2"))
+        provision=patch.object(custody,"read_worker_metadata",return_value=immutable_metadata(custody,"a"*40,"b"*40,"123","2"))
         provision.start(); self.addCleanup(provision.stop)
+
+    def test_restored_manifest_refuses_any_operational_rollback_even_same_contract(self):
+        if not hasattr(custody,"RESTORED_STORAGE_CONTRACT"):
+            self.fail("The restored custody verifier must be tested against its staged successor.")
+        with TemporaryDirectory() as root:
+            current,target,*_=fixture(root)
+            current=replace(current,storageContract=2,itemLayout="legacy-write")
+            target=replace(target,storageContract=2,itemLayout="legacy-write")
+            class OldDelivery:
+                verify_release_item_layout=Mock()
+            with patch.object(module,"delivery",OldDelivery()),patch.object(module,"require_observed_release"), \
+                 patch.object(custody,"application_compatible",return_value=True),patch.object(custody,"compatible",return_value=True):
+                with self.assertRaisesRegex(custody.CustodyError,"historical predecessor only"):
+                    module.compatible_configuration({},current,target)
 
     def test_receipt_is_bound_to_exact_GitHub_archive_and_selected_release(self):
         with TemporaryDirectory() as root:
@@ -325,15 +339,16 @@ class RollbackAzdBoundaryTests(unittest.TestCase):
                 values=self.fixture()
                 del values[name]
                 with self.assertRaisesRegex(custody.CustodyError,"^reviewed hosted AZD OIDC request context is unavailable$"):
-                    module.deploy_exact(values,"test",Path("fictional.zip"),Mock(),Mock())
+                    module.deploy_exact(values,"test",Path("fictional.zip"),Mock(storageContract=1),Mock(storageContract=1),{})
                 run.assert_not_called()
 
     def test_exact_commands_and_raw_output_suppression(self):
         values=self.fixture()
         path=Path("fictional.zip")
-        manifest,predecessor=Mock(),Mock()
-        with patch.object(module.subprocess,"run") as run,patch.object(module,"await_restored_release") as health:
-            module.deploy_exact(values,"test",path,manifest,predecessor)
+        manifest,predecessor=Mock(storageContract=1),Mock(storageContract=1)
+        with patch.object(module.subprocess,"run") as run,patch.object(module,"await_restored_release") as health, \
+             patch.object(module,"require_observed_release"),patch.object(module,"compatible_configuration",return_value={}):
+            module.deploy_exact(values,"test",path,manifest,predecessor,{})
         self.assertEqual(3,len(run.call_args_list))
         self.assertEqual([
             ["azd","env","new","test","--subscription",values["AZURE_SUBSCRIPTION_ID"],"--location","westus2","--no-prompt"],
@@ -351,29 +366,52 @@ class RollbackAzdBoundaryTests(unittest.TestCase):
             with self.subTest(step=step):
                 error=subprocess.CalledProcessError(7,["fictional-command"],output="private fixture",stderr="private fixture")
                 with patch.object(module.subprocess,"run",side_effect=[None]*index+[error]) as run, \
-                     patch.object(module,"await_restored_release") as health:
+                     patch.object(module,"await_restored_release") as health,patch.object(module,"require_observed_release"), \
+                     patch.object(module,"compatible_configuration",return_value={}):
                     with self.assertRaises(custody.CustodyError) as rejected:
-                        module.deploy_exact(values,"test",Path("fictional.zip"),Mock(),Mock())
+                        module.deploy_exact(values,"test",Path("fictional.zip"),Mock(storageContract=1),Mock(storageContract=1),{})
                     self.assertEqual(f"rollback AZD {step} failed (exit 7)",str(rejected.exception))
                     self.assertEqual(index+1,run.call_count)
                     health.assert_not_called()
         with patch.object(module.subprocess,"run",side_effect=OSError("private fixture")), \
-             patch.object(module,"await_restored_release") as health:
+             patch.object(module,"await_restored_release") as health,patch.object(module,"require_observed_release"), \
+             patch.object(module,"compatible_configuration",return_value={}):
             with self.assertRaisesRegex(custody.CustodyError,"^rollback AZD environment creation could not start$"):
-                module.deploy_exact(values,"test",Path("fictional.zip"),Mock(),Mock())
+                module.deploy_exact(values,"test",Path("fictional.zip"),Mock(storageContract=1),Mock(storageContract=1),{})
             health.assert_not_called()
 
     def test_post_deployment_identity_failure_is_distinct_not_success(self):
-        with patch.object(module.subprocess,"run"),patch.object(module,"await_restored_release",side_effect=SystemExit("private fixture")):
+        with patch.object(module.subprocess,"run"),patch.object(module,"await_restored_release",side_effect=SystemExit("private fixture")), \
+             patch.object(module,"require_observed_release"),patch.object(module,"compatible_configuration",return_value={}):
             with self.assertRaisesRegex(custody.CustodyError,"^rollback deployed package identity could not be verified$"):
-                module.deploy_exact(self.fixture(),"test",Path("fictional.zip"),Mock(),Mock())
+                module.deploy_exact(self.fixture(),"test",Path("fictional.zip"),Mock(storageContract=1),Mock(storageContract=1),{})
+
+
+    def test_historical_guard_refuses_restored_pair_and_last_minute_drift_before_deployment(self):
+        values=self.fixture(); path=Path("fictional.zip")
+        with patch.object(module.subprocess,"run") as run,patch.object(module,"require_observed_release") as observed:
+            with self.assertRaisesRegex(custody.CustodyError,"historical predecessor only"):
+                module.deploy_exact(values,"test",path,Mock(storageContract=2),Mock(storageContract=2),{})
+            run.assert_not_called();observed.assert_not_called()
+        manifest,predecessor=Mock(storageContract=1),Mock(storageContract=1)
+        with patch.object(module.subprocess,"run") as run,patch.object(module,"require_observed_release"), \
+             patch.object(module,"compatible_configuration",return_value={"changed":"fixture"}):
+            with self.assertRaisesRegex(custody.CustodyError,"changed before rollback deployment"):
+                module.deploy_exact(values,"test",path,manifest,predecessor,{})
+            self.assertEqual(2,run.call_count)
+            self.assertTrue(all(call.args[0][1]=="env" for call in run.call_args_list))
+        with patch.object(module.subprocess,"run") as run,patch.object(module,"compatible_configuration",return_value={}), \
+             patch.object(module,"require_observed_release",side_effect=[None,custody.CustodyError("running package verification failed (contract_mismatch)")]):
+            with self.assertRaisesRegex(custody.CustodyError,"contract_mismatch"):
+                module.deploy_exact(values,"test",path,manifest,predecessor,{})
+            self.assertEqual(2,run.call_count)
 
 
 class RestoredReadinessTests(unittest.TestCase):
     # Every sample is fictional. No client, Azure, subprocess or deployment.
     def setUp(self):
-        self.target=Mock(source="a"*40,publisher="b"*40,run=123,attempt=2,wire=2,privatePersistence=1)
-        self.predecessor=Mock(source="c"*40,publisher="d"*40,run=122,attempt=1,wire=2,privatePersistence=1)
+        self.target=Mock(source="a"*40,publisher="b"*40,run=123,attempt=2,wire=2,privatePersistence=1,storageContract=1)
+        self.predecessor=Mock(source="c"*40,publisher="d"*40,run=122,attempt=1,wire=2,privatePersistence=1,storageContract=1)
 
     @staticmethod
     def ready(manifest,**updates):
@@ -434,6 +472,33 @@ class RestoredReadinessTests(unittest.TestCase):
                         module.await_restored_release("test",self.target,self.predecessor)
                 observe.assert_called_once_with("test","/health",timeout=10)
                 clock.sleep.assert_not_called()
+
+    def test_case_alias_of_critical_health_key_is_never_historical_ready(self):
+        for manifest in (self.target,self.predecessor):
+            for field,value in (("InvoiceIdAdmissionContract","2"),("INVOICEIDADMISSIONCONTRACT",None),("ReleasePublisher",manifest.publisher),("BilleeWireVersion",2)):
+                sample=self.ready(manifest,**{field:value})
+                self.assertIs(module.classify_release_health(200,sample.body,self.target,self.predecessor),module.ReleaseObservation.CONTRACT_MISMATCH)
+                clock,_=self.fake_clock()
+                with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",return_value=sample):
+                    with self.assertRaisesRegex(custody.CustodyError,"contract_mismatch"):
+                        module.await_restored_release("test",self.target,self.predecessor)
+
+    def test_any_present_writer_marker_refuses_historical_exact_current_and_postdeploy(self):
+        for manifest in (self.target,self.predecessor):
+            for marker in (None,"2","1","unknown",2,1,False,[]):
+                with self.subTest(marker=marker,source=manifest.source):
+                    sample=self.ready(manifest,invoiceIdAdmissionContract=marker)
+                    self.assertIs(module.classify_release_health(200,sample.body,self.target,self.predecessor),module.ReleaseObservation.CONTRACT_MISMATCH)
+                    clock,_=self.fake_clock()
+                    with patch.object(module,"time",clock),patch.object(module.delivery,"strict_public_response",return_value=sample) as observe:
+                        with self.assertRaisesRegex(custody.CustodyError,"contract_mismatch"):
+                            module.await_restored_release("test",self.target,self.predecessor)
+                        observe.assert_called_once();clock.sleep.assert_not_called()
+        self.target.storageContract=2
+        with patch.object(module.delivery,"strict_public_response") as observe:
+            with self.assertRaisesRegex(custody.CustodyError,"historical predecessor only"):
+                module.observe_release("test",self.target,self.predecessor)
+            observe.assert_not_called()
 
     def test_timeout_stops_even_if_never_ready_and_reports_fixed_category(self):
         clock,elapsed=self.fake_clock()
@@ -530,7 +595,7 @@ class PublicTransportObservationTests(unittest.TestCase):
                 self.assertEqual(self.delivery.PublicObservation(self.delivery.PublicResponseKind.INVALID),observed)
         opener,_=self.response(b'null')
         with patch.object(self.delivery.request,"build_opener",return_value=opener):
-            selected=Mock(source="a"*40,publisher="b"*40,run=1,attempt=1,wire=2,privatePersistence=1)
+            selected=Mock(source="a"*40,publisher="b"*40,run=1,attempt=1,wire=2,privatePersistence=1,storageContract=1)
             self.assertIs(module.ReleaseObservation.INVALID,module.observe_release("test",selected))
 
     def test_only_classified_transient_transport_is_unavailable(self):

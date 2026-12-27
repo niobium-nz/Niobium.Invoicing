@@ -124,6 +124,15 @@ def classify_release_health(status,health,target,predecessor=None):
         # The current DeploymentInfo endpoint has exactly one valid 200
         # representation (ready); a different 200 body is not authoritative.
         return ReleaseObservation.INVALID
+    # This operational classifier is deliberately historical predecessor only,
+    # including when the active delivery helper predates the staged verifier.
+    # Any present marker is unknown/held for this path, never readiness.
+    canonical={"status","commit","releaseRun","releaseAttempt","releasePublisher","billeeWireVersion","privatePersistenceVersion","mcpOAuthChallengeVersion","invoiceIdAdmissionContract"}
+    if any(key not in canonical and key.casefold() in {name.casefold() for name in canonical} for key in health):
+        return ReleaseObservation.CONTRACT_MISMATCH
+    if ("invoiceIdAdmissionContract" in health or type(getattr(target,"storageContract",None)) is not int or target.storageContract!=1
+            or predecessor is not None and (type(getattr(predecessor,"storageContract",None)) is not int or predecessor.storageContract!=1)):
+        return ReleaseObservation.CONTRACT_MISMATCH
     observed=tuple(health.get(key) for key in ("commit","releaseRun","releaseAttempt","releasePublisher"))
     if (not isinstance(observed[0],str) or not custody.SOURCES.fullmatch(observed[0]) or
             not isinstance(observed[3],str) or not custody.SOURCES.fullmatch(observed[3]) or
@@ -146,6 +155,9 @@ def classify_release_health(status,health,target,predecessor=None):
 
 
 def observe_release(stage,target,predecessor=None,*,timeout=10):
+    require(type(getattr(target,"storageContract",None)) is int and target.storageContract==1 and
+            (predecessor is None or type(getattr(predecessor,"storageContract",None)) is int and predecessor.storageContract==1),
+            "historical predecessor only; separate reviewed writer transition required")
     observed=delivery.strict_public_response(stage,"/health",timeout=timeout)
     if observed.kind is delivery.PublicResponseKind.UNAVAILABLE:
         return ReleaseObservation.UNAVAILABLE
@@ -290,6 +302,11 @@ def exact_list(value,expected):
 
 
 def compatible_configuration(env,current,target):
+    # Offline custody understands ABI2, but this operational helper is the
+    # historical predecessor only until an independently reviewed transition
+    # establishes authenticated current retained native receipt and PE.
+    require(current.storageContract==1 and target.storageContract==1,
+            "historical predecessor only; separate reviewed writer transition required")
     # The preparation can be installed with the old active custody helper:
     # legacy receipts remain inspectable but cannot establish an application
     # or queue contract, so neither checking nor deploying is permitted.
@@ -298,12 +315,15 @@ def compatible_configuration(env,current,target):
             "missing or incompatible application/queue release contract; use reviewed roll-forward")
     require(custody.compatible(current,target),"incompatible wire, storage, OAuth, configuration ABI or write layout; use reviewed roll-forward")
     require(current.wire==2 and current.privatePersistence==1 and
-            current.storageContract==custody.STORAGE_CONTRACT and current.oauthContract==custody.OAUTH_CONTRACT and
+            current.storageContract in getattr(custody,"SUPPORTED_STORAGE_CONTRACTS",(custody.STORAGE_CONTRACT,)) and current.oauthContract==custody.OAUTH_CONTRACT and
             current.configurationContract==custody.CONFIGURATION_CONTRACT,
             "rollback helper does not understand the running release compatibility contract")
     stage=current.environment
     require_observed_release(stage,current)
     delivery.verify_release_item_layout(env,current)
+    writer_verifier = getattr(delivery,"verify_running_writer_contract",None)
+    if callable(writer_verifier):
+        writer_verifier(stage,current)
     # Compare exact applicable settings, not raw keys or arbitrary unrelated
     # configuration. Azure CLI receives the app settings before projection;
     # the helper neither logs nor publishes the projected values.
@@ -441,7 +461,10 @@ def run_rollback_azd(env,args,step):
         raise custody.CustodyError(f"rollback AZD {step} could not start") from None
 
 
-def deploy_exact(env,stage,path,manifest,predecessor):
+def deploy_exact(env,stage,path,manifest,predecessor,expected_configuration):
+    require(type(manifest.storageContract) is int and manifest.storageContract==1 and
+            type(predecessor.storageContract) is int and predecessor.storageContract==1,
+            "historical predecessor only; separate reviewed writer transition required")
     require(env.get("GITHUB_ACTIONS")=="true" and env.get("GITHUB_REF")=="refs/heads/main",
             "rollback deployment is restricted to reviewed hosted CI")
     group=f"rg-niobium-invoicing-{stage}"
@@ -457,11 +480,15 @@ def deploy_exact(env,stage,path,manifest,predecessor):
     require(all(isinstance(env.get(name),str) and env[name].strip() for name in
                 ("ACTIONS_ID_TOKEN_REQUEST_TOKEN","ACTIONS_ID_TOKEN_REQUEST_URL")),
             "reviewed hosted AZD OIDC request context is unavailable")
+    require_observed_release(stage,predecessor)
     # AZD local environment only. No provision, up, package, app setting
     # mutation, backup, or historical workflow execution is performed.
     run_rollback_azd(env,["azd","env","new",stage,"--subscription",subscription,"--location",location,"--no-prompt"],"environment creation")
     run_rollback_azd(env,["azd","env","set","AZURE_RESOURCE_GROUP",group,"--environment",stage,"--no-prompt"],"resource group binding")
     manifest.verify_file(path)
+    require(compatible_configuration(env,predecessor,manifest)==expected_configuration,
+            "relevant historical package or configuration changed before rollback deployment")
+    require_observed_release(stage,predecessor)
     run_rollback_azd(env,["azd","deploy","niobiuminvoicing","--from-package",str(path),"--environment",stage,"--no-prompt"],"package deployment")
     manifest.verify_file(path)
     try:
@@ -506,7 +533,7 @@ def main(env,current_archive,target_archive,report,force_check):
                 result["status"]="already_running"
             else:
                 result["phase"]="deployment"
-                deploy_exact(env,stage,downloaded,target,current)
+                deploy_exact(env,stage,downloaded,target,current,before)
                 result["status"]="package_deployed"
             if action=="rollback":
                 result["phase"]="restored_identity_and_configuration"

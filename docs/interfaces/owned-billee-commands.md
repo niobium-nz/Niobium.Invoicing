@@ -42,4 +42,4 @@ and foreign record versions, and invoice identities and versions. Clean up
 only after complete verification. Confirm profile removal and immediate
 absence before deleting the exact marker. Preserve evidence on uncertainty.
 This fixture grants no authority for real billee changes, production migration,
-ordinary scoped placement, Portal cutover or permission retirement.
+original-key writer transition, historical scoped-record disposition, Portal cutover or permission retirement.

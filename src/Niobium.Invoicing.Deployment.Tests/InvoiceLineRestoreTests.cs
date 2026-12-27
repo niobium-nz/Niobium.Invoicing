@@ -53,6 +53,7 @@ public sealed partial class DeployedInvoiceTests
         try
         {
             await RequireUnsharedFixtureParent(biller, id, owner.ETag);
+            await RequireRetainedTestReleaseAsync();
             Response deletion = await table.DeleteEntityAsync(observed.PartitionKey, observed.RowKey, observed.ETag);
             Assert.AreEqual((int)HttpStatusCode.NoContent, deletion.Status, "Line recovery requires an acknowledged removal.");
             removed = true;
@@ -64,6 +65,7 @@ public sealed partial class DeployedInvoiceTests
             if (removed)
             {
                 restoreTime.Start();
+                await RequireRetainedTestReleaseAsync();
                 await lines.CreateAsync([restore], replaceIfExist: false);
             }
         }

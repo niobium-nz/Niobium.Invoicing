@@ -140,10 +140,41 @@ async function acceptedRelease(github,repo,runId,tier,main,current=null) {
  return {tier,source,publisher,run:run.id,attempt:run.run_attempt,artifact:exact[0].id,digest:exact[0].digest.slice(7)};
 }
 
+function strictHealthJson(payload) {
+ const text=new TextDecoder("utf-8",{fatal:true}).decode(payload);
+ const value=JSON.parse(text); // Syntax/number grammar before scanning names.
+ const stack=[];
+ for(let index=0;index<text.length;index++) {
+   const ch=text[index];
+   if(ch==='"') {
+     const start=index++;
+     while(index<text.length&&text[index]!=='"') { if(text[index]==='\\') index++; index++; }
+     let next=index+1; while(/\s/.test(text[next]??"")) next++;
+     const names=stack[stack.length-1];
+     if(text[next]===":"&&names instanceof Set) {
+       const name=JSON.parse(text.slice(start,index+1));
+       if(names.has(name))throw new Error("Ambiguous running release health receipt.");
+       names.add(name);
+       // JavaScript JSON numbers otherwise erase whether the source was an
+       // integer, decimal or exponent. Match the same canonical exact health
+       // ABI shape as the Python execution gate.
+       if(stack.length===1&&["billeeWireVersion","privatePersistenceVersion","mcpOAuthChallengeVersion"].includes(name)&&
+          !/^\s*[12]\s*(?=[,}])/.test(text.slice(next+1)))throw new Error("Invalid running release health receipt.");
+     }
+   } else if(ch==="{") stack.push(new Set());
+   else if(ch==="[") stack.push(null);
+   else if(ch==="}"||ch==="]") stack.pop();
+ }
+ if(value===null||typeof value!=="object"||Array.isArray(value))throw new Error("Invalid running release health receipt.");
+ return value;
+}
+
 async function observedSource(tier,request=fetch) {
+ if(!["test","prod"].includes(tier))throw new Error("Unknown reviewed rollback tier.");
  const url=tier==="test"?"https://test.api.invoicing.niobium.co.nz/health":"https://api.invoicing.niobium.co.nz/health";
  const reply=await request(url,{redirect:"error",headers:{"Accept":"application/json","Cache-Control":"no-cache"},signal:AbortSignal.timeout(10000)});
- if(reply.status!==200||reply.url!==url)throw new Error("Exact running release health is unavailable.");
+ if(reply.status!==200||reply.url!==url||reply.headers.get("content-type")?.split(";",1)[0].trim().toLowerCase()!=="application/json")
+   throw new Error("Exact running release health is unavailable.");
  const reader=reply.body.getReader();
  let size=0,parts=[];
  try {
@@ -154,9 +185,15 @@ async function observedSource(tier,request=fetch) {
      parts.push(value);
    }
  } finally {await reader.cancel().catch(()=>{});}
- const data=JSON.parse(Buffer.concat(parts).toString("utf8"));
- if(data.status!=="ready"||!SHA.test(data.commit)||data.billeeWireVersion!==2||data.privatePersistenceVersion!==1||
-    !SHA.test(data.releasePublisher)||!integer(Number(data.releaseRun))||!integer(Number(data.releaseAttempt))||
+ const data=strictHealthJson(Buffer.concat(parts));
+ // Historical operational selection is held for ANY present ABI marker.
+ // The downstream private-custody execution independently rechecks this.
+ const canonical=new Set(["status","commit","releasePublisher","releaseRun","releaseAttempt","billeeWireVersion","privatePersistenceVersion","mcpOAuthChallengeVersion","invoiceIdAdmissionContract"]);
+ const folded=new Set([...canonical].map(name=>name.toLowerCase()));
+ if(Object.keys(data).some(key=>!canonical.has(key)&&folded.has(key.toLowerCase()))||Object.hasOwn(data,"invoiceIdAdmissionContract"))throw new Error("Historical predecessor only; separate reviewed writer transition required.");
+ if(data.status!=="ready"||typeof data.commit!=="string"||!SHA.test(data.commit)||data.billeeWireVersion!==2||data.privatePersistenceVersion!==1||data.mcpOAuthChallengeVersion!==1||
+    typeof data.releasePublisher!=="string"||!SHA.test(data.releasePublisher)||!integer(Number(data.releaseRun))||!integer(Number(data.releaseAttempt))||
+    typeof data.releaseRun!=="string"||!/^\d{1,16}$/.test(data.releaseRun)||typeof data.releaseAttempt!=="string"||!/^\d{1,4}$/.test(data.releaseAttempt)||
     String(Number(data.releaseRun))!==data.releaseRun||String(Number(data.releaseAttempt))!==data.releaseAttempt)
    throw new Error("Running release has no exact immutable custody identity; select reviewed roll-forward.");
  return {source:data.commit,publisher:data.releasePublisher,run:Number(data.releaseRun),attempt:Number(data.releaseAttempt)};

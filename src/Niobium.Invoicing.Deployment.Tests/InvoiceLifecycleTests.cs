@@ -105,6 +105,7 @@ public sealed partial class DeployedInvoiceTests
         Invoice owned = (await repository.RetrieveAsync(Invoice.BuildPartitionKey(biller), Invoice.BuildRowKey(id)))!;
         owned.SetPreparationStage(InvoicePreparationStage.Preparing);
         owned.IssuanceOperation = Guid.NewGuid().ToString("N");
+        await RequireRetainedTestReleaseAsync();
         await repository.UpdateAsync([owned]);
         string version = (await Read(id)).ETag.ToString();
 
@@ -186,6 +187,7 @@ public sealed partial class DeployedInvoiceTests
     private static async Task<HttpResponseMessage> LifecycleRequest(long id, string suffix, object? body, string? credential,
         Guid? issuer = null, HttpClient? transport = null)
     {
+        if (body != null) await RequireRetainedTestReleaseAsync();
         using HttpRequestMessage request = new(body == null ? HttpMethod.Get : HttpMethod.Post, $"/{issuer ?? biller}/invoices/{id}/{suffix}");
         if (body != null)
             request.Content = new StringContent(JsonMarshaller.Marshall(body), Encoding.UTF8, "application/json");

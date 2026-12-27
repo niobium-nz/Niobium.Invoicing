@@ -25,9 +25,10 @@ APPLICATION_FIELDS = {'applicationContractSchema', 'applicationContractSha256'}
 # Explicit reviewed ABI: update on incompatible release contracts; never
 # derive compatibility from release date or successful health alone.
 CONFIGURATION_CONTRACT = 2  # optional typed signed TEST client registry
-STORAGE_CONTRACT = 1  # dual logical layout, revision/receipt/private serialization compatibility
+STORAGE_CONTRACT = 1  # historical writer; keep exact legacy manifest behavior
+RESTORED_STORAGE_CONTRACT = 2  # immutable compiled global invoice-ID admission and original fresh item layout
+SUPPORTED_STORAGE_CONTRACTS = (STORAGE_CONTRACT, RESTORED_STORAGE_CONTRACT)
 OAUTH_CONTRACT = 2    # static plus signed TEST client and version-4 assertion replay rows; older binaries are not a rollback target
-ITEM_LAYOUT_INPUT = "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES"
 SOURCES = re.compile(r"[0-9a-f]{40}")
 DIGESTS = re.compile(r"[0-9a-f]{64}")
 VERSION = re.compile(r"[0-9][A-Za-z0-9.-]{0,80}")
@@ -356,12 +357,13 @@ def read_worker_metadata(path):
             require(process.returncode==0 and len(process.stdout)<=65536,"worker immutable assembly metadata could not be verified")
             # dotnet may emit first-run/compiler diagnostics before the trusted
             # reader's one bounded marker. Never print those streams.
-            marker="NIOBIUM_RELEASE_METADATA_V1\t"
+            marker="NIOBIUM_RELEASE_METADATA_V2\t"
             records=[row[len(marker):] for row in process.stdout.decode("utf-8").splitlines() if row.startswith(marker)]
             require(len(records)==1,"missing unique worker immutable assembly metadata receipt")
             result=records[0].split("\t")
-            require(len(result)==4 and all(SOURCES.fullmatch(item) for item in result[:2]) and
-                    all(re.fullmatch(r"[1-9][0-9]{0,15}",item) for item in result[2:]),"invalid worker immutable assembly metadata")
+            require(len(result)==5 and all(SOURCES.fullmatch(item) for item in result[:2]) and
+                    all(re.fullmatch(r"[1-9][0-9]{0,15}",item) for item in result[2:4]) and
+                    result[4] in ("1","2"),"invalid worker immutable assembly metadata")
             return tuple(result)
     except CustodyError:
         raise
@@ -370,7 +372,8 @@ def read_worker_metadata(path):
 
 
 def verify_worker_identity(path,manifest):
-    require(read_worker_metadata(path)==(manifest.source,manifest.publisher,str(manifest.run),str(manifest.attempt)),
+    require(read_worker_metadata(path)==(manifest.source,manifest.publisher,str(manifest.run),str(manifest.attempt),
+                                         str(manifest.storageContract)),
             "worker immutable assembly metadata differs from selected release")
 
 
@@ -412,7 +415,10 @@ class PackageManifest:
         require(type(self.wire) is int and self.wire in (1,2) and type(self.privatePersistence) is int and
                 self.privatePersistence==1 and all(type(value) is int and value>0 for value in
                 (self.storageContract,self.oauthContract,self.configurationContract)), "invalid wire or configuration ABI")
-        require(self.itemLayout in ("legacy-write", "biller-scoped-write"), "invalid logical item writer mode")
+        require(self.storageContract in SUPPORTED_STORAGE_CONTRACTS,"unknown invoice storage writer contract")
+        expected_layout = "legacy-write" if self.storageContract==RESTORED_STORAGE_CONTRACT else (
+            "biller-scoped-write" if self.environment=="test" else "legacy-write")
+        require(self.itemLayout==expected_layout, "invalid logical item writer mode")
         require(isinstance(self.sha256,str) and DIGESTS.fullmatch(self.sha256), "invalid release ZIP digest")
         require(type(self.bytes) is int and 0 < self.bytes <= MAX_PACKAGE, "invalid ZIP size")
         require(type(self.run) is int and 0 < self.run < 2**53 and type(self.attempt) is int and
@@ -467,6 +473,7 @@ class PackageManifest:
             raise CustodyError("invalid release manifest") from None
 
     def verify_file(self,path):
+        self.validate()
         require(inspect_package(path)==(self.sha256,self.bytes),"release ZIP differs from the verified manifest")
         verify_worker_identity(path,self)
         if self.schema==SCHEMA:
@@ -476,18 +483,21 @@ class PackageManifest:
 
 
 def create_manifest(path,env,wire,configuration=CONFIGURATION_CONTRACT):
-    # Hosted publishers must supply an explicit canonical setting, not a
-    # stage-derived default. Retain the existing receipt field and meaning.
-    requested=env.get(ITEM_LAYOUT_INPUT)
-    require(type(requested) is str and requested in ("true","false"),"missing or invalid explicit invoice item writer mode")
-    layout="biller-scoped-write" if requested=="true" else "legacy-write"
     sha,size=inspect_package(path)
     try:
         run,attempt=int(env["GITHUB_RUN_ID"]),int(env["GITHUB_RUN_ATTEMPT"])
         stage=env["AZURE_ENV_NAME"]
+        compiled=read_worker_metadata(path)
+        require(len(compiled)==5 and compiled[:4]==(env["SourceRevisionId"].lower(),
+                    env["REVIEWED_RELEASE_PUBLISHER_SHA"].lower(),str(run),str(attempt)),
+                "worker immutable assembly metadata differs from selected release")
+        storage=int(compiled[4])
+        require(storage in SUPPORTED_STORAGE_CONTRACTS,"unknown invoice storage writer contract")
+        layout="legacy-write" if storage==RESTORED_STORAGE_CONTRACT else (
+            "biller-scoped-write" if stage=="test" else "legacy-write")
         manifest=PackageManifest(SCHEMA,stage,env["SourceRevisionId"].lower(),
                                env["REVIEWED_RELEASE_PUBLISHER_SHA"].lower(),env["APPSETTING_SERVICE_VERSION"],
-                               wire,1,STORAGE_CONTRACT,OAUTH_CONTRACT,configuration,layout,sha,size,run,attempt,
+                               wire,1,storage,OAUTH_CONTRACT,configuration,layout,sha,size,run,attempt,
                                datetime.now(timezone.utc).isoformat(),APPLICATION_CONTRACT_SCHEMA,
                                read_application_contract(path)).validate()
         verify_worker_identity(path,manifest)

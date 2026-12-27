@@ -154,9 +154,10 @@ public sealed partial class DeployedInvoiceTests
             RetainedRecoveryEvidence evidence = JsonSerializer.Deserialize<RetainedRecoveryEvidence>(
                 report.Contents, recoveryReportJson) ?? throw new InvalidDataException("The restore report is missing.");
             VerifiedRestoreReport verified = new(1, handoff.Run, handoff.Commit, transport.Receipt.Sha256, evidence);
-            _ = await RetainedInvoiceBlob.Store(storage, JsonSerializer.SerializeToUtf8Bytes(verified),
+            RetainedInvoiceBlob retainedReport = await RetainedInvoiceBlob.Store(storage, JsonSerializer.SerializeToUtf8Bytes(verified),
                 handoff.Copy.Cutoff, RecoveryScope(handoff.Run, "report"));
             await WriteRestoreReport(report);
+            retainedReport.TransferOwnership();
         }
 
         async Task RemoveVerifiedFixture(List<CapturedRestoreRow> observed)

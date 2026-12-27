@@ -45,7 +45,9 @@ public sealed partial class DeployedInvoiceTests
                     && row.ETag == entry.Version && row.GetString(entry.Column) == entry.Marker
                     && (!entry.Group.HasValue || row.GetGuid(nameof(Invoice.Tenant)) == entry.Group.Value),
                     "Declining cleanup without the exact parity fixture proof.");
+                await RequireRetainedTestReleaseAsync();
                 await entry.Table.DeleteEntityAsync(entry.Partition, entry.Row, entry.Version);
+                ForgetRawCleanup(entry.Table.Name,entry.Partition,entry.Row,"parity-seed");
                 Assert.IsFalse((await entry.Table.GetEntityIfExistsAsync<TableEntity>(entry.Partition, entry.Row)).HasValue);
             }
         }
@@ -75,6 +77,8 @@ public sealed partial class DeployedInvoiceTests
                     Biller = owner, ID = customerIds[index], Name = CustomerName(recipient, index),
                     Currency = "NZD", Culture = "en-NZ", TimeZone = "Pacific/Auckland",
                 };
+                RememberRawCleanup(ct.Name,cpk,key,"parity-seed",false);
+                await RequireRetainedTestReleaseAsync();
                 await customers.CreateAsync([customer], replaceIfExist: false);
                 await TrackAsync(ct, cpk, key, nameof(Billee.Name), customer.Name, null);
                 receipts[index] = customer;
@@ -89,6 +93,8 @@ public sealed partial class DeployedInvoiceTests
                 invoice.SubtotalCents = amount + index;
                 invoice.GrandTotalCents = amount + index;
                 // Intentionally only a parent row: never touch the shared legacy line table, send, or enqueue.
+                RememberRawCleanup(it.Name,ipk,key,"parity-seed",false);
+                await RequireRetainedTestReleaseAsync();
                 await parents.CreateAsync([invoice], replaceIfExist: false);
                 await TrackAsync(it, ipk, key, nameof(Invoice.Terms), invoice.Terms, group);
             }
@@ -100,6 +106,7 @@ public sealed partial class DeployedInvoiceTests
             Assert.IsTrue(row.PartitionKey == partition && row.RowKey == rowKey && ValidETag(row) && row.GetString(column) == marker
                 && (!expectedGroup.HasValue || row.GetGuid(nameof(Invoice.Tenant)) == expectedGroup.Value));
             verifiedRows.Add((table, partition, rowKey, column, marker, expectedGroup, row.ETag));
+            RememberRawCleanup(table.Name,partition,rowKey,"parity-seed",true);
         }
 
         async Task VerifyEmptyAsync(string token)

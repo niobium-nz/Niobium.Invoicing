@@ -36,6 +36,7 @@ public sealed partial class DeployedInvoiceTests
     private static readonly HashSet<(Guid Biller, long ID)> scopedItemFixtures = [];
     private static bool receiptConsumerIndexed;
     private static bool rollbackOnly;
+    private static bool restoredAdmission;
     private static Guid referenceBiller;
     private static Guid? configuredReferenceBiller;
     private static long referenceInvoice;
@@ -73,10 +74,9 @@ public sealed partial class DeployedInvoiceTests
         {
             try
             {
-                using HttpResponseMessage response = await http.GetAsync("/health");
-                if (!response.IsSuccessStatusCode)
+                using JsonDocument? json = await ReadReleaseHealthAsync();
+                if (json is null)
                     return false;
-                using JsonDocument json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
                 if (!json.RootElement.TryGetProperty("commit", out JsonElement commit) || commit.ValueKind != JsonValueKind.String)
                     return false;
                 string actual = commit.GetString()!;
@@ -84,8 +84,16 @@ public sealed partial class DeployedInvoiceTests
                 // synthetic fixture using its persisted version fences. No app
                 // mutation or old-binary rollback is involved. It still requires a
                 // real healthy canonical TEST endpoint and exact TEST account.
-                return actual == expected || originalCleanup && actual.Length == 40 && actual.All(Char.IsAsciiHexDigit) &&
-                    json.RootElement.TryGetProperty("status", out JsonElement status) && status.ValueKind == JsonValueKind.String && status.GetString() == "ready";
+                bool exact = actual == expected || originalCleanup && actual.Length == 40 && actual.All(Char.IsAsciiHexDigit);
+                bool ready = json.RootElement.TryGetProperty("status", out JsonElement status)
+                    && status.ValueKind == JsonValueKind.String && status.GetString() == "ready";
+                if (!exact || !ready)
+                    return false;
+                TestReleaseIdentity release = ReadTestRelease(json.RootElement);
+                RequireExpectedOrdinaryPublication(release);
+                verifiedTestRelease = release;
+                restoredAdmission = release.Restored;
+                return true;
             }
             catch (HttpRequestException) { return false; }
             catch (TaskCanceledException) { return false; }
@@ -107,8 +115,19 @@ public sealed partial class DeployedInvoiceTests
         _ = Required("TEST_TOKEN_AUDIENCE");
         if (recoveryDrill == RecoveryDrillPhase.Inline && !rollbackOnly)
         {
-            receiptConsumerIndexed = await IsNotificationReceiptConsumerIndexed();
-            await EnsureReferenceInvoice();
+            try
+            {
+                receiptConsumerIndexed = await IsNotificationReceiptConsumerIndexed();
+                await EnsureReferenceInvoice();
+            }
+            catch (Exception setupError)
+            {
+                // ClassCleanup is not guaranteed after ClassInitialize failure.
+                // Do not infer ownership from a lost create acknowledgement.
+                try { await PreserveFixtureCustodyAsync(); }
+                catch (Exception custodyError) { throw new AggregateException("Synthetic initialization and fixture custody failed.", setupError, custodyError); }
+                throw;
+            }
         }
     }
 
@@ -126,8 +145,9 @@ public sealed partial class DeployedInvoiceTests
     public TestContext TestContext { get; set; } = null!;
 
     [TestInitialize]
-    public void RequireRecoveryCase()
+    public async Task RequireRecoveryCase()
     {
+        await RequireRetainedTestReleaseAsync();
         if (rollbackOnly)
             Assert.AreEqual(nameof(Deployed_scoped_MCP_OAuth_enforces_code_resource_and_biller_binding), TestContext.TestName,
                 "The exact hosted rollback continuity test must be selected.");
@@ -140,29 +160,47 @@ public sealed partial class DeployedInvoiceTests
     public static async Task Cleanup()
     {
         List<Exception> failures = [];
-        // Delete only this run's randomly scoped records, never tables or another run's rows.
-        if (tables != null)
+        bool releaseStable = false;
+        try
         {
-            foreach ((Guid owningBiller, long id) in invoices)
+            // Delete only acknowledged synthetic records while the complete
+            // verified release identity stays the same. The separately reviewed
+            // rollback drill rebinds to its authenticated exact historical target;
+            // split recovery keeps its existing explicit reconciliation guards.
+            if (tables != null)
+                await GuardedFixtureCleanupAsync(invoices.ToArray(), RequireRetainedTestReleaseAsync,
+                    fixture => DeleteOwnedInvoice(fixture.Biller, fixture.ID), fixture => invoices.Remove(fixture), failures);
+            else if (verifiedTestRelease is not null)
+                await RequireRetainedTestReleaseAsync();
+            releaseStable = verifiedTestRelease is not null;
+        }
+        catch (Exception error) { failures.Add(error); }
+        try
+        {
+            if (bus != null) await bus.DisposeAsync();
+            services?.Dispose();
+            if (releaseStable && recoveryDrill == RecoveryDrillPhase.Inline && !rollbackOnly)
             {
-                try
-                {
-                    await DeleteOwnedInvoice(owningBiller, id);
-                }
-                catch (Exception error) { failures.Add(error); }
+                await CaptureStorageRecoveryEvidence();
+                await CaptureHostDiagnostics();
             }
+            if (releaseStable) await RequireRetainedTestReleaseAsync();
         }
-        if (bus != null)
-            await bus.DisposeAsync();
-        services?.Dispose();
-        if (recoveryDrill == RecoveryDrillPhase.Inline && Environment.GetEnvironmentVariable("TEST_ROLLBACK_DRILL") != "true")
+        catch (Exception error) { failures.Add(error); }
+        finally
         {
-            await CaptureStorageRecoveryEvidence();
-            await CaptureHostDiagnostics();
+            // Includes the last release observation and failed/uncertain
+            // direct setup/finally paths. Retain evidence, never guess ownership.
+            if (HasPendingFixtureCustody())
+            {
+                failures.Add(new InvalidOperationException("Synthetic fixture custody requires separately reviewed reconciliation."));
+                try { await PreserveFixtureCustodyAsync(); }
+                catch (Exception receiptError) { failures.Add(receiptError); }
+            }
+            http?.Dispose();
         }
-        http?.Dispose();
         if (failures.Count > 0)
-            throw new AggregateException("Synthetic test fixture cleanup failed.", failures);
+            throw new AggregateException("Synthetic test fixture cleanup failed or its exact release changed; retained evidence must be reconciled separately.", failures);
     }
 
     [TestMethod]
@@ -175,8 +213,12 @@ public sealed partial class DeployedInvoiceTests
         IssueInvoiceRequest request = Request(Invoice.ParseID(DateTimeOffset.UtcNow));
         string? token = mode == "missing" ? null : mode == "invalid" ? "invalid-test-token" : Token(
             mode == "wrong-biller" ? Guid.NewGuid() : biller, mode == "wrong-tenant" ? Guid.NewGuid() : tenant);
+        RememberSyntheticCleanup(biller,request.InvoiceID,billee,null,"denied-invoice-request",false);
         using HttpResponseMessage response = await Post(request, token);
         Assert.AreEqual(status, (int)response.StatusCode);
+        Assert.IsFalse((await tables.GetTableClient(nameof(Invoice)).GetEntityIfExistsAsync<TableEntity>(
+            Invoice.BuildPartitionKey(biller),Invoice.BuildRowKey(request.InvoiceID))).HasValue);
+        ForgetSyntheticCleanup(biller,request.InvoiceID,billee,null,"denied-invoice-request");
     }
 
     [TestMethod]
@@ -200,6 +242,7 @@ public sealed partial class DeployedInvoiceTests
         request.InvoiceItems[0].UnitPriceCurrency = "NZD";
         string linkToken = Guid.NewGuid().ToString("N");
         saved[nameof(Invoice.Token)] = linkToken;
+        await RequireRetainedTestReleaseAsync();
         await tables.GetTableClient(nameof(Invoice)).UpdateEntityAsync(saved, saved.ETag, TableUpdateMode.Merge);
         using (HttpResponseMessage denied = await http.GetAsync($"/{biller}/invoices/{id}?token=invalid"))
             Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
@@ -234,12 +277,14 @@ public sealed partial class DeployedInvoiceTests
             NotifyBillee = false
         };
         await using ServiceBusSender sender = bus.CreateSender("issueinvoicecommand");
+        await RequireRetainedTestReleaseAsync();
         await sender.SendMessageAsync(new ServiceBusMessage(JsonMarshaller.Marshall(command)) { MessageId = Guid.NewGuid().ToString(), ContentType = "application/json" });
         TableEntity saved = await WaitForPreparedInvoice(11500L);
         Assert.IsFalse(saved.ContainsKey(nameof(Invoice.Token)));
         Assert.IsFalse(saved.ContainsKey(nameof(Invoice.Delivered)));
         // Observe a second completed processing cycle without competing with the real notification consumer.
         command.InvoiceItems[0].Quantity = 2;
+        await RequireRetainedTestReleaseAsync();
         await sender.SendMessageAsync(new ServiceBusMessage(JsonMarshaller.Marshall(command)) { MessageId = Guid.NewGuid().ToString(), ContentType = "application/json" });
         await WaitForPreparedInvoice(23000L);
 
@@ -277,6 +322,7 @@ public sealed partial class DeployedInvoiceTests
         };
         await using ServiceBusSender incoming = bus.CreateSender("issueinvoicecommand");
         notificationFixtures.Add((sender, id));
+        await RequireRetainedTestReleaseAsync();
         await incoming.SendMessageAsync(new ServiceBusMessage(JsonMarshaller.Marshall(command))
         {
             MessageId = Guid.NewGuid().ToString(),
@@ -378,6 +424,7 @@ public sealed partial class DeployedInvoiceTests
             request.Headers.Add("x-functions-key", functionKey);
         if (bearer)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(biller, tenant));
+        await RequireRetainedTestReleaseAsync();
         using HttpResponseMessage response = await http.SendAsync(request);
         Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.AreEqual(before.ETag, (await Read(id)).ETag, "A rejected request must not change the invoice.");
@@ -404,6 +451,7 @@ public sealed partial class DeployedInvoiceTests
         using HttpRequestMessage request = new(HttpMethod.Get, $"/email/{referenceBiller}/invoices/{id}");
         request.Headers.Add("x-functions-key", await ReadExistingTestFunctionKey());
         notificationFixtures.Add((referenceBiller, id));
+        await RequireRetainedTestReleaseAsync();
         using HttpResponseMessage response = await http.SendAsync(request);
         Assert.AreEqual(HttpStatusCode.Created, response.StatusCode);
         Assert.AreEqual(0, (await response.Content.ReadAsByteArrayAsync()).Length);
@@ -464,6 +512,7 @@ public sealed partial class DeployedInvoiceTests
         TableEntity before = await Read(id);
         using HttpRequestMessage request = new(HttpMethod.Get, $"/email/{biller}/invoices/{id}");
         request.Headers.Add("x-functions-key", await ReadExistingTestFunctionKey());
+        await RequireRetainedTestReleaseAsync();
         using HttpResponseMessage response = await http.SendAsync(request);
         Assert.AreEqual(HttpStatusCode.Created, response.StatusCode);
         TableEntity saved = await Read(id);
@@ -798,17 +847,30 @@ public sealed partial class DeployedInvoiceTests
         }
     }
 
-    private static Task DeleteOwnedInvoice(Guid owningBiller, long id)
-        => InvoiceDeliveryFixture.RemoveAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
+    private static async Task DeleteOwnedInvoice(Guid owningBiller, long id)
+    {
+        // Every caller already proved this is its owned acknowledged fixture.
+        RememberSyntheticCleanup(owningBiller,id,null,null,"shared-owned-cleanup",true);
+        await RequireRetainedTestReleaseAsync();
+        await InvoiceDeliveryFixture.RemoveAsync(tables.GetTableClient(InvoiceDeliveryFixture.Table),
             Invoice.BuildPartitionKey(owningBiller), Invoice.BuildRowKey(id),
             notificationFixtures.Contains((owningBiller, id)), receiptConsumerIndexed,
             condition => Eventually(condition, "The owned notification did not record both expected provider facts before cleanup."),
-            () => DeleteOwnedInvoiceRows(owningBiller, id));
+            () => DeleteOwnedInvoiceRows(owningBiller, id), RequireRetainedTestReleaseAsync);
+        ForgetSyntheticCleanup(owningBiller,id,null,null,"shared-owned-cleanup");
+    }
 
     private static async Task DeleteOwnedInvoiceRows(Guid owningBiller, long id)
     {
+        await RequireRetainedTestReleaseAsync();
         TableEntity owned = await Read(id, owningBiller);
         Assert.IsTrue(owned.GetGuid(nameof(Invoice.Billee)) == billee, "Refusing to delete an unrelated invoice.");
+        // A restored fixture may have obtained a reservation while being
+        // prepared, including a historical-adoption reservation. Capture only
+        // the exact verified TEST-owned claim before deleting any fixture row.
+        Guid ownerGroup = owned.GetGuid(nameof(Invoice.Tenant)) ?? Guid.Empty;
+        TableEntity? admissionClaim = restoredAdmission ? await ReadOwnedAdmissionClaim(
+            owningBiller, ownerGroup, id, owned.GetString("McpIssueOperation") ?? "") : null;
         bool ownsScopedFixture = scopedItemFixtures.Contains((owningBiller, id));
         bool scoped = InvoiceCheckpoint.HasBillerScopedItems(owned);
         Assert.IsTrue(ownsScopedFixture || !scoped,
@@ -841,11 +903,18 @@ public sealed partial class DeployedInvoiceTests
                     }
                 }
                 await RequireUnsharedFixtureParent(owningBiller, id, owned.ETag);
+                await RequireRetainedTestReleaseAsync();
                 Response removed = await tables.GetTableClient(nameof(Invoice)).DeleteEntityAsync(owned.PartitionKey, owned.RowKey, owned.ETag);
                 Assert.AreEqual((int)HttpStatusCode.NoContent, removed.Status, "Fixture cleanup requires an acknowledged parent removal.");
                 foreach ((TableClient table, TableEntity item) in ownedItems)
+                {
+                    await RequireRetainedTestReleaseAsync();
                     await table.DeleteEntityAsync(item.PartitionKey, item.RowKey, item.ETag);
-            }));
+                    ForgetRawCleanup(table.Name,item.PartitionKey,item.RowKey,"readonly-probe");
+                }
+            }, verifyRelease: RequireRetainedTestReleaseAsync), verifyRelease: RequireRetainedTestReleaseAsync);
+        if (admissionClaim != null)
+            await VerifyRetainedAdmissionClaim(admissionClaim, owningBiller, ownerGroup, id);
     }
 
     private static async Task<long> SeedInvoice(Guid? issuer = null, Guid? group = null, string? recipient = null,
@@ -886,12 +955,27 @@ public sealed partial class DeployedInvoiceTests
         // Generated fixtures must check the shared parent key before creation.
         // Keep the explicit-ID probe on the storage client's conditional create.
         if (!invoiceID.HasValue)
+        {
             await RequireUnsharedFixtureParent(owningBiller, id, observedVersion: null);
-        await services.GetRequiredService<IRepository<Invoice>>().CreateAsync([invoice]);
-        // A rejected or uncertain creation must never claim a pre-existing row for cleanup.
-        invoices.Add((owningBiller, id));
+            await RequireNoAdmissionClaim(id);
+        }
+        // The deliberate duplicate-create test uses an already acknowledged
+        // fixture. For a fresh coordinate, retain the attempt before transport.
+        bool alreadyOwned = invoices.Contains((owningBiller,id));
+        await AdmitSyntheticCreateAsync(RequireRetainedTestReleaseAsync,
+            () => { if (!alreadyOwned) RememberSyntheticCleanup(owningBiller,id,null,null,"invoice-create",false); },
+            () => services.GetRequiredService<IRepository<Invoice>>().CreateAsync([invoice]),
+            () =>
+            {
+                // A rejected or uncertain creation must never enter cleanup.
+                invoices.Add((owningBiller,id));
+                ForgetSyntheticCleanup(owningBiller,id,null,null,"invoice-create");
+            });
         if (legacyFrozen)
+        {
+            await RequireRetainedTestReleaseAsync();
             await services.GetRequiredService<IRepository<InvoiceItem>>().CreateAsync(lines);
+        }
         return id;
     }
 
@@ -908,6 +992,7 @@ public sealed partial class DeployedInvoiceTests
     private static async Task<TableEntity> Read(long id, Guid? issuer = null) => (await tables.GetTableClient(nameof(Invoice)).GetEntityAsync<TableEntity>(Invoice.BuildPartitionKey(issuer ?? biller), Invoice.BuildRowKey(id))).Value;
     private static async Task<HttpResponseMessage> Post(IssueInvoiceRequest request, string? token)
     {
+        await RequireRetainedTestReleaseAsync();
         using HttpRequestMessage message = new(HttpMethod.Post, "/invoices")
         {
             Content = new StringContent(JsonMarshaller.Marshall(request), Encoding.UTF8, "application/json")

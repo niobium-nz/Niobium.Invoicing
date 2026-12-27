@@ -253,16 +253,22 @@ def deployment_target(env):
     return stage, group
 
 
-def prepare(env):
+def prepare(env, expected_storage_identity=None):
     reviewed_version(env)
     user_settings(env)
     # This is a no-cutover release of an existing environment. Refuse a
     # mismatch before any signing-key/registration mutation.
     layout = require_current_item_layout(env)
+    stage = env["AZURE_ENV_NAME"]
+    active = observed_storage_identity(stage)
+    require("historical predecessor only; separate reviewed writer transition required", active[0]=="historical-unmarked")
+    require("unchanged exact active writer provenance", expected_storage_identity is None or active == expected_storage_identity)
     # Exercise exclusive creation in this checkout before registration or
     # signing changes. The actual provision uses a fresh binding after build.
     with bind_item_layout(env["AZURE_ENV_NAME"], layout):
         require_compiled_item_layout(env["AZURE_ENV_NAME"], layout, env)
+    require_same_active_writer(stage, active)
+    require_current_item_layout(env)
     if access(env) == "disabled":
         return "", ""
     hashed = digest(env)
@@ -408,7 +414,7 @@ def public_response(stage, path):
 
 
 def strict_public_response(stage, path, *, timeout=10):
-    """Typed sanitized transport state for rollback only; no response body is logged.
+    """Typed sanitized transport state for rollback and release custody; no response body is logged.
 
     timeout is the admitted per-socket timeout, not a whole-response wall clock.
     The caller independently rejects observations completing past its deadline.
@@ -512,6 +518,7 @@ def restore_fence(env, settings, expected_commit, manifest):
     enabled = settings.get("APPSETTING_" + OAUTH_ENABLED, "false")
     # The preceding binary/fence wait may be long. Read the selected layout
     # immediately before this existing reopening, and immediately afterward.
+    verify_running_writer_contract(stage, manifest)
     verify_release_item_layout(env, manifest)
     app_settings_command(env, "set", "--settings", FENCE + "=false", OAUTH_ENABLED + "=" + enabled, "--output", "none")
     verify_release_item_layout(env, manifest)
@@ -581,15 +588,16 @@ def observed_package_identity(stage):
 
 
 def requested_item_layout(env):
-    value = env.get(ITEM_LAYOUT_INPUT)
-    require("explicit " + ITEM_LAYOUT_INPUT, type(value) is str and value in ("true", "false"))
-    return value
+    stage = env.get("AZURE_ENV_NAME")
+    require("fixed predecessor invoice setting tier", stage in HOSTS)
+    require("no selectable invoice writer setting", ITEM_LAYOUT_INPUT not in env)
+    return "true" if stage == "test" else "false"
 
 
 @contextmanager
 def bind_item_layout(stage, layout):
-    """Bind the reviewed choice independently of the environment Azd gives Bicep."""
-    require("reviewed invoice item placement", stage in HOSTS and layout in ("true", "false"))
+    """Bind the historical fixed-tier check independently of the environment Azd gives Bicep."""
+    require("reviewed invoice item placement", stage in HOSTS and layout == requested_item_layout({"AZURE_ENV_NAME": stage}))
     path = ITEM_LAYOUT_BINDING
     require("invoice item binding directory", path.parent.is_dir() and not path.parent.is_symlink())
     # The one-use file contains only the tier and the validated public Boolean.
@@ -701,7 +709,7 @@ def emit_azd_item_layout(stage, layout, compiler, expected, receipt, args, env, 
     snapshot = len(args) >= 2 and args[0] == "snapshot"
     require("reviewed Azd Bicep call", (build or snapshot) and Path(args[1]).resolve() == Path(expected)
             and Path("infra/main.bicepparam").resolve() == Path(expected))
-    require("same actual Azd placement", env.get("AZURE_ENV_NAME") == stage and env.get(ITEM_LAYOUT_INPUT) == layout)
+    require("same actual Azd placement", env.get("AZURE_ENV_NAME") == stage and requested_item_layout(env) == layout)
     # KV_ values become references in the existing hook and never enter compiler parameters.
     # Only the application's ordinary parameter sources go to the actual compiler; no credentialed home or OIDC.
     ordinary = {"APP_SHORT_NAME", "CUSTOM_DOMAIN_NAME", "SERVICE_BUS_QUEUE_NAMES",
@@ -763,8 +771,7 @@ def isolated_layout_compiler(stage, layout, location, inputs):
         (Path(home)/"bicepconfig.json").write_text("{}", encoding="ascii")
         child = {"HOME": home, "AZURE_CONFIG_DIR": str(Path(home) / "azure"),
                  "DOTNET_BUNDLE_EXTRACT_BASE_DIR": str(Path(home) / "bundle"),
-                 "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "AZURE_ENV_NAME": stage,
-                 ITEM_LAYOUT_INPUT: layout}
+                 "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "AZURE_ENV_NAME": stage}
         if inputs is not None:
             child.update(inputs)
         yield str(compiler), child
@@ -857,19 +864,12 @@ def require_compiled_layout_contract(stage, layout, params, template):
         for name, fingerprint in LAYOUT_CONTRIBUTOR_SHA256.items()))
     key = "useBillerScopedItemsForNewInvoices"
     expr = rows[0]["value"]
-    if expr == "[if(equals(parameters('environmentName'), 'test'), 'true', 'false')]":
-        require("reviewed predecessor layout contract", key not in template["parameters"] and key not in params)
-        effective = stage == "test"
-    elif expr == "[if(parameters('useBillerScopedItemsForNewInvoices'), 'true', 'false')]":
-        entry = params.get(key)
-        declaration = template["parameters"].get(key)
-        require("explicit compiled Boolean layout contract",
-                type(declaration) is dict and declaration.get("type") == "bool" and "defaultValue" not in declaration
-                and type(entry) is dict and set(entry) == {"value"} and type(entry["value"]) is bool)
-        effective = entry["value"]
-    else:
-        raise SystemExit("Unverified compiled invoice placement expression.")
-    require("effective compiled invoice item writer mode (no cutover)", effective is (layout == "true"))
+    # The rejected externally selected writer layout is not an admitted template.
+    # Keep the predecessor's exact compiled tier-derived configuration until a
+    # separately reviewed writer transition; the restored writer ignores it.
+    require("reviewed predecessor layout contract", key not in template["parameters"] and key not in params
+            and expr == "[if(equals(parameters('environmentName'), 'test'), 'true', 'false')]")
+    require("effective compiled invoice item writer mode (no cutover)", (stage == "test") is (layout == "true"))
 
 
 def read_existing_item_layout(env):
@@ -917,17 +917,78 @@ def require_current_item_layout(env):
     return expected
 
 
+def observed_storage_identity(stage, *, allow_unavailable=False):
+    observed = strict_public_response(stage, "/health")
+    if allow_unavailable and (observed.kind == PublicResponseKind.UNAVAILABLE or
+            observed.kind == PublicResponseKind.HTTP and observed.status in (502,503,504)):
+        return None
+    health = observed.body
+    require("ready exact storage-contract observation", observed.kind == PublicResponseKind.HTTP and
+            observed.status == 200 and type(health) is dict and health.get("status") == "ready")
+    canonical={"status","commit","releaseRun","releaseAttempt","releasePublisher","billeeWireVersion","privatePersistenceVersion","mcpOAuthChallengeVersion","invoiceIdAdmissionContract"}
+    require("canonical immutable release health property names",not any(key not in canonical and key.casefold() in {name.casefold() for name in canonical} for key in health))
+    wire=tuple(health.get(key) for key in ("billeeWireVersion","privatePersistenceVersion","mcpOAuthChallengeVersion"))
+    require("known immutable health wire and persistence contract",all(type(value) is int for value in wire) and wire==(2,1,1))
+    source,publisher,run,attempt=(health.get("commit"),health.get("releasePublisher"),health.get("releaseRun"),health.get("releaseAttempt"))
+    require("known exact running immutable provenance",isinstance(source,str) and re.fullmatch("[0-9a-f]{40}",source) and
+            isinstance(publisher,str) and re.fullmatch("[0-9a-f]{40}",publisher) and
+            isinstance(run,str) and re.fullmatch("[1-9][0-9]{0,15}",run) and
+            isinstance(attempt,str) and re.fullmatch("[1-9][0-9]{0,3}",attempt))
+    # Absence is a historical observation, not evidence of ABI1 generally.
+    # This predecessor-only publisher cannot make ABI2 active at all. The
+    # separately reviewed first activation must positively authenticate the
+    # current historical release receipt/PE and every future ABI2 transition.
+    marker="historical-unmarked"
+    if "invoiceIdAdmissionContract" in health:
+        require("known immutable invoice admission marker",health["invoiceIdAdmissionContract"]=="2")
+        marker="restored-marked"
+    return marker,source,publisher,run,attempt
+
+
+def require_writer_compatibility(stage,manifest, expected=None):
+    current=observed_storage_identity(stage)
+    # The first activation is separately gated on positively authenticated
+    # historical ABI1 native current package receipt/PE. This controller can
+    # publish only verified ABI1 artifacts and never ABI2, including same ABI2.
+    # Unmarked health by itself must not be a universal ABI classifier.
+    require("historical predecessor only; separate reviewed writer transition required",
+            current[0]=="historical-unmarked" and manifest.storageContract==1)
+    require("unchanged exact active writer provenance", expected is None or current == expected)
+    return current
+
+
+def verify_running_writer_contract(stage,manifest):
+    require("exact deployed invoice storage writer contract and package provenance",
+            manifest.storageContract==1 and observed_storage_identity(stage)==("historical-unmarked",manifest.source,manifest.publisher,
+                                               str(manifest.run),str(manifest.attempt)))
+
+
+
+def require_same_active_writer(stage, expected, *, wait=False):
+    def same():
+        observed = observed_storage_identity(stage, allow_unavailable=wait)
+        if observed is None:
+            return False
+        require("unchanged exact active writer provenance", observed == expected)
+        return True
+    if wait:
+        await_evidence(same, "active writer remains ready", seconds=600)
+    else:
+        same()
+
+
 def manifest_item_layout_value(manifest):
-    require("manifest invoice item writer mode",
-            manifest.itemLayout in ("biller-scoped-write", "legacy-write"))
-    return "true" if manifest.itemLayout == "biller-scoped-write" else "false"
+    # Historical configuration remains fixed even when the binary no longer
+    # uses this setting. Its value does not select the compiled storage ABI.
+    require("manifest predecessor configuration tier", manifest.environment in HOSTS)
+    require("manifest invoice storage writer contract", manifest.storageContract in (1, 2))
+    expected = "biller-scoped-write" if manifest.storageContract == 1 and manifest.environment == "test" else "legacy-write"
+    require("manifest invoice item writer mode", manifest.itemLayout == expected)
+    return "true" if manifest.environment == "test" else "false"
 
 
 def verify_release_item_layout(env, manifest):
-    # Existing rollback caller compares its selected manifest to the
-    # observed setting; do not require a new publisher input on that path.
-    require("reviewed invoice item writer mode",
-            read_existing_item_layout(env) == manifest_item_layout_value(manifest))
+    require("reviewed predecessor invoice writer configuration", read_existing_item_layout(env) == manifest_item_layout_value(manifest))
 
 
 @contextmanager
@@ -972,10 +1033,17 @@ def publish(env):
                 and env.get("REVIEWED_OAUTH_TEST_SIGNED_CHATGPT", "false") == signed_client_enabled(env))
         require("same prepared TEST invoice item writer mode",
                 env.get("REVIEWED_ITEM_LAYOUT_VALUE") == requested_layout)
-        require_current_item_layout(env)
-        # Preparation used the reviewed main checkout on a different runner.
-        with bind_item_layout(stage, requested_layout):
-            require_compiled_item_layout(stage, requested_layout, env)
+    active = observed_storage_identity(stage)
+    require("historical predecessor only; separate reviewed writer transition required", active[0]=="historical-unmarked")
+    if stage == "test":
+        require("same prepared TEST active writer provenance",
+                env.get("REVIEWED_PREDECESSOR_IDENTITY") == ":".join(map(str, active)))
+    require_current_item_layout(env)
+    # TEST preparation used a different trusted-main runner. On both tiers
+    # prove this candidate's actual known-safe predecessor parameters before
+    # even a local package build or production signing-reference mutation.
+    with bind_item_layout(stage, requested_layout):
+        require_compiled_item_layout(stage, requested_layout, env)
     expected_commit = env.get("SourceRevisionId", "")
     capture_policy = env.get("CAPTURE_RELEASE_OAUTH_POLICY") == "true"
     if capture_policy:
@@ -986,13 +1054,13 @@ def publish(env):
     if version == 2:
         require("exact candidate source revision", bool(re.fullmatch("[a-fA-F0-9]{40}", expected_commit)))
     azd = verified_layout_azd(env)
-    if stage == "prod":
-        # Validate credentials before touching the endpoint. No scope or key changes
-        # are inferred from the manifest.
-        hashed, reference = prepare(env)
-    else:
-        hashed, reference = env.get("REVIEWED_CLIENT_DIGEST", ""), env.get("REVIEWED_KEY_REFERENCE", "")
-    settings.update(oauth_settings(env, hashed, reference))
+    # Admission of candidate bytes precedes any PROD signing-reference mutation.
+    # Validate credential syntax without calling Key Vault. TEST's separately
+    # admitted pinned-main prepare retains its existing earlier signing action.
+    if stage == "prod" and access(env) != "disabled":
+        digest(env)
+    require_same_active_writer(stage, active)
+    require_current_item_layout(env)
     environment = {name: value for name, value in env.items() if not name.startswith(("MCP_OAUTH_", "REVIEWED_", "TEST_")) and name != "AZD_BICEP_TOOL_PATH"}
     require("exact release publisher", bool(re.fullmatch("[a-f0-9]{40}", env.get("REVIEWED_RELEASE_PUBLISHER_SHA", ""))))
     with tempfile.TemporaryDirectory(prefix="release-package-", dir=env["RUNNER_TEMP"]) as directory:
@@ -1003,6 +1071,18 @@ def publish(env):
         manifest = create_manifest(package, env, version)
         require("same requested and custody invoice item writer mode",
                 manifest_item_layout_value(manifest) == requested_layout)
+        require_writer_compatibility(stage, manifest, expected=active)
+        require_current_item_layout(env)
+        with bind_item_layout(stage, requested_layout):
+            require_compiled_item_layout(stage, requested_layout, env)
+        require_same_active_writer(stage, active)
+        require_current_item_layout(env)
+        if stage == "prod":
+            hashed, reference = prepare(env, active)
+        else:
+            hashed, reference = env.get("REVIEWED_CLIENT_DIGEST", ""), env.get("REVIEWED_KEY_REFERENCE", "")
+        settings.update(oauth_settings(env, hashed, reference))
+        require_same_active_writer(stage, active)
         # Claim the path again after packaging and before any legacy fence
         # mutation. Keep it for the entire provision, including recompilation.
         with bind_item_layout(stage, requested_layout):
@@ -1016,6 +1096,8 @@ def publish(env):
                 if observed[0] == 1:
                     # Do not mutate the existing wire fence if the separately
                     # configured ordinary item layout became inconsistent.
+                    require_current_item_layout(env)
+                    require_same_active_writer(stage, active)
                     require_current_item_layout(env)
                     establish_fence(env)
                     guard_billee_cutover(env)
@@ -1034,14 +1116,20 @@ def publish(env):
             # of atomic exclusion of external configuration writers.
             require_current_item_layout(env)
             require_compiled_item_layout(stage, requested_layout, env)
+            require_same_active_writer(stage, active)
+            require_current_item_layout(env)
             with provision_layout_compiler(stage, requested_layout, env) as compiler:
                 subprocess.run([azd, "provision", "--environment", stage, "--no-state", "--no-prompt"], check=True,
                                env=environment | staged | {"AZD_BICEP_TOOL_PATH": compiler})
         verify_release_item_layout(env, manifest)
+        require_same_active_writer(stage, active, wait=True)
+        require_current_item_layout(env)
         reconcile_authorization(env, staged)
         if cutover:
             await_evidence(lambda: fence_closed(env), "MCP fence retained through provisioning")
         verify_release_item_layout(env, manifest)
+        require_same_active_writer(stage, active, wait=True)
+        require_current_item_layout(env)
         # The active Flex deployment container is verified distinct. Preserve and
         # independently re-read these exact ZIP bytes before publishing them.
         custody = AzureCustody(stage, env)
@@ -1054,6 +1142,8 @@ def publish(env):
         # Retaining and proving immutable custody may be slow. A newly
         # observed mismatch must refuse before releasing these bytes.
         verify_release_item_layout(env, manifest)
+        require_same_active_writer(stage, active)
+        require_current_item_layout(env)
         subprocess.run([azd, "deploy", "niobiuminvoicing", "--environment", stage, "--from-package", str(package), "--no-prompt"],
                        check=True, env=environment | staged)
         manifest.verify_file(package)
@@ -1064,12 +1154,14 @@ def publish(env):
             await_evidence(lambda: deployed_identity(stage) == (2, expected_commit),
                            "exact deployed wire version", seconds=600)
         verify_release_item_layout(env, manifest)
-        await_evidence(lambda: observed_package_identity(stage)==(
-            manifest.source,str(manifest.run),str(manifest.attempt),manifest.publisher),
-            "exact deployed immutable package identity", seconds=600)
+        expected_storage = ("historical-unmarked", manifest.source, manifest.publisher,
+                            str(manifest.run), str(manifest.attempt))
+        await_evidence(lambda: observed_storage_identity(stage, allow_unavailable=True) == expected_storage,
+                       "exact deployed immutable package identity", seconds=600)
         # A lengthy health observation does not prove the setting stayed
         # unchanged. Preserve uncertainty rather than certifying drift.
         verify_release_item_layout(env, manifest)
+        verify_running_writer_contract(stage, manifest)
         if capture_policy:
             # The manual workflow will still run its normal TEST/PROD verification
             # before the separate optional reconciliation step. No raw key in outputs.
@@ -1080,13 +1172,22 @@ def publish(env):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["prepare-test"] and os.environ["AZURE_ENV_NAME"] == "test":
-        hashed, reference = prepare(os.environ)
+        predecessor = observed_storage_identity("test")
+        hashed, reference = prepare(os.environ, predecessor)
+        require_same_active_writer("test", predecessor)
         with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
             outputs.write(f"access={access(os.environ)}\ndigest={hashed}\nreference={reference}\n"
                           f"workflow-permissions={workflow_permissions(os.environ)}\n"
                           f"signed-chatgpt={signed_client_enabled(os.environ)}\n"
-                          f"item-layout={requested_item_layout(os.environ)}\n")
+                          f"item-layout={requested_item_layout(os.environ)}\n"
+                          f"predecessor-identity={':'.join(map(str, predecessor))}\n")
     elif sys.argv[1:] == ["verify-item-layout"]:
+        require_current_item_layout(os.environ)
+        stage, _ = deployment_target(os.environ)
+        observed = observed_storage_identity(stage)
+        require("historical predecessor only; separate reviewed writer transition required", observed[0]=="historical-unmarked")
+        require("same prepared active writer provenance", os.environ.get("REVIEWED_PREDECESSOR_IDENTITY")
+                == ":".join(map(str, observed)))
         require_current_item_layout(os.environ)
         print("Existing ordinary invoice item writer mode verified.")
     elif sys.argv[1:] == ["publish"]:

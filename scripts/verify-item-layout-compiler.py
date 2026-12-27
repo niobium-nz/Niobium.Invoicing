@@ -1,6 +1,6 @@
 """Exercise the reviewed compiler with the real local Azd/PowerShell hook and fictional settings only.
 
-Supply independently checked-out predecessor and explicit-runtime source, checksum-pinned Linux
+Supply independently checked-out predecessor and rejected historical explicit-runtime source, checksum-pinned Linux
 azd, the staged workflow's public-module compiler, and a PowerShell directory. No login, cloud
 operation, postprovision hook, Azure storage, service invocation or real settings are used.
 """
@@ -35,7 +35,6 @@ def add_competing_contributor(work, contributor, alias, layout):
 
 
 def check_case(policy, source, explicit, stage, value, compiler, azd, pwsh, *, conflict=None):
-    preferred = (stage == "test") == (value == "true")
     with tempfile.TemporaryDirectory(prefix="iv-proof-") as name:
         outer = Path(name)
         work = outer/"project"
@@ -44,6 +43,15 @@ def check_case(policy, source, explicit, stage, value, compiler, azd, pwsh, *, c
         # compiler path through Bicep's normal parent-directory discovery.
         (outer/"bicepconfig.json").write_text("invalid, fictional ancestor")
         shutil.copytree(source/"infra", work/"infra")
+        if explicit:
+            # Make the obsolete historical explicit template genuinely compile
+            # in a disposable fixture without supplying any new environment flag.
+            # Its mere presence must be rejected even for a matching value.
+            path=work/"infra/main.bicepparam"
+            content=path.read_text()
+            old="readEnvironmentVariable('USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES')"
+            assert content.count(old)==1
+            path.write_text(content.replace(old,"'"+value+"'"))
         # The synthetic project has only the real local preprovision hook and no service,
         # signin, cloud endpoints, postprovision hooks or provision action.
         (work/"azure.yaml").write_text(
@@ -62,7 +70,7 @@ def check_case(policy, source, explicit, stage, value, compiler, azd, pwsh, *, c
         env = {"HOME":str(home), "PATH":os.pathsep.join((str(pwsh), os.defpath)),
                "AZURE_CONFIG_DIR":str(home/"azure"), "AZD_CONFIG_DIR":str(home/"azd"),
                "AZURE_DEV_COLLECT_TELEMETRY":"no","AZD_CHECK_UPDATE":"false","POWERSHELL_TELEMETRY_OPTOUT":"1",
-               "DOTNET_CLI_TELEMETRY_OPTOUT":"1","AZURE_ENV_NAME":stage,INPUT:value,
+               "DOTNET_CLI_TELEMETRY_OPTOUT":"1","AZURE_ENV_NAME":stage,
                "APPSETTING_NOTIFICATIONQUEUEOPTIONS__FULLYQUALIFIEDNAMESPACE":"fictional-queue.servicebus.windows.net",
                "APPSETTING_PUBLIC_SAMPLE":"fictional-ordinary","APPSETTING_KV_SECRET":"must-not-compile-kv-fixture",
                "ACTIONS_ID_TOKEN_REQUEST_TOKEN":"must-not-compile-oidc-fixture","CUSTOM_DOMAIN_NAME":"example.invalid"}
@@ -82,12 +90,12 @@ def check_case(policy, source, explicit, stage, value, compiler, azd, pwsh, *, c
                         assert "reviewed compiled Function App settings contributors" in str(exc)
                         assert not (work/"infra/main.bicepparam.backup").exists()
                         return "competing placement source refused before hook"
-                    if explicit or preferred or "no cutover" not in str(exc):
+                    if not explicit or "predecessor layout contract" not in str(exc):
                         raise
                     assert not (work/"infra/main.bicepparam.backup").exists()
-                    return "refused before hook"
+                    return "rejected historical explicit layout refused before hook"
+                assert not explicit, "Obsolete selectable layout unexpectedly passed."
                 assert not conflict or conflict[2]=="inside-compiler"
-                assert explicit or preferred
                 if conflict and conflict[2]=="inside-compiler":
                     # The same source that passed credential-free preflight is changed only
                     # after the real preprovision hook. Prove the actual adapter emits no bytes.
@@ -126,8 +134,7 @@ def check_case(policy, source, explicit, stage, value, compiler, azd, pwsh, *, c
                     rows={r["name"]:r["value"] for r in params["appSettings"]["value"]}
                     assert rows == {"PUBLIC_SAMPLE":"fictional-ordinary","KV_SECRET":"",
                                     "NOTIFICATIONQUEUEOPTIONS__FULLYQUALIFIEDNAMESPACE":"fictional-queue.servicebus.windows.net"}, sorted(rows)
-                    if explicit:
-                        assert params["useBillerScopedItemsForNewInvoices"] == {"value": value=="true"}
+                    assert "useBillerScopedItemsForNewInvoices" not in params
                     # Azd normally requests a native local deployment-validation snapshot
                     # and reads/removes its output. Exercise that operation, without an Azure call.
                     argv=[shim,"snapshot",str(work/"infra/main.bicepparam"),"--subscription-id",
@@ -164,17 +171,16 @@ def main():
     assert policy["verified_layout_azd"]({"REVIEWED_LAYOUT_AZD":str(azd)}) == str(azd)
     paths=[(args.predecessor_source.resolve(), False), (args.explicit_source.resolve(),True)]
     for source,explicit in paths:
-        for stage in ("test","prod"):
-            for value in ("false","true"):
-                result=check_case(policy,source,explicit,stage,value,args.compiler.resolve(),azd,args.pwsh_directory.resolve())
-                print("explicit" if explicit else "predecessor",stage,value,result,flush=True)
+        for stage,value in (("test","true"),("prod","false")):
+            result=check_case(policy,source,explicit,stage,value,args.compiler.resolve(),azd,args.pwsh_directory.resolve())
+            print("rejected explicit" if explicit else "predecessor",stage,value,result,flush=True)
     # All five unresolved contributors are exercised using actual modified Bicep:
-    # one predecessor preflight and the matching explicit actual adapter after hook.
+    # one predecessor preflight and that same predecessor's actual adapter after hook.
     for contributor in sorted(policy["LAYOUT_CONTRIBUTOR_SHA256"]):
         for source,explicit,mode,alias,stage in (
             (paths[0][0],False,"before-hook","BillingOptions__UseBillerScopedItemsForNewInvoices","test"),
-            (paths[1][0],True,"inside-compiler","kv_billingoptions:USEBILLERSCOPEDITEMSFORNEWINVOICES","prod")):
-            result=check_case(policy,source,explicit,stage,"true",args.compiler.resolve(),azd,
+            (paths[0][0],False,"inside-compiler","kv_billingoptions:USEBILLERSCOPEDITEMSFORNEWINVOICES","prod")):
+            result=check_case(policy,source,explicit,stage,"true" if stage=="test" else "false",args.compiler.resolve(),azd,
                               args.pwsh_directory.resolve(),conflict=(contributor,alias,mode))
             print(contributor,mode,result,flush=True)
 

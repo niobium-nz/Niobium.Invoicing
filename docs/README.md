@@ -19,7 +19,7 @@ The lookup returns the rule itself and all related checks. See [automatic contex
 | [Test the signed ChatGPT client](signed-chatgpt-client-test.md#rule-signed-client) | `signed-client` |  | [CimdWireStorageTests.cs](../src/Niobium.Invoicing.Integration.Tests/CimdWireStorageTests.cs) |
 | [Apply invoice defaults and validation](billing-validation.md#rule-defaults) | `defaults` | [Q19](decisions-and-risks.md#q19), [Q20](decisions-and-risks.md#q20), [R04](product.md#r04) | [InvoiceReplayTests.cs](../src/Niobium.Invoicing.Core.Tests/Flows/InvoiceReplayTests.cs) |
 | [Calculate money and tax](invoice-calculation-policy.md#rule-calculations) | `calculations` | [Q03](decisions-and-risks.md#q03), [Q09](decisions-and-risks.md#q09), [Q28-10](decisions-and-risks.md#q28-10), [R03](product.md#r03) | [ContractCalculationTests.cs](../src/Niobium.Invoicing.Core.Tests/ContractCalculationTests.cs) |
-| [Select item storage and keys](invoice-item-isolation.md#rule-placement) | `placement` | [Q16](decisions-and-risks.md#q16), [Q28-8](decisions-and-risks.md#q28-8) | [InvoiceItemPlacementPolicyTests.cs](../src/Niobium.Invoicing.Core.Tests/InvoiceItemPlacementPolicyTests.cs) |
+| [Select item storage and keys](invoice-item-isolation.md#rule-placement) | `placement` | [Q02](decisions-and-risks.md#q02), [Q16](decisions-and-risks.md#q16), [Q28-8](decisions-and-risks.md#q28-8) | [InvoiceItemPlacementPolicyTests.cs](../src/Niobium.Invoicing.Core.Tests/InvoiceItemPlacementPolicyTests.cs) |
 | [Grant direct item reads](api-and-messaging.md#rule-grants) | `grants` | [Q05](decisions-and-risks.md#q05), [Q15](decisions-and-risks.md#q15) | [ResourceOwnershipTests.cs](../src/Niobium.Invoicing.Integration.Tests/ResourceOwnershipTests.cs) |
 | [Prepare or replay a frozen invoice](invoice-recovery.md#rule-replay) | `replay` | [Q11](decisions-and-risks.md#q11), [Q21](decisions-and-risks.md#q21), [R08](product.md#r08) | [InvoiceReplayTests.cs](../src/Niobium.Invoicing.Core.Tests/Flows/InvoiceReplayTests.cs) |
 | [Record or reverse a payment](invoice-payments.md#rule-payment) | `payment` | [Q28-3](decisions-and-risks.md#q28-3), [Q29](decisions-and-risks.md#q29), [R05](product.md#r05) | [InvoicePaymentDomainTests.cs](../src/Niobium.Invoicing.Core.Tests/Payments/InvoicePaymentDomainTests.cs) |
@@ -76,6 +76,7 @@ These have narrower scope than active production rules. Check the implementation
 Use the [historical ledger](evidence/implementation-progress.md), [hosted receipts](operations/verified-hosted-receipts-2026-12-26.md),
 [Identity checkpoint](shared-identity-adoption-wip.md), [original research plan](invoicing-plan.md),
 [discovery coverage](discovery/coverage.md) and [original validation](discovery/validation.md) for provenance only.
+The earlier B05 key-migration proposal is superseded by the [28 December original-layout owner decision](invoice-item-isolation.md#rule-placement).
 
 Pinned compatibility controls have their own guides for the [legacy writer](../src/Niobium.Invoicing.Integration.Tests/Legacy/README.md),
 [lifecycle V1](../src/Niobium.Invoicing.Integration.Tests/LegacyLifecycleV1/README.md)

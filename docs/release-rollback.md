@@ -106,6 +106,17 @@ and that the current cutover fence is not closed. It checks actual registered st
 when a release changes the corresponding contract incompatibly. Equal source SHA or successful
 health alone is not evidence of schema or session compatibility.
 
+The 28 December 2026 invoice-layout restoration requires storage contract 2, bound to the actual
+compiled worker metadata and exact running health identity rather than the old
+layout flag. Authenticated historical packages lacking the marker are ABI1;
+marker absence alone is not proof of ABI. The prepared controller is historical
+predecessor-only and refuses operational ABI2 publication/rollback, even
+same-ABI2 selection, until independently verified current native receipt and
+immutable PE custody and an exact stop/drain transition are approved. After
+restored writes, an older writer bypassing admission is ineligible for rollback.
+Keep both existing tier placements unchanged during the prerequisite. Never
+turn healthy marker or package-only proof into operational admission.
+
 Application and queue compatibility are required alongside MCP, storage,
 OAuth and configuration compatibility. The active publisher writes schema-2
 custody with a compiled application descriptor. It can read historical
@@ -215,3 +226,18 @@ workflow exercises the actual C# environment filter and Python exact-command
 boundary with fictional inputs. A passing source test does not authorize or
 constitute another actual TEST restoration: obtain separately scoped permission
 after the normal reviewed source gates and current exact readiness are proven.
+
+The prepared restoration verifier's operational rollback remains restricted to
+historical ABI1 packages. Even equal ABI2 manifests are not operationally
+eligible until a separately reviewed writer transition independently verifies
+the actual active native custody receipt and retained immutable PE; missing
+health metadata is never general ABI1 evidence. The operational readiness
+classifier independently refuses any present admission marker, including null,
+unknown and numeric values, even when the selected historical source/run/attempt
+/publisher tuple otherwise matches or the active delivery helper is older. The
+read-only native selector likewise rejects duplicate/marked health before receipt
+selection. The reviewed actual deploy boundary rereads the exact historical
+predecessor and captured relevant configuration after local preparation and
+before package deployment.
+Offline receipt/PE inspection
+supports both formats and does not authorize restored-writer publication.
