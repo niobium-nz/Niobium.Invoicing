@@ -1,5 +1,11 @@
 # PR review and approval handoff
 
+<a id="rule-review"></a>
+
+<!-- rule:review -->
+Start independent exhaustive code and security reviews on each candidate push and changed merge context while CI runs. After exact TEST deployment and both suites pass, create or reuse the ready PR and request `5he11`. Require genuine separate formal approval of the current head after required checks. Never self-approve. Monitor merge, production verification and applicable package results to completion.
+<!-- /rule -->
+
 The owner restored PR-only delivery on 26 December 2026 (Pacific/Auckland)
 and selected independent agent-driven review on behalf of `5he11` rather than
 native automatic Codex as its required executor. This supersedes temporary

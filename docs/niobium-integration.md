@@ -1,5 +1,24 @@
 # Niobium integration
 
+<a id="rule-dependencies"></a>
+
+<!-- rule:dependencies -->
+Keep Niobium dependencies as published packages. Verify each consuming project's declared and resolved versions, then inspect the corresponding source commit before changing inherited behavior. Preserve key, serialization and cancellation semantics. Treat the framework as read-only unless separately authorized. Recheck the integration contracts and regenerate the interface inventory on upgrades.
+<!-- /rule -->
+
+## Current dependencies
+
+See [direct references and the resolved Server graph](interfaces/release-contracts.md#niobium-packages).
+The installed NuGet metadata at this update identifies [5.0.139](https://github.com/niobium-nz/Niobium/tree/4ef057081d193c517f72366eaa18cc9fcaa4ae59),
+[5.0.142](https://github.com/niobium-nz/Niobium/tree/59ca77572d04ce58fc0ed1384420fce05dbbc494)
+and [Notification.Contracts 2.0.26](https://github.com/niobium-nz/Niobium.Notification/tree/f7376907c25a614e05fddcb8f79beccb58af964a).
+Use [application exchange](identity-business-binding.md#application-exchange),
+[receipt handling](invoice-lifecycle.md#provider-delivery-receipts) and
+[item grants](invoice-item-isolation.md#compatible-key-and-access) for current behavior.
+
+> **Historical evidence below.** The following sections record earlier dependency graphs and behavior.
+> Do not carry a middleware, adapter or notification assumption across releases without checking the current package.
+
 ## Shared application-token exchange migration (#109)
 
 The [published framework 5.0.120 release](https://github.com/niobium-nz/Niobium/commit/0faf0b83fa3bdb4c96c41d90143189fc93875cd3), [PR #22](https://github.com/niobium-nz/Niobium/pull/22), and [publish run 51443227425](https://github.com/niobium-nz/Niobium/actions/runs/51443227425) replace service-local token issuance with the shared Platform.Identity pipeline. The relevant seven package downloads were verified against the public NuGet feed: the package version and repository commit match the merged source, and repository signatures passed `dotnet nuget verify --all`. The private development package is not used.

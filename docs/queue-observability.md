@@ -32,18 +32,22 @@ separate from these application measurements.
 
 ## Framework integration
 
+For current package versions check the [Server project](../src/Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj)
+and [dependency map](niobium-integration.md). For operational signals use
+[incident diagnostics](incident-diagnostics.md).
+
 `AddInvoiceQueueTelemetry` registers a singleton observer and the
 `Niobium.Invoicing.Queue` meter with the existing OpenTelemetry builder. The
 container-owned `IMeterFactory` owns meter disposal. An existing `TimeProvider`
 registration is preserved; production defaults to `TimeProvider.System`.
 
-The installed Niobium.Platform **4.0.61**, source
+At the PR #18 milestone, Niobium.Platform **4.0.61**, source
 [`c246274`](https://github.com/niobium-nz/Niobium/blob/c2462746614ee6c768d725c99e3c54df2e3848c8/Niobium.Platform/ServiceDefaultsExtensions.cs),
-already configures metrics and exporters. Its Azure Monitor exporter is enabled
+configured metrics and exporters. Its Azure Monitor exporter is enabled
 by `APPLICATIONINSIGHTS_CONNECTION_STRING`; its OTLP exporter is conditional on
 `OTEL_EXPORTER_OTLP_ENDPOINT`. This change adds the meter to that pipeline and
 introduces no exporter, destination, credential or package upgrade.
-Functions composition remains on 4.0.60 at source
+That milestone used Functions composition 4.0.60 at source
 [`1fa0449`](https://github.com/niobium-nz/Niobium/blob/1fa044968f504ef575021720c728a17dc72bb067/Niobium.Platform.Functions/DependencyModule.cs).
 
 That Functions module calls `UseFunctionsWorkerDefaults` after Platform configures
@@ -87,9 +91,8 @@ resources, performs no provisioning and sends no notification. It never runs in
 production. Local tests verify the instrument units; Azure Monitor's metric
 conversion does not carry those units into `customMetrics`.
 
-Current-head CI and review evidence is recorded in PR #18. A local build or local
-exporter pass does not establish Azure ingestion. Dashboards, alert thresholds,
-capacity and support targets are not established by these measurements.
-Notification uncertain-submission/hold counters and confirmed-delivery failures
-remain separate B02/B06 work; this consumer cannot infer those outcomes from an
+PR #18 records CI and review evidence for that revision. A local build or
+exporter pass cannot establish Azure ingestion. Alert thresholds and capacity
+require separate measurements. Refer to [provider receipts](invoice-lifecycle.md#provider-delivery-receipts)
+for delivery and failure evidence. This consumer cannot infer a delivery outcome from an
 enqueue acknowledgement.

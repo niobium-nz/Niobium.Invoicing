@@ -1,10 +1,23 @@
 # Verified release restoration
 
+<a id="rule-release"></a>
+
+<!-- rule:release -->
+Represent HTTP and queue contract changes in the compiled application descriptor, including actor, serializer, bindings, outbound messages and explicit semantic revisions. Preserve MCP, storage, configuration and OAuth compatibility checks. Restore only a verified, compatible, accepted same-tier package through the reviewed rollback workflow with explicit authorization. Never execute an old package to infer compatibility or rerun a historical deployment.
+<!-- /rule -->
+
 Use a current reviewed release to fix or apply configuration; the normal **Azure Deployment**
 workflow remains the release path. Its manual current-main redeploy is the supported way to
 apply target-environment settings (see [#134](https://github.com/niobium-nz/Niobium.Invoicing/issues/134)).
 Do not rerun an old workflow to roll back code: that rerun may provision historical infrastructure
 and overwrite current configuration.
+
+For a source change, inspect the [compiled contract](../src/Niobium.Invoicing.Integration.Tests/ApplicationReleaseContractTests.cs),
+[active custody checks](../scripts/release_custody.py) and
+[protected activation process](reviewed-release-activation.md).
+For an operational decision, use the [rollback workflow](#one-operator-workflow)
+and check the [actual TEST drill result](#actual-test-drill-and-hosted-federated-subprocess)
+before claiming a recovery capability.
 
 ## Release identity and private custody
 
@@ -62,7 +75,7 @@ publishes verify the actual release ZIP on every release. The package-only
 workflow selects the staged publisher while it exists and the installed
 publisher after activation.
 
-Local isolation proved the archive validator against an actual .NET publish
+During initial installation, local isolation proved the archive validator against an actual .NET publish
 ZIP and observed Azd 1.41.0 select the fictional `test` environment without
 inheriting tracked dev settings. The actual Azd package was not completed
 in the small isolated cloud (build/capacity constraints); the hosted exact
@@ -89,23 +102,17 @@ stops before Azure deployment.
 A compatible target needs equal public MCP wire version, private persisted ABI, logical
 item/receipt/history storage contract, OAuth contract, configuration contract and item write
 layout. The tool verifies the actual current writer flag and supported authentication metadata
-and that the current cutover fence is not closed. It checks actual registered static/signed TEST client settings, exact tier issuer/resource and versioned signing reference, and matching authorization/protected-resource metadata (including signed-algorithm fields iff enabled). It rechecks the current complete applicable snapshot immediately after package download and again after restoration. The shared deployment lock serializes reviewed workflows; an independently changing external administrator is not made transactional by these checks. The staged v2 OAuth/configuration ABI includes the optional typed signed TEST client, stable signed refresh binding and version-4 assertion replay rows; activation must follow the signed-client source merge. Earlier packages lacking that capability are not eligible rollback targets of this publisher. Changing these ABI identifiers is required
+and that the current cutover fence is not closed. It checks actual registered static/signed TEST client settings, exact tier issuer/resource and versioned signing reference, and matching authorization/protected-resource metadata (including signed-algorithm fields iff enabled). It rechecks the current complete applicable snapshot immediately after package download and again after restoration. The shared deployment lock serializes reviewed workflows. An external administrator can still change settings independently. The v2 OAuth/configuration ABI includes the optional typed signed TEST client, stable signed refresh binding and version-4 assertion replay rows. Its activation required the signed-client source merge. Earlier packages lacking that capability are not eligible rollback targets of this publisher. Changing these ABI identifiers is required
 when a release changes the corresponding contract incompatibly. Equal source SHA or successful
 health alone is not evidence of schema or session compatibility.
 
-Application/queue compatibility is required in addition to the earlier MCP,
-storage, OAuth and configuration ABIs. The reviewed preparation installs
-a fail-closed check-only/restore guard: historical schema-1 custody is still
-strictly readable and original receipts remain byte-identical, but it has no
-verified application descriptor and is **not** an eligible restoration target,
-even if the older MCP/storage fields match. The exact separately activated
-publisher produces schema-2 custody only after the normal credential-free
-package hook emits the compiled application/model descriptor. The preparation's
-ordinary package-only proof still exercises only the active schema-1 predecessor;
-it does not claim staged v2 package acceptance. The exact activation candidate's
-normal credential-free package-only admission must prove the newly active hook,
-actual descriptor and v2 custody before any Azure-bearing step. The actual
-package's generated Functions metadata (route/verb/host-auth, bindings and
+Application and queue compatibility are required alongside MCP, storage,
+OAuth and configuration compatibility. The active publisher writes schema-2
+custody with a compiled application descriptor. It can read historical
+schema-1 custody, but an older release without verified descriptor evidence
+is ineligible for restoration. A previous package-only pass cannot qualify
+a changed publisher. Require actual package proof for its exact activation.
+The actual package's generated Functions metadata (route/verb/host-auth, bindings and
 queue/timer declarations), packaged host configuration (including binding/settlement settings) and the typed JSON schemas, serializer options and
 explicit actor/authority and semantic classifications from the normal compiled integration test
 are canonicalized and bound together. This requires each actual generated named trigger to match its exact single

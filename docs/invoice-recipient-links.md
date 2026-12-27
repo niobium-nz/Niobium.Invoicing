@@ -1,10 +1,14 @@
 # Invoice recipient links
 
-The [90-day policy](#policy-for-new-links) implements Q13 and Q28 #11 for new
-managed links. Q17 preserves emailed links that match their saved token, including
-case-insensitive matching. An invoice cancelled with a usable link renders
-the Cancelled view.
-[Owner decisions](decisions-and-risks.md)
+<a id="rule-links"></a>
+
+<!-- rule:links -->
+Q17 and Q28 #11 preserve saved legacy tokens on resend and match them case-insensitively without retroactive expiry. Validate the current stored invoice on every public read. Managed links expire after 90 days. Reject expired, revoked or superseded generations. Replacements send no email. Never replay a frozen notification with a replacement link.
+<!-- /rule -->
+
+See [Q13, Q17 and Q28](decisions-and-risks.md) and the
+[policy for new links](#policy-for-new-links). Cancellation preserves the
+Cancelled view through each still-valid link.
 
 ## Public read boundary
 
@@ -18,14 +22,14 @@ its credential-bearing URL when fetching other resources.
 [Function](../src/Niobium.Invoicing.Server/GetHtmlInvoice.cs) ·
 [Domain repository 4.2.66](https://github.com/niobium-nz/Niobium/blob/5c527723a607c1d03c002d4aa70531c9a55a767e/Niobium.Abstractions/GenericDomainRepository.cs)
 
-The local Release suites passed 316 Core and 182 component and loopback
-Table cases with zero skips. The reused-viewer case reads a replacement
+The [recipient link tests](../src/Niobium.Invoicing.Core.Tests/Flows/InvoiceRecipientLinkTests.cs)
+exercise stored credentials. The reused-viewer case reads a replacement
 token and denies the old token, then returns 404 after the test row is
 removed. The deployed TEST suite checks both response headers.
 
 ## Managed-link validation
 
-Lifecycle schema 5 represents a managed link on a frozen invoice with
+Lifecycle schema 5 introduced managed links on frozen invoices with
 committed history. Its metadata includes a generation, signing-key version,
 SHA-256 token digest, UTC issue and expiry times, and optional revocation
 time. A managed row requires the legacy Token column to be absent. The

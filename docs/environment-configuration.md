@@ -1,5 +1,17 @@
 # GitHub environment configuration
 
+<a id="rule-settings"></a>
+
+<!-- rule:settings -->
+Check the existing GitHub environment inventory and trace each input through workflow projection, provisioning hooks and its actual consumer before adding or requesting settings. Use common runtime names with independent values per tier. Prefix verification fixtures with `TEST_` even in PROD. Keep fixtures out of runtime authorization. Update the inventory and workflow contract tests together.
+<!-- /rule -->
+
+<a id="rule-production"></a>
+
+<!-- rule:production -->
+Keep `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` in masked PROD environment secrets. The protected verifier resolves the designated existing invoice credential first. Retain the optional existing `TEST_INVOICE_TOKEN` fallback pending verified lookup and approved retirement. Require all five GET-only checks on health and invoice viewing. Never seed, mutate, clean up, send, access queues or call debug routes in PROD verification.
+<!-- /rule -->
+
 This is the fixture-setting reference for agents, DevOps and developer onboarding. The owner reconfirmed the existing test biller and approved recipient on 2026-11-06 (Pacific/Auckland). Reuse these configured identities in Invoicing-owned tests. Notification is an independent shared service; its own tests must not require these invoice fixtures. Values, recipient addresses and tokens must remain outside source, logs and review comments.
 
 ## Naming GitHub environment settings
@@ -75,13 +87,13 @@ Check that setup before enabling production OAuth.
 
 In [Settings → Environments](https://github.com/niobium-nz/Niobium.Invoicing/settings/environments),
 configure each value under its own environment. The following are **runner
-inputs only**. Missing inputs stop verification. They never grant access.
+inputs only**. Missing required inputs stop verification. Fixtures never grant access.
 
 | Setting | Kind | Purpose |
 | --- | --- | --- |
-| `TEST_INVOICE_BILLER` | TEST variable; PROD secret | Existing reference invoice owner in the selected tier |
-| `TEST_INVOICE_ID` | TEST variable; PROD secret | Matching reference invoice ID in the selected tier |
-| `TEST_INVOICE_TOKEN` | Optional PROD secret, retained during transition | Existing read-only credential fallback when the protected fixture lookup cannot obtain it |
+| `TEST_INVOICE_BILLER` | TEST variable, PROD secret | Existing reference invoice owner in the selected tier |
+| `TEST_INVOICE_ID` | TEST variable, PROD secret | Matching reference invoice ID in the selected tier |
+| `TEST_INVOICE_TOKEN` | Optional PROD secret, retained during transition | Existing read-only credential fallback only for [permitted lookup outcomes](#production-read-only-verification) |
 | `TEST_NOTIFICATION_RECIPIENT` | Secret | Approved TEST notification mailbox |
 
 ## Which settings belong where
@@ -94,9 +106,9 @@ scopes below. Never delete a working copy before verifying its replacement.
 | Scope | Variables | Secrets |
 | --- | --- | --- |
 | Both repositories, Actions level | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `MAJOR_VERSION`, `MINOR_VERSION` | Invoicing's [package workflow](../.github/workflows/package-publish.yml) also uses `NUGET_USER` at repository level |
-| Both Invoicing environments | `AZURE_LOCATION`, `AZURE_RESOURCE_GROUP`, `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID` and the [registration inputs](#production-mcp-oauth) | `CUSTOM_DOMAIN_NAME` and the [client credentials](#production-mcp-oauth) in each environment using OAuth |
-| Invoicing TEST only | No separate variable for the mailbox | `TEST_NOTIFICATION_RECIPIENT` |
-| Invoicing PROD only | No additional variable for the read-only check | `TEST_INVOICE_TOKEN`, `APPSETTING_BILLINGOPTIONS__INVOICETOKENSECRETSALT`, `APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENSECRET`, `APPSETTING_RESENDSERVICEOPTIONS__GLOBALAPIKEY`, `APPSETTING_STORAGETABLEOPTIONS__KEY` |
+| Both Invoicing environments | `AZURE_LOCATION`, `AZURE_RESOURCE_GROUP` and the [registration inputs](#production-mcp-oauth) | `CUSTOM_DOMAIN_NAME` and the [client credentials](#production-mcp-oauth) when OAuth is enabled. The hostname is required even with OAuth disabled |
+| Invoicing TEST only | `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID` | `TEST_NOTIFICATION_RECIPIENT` |
+| Invoicing PROD only | No invoice coordinates in variables | `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID`, optional existing `TEST_INVOICE_TOKEN`, `APPSETTING_BILLINGOPTIONS__INVOICETOKENSECRETSALT`, `APPSETTING_IDENTITYSERVICEOPTIONS__ACCESSTOKENSECRET`, `APPSETTING_RESENDSERVICEOPTIONS__GLOBALAPIKEY`, `APPSETTING_STORAGETABLEOPTIONS__KEY` |
 
 Set both [exchange variables](#invoicing-owned-mcp-oauth-in-test) for TEST. In
 PROD they are optional as a pair.
@@ -178,7 +190,7 @@ The service verifies assertions in TEST even if OAuth is off.
    list and confirm read, write and any required role. Verify the selected
    Invoicing group against the existing TEST sign-ins and Profile partition.
 2. Configure the confidential client, callback and independent keys.
-   Set `MCP_OAUTH_ACCESS` last. Use `read-draft` to verify all four tools.
+   Set `MCP_OAUTH_ACCESS` last. Use `read-draft` to verify the four base tools.
    Keep `disabled` if the client or delivery protections are not ready.
 3. Deploy a current eligible `feature/` revision under the
    [deployment rules](delivery-and-operations.md#deployment-authority).
@@ -197,7 +209,7 @@ During initial staging the publisher kept `MCP_OAUTH_WORKFLOW_PERMISSIONS`
 unset in both tiers. A blank value still preserves the client's original
 `read` or `read-draft` grant. Verify that main contains the compatible server
 and the reviewed publisher pair using the
-[activation and rollback procedure](delivery-and-operations.md#review-and-activate-the-mcp-workflow-publisher-pair).
+[reviewed release procedure](reviewed-release-activation.md).
 Do not change required checks, approvals or trusted-runner provenance to
 install these settings.
 
@@ -380,8 +392,9 @@ qualified.
 The verifier first attempts to resolve the existing fixture credential from
 only the configured invoice using the existing authorized same-tier read
 identity. No operator copying is required for successful lookup. It falls back
-only to the existing configured credential in a permitted lookup-unavailable
-category; wrong environment or inconsistent configuration fails closed. The
+only to the existing configured credential for a lookup failure allowed by
+[`resolve`](../scripts/read-only-fixture.py), including no saved fixture token.
+A wrong environment or inconsistent configuration fails closed. The
 report records the credential-source category, not the token or invoice
 content. A successful five-check readback using the fallback is not proof
 that automatic retrieval succeeded. The [first actual activated PROD release](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51897975489)
@@ -430,18 +443,31 @@ See the [runtime configuration catalog](configuration-and-development.md#runtime
 4. Keep environment fixtures separate. In production, check that the biller, invoice ID and saved token refer to the same existing invoice; do not copy test fixture values into production.
 5. Verify the latest run's actual deployment, candidate/trusted suites and read-only report. A local pass, an old green run, a skipped suite or configuration confirmation is not current deployment evidence. Use names and sanitized error codes in diagnostics, never credential or mailbox values.
 
-Update this inventory and [agent memory](../AGENTS.md) when a setting's owner, consumer or scope changes. Record verification in the normal PR and delivery checkpoint; retain the [delivery process](delivery-and-operations.md) for documentation changes too.
+When a setting's owner, consumer or scope changes, update this inventory,
+the [workflow tests](../scripts/test_environment_settings.py) and relevant
+[agent guidance](../AGENTS.md). Record verification in the normal PR and
+delivery checkpoint. Follow the [delivery process](delivery-and-operations.md)
+for documentation changes too.
 
-The application provisioning adds `InvoiceDraft`, `BillerInvoiceItem` and `BillerHome` when
-composing the storage table list, including deployments with a
-`STORAGE_TABLE_NAMES` override. It sets
+## Application tables and item placement
+
+[Application provisioning](../infra/main.bicep) always adds `InvoiceDraft`,
+`BilleeDisablement`, `InvoiceIssueOperation`, `BillerInvoiceItem`, `BillerHome`
+and `InvoiceVisualLink`, even with a `STORAGE_TABLE_NAMES` override.
+It also includes `OAuthTransaction` when transaction cleanup is enabled.
+Preserve the other required [configured tables](../infra/main.bicepparam)
+when supplying an override.
+
+The active template sets
 `BillingOptions__UseBillerScopedItemsForNewInvoices` from the deployment
 environment. TEST pilots scoped issuance and production uses the legacy
 layout for ordinary new HTTP or queue invoices. New MCP issuance always selects
 biller-scoped storage regardless of the pilot; the separately granted MCP issue
 scope controls its availability. The deployed pilot uses the configured TEST biller
 and its existing management-group profile with a temporary billee.
-[MCP configuration](invoice-mcp.md) · [Item storage pilot](invoice-item-isolation.md#staged-rollout-and-rollback)
+See [MCP configuration](invoice-mcp.md) and the [item storage pilot](invoice-item-isolation.md#staged-rollout-and-rollback).
+The [separate reviewed publisher preparation](reviewed-release-activation.md)
+does not change the active layout or authorize migration.
 
 ## Notification receipt consumer
 
@@ -451,13 +477,13 @@ The test and production deployments use the existing
 provisions the `InvoiceNotificationDelivery` table. Include that table in
 any explicit `STORAGE_TABLE_NAMES` override.
 
-The Notification deployment provisions `notificationdeliveryevent-invoicing`
-before Invoicing enables the listener. Invoicing derives the namespace from its
-existing Notification connection and scopes the managed identity's Service Bus
-Data Receiver assignment to that queue. Its deployment identity needs authority
-to deploy this grant in the Notification resource group.
-See the [delivery contract](invoice-lifecycle.md#provider-delivery-receipts).
-Development deployments without the Notification destination disable the consumer.
+Notification provisions `notificationdeliveryevent-invoicing` and
+`notificationsubmissionfailureevent-invoicing` before the corresponding
+listeners start. The [application template](../infra/main.bicep) scopes
+the managed identity's Service Bus Data Receiver grants to those queues.
+Its deployment identity needs authority to deploy the grants in the
+same-tier Notification resource group. See [delivery and failure receipts](invoice-lifecycle.md#provider-delivery-receipts).
 For local Functions startup without that connection, set
-`AzureWebJobs.InvoiceNotificationDeliveryConsumer.Disabled` to `true` in the
+both `AzureWebJobs.InvoiceNotificationDeliveryConsumer.Disabled` and
+`AzureWebJobs.InvoiceNotificationFailureConsumer.Disabled` to `true` in the
 local settings file.

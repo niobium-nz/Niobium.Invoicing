@@ -1,5 +1,13 @@
 # Identity applications and biller registration
 
+<a id="rule-identity"></a>
+
+<!-- rule:identity -->
+Use one registered Identity application per management group. Derive the interactive biller from the verified user. Only an authorized Profile 404 with `Niobium-Profile: missing` permits new registration. Use same-environment workload credentials and create-only writes. Fixtures never grant access. Only a trusted private queue producer can issue for a website biller without a user account.
+<!-- /rule -->
+
+[Application bearer queries](interfaces/owned-application-queries.md) | [MCP OAuth](authentication-and-mcp-oauth.md) | [Profile environments](identity-profile-environments.md)
+
 The same sign-in rules apply in TEST and PROD. Anyone authenticated by
 Niobium.Identity for a registered Invoicing application is eligible to
 register as their own biller for free. No administrator chooses the user.
@@ -166,6 +174,8 @@ two accounts. Login methods already linked by Identity to the same user
 resolve to the same biller.
 
 ## Existing account under another logical application
+
+**Operator guidance only.** Account repair and invoice transfer require separate authorization. Neither is a registration step. For the normal application flow, continue to [Register a biller](#register-a-biller) or [Application exchange](#application-exchange).
 
 The same email address can legitimately identify separate Login rows under
 different applications. In Identity the key includes both authentication kind
@@ -369,6 +379,11 @@ claim. The MCP endpoint denies this and the historical `NB-InvoicingExchangeReso
 marker even when a biller's stored roles include an MCP permission.
 
 ## Verification
+
+Check [registration tests](../src/Niobium.Invoicing.Integration.Tests/BillerRegistrationTests.cs)
+for authorized absence, contention and ownership. Check
+[exchange tests](../src/Niobium.Invoicing.Integration.Tests/InvoiceIdentityExchangeTests.cs)
+for group selection and denied issuance.
 
 Use synthetic TEST data to verify two unrelated users. Also exercise two
 registered groups locally and in TEST when a second group exists. Check

@@ -1,5 +1,11 @@
 # Hosted TEST recovery rehearsal
 
+<a id="rule-rehearsal"></a>
+
+<!-- rule:rehearsal -->
+Run the synthetic TEST rehearsal only through reviewed main. Hold the TEST deployment lock through capture, restore and cleanup. Require the same verified release and a copy aged 45 to 60 minutes for restore. Reconcile any unresolved original before fresh capture. Preserve uncertain fixtures. A successful drill proves only that invoice scenario.
+<!-- /rule -->
+
 The **TEST invoice recovery rehearsal** Actions workflow is the ordinary
 operator entry point; run it on reviewed `main` and leave the optional deployment
 run ID blank. It resolves the canonical TEST health revision and the exact

@@ -1,5 +1,11 @@
 # Invoice incident diagnostics and recovery
 
+<a id="rule-incidents"></a>
+
+<!-- rule:incidents -->
+Use reviewed aggregate diagnostics for queue signals and the same-tier, authenticated operations page for private invoice investigation. Keep business identifiers, credentials and raw telemetry out of public Actions inputs, logs and artifacts. Missing signals prove neither health nor failure. A timeout or dead letter never authorizes replay, a writer takeover or a resend.
+<!-- /rule -->
+
 The invoice-command processor already emits the [bounded queue measurements](queue-observability.md).
 The queue acknowledges commands, not successful issuance or recipient delivery. These operational
 signals are intentionally incapable of deciding that a biller has issued an invoice or that a
@@ -73,13 +79,12 @@ workflow without an ad hoc CLI. No automatic recovery or notification is implied
 
 This repository and its Actions runs are public. Never put real invoice, operation, biller,
 tenant, notification correlation, recipient, request body, token, or raw telemetry in workflow
-inputs, output, artifacts or commits. A targeted diagnostic with actual identifiers needs an
-same-host, authenticated **private-access** operations page on the existing tier WebAPI, as agreed in #140.
-It does not require a new repository, a separate website, or a public workflow input. Its reports must stay there. It
-should correlate only the operation's existing ownership, state/ETag/fingerprint, line consistency,
-proven enqueue outcome and the downstream service's own delivery evidence; retain a bounded
-sanitized classification, exact reference, and next responsible service. A public aggregate
-signal may link to the private Azure alert, not disclose individual business records.
+inputs, output, artifacts or commits. Use the existing [same-host operations page](operations/invoice-incident-page.md)
+with an active registered biller and the group-specific operations read
+entitlement. The page accepts one exact reference privately and returns
+bounded classifications. It performs no repair. [Hosted TEST evidence](operations/verified-hosted-receipts-2026-12-26.md)
+covers synthetic access, denial, isolation and cleanup. Verify the actual
+tier's configuration and authorization before use.
 
 A recovery action is separate from observation. A timeout, missing telemetry, dead letter,
 stale preparation or uncertain provider send does not prove the previous writer is fenced. Use
@@ -87,5 +92,5 @@ the existing conditional recovery and idempotency domain rules described in [inv
 a proven safe retry must match the exact original content, state and ETag. Do not blindly replay
 an uncertain command or recipient delivery. Notification owns provider delivery and its defined
 uncertain-submission policy. No live recovery, invoice mutation, resend or expanded grants are
-authorized by this document. Exact targeted diagnosis/recovery and alert routing remain tracked
+authorized by this document. Follow-up recovery and alert routing remain tracked
 in [#140](https://github.com/niobium-nz/Niobium.Invoicing/issues/140).

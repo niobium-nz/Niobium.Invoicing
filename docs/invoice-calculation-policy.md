@@ -1,10 +1,16 @@
 # Invoice calculation and corrections
 
-Q28 #10 calls for this investigation after the first MCP release. Current
-invoices use whole quantities, GST-exclusive integer cents, one biller tax rate
-and midpoint-to-even rounding on invoice-level tax. Preparation stores the
-calculated amounts, and replay compares the frozen invoice and line content.
-This review uses Invoicing main at `6c197ce`.
+<a id="rule-calculations"></a>
+
+<!-- rule:calculations -->
+Q09 requires a tax-inclusive grand total. Use whole quantities and GST-exclusive unit prices in integer cents. Rate 1500 means 15%. Round tax once on the subtotal using midpoint-to-even. Preserve committed historical amounts on replay. The market-specific rounding, fractional quantities and credits studied under Q28 #10 remain proposals pending a versioned product decision.
+<!-- /rule -->
+
+The following investigation used Invoicing main at `6c197ce`. It records alternatives
+for a future calculation version. [Billing validation](billing-validation.md) describes
+the current request rules. Check the [implemented arithmetic](../src/Niobium.Invoicing.Contracts/InvoiceExtensions.cs)
+before editing preview, preparation or rendering.
+
 [Owner decision](decisions-and-risks.md#q28-business-decision-follow-up) ·
 [Current arithmetic](domain-and-data.md#money-tax-and-settlement) ·
 [Preparation](../src/Niobium.Invoicing.Core/Domains/InvoicePreparation.cs)
@@ -103,8 +109,8 @@ supplier issues a Division 19 adjustment note.
 | AU taxable price corrected from AUD 10.00 to AUD 8.00 | GST decreases from AUD 1.00 to AUD 0.80. The credit is AUD 2.20 including AUD 0.20 GST. |
 | AU taxable price corrected from AUD 0.10 to AUD 0.05 | Under the proposed rule the GST is AUD 0.01 both times. The AUD 0.05 credit has no GST difference. |
 
-An independent exact-decimal calculation reproduced the examples. The
-Release Core suite passed all 316 cases against the current implementation.
+An independent exact-decimal calculation reproduced the examples. At the
+review baseline, the Release Core suite passed all 316 cases.
 
 Verify the approved policy against quantity precision and overflow,
 preview-to-issue agreement, stored rendering, exact replay, sequential

@@ -182,8 +182,8 @@ public class Billee : ITrackable
     }
 
     /// <summary>
-    /// Currency code copied to all invoice total-currency fields; no biller/item compatibility check is
-    /// performed.
+    /// BuildNew copies this currency to the invoice totals. Core validates the biller and billee
+    /// currencies for a new invoice and checks item currencies against the invoice.
     /// </summary>
     public required string Currency
     {

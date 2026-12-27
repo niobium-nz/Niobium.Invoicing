@@ -1,11 +1,15 @@
 # Invoice preparation, replay and recovery
 
-Current cancellation/payment-history behavior and the versioned checkpoint fence are documented in [invoice lifecycle](invoice-lifecycle.md). Historical evidence below retains its original scope.
+<a id="rule-replay"></a>
 
-B01 uses the existing biller/invoice key and Niobium's ordinary conditional save.
-It does not make the invoice row, item partitions and queue transactional. Item
-keys remain unchanged under Q16. The same invoice ID under two billers can still
-share an item partition; this change does not resolve B05.
+<!-- rule:replay -->
+Q11/Q21 require conditional preparation, verified line read-back and freeze before enqueue. A scoped item conflict (409 or 412) keeps preparation claimed. Preserve the saved snapshots, endpoint and link. An eligible exact retry may republish the same `invoiceID@biller` and frozen payload. Notification owns downstream deduplication. Never force-save, thaw after an uncertain send or take over a preparation whose writer may still complete.
+<!-- /rule -->
+
+[Invoice lifecycle](invoice-lifecycle.md) describes cancellation, payment history
+and compatibility. Invoice, line and queue writes remain separate operations.
+Only the [legacy layout](invoice-item-isolation.md) shares a line partition
+when two billers use the same invoice ID.
 
 ## Preparation and freeze
 
@@ -14,7 +18,10 @@ snapshot profile/billee data once. Existing invoices preserve the biller and
 billee snapshot unless an explicit billee update is supplied before freeze.
 Null display overrides use the original stored defaults, not a new live profile.
 
-| Persisted state | Meaning | Allowed next action |
+The table names the legacy checkpoints. Current rows encode the corresponding
+preparation stage inside `LifecycleData` and retain their committed item layout.
+
+| Legacy state | Meaning | Allowed next action |
 | --- | --- | --- |
 | No state and no token/Delivered | Legacy draft or new invoice | Validate and conditionally claim preparation. |
 | `preparing-v1` | One conditional writer owns item replacement | Other requests receive 409. No timed takeover. |
@@ -27,22 +34,23 @@ Preparation writes the candidate invoice and a unique operation ID using its ETa
 (or conditional create for a new identity). It deletes old items with ETag checks,
 creates the supplied items without replacement, reads them back, verifies the
 fingerprint, and conditionally marks the invoice ready. Partial batches remain
-possible. Invoice concurrency conflicts happen before this writer changes items.
+possible. A failed initial claim stops this writer before it changes items.
 
-Niobium.Database.StorageTable 4.0.60 returns ETags on reads but drops them from
-write result models. After such writes the domain reloads and verifies both the
-business content and checkpoint fields before using the refreshed ETag. An
-intervening writer produces a conflict rather than silently lending its version
-to this operation. Local Azurite integration tests exercise this actual adapter.
+The original adapter tests observed missing write-response ETags with
+Niobium.Database.StorageTable 4.0.60. When a version is missing, the domain
+reloads and verifies business content and checkpoint fields before using the
+refreshed ETag. A conflicting writer cannot supply its version to this operation.
 
-Before enqueue, `EmailFlow` verifies the persisted items and conditionally saves
-the frozen state, fingerprint, link representation and invoice endpoint. It then constructs
-the notification from that snapshot with stable item order and culture formatting.
+Before enqueue, [EmailFlow](../src/Niobium.Invoicing.Core/Flows/EmailFlow.cs) orders
+the persisted lines and asks the domain to freeze. The domain verifies the
+fingerprint and prepares the email parameters before conditionally committing
+the freeze, link and endpoint. The flow rechecks eligibility before publishing.
+
 An eligible exact replay republishes the same message identity and content. [Managed-link replay](invoice-recipient-links.md#replacement-revocation-and-notification-replay) stops when the original generation expires, is revoked or is replaced. `Delivered`
 remains the first successfully saved enqueue completion time, not provider or
 recipient confirmation. No downstream exactly-once guarantee is introduced (B02).
 
-Q21 explicitly approves freezing after an uncertain enqueue outcome, including
+Q21 requires the invoice to stay frozen after an uncertain enqueue outcome, including
 legacy records with saved tokens even when a historical send failed. A blank
 recipient email still skips notification. Legacy token values remain usable;
 an already-frozen legacy invoice with no due date is not silently migrated.
@@ -59,9 +67,11 @@ Completed exact retries return their existing receipt without preparing again.
 
 ## Failure handling
 
-Definitive item rejections (400/404/409/412/413/422) permit a conditional transition
-to retryable and propagate the original failure. If saving that checkpoint also
-fails, both errors are propagated. No notification is attempted before readiness.
+[UpsertFlow.CanReleasePreparation](../src/Niobium.Invoicing.Core/Flows/UpsertFlow.cs)
+permits a conditional transition to retryable on storage rejections 400, 404,
+413 or 422. Only legacy lines also permit 409 or 412. A [scoped conflict](../src/Niobium.Invoicing.Integration.Tests/BillerInvoiceItemStorageTests.cs)
+keeps the preparation claimed. Propagate the original failure. If saving that
+checkpoint also fails, both errors are propagated. No notification is attempted before readiness.
 After a retryable failure, resubmit the original business content; the flow reads
 the partial set and repairs it. Changed recovery payloads receive 409.
 
@@ -84,8 +94,8 @@ must handle duplicates; never clear the saved token or thaw content to retry.
 
 ## Accepted downstream recovery requirements
 
-Q28 settles the B02 business policy; implementation belongs in Notification after
-its delivery safeguards are installed. Replaying an invoice preserves the same
+Notification owns Q28 recovery. [Notification PR #9](https://github.com/niobium-nz/Niobium.Notification/pull/9)
+records the live recovery proof. Replaying an invoice preserves the same
 notification identity and frozen payload. A deliberate extra copy needs its own
 operation identity, not a retry that silently bypasses deduplication.
 
@@ -102,25 +112,19 @@ operation identity, not a retry that silently bypasses deduplication.
   attempt exhaustion. Neither Service Bus redelivery nor SDK retries establishes
   this protocol, and no exactly-once delivery guarantee is claimed.
 
-Q28 also defines the following B06 lifecycle: authenticated provider events must
-confirm recipient mail-server acceptance before marking Delivered. Queue/provider
-acceptance remains Delivering. Preserve old enqueue timestamps with unknown
-confirmation, without resending historical invoices. Invoice cancellation remains
-independent: permit it at any delivery stage before any payment ever occurred,
-retain history and show Cancelled through the existing link. Best-effort send
-suppression cannot recall an email, and late delivery cannot undo cancellation.
-These rules require new implementation; they do not reinterpret the current
-Delivered column or add a production recovery command.
+[Invoice lifecycle](invoice-lifecycle.md#provider-delivery-receipts) describes
+the authenticated event projection. Operators must keep the enqueue timestamp,
+confirmation evidence and cancellation independent.
 
 ## Storage and consumer compatibility
 
-Seven nullable string columns are added to Invoice: `IssuanceState`,
+The original preparation protocol added seven nullable string columns to Invoice, `IssuanceState`,
 `IssuanceFingerprint`, `IssuanceOperation`, `IssuanceDefaultParticulars`,
 `IssuanceDefaultReference`, `IssuanceDefaultPaymentInstructions` and
 `IssuanceNotificationEndpoint`. They are excluded from ordinary invoice JSON and
 messages using JsonIgnore, but the installed framework's table mapper persists
-them. Real adapter tests cover this distinction. No key, table or package version
-changes, automatic backfill, or production migration are performed.
+them. Later versions add `LifecycleData` and `McpIssueOperation`. Preserve those
+columns and reject unsupported checkpoints before a replace write.
 
 The fingerprint is a versioned SHA-256 of business invoice fields and ordered
 line values, excluding storage metadata, token, enqueue timestamp and coordination
@@ -134,6 +138,5 @@ before rollout or rollback. The direct-resource entitlement model is unchanged;
 these safeguards govern cooperative Core issuance flows, not arbitrary authorized
 table mutations. No live client inventory or safe mixed-version rollout is claimed.
 
-See [implementation progress](implementation-progress.md) for acceptance evidence,
-remaining deployment checks and decisions. B06 confirmation/cancellation and B08
-audit/history/retention remain separate work, not meanings of these internal states.
+Consult [history](invoice-history.md), [manual payments](invoice-payments.md) and
+[recipient links](invoice-recipient-links.md) before changing persisted checkpoints.

@@ -8,7 +8,7 @@ namespace Niobium.Invoicing;
 public class Biller : IProfile
 {
     /// <summary>
-    /// Management-group identifier exposed by IProfile.GetTenant; profile storage is external.
+    /// Registered Identity application ID for this management group, exposed by IProfile.GetTenant.
     /// </summary>
     public Guid PartitionKey
     {
@@ -16,7 +16,7 @@ public class Biller : IProfile
     }
 
     /// <summary>
-    /// Biller/user identifier exposed by IProfile.GetUser; copied to Invoice.Biller.
+    /// Profile ID copied to Invoice.Biller. This is a verified user ID or a provisioned website ID.
     /// </summary>
     public Guid RowKey
     {
@@ -120,8 +120,8 @@ public class Biller : IProfile
     }
 
     /// <summary>
-    /// Default payment text copied by BuildNew; UpdateAsync subsequently assigns the request value,
-    /// including null.
+    /// Default payment text captured by BuildNew. A null override inherits that snapshot value.
+    /// An explicit blank override clears the text.
     /// </summary>
     public string? PaymentInstructions
     {
@@ -195,7 +195,7 @@ public class Biller : IProfile
     }
 
     /// <summary>
-    /// Biller currency profile value; BuildNew currently selects the billee currency for totals.
+    /// Currency must match the billee for new invoices. BuildNew uses the billee currency for totals.
     /// </summary>
     public required string Currency
     {

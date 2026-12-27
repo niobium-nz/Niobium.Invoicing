@@ -1,5 +1,11 @@
 # Reviewed TEST promotion (#156)
 
+<a id="rule-promotion"></a>
+
+<!-- rule:promotion -->
+Before merging, verify the exact current candidate, base, independent approval, required checks and active successful TEST deployment. If another release displaced TEST, obtain fresh verification of the current candidate through the normal publisher. Never manufacture readiness or bypass protections. Keep optional promotion disabled until its separate identity and hosted workflow are approved and proven.
+<!-- /rule -->
+
 A successful old TEST run does not satisfy GitHub's required **active**
 deployment rule after another candidate has deployed to the same environment.
 On 25 December 2026 exact PR #143 had two 109/109 deployed test suites,
@@ -29,6 +35,10 @@ Other pushes (for example inactive `wip/` checkpoints) do not create an Azure
 Deployment run or enter TEST's shared queue. The trusted admission check still
 rejects superseded/replaced feature heads and validates the actual push event,
 including case, repository and maintainer authority.
+
+### Optional promotion behavior
+
+The following flow applies only after separate activation.
 With reviewed promotion mode enabled, only a distinct previously approved
 still-current successful active candidate may temporarily reserve TEST before
 another deployment. If the new public build is deferred to preserve that slot,
@@ -125,7 +135,7 @@ manufacturing a status or carrying stale evidence forward.
 
 [GitHub native auto-merge](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-auto-merge-for-pull-requests-in-your-repository)
 is supported on this public personal repository. Its repository option must
-first be enabled (currently disabled). The owner can elect that one-time
+first be enabled. Check the current repository setting independently. The owner can elect that one-time
 non-bypassing setting; a write-authorized agent then requests it for an exact
 current PR, and GitHub waits for all required checks and protection, including
 the native required environment deployment. It does **not** re-certify an

@@ -1,19 +1,24 @@
 # Manual payment rollout and verification
 
-Q28/Q29 authorize durable manual payment records and reconciliation before a
-processor. Manual overpayment remains allowed. A reversal records evidence of an
-external event; it does not execute a refund, move money or restore cancellation
-eligibility. Historical opening settlement is an observed amount, not an invented
-list of earlier transactions. See [lifecycle](invoice-lifecycle.md).
+<a id="rule-payment"></a>
+
+<!-- rule:payment -->
+Q28/Q29 authorize manual payment evidence. Only the conditional invoice write commits a posting, index root and history together. Candidate rows alone never establish payment. Retry the same operation UUID and payload after uncertainty. Preserve bounded reads, the schema-3 writer fence, opening settlement and frozen notifications. Use the committed balance for live HTML. Reversals record external events without moving money.
+<!-- /rule -->
+
+Manual receipts and reversals shipped in [PR #28](https://github.com/niobium-nz/Niobium.Invoicing/pull/28).
+Overpayment is allowed. A reversal preserves the permanent payment evidence
+used for [cancellation eligibility](invoice-lifecycle.md#business-behavior).
+The opening settlement records the observed amount without inventing earlier transactions.
+Payment processing remains deferred.
 
 ## Baseline readiness
 
 The separately reviewed [PR #27](https://github.com/niobium-nz/Niobium.Invoicing/pull/27)
-prepares the independent test harness and provisions three empty
+prepared the independent test harness and provisioned three empty
 application tables: `InvoicePayment`, `InvoicePaymentPosting` and
 `InvoicePaymentIndex`. That baseline retained lifecycle schemas 1/2 and history
-snapshot version 1. The application candidate below adds payment endpoints and the
-schema-3 writer on top of the actual readiness merge.
+snapshot version 1. PR #28 added the payment endpoints and schema-3 writer.
 
 The default `STORAGE_TABLE_NAMES` list in `infra/main.bicepparam` includes the new
 tables. Deployments that explicitly override that input must include the complete
@@ -60,10 +65,10 @@ paths, the current posting and its immediate predecessor. This is distinct from
 re-auditing every older receipt, node and history snapshot. The application stage
 must preserve that distinction in its API documentation and operational evidence.
 
-History snapshot version 2 adds payment summaries while retaining the version-1
-shape for invoices without payment records. Existing settlement fields, frozen
-notification parameters and saved invoice-link tokens remain compatible; the
-application stage must test those invariants before promotion.
+History envelope version 2 introduced payment summaries. Later versions also
+preserve those summaries when recording soft deletion or managed links.
+[InvoicePaymentDomainTests](../src/Niobium.Invoicing.Core.Tests/Payments/InvoicePaymentDomainTests.cs)
+covers settlement, frozen notification content, link compatibility and retries.
 
 ## Owned fixture cleanup
 
@@ -84,20 +89,17 @@ fixtures. They are not production retention, reconciliation or recovery tools.
 
 ## Delivery sequence
 
-First verify and merge this baseline readiness change through candidate/trusted
-tests, native review, independent approval and protected merge. Check terminal
-production read-only and package results. Then base the payment application
-change on that actual merge and repeat the complete delivery process, including
-deployed payment/reversal/retry/concurrency cases. No production payment creation,
-data migration, notification or processor action is authorized by these tests.
+PR #27 established the independent verifier at
+`b2154c9bfea52d9be567d3008738415dc11056a6` before PR #28 introduced the writer.
+For future schema changes, preserve this order and follow the
+[current review process](pr-approval-handoff.md). Verify payment, reversal,
+retry and concurrency behavior in TEST. Production checks stay read-only.
 
 ## Application candidate: manual receipt API
 
-The application candidate adds authenticated owner routes below. Delivery is not
-complete until its feature suites, native review, independent approval, protected
-merge and terminal production/package checks succeed. It is based on readiness
-merge `b2154c9bfea52d9be567d3008738415dc11056a6`. The prerequisite's production
-verification must finish before this candidate is published for activation.
+The routes below are implemented. The heading preserves earlier links to the
+original PR. See the [current handler](../src/Niobium.Invoicing.Server/InvoicePaymentFunctions.cs)
+and [domain](../src/Niobium.Invoicing.Core/Domains/InvoicePayments.cs).
 
 All paths begin `/{issuer}/invoices/{invoice}`. The biller's access-token Sid must
 match `issuer`, and GroupSid must match the stored management group. Existing
@@ -112,7 +114,7 @@ No payment-table resource entitlements or blanket MCP privileges are added.
 | `GET /payments/{operation}` | One committed receipt/reversal with its evidence and actor; uncommitted candidates return 404 |
 
 Each mutation supplies a nonempty operation UUID, positive integer cents,
-matching NZD/AUD currency, an occurrence time no later than the server clock,
+matching NZD/AUD currency, an occurrence time between 1601-01-01 UTC and the server clock,
 a nonblank reason (at most 500 characters) and evidence reference (at most 1,000).
 The first immutable receipt retains its server recording time. Exact retries
 preserve one committed effect; reuse with different business evidence returns

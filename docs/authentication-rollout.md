@@ -105,7 +105,7 @@ workload grant is independent of the ChatGPT client.
    client. Enter the TEST client ID and secret in the protected connection
    settings. Choose a dedicated ID and generate a fresh random client secret
    in a password manager if this is a new registration.
-2. Use the following settings for all four tools. Prefer automatic
+2. Use the following settings for the four base tools. Prefer automatic
    discovery once TEST is enabled. If the form asks for the individual
    values, use the exact URLs below.
 
@@ -119,14 +119,14 @@ workload grant is independent of the ChatGPT client.
 | Registration URL | Leave blank. Registration is static. |
 | Grant and PKCE | Authorization code with `S256` |
 | Scopes (one per line) | `invoicing.mcp.read`<br>`invoicing.mcp.draft` |
-| Base scopes | Select both above for all four tools. In a space-separated field use `invoicing.mcp.read invoicing.mcp.draft`. For a read-only check request only `invoicing.mcp.read` in both fields. |
+| Base scopes | Select both above for the four base tools. In a space-separated field use `invoicing.mcp.read invoicing.mcp.draft`. For a read-only check request only `invoicing.mcp.read` in both fields. |
 
 3. Copy the exact redirect URI shown by ChatGPT to `MCP_OAUTH_CALLBACK`.
    Do not guess a callback ID. In the Invoicing `test` environment, set
    `MCP_OAUTH_CLIENT_ID` and the two secrets `MCP_OAUTH_CLIENT_SECRET`
    (same secret as ChatGPT) and `MCP_OAUTH_SIGNING_KEY` (separate, random
    Base64 key decoding to at least 32 bytes). Set `MCP_OAUTH_ACCESS` to
-   `read-draft` for all four tools, or `read` for read-only access. For a
+   `read-draft` for the four base tools, or `read` for read-only access. For a
    read-only connection request only `invoicing.mcp.read` in ChatGPT.
 4. Run the current reviewed [TEST workflow](delivery-and-operations.md#invoicing-owned-mcp-oauth-test-workflow).
    Confirm the exact deployed commit and the public discovery result.
@@ -168,6 +168,9 @@ workload grant is independent of the ChatGPT client.
    [four-tool check](#check-the-four-tools-in-chatgpt).
 
 #### Check the four tools in ChatGPT
+
+This check covers the base tools only. See [the grant matrix](mcp-workflow-authorization.md)
+for additional opt-in tools and verification.
 
 Use the synthetic invoice ID and saved draft UUID owned by this biller.
 Use this check only with the read and draft scopes. The saved draft

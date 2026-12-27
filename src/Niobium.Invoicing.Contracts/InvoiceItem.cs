@@ -1,13 +1,13 @@
 namespace Niobium.Invoicing;
 
 /// <summary>
-/// Persisted invoice line keyed by the parent issue timestamp and a line identifier.
+/// Logical invoice line. Only the legacy Table layout uses this type directly for storage.
 /// </summary>
 public class InvoiceItem
 {
     /// <summary>
-    /// Parent invoice issue instant, mapped to the reverse-timestamp partition key; it contains no biller
-    /// or management-group identifier.
+    /// Parent invoice issue instant. The legacy partition uses its reverse timestamp alone.
+    /// The scoped store adds the biller identity when mapping the line to storage.
     /// </summary>
     [EntityKey(EntityKeyKind.PartitionKey)]
     public required DateTimeOffset Invoice
@@ -59,7 +59,7 @@ public class InvoiceItem
     }
 
     /// <summary>
-    /// Currency code for unit-price display; compatibility with the invoice is not validated.
+    /// Unit price currency. Core requires it to match the supported invoice currency.
     /// </summary>
     public required string UnitPriceCurrency
     {
@@ -83,7 +83,7 @@ public class InvoiceItem
     }
 
     /// <summary>
-    /// Currency code for stored line-total display; BuildNew copies the supplied currency.
+    /// Line total currency. BuildNew copies the supplied currency and Core checks it against the invoice.
     /// </summary>
     public required string LineTotalCurrency
     {
@@ -108,7 +108,7 @@ public class InvoiceItem
     }
 
     /// <summary>
-    /// Formats the parent invoice identifier as the item-table partition key.
+    /// Formats the parent invoice identifier as the legacy item-table partition key.
     /// </summary>
     /// <param name="invoiceID">Parent invoice identifier in reverse Unix milliseconds.</param>
     /// <seealso cref="Niobium.Invoicing.Invoice.BuildRowKey(long)"/>

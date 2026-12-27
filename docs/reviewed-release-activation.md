@@ -1,10 +1,23 @@
 # Exact reviewed release-controller installation
 
+<a id="rule-activation"></a>
+
+<!-- rule:activation -->
+Check the protected `PIPELINE_FILES` registry before editing deployment code. Prepare exact replacement blobs and the complete predecessor manifest in one reviewed change. Activate separately with only the reviewed replacements and removal of their staging records. Keep the workflow and publisher coupled. Require exact package proof before Azure work. No runtime or unrelated documentation changes belong in activation.
+<!-- /rule -->
+
 This is an engineering release procedure, not an operator script. The existing
 protected main rules, native active TEST deployment requirement, independent
 review, exact-head deployed suites and production/package workflows remain
 unchanged. Do not introduce active pipeline bytes by direct push or run a
 historical/unreviewed workflow.
+
+Compare the [active registry](../scripts/delivery-policy.cjs) with the
+[activation checks](../scripts/reviewed-pipeline-activation.cjs) and
+[contract tests](../scripts/reviewed-pipeline-activation.test.cjs).
+Read `.github/reviewed-pipelines/activation.json` from immutable main
+when a transition is staged. It selects the exact replacements.
+A past installation's path count or blob list never authorizes a new one.
 
 ## Installation receipts
 
@@ -216,6 +229,10 @@ values through the separately authorized configuration process first.
 Neither the binding nor its tests authorize a layout switch or migration.
 
 ## Source checkpoint versus release
+
+**Historical WIP guidance.** See [installation receipts](#installation-receipts)
+for the reviewed release controller. Separate preparations still require
+their own activation and acceptance.
 
 The cumulative inactive WIP is a development checkpoint, not a branch to
 merge or run. Generate the actual manifest only from the selected reviewed
