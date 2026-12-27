@@ -234,8 +234,8 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Payment particulars generated from the billee name, uppercased with LIMITED/spaces removed and
-    /// truncated to 12 characters; request override is not applied.
+    /// Defaults to the uppercased billee name with LIMITED and spaces removed, truncated to 12 characters.
+    /// A supplied override is trimmed and may clear the value.
     /// </summary>
     public string? Particulars
     {
@@ -243,8 +243,8 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Payment reference derived from the invoice ID, retaining its last 12 characters; request override is
-    /// not applied.
+    /// Defaults to the last 12 characters of the invoice identifier, or the full ID if shorter.
+    /// A supplied override is trimmed and may clear the value.
     /// </summary>
     public string? Reference
     {
@@ -341,8 +341,8 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Optional due instant in the current contract. BuildNew defaults to UTC now plus seven days;
-    /// UpdateAsync can overwrite it with null.
+    /// BuildNew sets UTC now plus seven days. A null request preserves the stored due date.
+    /// A frozen legacy invoice can still have no due date.
     /// </summary>
     public DateTimeOffset? DueBy
     {
@@ -382,8 +382,8 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Optional payment text; UpdateAsync replaces the profile default with the trimmed request value,
-    /// including null.
+    /// Payment text from the original profile snapshot when the request omits the override.
+    /// A supplied override is trimmed and a blank value clears it.
     /// </summary>
     public string? PaymentInstructions
     {
@@ -415,8 +415,8 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Reported amount already settled in cents; only request Settled.Cents is copied, without checking its
-    /// currency.
+    /// Reported settlement in cents. Nonzero amounts must use the invoice currency.
+    /// Once manual payments exist, this is the opening amount. Live balances use committed postings.
     /// </summary>
     public long SettledCents
     {
@@ -433,8 +433,8 @@ public partial class Invoice
     }
 
     /// <summary>
-    /// Stored invoice-link token required for public viewing and reused on resends. New tokens are saved
-    /// before notification enqueueing; no explicit expiry field is present.
+    /// Legacy invoice-link token preserved on resend. Managed links leave this column empty
+    /// and use the digest, generation and validity interval committed in lifecycle data.
     /// </summary>
     public string? Token
     {
@@ -682,8 +682,8 @@ public partial class Invoice
     /// <returns>An unsaved invoice with generated payment references and a seven-day due-date default.</returns>
     /// <remarks>
     /// Copies tax/contact data from the biller and currency/culture/timezone from the billee. Totals and
-    /// settlement remain defaults until update; a later update can overwrite DueBy and PaymentInstructions
-    /// with null.
+    /// settlement retain their initial values until preparation. A null request preserves the due date
+    /// and inherits the original payment instructions.
     /// </remarks>
     public static Invoice BuildNew(long id, Biller biller, Billee billee)
     {

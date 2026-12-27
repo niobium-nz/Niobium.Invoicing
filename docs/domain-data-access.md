@@ -1,5 +1,11 @@
 # Rich domains and repository usage
 
+<a id="rule-domains"></a>
+
+<!-- rule:domains -->
+Keep validation, business transitions and mutations in rich domains. Flows coordinate domains and messaging. Use the existing repository abstractions and keep backend SDK factories in framework adapters. Use enums for finite outcomes with explicit storage compatibility. Execute I/O and mutations before conditions, then test named results. A forced save bypasses the ETag precondition.
+<!-- /rule -->
+
 Read [model names and contract ownership](model-contracts.md) for the required
 business-key naming and private representation boundary. Models own identity,
 encoding and file/wire formats; rich domains own business decisions and mutations.
@@ -19,7 +25,8 @@ the presence of POCOs does not mean the design is anemic. Keep meaningful mutati
 on the domain, and let flows coordinate the biller/billee domains and messaging.
 
 [InvoiceItemDomain](../src/Niobium.Invoicing.Core/Domains/InvoiceItemDomain.cs)
-keeps line persistence behind `IRepository`. Application business logic should not
+renders invoice lines. [InvoiceItemStore](../src/Niobium.Invoicing.Core/Items/InvoiceItemStore.cs)
+uses the committed layout to route persistence through the appropriate `IRepository`. Application business logic should not
 construct Table entities or use `IAzureTableClientFactory`; the framework adapter
 owns those details. Check existing repository operations before adding a new store.
 
@@ -30,8 +37,10 @@ The domain loads through `GetEntityAsync`/`TryGetEntityAsync`; `Initialize` and
 ## Preserve concurrency and compatibility
 
 Default `SaveAsync` chooses create or conditional update from the mapped ETag.
-`force: true` uses an upsert and bypasses the update precondition. The installed
-4.0.60 Table adapter loses write-response ETags when converting back to models.
+`force: true` uses an upsert and bypasses the update precondition. The original
+4.0.60 Table adapter lost write-response ETags when converting back to models.
+Check the [Core package references](../src/Niobium.Invoicing.Core/Niobium.Invoicing.Core.csproj)
+and restored assets for the version under review.
 `PersistInvoiceAsync` therefore refreshes a missing version and verifies the entire
 persisted content before accepting it. This is distinct from blindly reloading and
 using another writer's latest ETag. Notification's claim domain adds a unique write
@@ -46,12 +55,11 @@ removes that risk or grants authority to migrate clients.
 
 Use enums for finite state decisions and outcomes. Existing issuance checkpoint
 strings are a stored compatibility contract; converting them requires an explicit
-versioned plan, not an incidental documentation cleanup. The current Table mapper
-supports scalar columns, not a general enum codec. JSON ignore attributes do not
+versioned plan, not an incidental documentation cleanup. The mapper inspected at the original baseline
+supported scalar columns without a general enum codec. JSON ignore attributes do not
 exclude properties from Table mapping. Keep I/O and mutation calls out of `if`
 conditions; execute the operation and then test a named result.
 
 The [framework guide](https://github.com/niobium-nz/Niobium/blob/1e370fccd38635f7209c1c4b01ddafcbe10ea618/docs/domain-data-access.md)
 records registration, mapping, save/event semantics and source-backed limitations.
-It also points to Store examples and the Notification domain refactor. No Invoicing
-runtime, public contract, package or schema change accompanies this guide.
+It also points to Store examples and the Notification domain refactor.

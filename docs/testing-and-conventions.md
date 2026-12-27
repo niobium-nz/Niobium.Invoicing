@@ -2,6 +2,14 @@
 
 Current cancellation/payment-history behavior and the versioned checkpoint fence are documented in [invoice lifecycle](invoice-lifecycle.md). Use the [public registration evidence](implementation-progress.md#public-registration-verification) for the two-user API checks and the [ChatGPT checklist](authentication-rollout.md#chatgpt-verification-before-cutover) for interactive verification. Historical counts below describe their named revisions.
 
+## Choose the checks
+
+Start with the [change recipes](#change-recipes), [build commands](configuration-and-development.md#toolchain-and-safe-commands)
+and [integration suites](integration-tests.md). Check the actual
+[Azure Deployment job](../.github/workflows/azure-deploy.yml) for current
+commands and thresholds. The historical inventory below is not a test list
+for this revision.
+
 ## Executable evidence
 
 The build for PR #104 passed 340 Core and 326 local integration
@@ -94,17 +102,21 @@ The test project declares a CodeCoverage package Update of 18.10.0, but **MSBuil
 
 | Change | Read / representative code | Required checks for authorized implementation work |
 | --- | --- | --- |
-| Billing calculation or new field | [data](domain-and-data.md), `Invoice.BuildNew`, `InvoiceDomain.UpdateAsync`, both InvoiceExtensions classes | Decide policy, trace request->snapshot->storage->HTML/message, test meaningful boundaries; review compatibility |
-| Endpoint/auth change | [API](api-and-messaging.md), [security](security.md), `NewInvoice.Run`, matched middleware | Trace trigger plus application checks and direct-resource access; test actual HTTP status/result execution |
-| Persistence/key change | [data](domain-and-data.md), `UpsertFlow`, matched table adapter | Review all key builders/clients and old records; test concurrency/partial failure; agree migration separately |
-| Notification change | `EmailFlow`, [Notification boundary](niobium-integration.md#notification-boundary), Q11 | Preserve biller->sender mapping, MessageId and reconstruction inputs; test failures before/after enqueue and downstream behavior |
+| Billing calculation or new field | [Calculation policy](invoice-calculation-policy.md), [validation](billing-validation.md), [model ownership](model-contracts.md) | Trace requests through storage, history, HTML and messages. Test accepted boundaries and preservation of historical values |
+| Endpoint/auth change | [API](api-and-messaging.md), [security](security.md), [application contract](../src/Niobium.Invoicing.Integration.Tests/ApplicationReleaseContractTests.cs) | Trace trigger, middleware and application guard. Test actual HTTP status, actor permissions and cross-owner denial. Check serializer and semantic revisions |
+| Persistence/key change | [Model ownership](model-contracts.md), [history](invoice-history.md), [item layout](invoice-item-isolation.md), [recovery](invoice-recovery.md) | Check key builders, old writers, committed references and direct readers. Test concurrency and partial failure. Migration needs separate approval |
+| Notification change | `EmailFlow`, [receipts](invoice-lifecycle.md#provider-delivery-receipts), [queue contracts](release-rollback.md), Q11 and Q28 | Preserve sender mapping and frozen replay identity. Test failure before and after enqueue, late and duplicate receipts, and notification contract compatibility |
 | Dependency upgrade | csproj files and [provenance](niobium-integration.md) | Compare resolved graph/pinned implementations, rerun relevant tests, inspect registration/mapping/serialization changes |
-| Deployment change | [delivery](delivery-and-operations.md), both workflows, azure.yaml hooks | Check exact event/branch/conditions and secret flows; authorization before any dispatch/deploy |
+| Deployment change | [Delivery](delivery-and-operations.md), [protected activation](reviewed-release-activation.md), [environment inventory](environment-configuration.md) | Check workflow event, source, privileges, settings, hooks and exact deployment proof before dispatch or deployment |
 | Documentation/XML only | [coverage](discovery/coverage.md), [validation](discovery/validation.md) | Verify source/decisions, links, XML and unchanged C# non-comment tokens/directives; no runtime fixes |
 
-Compatibility/versioning rules beyond current workflow version strings are Unknown. No supported public API version prefix is declared. Coordinate DTO/event/schema changes with consumers, especially direct table clients; no silent symbol renames or spelling corrections (`Anually`, `Occurried`, `GetEmbededResourceAsStringAsync`).
+Check [release compatibility](release-rollback.md) before changing any wire
+contract. Preserve legacy spellings unless a separately reviewed compatibility
+change authorizes a rename, including `Anually`, `Occurried` and `GetEmbededResourceAsStringAsync`. Keep consumer and direct-storage compatibility
+explicit. Follow the [delivery sequence](delivery-and-operations.md#required-delivery-sequence)
+and [independent approval handoff](pr-approval-handoff.md) for every push.
 
-The owner now requires tested feature deployment before PR creation and one valid approval of the current PR head before merging, followed by automatic production deployment and read-only verification. See [delivery](delivery-and-operations.md) for enforcement and the remaining repository protection administration; no externally enforced branch rules or release SLA is assumed. [LICENSE.md](../LICENSE.md) contains an MIT license with its existing Microsoft copyright notice. Preserve license notices; the notice is observed text, not proof of provenance for every dependency. Dependency license/distribution obligations need their own review when changing or distributing packages, including the resolved assertion library; no compliance conclusion was reached here.
+[LICENSE.md](../LICENSE.md) contains an MIT license with its existing Microsoft copyright notice. Preserve license notices and check dependency provenance separately. Dependency license/distribution obligations need their own review when changing or distributing packages, including the resolved assertion library. This guide makes no compliance determination.
 
 ### Earlier delivery pipeline checks
 

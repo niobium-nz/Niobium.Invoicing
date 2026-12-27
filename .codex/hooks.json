@@ -1,0 +1,28 @@
+{
+  "description": "Local Invoicing design reminders. Review scripts/doc_context.py and the routed rules.",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel) && runner=\"$root/scripts/doc_context.py\" && test \"$(git hash-object --no-filters \"$runner\")\" = f806b772902cdf4cc06e0d394cd4e541174cceb2 && python3 -I -S -B \"$runner\" --hook ac68827dd6c94ae5a4cc7c480361a4760ce3d474fc9ae03f378adeff15425888",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^apply_patch$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "root=$(git rev-parse --show-toplevel) && runner=\"$root/scripts/doc_context.py\" && test \"$(git hash-object --no-filters \"$runner\")\" = f806b772902cdf4cc06e0d394cd4e541174cceb2 && python3 -I -S -B \"$runner\" --hook ac68827dd6c94ae5a4cc7c480361a4760ce3d474fc9ae03f378adeff15425888",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

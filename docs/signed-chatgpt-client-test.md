@@ -1,5 +1,13 @@
 # TEST-only signed ChatGPT OAuth client (prototype)
 
+<a id="rule-signed-client"></a>
+
+<!-- rule:signed-client -->
+Keep the signed ChatGPT client disabled by default and restricted to the approved TEST issuer, resource and site. Require the exact registered metadata document and signed client assertion. Never fall back to a shared secret for this client. Synthetic contract tests cannot certify live interoperability or authorize production activation.
+<!-- /rule -->
+
+[Standard OAuth contract](authentication-and-mcp-oauth.md) | [Registration guard](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthOptions.cs) | [Synthetic workflow](../.github/workflows/oauth-cimd-contract.yml)
+
 The service already supports predefined private ChatGPT confidential clients.
 Current shared-secret registration and all existing scopes, authorization
 code/PKCE, Identity assertion, entitlement and biller/group binding remain

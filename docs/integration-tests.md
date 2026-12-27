@@ -1,5 +1,19 @@
 # Integration tests (B07)
 
+<a id="rule-testing"></a>
+
+<!-- rule:testing -->
+Use disposable loopback storage for local integration. Report skips. Preserve 90% combined and 80% per-module authored line coverage for Contracts, Core and Server. Add deployed cases for HTTP, queue and persistence changes. Require both candidate and independent pinned-main suites against the exact deployed TEST revision, using existing services and only the approved notification mailbox.
+<!-- /rule -->
+
+Choose [local component and Table checks](#run-locally), the
+[local Functions smoke test](#local-functions-http-smoke-test),
+[deployed TEST checks](#deployed-test-environment-suite) or
+[read-only PROD verification](#read-only-production-suite).
+For shared authentication changes, also check
+[Portal acceptance](operations/portal-live-acceptance.md).
+Historical case counts and preparation steps describe the releases named below.
+
 The separate `Niobium.Invoicing.Integration.Tests` project references Server and
 uses the existing MSTest SDK and Moq versions. It does not upgrade Niobium packages.
 All data, identities, signing keys and destinations are synthetic.
@@ -26,6 +40,9 @@ the unit suite. The partial integration test explicitly creates an acknowledged
 partial checkpoint; it does not simulate a network timeout or prove safe takeover.
 
 ## Application exchange compatibility preparation (#109)
+
+**Historical prerequisite.** Use [shared application exchange](#shared-application-exchange-109)
+for the subsequent implementation.
 
 The existing immutable-main deployed verifier checks the old service-local token
 marker and its two duplicate identity aliases. Before the shared handler replaces
@@ -57,6 +74,9 @@ Table grants, MCP refusal, owned read/issue and cross-biller denial. Independent
 pinned main verifies the reviewed compatibility contract against the same deployment.
 
 ## Lifecycle checkpoint compatibility preparation
+
+**Historical prerequisite.** Use [current lifecycle compatibility](invoice-lifecycle.md#representation-and-compatibility)
+for writer fences and later schemas.
 
 The deployed harness independently recognizes the existing preparation checkpoints
 and the reviewed additive `lifecycle-v1` representation in `LifecycleData` version
@@ -388,6 +408,9 @@ suites before PR creation.
 
 ### Proposed biller-scoped item keys (B05)
 
+**Historical probe.** See [biller-scoped item layout](#biller-scoped-item-layout)
+for the implemented path and [item isolation](invoice-item-isolation.md) for rollout limits.
+
 The Azure TEST probe adds marked rows to two synthetic biller partitions in the
 existing item table. Both use the same invoice and line IDs. Each short-lived
 read-only SAS is bound to one proposed composite partition. The test asks for
@@ -533,7 +556,9 @@ and recovery from loss of the whole storage account require further validation.
 
 The [TEST recovery rehearsal workflow](../.github/workflows/invoice-recovery-rehearsal.yml)
 uses the existing test resources and keeps the `test-deploy` lock across the
-phases. Start it on `main` with the successful TEST deployment run ID. A
+phases. Follow the [rehearsal runbook](recovery-rehearsal-operations.md)
+on reviewed `main`. Leave the run ID blank for normal selection.
+The inputs below describe internal harness behavior. A
 reviewed merge that changes the rehearsal workflow also exercises it using
 the merge's verified feature deployment. The TEST jobs pin the reviewed harness
 and the same deployed commit. The harness checks that commit at `/health`
@@ -591,21 +616,24 @@ aged-copy result requires the dedicated runner and its own evidence report.
 
 ## Read-only production suite
 
-Use the [environment configuration inventory](environment-configuration.md) for the existing fixture settings, their exact runner mappings and why `TEST_INVOICE_TOKEN` must remain configured. The same guide records the service boundary: Invoicing owns invoice-specific integration tests, while Notification owns generic notification tests without biller/invoice fixtures.
-
-Every merged PR starts production deployment followed by the separate Python read-only suite. There is no independent production gate. The agent that merged the PR must monitor the terminal result and immediately investigate/fix failures.
-
-Production environment configuration is **required**: variables `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID`, and secret `TEST_INVOICE_TOKEN` identify the existing production test invoice. The test does not generate one, copy a test invoice into production, seed or clean up any data, call a write endpoint, send/receive queue messages, or send notifications.
-
-```sh
-python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json
-```
+Every merged PR starts production deployment followed by the separate
+read-only suite. The merging agent must monitor the terminal result and
+investigate failures immediately. Use the [production fixture inventory](environment-configuration.md#production-read-only-verification)
+for masked coordinates, stored-token lookup and fallback handling. The
+[reviewed workflow](../.github/workflows/azure-deploy.yml) invokes
+[`read-only-fixture.py`](../scripts/read-only-fixture.py) for both merged
+releases and current-release redeployment. The verifier supplies the existing
+credential to the [HTTP client](../scripts/read-only-deployment.py).
+Never create, modify or clean up production data to pass verification.
 
 The route allowlist permits only GET health and invoice HTML reads on the configured service origin. Redirects, all other routes and all non-GET methods are rejected before network access. Five checks require the exact deployed merge SHA, missing-invoice behavior, missing-token behavior, successful existing test-invoice HTML and wrong-token rejection. Reports omit tokens, response content and billee fields. All five checks from the same client run inside the feature HTTP integration case, while its valid temporary test invoice still exists; local tests exercise write/route/redirect rejection and missing required fixture configuration.
 
 ## Remaining coverage and evidence
 
-See [delivery policy](delivery-and-operations.md) for author-created PRs after successful verification, the designated reviewer request, one current-head approval, review fixes, merging and production monitoring. Q25 assigns PR creation to the human or Codex branch author; the workflow only publishes readiness. Earlier owner corrections removed the extra production gate, independent-reviewer restriction and separate sink.
+Follow the [delivery sequence](delivery-and-operations.md#required-delivery-sequence)
+and [independent review handoff](pr-approval-handoff.md). Q25 assigns PR
+creation to the branch author. Verify [active TEST deployment](reviewed-test-promotion.md)
+before merge.
 
 The resource-token cases verify invoice-item ownership for synthetic
 principals. The [deployed registration tests](#deployed-test-environment-suite)

@@ -50,7 +50,7 @@ public class IssueInvoiceRequest
     }
 
     /// <summary>
-    /// Optional requested payment particulars; current update flow does not apply this field.
+    /// Optional payment particulars. Null inherits the snapshot default. A blank override clears it.
     /// </summary>
     public string? Particulars
     {
@@ -58,7 +58,7 @@ public class IssueInvoiceRequest
     }
 
     /// <summary>
-    /// Optional requested payment reference; current update flow does not apply this field.
+    /// Optional payment reference. Null inherits the snapshot default. A blank override clears it.
     /// </summary>
     public string? Reference
     {
@@ -90,8 +90,8 @@ public class IssueInvoiceRequest
     }
 
     /// <summary>
-    /// Requested due instant; current update copies null as well as non-null values, replacing the
-    /// seven-day default.
+    /// Requested due instant. Null preserves the stored due date or uses the seven-day default.
+    /// Core rejects a supplied date before issue.
     /// </summary>
     public DateTimeOffset? DueBy
     {
@@ -107,7 +107,7 @@ public class IssueInvoiceRequest
     }
 
     /// <summary>
-    /// Optional payment instructions trimmed on update; null replaces the biller default.
+    /// Optional payment instructions. Null inherits the snapshot default. A blank override clears it.
     /// </summary>
     public string? PaymentInstructions
     {
@@ -115,7 +115,7 @@ public class IssueInvoiceRequest
     }
 
     /// <summary>
-    /// Supplied replacement line collection; the flow does not rewrite each item parent key.
+    /// Replacement lines. Each parent identifier must match InvoiceID and each line ID must be unique.
     /// </summary>
     public required List<InvoiceItem> InvoiceItems
     {
@@ -123,7 +123,7 @@ public class IssueInvoiceRequest
     }
 
     /// <summary>
-    /// Reported settlement amount, default Amount.Zero; update copies cents without checking currency.
+    /// Reported settlement. Zero is currency-neutral. Nonzero amounts must use the invoice currency.
     /// </summary>
     public Amount Settled { get; set; } = Amount.Zero;
 

@@ -1,5 +1,9 @@
 # Invoice MCP
 
+Start with the [tool and scope matrix](mcp-workflow-authorization.md) for
+all 13 registered tools. The [four-tool acceptance check](authentication-rollout.md#check-the-four-tools-in-chatgpt)
+covers only the original read and draft grants.
+
 For a browser document preview, pass `includeHtmlLink: true` to
 `preview_invoice_issue`; for an actual saved invoice, pass that option to
 `get_invoice`. The returned private HTML link expires after 30 minutes, is not
@@ -18,7 +22,8 @@ endpoint is `/mcp`. The Azure Functions route delegates protocol handling to the
 
 For ChatGPT, use separate private plugins for [TEST](authentication-rollout.md#chatgpt-verification-before-cutover)
 and [production](authentication-rollout.md#production-chatgpt-connection).
-The client uses a static registration and the exact callback from ChatGPT.
+The deployed client uses a static registration and the exact callback from ChatGPT.
+The [signed TEST prototype](signed-chatgpt-client-test.md) requires separate activation and evidence.
 Invoicing hosts the sign-in form and authenticates the user through Niobium.Identity.
 The [public registration
 contract](identity-business-binding.md) derives the group from the verified
@@ -120,8 +125,8 @@ input in the `InvoiceDraft` table and record the creating principal. A repeat
 with the same draft ID and content returns the original draft. Reusing that ID
 with changed content returns a conflict. Draft creation uses a separate table
 from issued invoices and their lines. A biller creates a draft with a token
-carrying both `invoicing.mcp.read` and `invoicing.mcp.draft`. Sending,
-cancellation and payment tools require their own approved scopes under Q29.
+carrying both `invoicing.mcp.read` and `invoicing.mcp.draft`. No current grant permits sending,
+cancellation or payment. Q29 requires a separate permission decision for each.
 [Business decisions](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations)
 
 ## Discovery and verification

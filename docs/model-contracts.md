@@ -1,5 +1,11 @@
 # Business names and model contract ownership
 
+<a id="rule-models"></a>
+
+<!-- rule:models -->
+Use business property names with `EntityKey` attributes. Models privately own key derivation, encoding, fingerprints and serialized formats. Keep existing key and wire values compatible. The Table mapper can persist public computed properties even with `JsonIgnore`. Avoid mapped aliases. A legacy public rename needs a separate compatibility rollout across consumers.
+<!-- /rule -->
+
 The owner's rule of 14 November 2026 applies to all Niobium Table models.
 [The framework guide at inspected revision `d63af5c`](https://github.com/niobium-nz/Niobium/blob/d63af5c1143a79da65b6da27d28305c784f5f8bc/docs/model-contracts.md)
 explains the mapper, examples, responsibility boundaries and compatibility checks.
@@ -11,7 +17,8 @@ with `[EntityKey(EntityKeyKind.PartitionKey)]` or
 `[EntityKey(EntityKeyKind.RowKey)]`. The repository handles physical Table column
 names. `Invoice.Biller/Created`, `Billee.Biller/ID` and `InvoiceItem.Invoice/ID` illustrate
 the annotated pattern; verify each model's actual partition semantics before
-copying it. An invoice-item partition is not simply a tenant partition.
+copying it. Use the [committed layout](invoice-item-isolation.md) to distinguish legacy
+invoice-only partitions from biller-scoped lines.
 
 Models own their key representation, ID derivation and serialized/path contracts.
 Expose a small meaningful factory or lookup API and keep hashing/encoding helpers
@@ -39,5 +46,4 @@ a separate compatibility rollout for existing public contracts.
 Before renaming it, trace profile JSON, `IProfile` consumers, published Contracts,
 tests and clients. Preserve stored reverse-time keys, existing invoice-link
 tokens, monetary values and wire identities. Keep the original research plan
-unchanged. No model, package, storage migration or runtime behavior changes with
-this documentation. The framework guide inventories other legacy APIs.
+unchanged. The framework guide inventories other legacy APIs.

@@ -1,5 +1,19 @@
 # Prepare and issue a billee invoice over MCP
 
+<a id="rule-issue"></a>
+
+<!-- rule:issue -->
+Use read plus directory access to preview. After biller confirmation, issue with read plus issue permission, the exact reviewed input, due date and revision. Retry a lost response with the same operation UUID and reviewed values. New MCP invoices always use biller-scoped lines. Issuing never sends email or creates a recipient link.
+<!-- /rule -->
+
+<a id="rule-preview"></a>
+
+<!-- rule:preview -->
+Only a biller with read and directory access can request an MCP visual link. Treat it as a private 30-minute capability that anyone holding it can open. Keep it separate from recipient links. Recheck ownership, visibility and committed lines on each saved invoice view. Never issue or notify from a view.
+<!-- /rule -->
+
+[Scope matrix](mcp-workflow-authorization.md) | [Tool arguments](invoice-mcp.md#additional-opt-in-biller-workflows) | [Retry and placement tests](../src/Niobium.Invoicing.Integration.Tests/InvoiceMcpIssueStorageTests.cs)
+
 Tracks [#112](https://github.com/niobium-nz/Niobium.Invoicing/issues/112). This path issues
 an invoice without sending it. It does not collect payment, cancel an invoice, or create a recipient link.
 

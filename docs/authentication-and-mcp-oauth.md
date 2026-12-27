@@ -1,5 +1,11 @@
 # Invoicing authentication and MCP OAuth design
 
+<a id="rule-oauth"></a>
+
+<!-- rule:oauth -->
+Use `/oauth/token` for MCP and `/token` for application exchange. Never accept an exchanged application token on MCP. Bind authorization to the exact client, callback, resource, registered group and S256 challenge. Redeem codes once. Refresh can preserve or narrow a grant, never expand it. Keep transaction cleanup active when login is disabled.
+<!-- /rule -->
+
 [Documentation index](README.md) | [Migration and acceptance](authentication-rollout.md) | [Existing MCP tools](invoice-mcp.md)
 
 This guide describes the Invoicing-owned OAuth implementation approved on
@@ -14,7 +20,7 @@ Niobium.Identity owns the shared authentication, assertion and Profile contracts
 
 Invoicing is the OAuth authorization server for its MCP resource. Identity is the headless central authentication/profile service, not an Entra account-mapping layer for interactive billers. Invoicing owns any interactive login surface and uses Identity APIs to authenticate and complete challenges. It statically registers MCP clients, validates exact callbacks, supports Authorization Code with S256 PKCE, and issues its own resource-restricted access tokens. It also owns its RFC 8693 service exchange endpoint.
 
-There is no separate interactive scope-consent page. Requested permissions are bounded automatically by client, resource and user policy. Unknown clients are rejected; neither dynamic client registration nor client-metadata-document registration is added. Entra remains in the **workload** path for Identity Profile and Azure infrastructure, not as an interactive biller login requirement.
+There is no separate interactive scope-consent page. Requested permissions are bounded automatically by client, resource and user policy. Reject unknown clients. Dynamic registration is unsupported. The [signed ChatGPT client prototype](signed-chatgpt-client-test.md) accepts only one explicitly configured metadata document in TEST and is off by default. Entra remains in the **workload** path for Identity Profile and Azure infrastructure, not as an interactive biller login requirement.
 
 ## Browser authorization sequence
 
@@ -128,7 +134,7 @@ requires an A2 assertion. No caller can use a request field to switch groups
 or bill for another user. The trusted website path runs through Service Bus
 and never confers interactive access.
 
-The generic exchange in Niobium 5.0.0 looks up roles using the assertion's identifiers. Before issuing service claims, Invoicing must resolve the authenticated subject to the biller and management group through its own authorization policy. Reject conflicting biller/group identifiers in routes or request bodies and continue enforcing stored ownership inside tools.
+The [shared application exchange](identity-business-binding.md#application-exchange) checks the Invoicing registration result before issuing a token. The shared framework owns roles and entitlement projection. Reject conflicting biller/group identifiers in routes or request bodies and continue enforcing stored ownership inside tools.
 
 ## Scopes, roles and tool authorization
 
@@ -149,33 +155,27 @@ flowchart TD
     T --> E
 ```
 
-[InvoiceMcpTools](../src/Niobium.Invoicing.Server/InvoiceMcpTools.cs) checks
-`invoicing.mcp.read` and `invoicing.mcp.draft` on every applicable call.
-For OAuth, the principal receives only the permissions from the scoped token.
-A draft-capable user signing in with the read scope alone cannot save drafts.
-The [optional biller workflow scopes](mcp-workflow-authorization.md) separately
-grant directory access, billee management, and issuance. Historical grants
-are unchanged.
+Use the [tool and scope matrix](mcp-workflow-authorization.md) for every
+registered method. All tools require read access. Read alone cannot create
+a draft, issue an invoice or manage billees. The [reviewed issuance flow](mcp-invoice-issuance.md)
+requires separate permissions for directory preview and issuance.
 
-| Tool | Minimum grant and business restriction |
-| --- | --- |
-| `get_invoice_status` | Read; stored invoice belongs to the authorized biller and management group |
-| `preview_invoice_draft` | Read; calculation uses an authorized biller profile and billee, without issuing or sending an invoice |
-| `get_invoice_draft` | Read; draft ownership matches the authorized service identity |
-| `create_invoice_draft` | Read and draft; preserve owned billee validation and existing idempotency/conflict behavior |
-
-Do not automatically add an unrequested read or draft scope. Reject an unusable/empty grant or require a new valid request. Listing fewer tools is not sufficient authorization; calls must independently enforce the granted permission and business ownership. Sending, cancellation and payment remain outside these tools' approved authority. Do not broaden them through the authentication migration.
+Grant only requested scopes allowed for this client and resource. Reject an
+empty or unusable grant. Enforce permissions during both discovery and direct
+invocation, and preserve business ownership checks in the domain. The
+[tool registry](../src/Niobium.Invoicing.Server/InvoiceMcpToolPermissions.cs)
+defines the capability and actor boundary for each registered method.
 
 ## Static client registration
 
 The [authority configuration](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthOptions.cs)
 binds `InvoiceMcpOAuthOptions` with one issuer, one MCP resource and a static
-client registry. Every client needs an exact callback and S256 PKCE. The
+client registry. Every client needs an exact callback and S256 PKCE. The ordinary
 confidential ChatGPT registration also needs a secret. The service stores
 its SHA-256 digest. Keep the original in the protected connection and the
 matching GitHub environment secret. Use the [TEST inputs](environment-configuration.md#invoicing-owned-mcp-oauth-in-test)
 or [production configuration](environment-configuration.md#production-mcp-oauth)
-and the callback displayed for that private plugin. No dynamic registration URL is required.
+and the callback displayed for that private plugin. Only the isolated TEST prototype can advertise signed client metadata support.
 
 ## Endpoint and discovery contract
 
@@ -183,8 +183,8 @@ and the callback displayed for that private plugin. No dynamic registration URL 
 | --- | --- |
 | `GET /oauth/authorize` | Validate the client, callback, resource, requested scopes and S256 challenge before displaying the form. |
 | `POST /oauth/login` | Authenticate the selected app and check the user’s billing profile. Show registration when absent; otherwise show the completion link to the verified callback for HTML browsers or return HTTP 303. |
-| `POST /oauth/token` | [Redeem the authorization code](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthToken.cs) once for an MCP access token. Confidential clients also receive a rotating refresh token and can use the `refresh_token` grant. |
-| `POST /oauth/revoke` | Authenticate the confidential client and revoke a refresh session. |
+| `POST /oauth/token` | [Redeem the authorization code](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthToken.cs) once for an MCP access token. Clients registered for refresh receive a rotating token and can use the `refresh_token` grant. |
+| `POST /oauth/revoke` | Authenticate the registered refresh client and revoke a refresh session. |
 | `POST /oauth/register` | Validate browser and CSRF state, register the first-time user or cancel, then show the same completion link or redirect to the registered callback. |
 | `POST /biller/registration` | [Register the authenticated user](identity-business-binding.md#register-a-biller) using their Identity assertion. |
 | `POST /token` | [Exchange an Identity assertion](identity-business-binding.md) for application access. This exchange rejects MCP scopes and its token cannot authorize MCP. |
@@ -230,8 +230,9 @@ Return OAuth errors without echoing assertions, code verifiers or sensitive vali
 ## Refresh and revocation
 
 The [token endpoint](../src/Niobium.Invoicing.Server/InvoiceMcpOAuthToken.cs)
-returns a refresh token only after confidential-client authentication and
-single-use code redemption. Public clients retain short-lived access only.
+returns a refresh token after single-use code redemption for registered
+confidential clients. The separate [signed TEST prototype](signed-chatgpt-client-test.md)
+also supports refresh using signed assertions. Public clients retain short-lived access only.
 No OIDC, extra scope or additional secret is required. Send a form POST with
 `grant_type=refresh_token`, the latest `refresh_token` and the registered client
 authentication method. An optional `resource` must match the MCP resource.

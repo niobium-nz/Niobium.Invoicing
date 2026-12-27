@@ -1,5 +1,7 @@
 # Discovery coverage and comment inventory
 
+> **Historical discovery only.** Follow the [task index](../README.md) and [current maintenance procedure](../development/agent-guidance.md) for new work.
+
 ## Scope and method
 
 The [central baseline](../README.md#baseline-and-evidence-language) identifies the original analyzed commit. At that discovery baseline, all **68 tracked files** were inventoried; every handwritten first-party implementation and test file was read. Configuration values were deliberately redacted where appropriate. No first-party source file remained unread or blocked. This is source-review coverage, not a claim of production validation. The ledger and 242-site XML inventory below describe that documentation bootstrap, not a frozen count for subsequent code changes.

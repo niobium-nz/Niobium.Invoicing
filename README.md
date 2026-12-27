@@ -10,6 +10,12 @@ Each management group uses one logical Niobium.Identity application. Anyone auth
 
 An invoicing **tenant** is a management group containing biller businesses. Each biller belongs to exactly one group and invoices its own **billees** (the recipients of its invoices). In Notification, the sender tenant corresponds to the invoicing biller, not the management group.
 
+## Working on a change
+
+Start with [AGENTS.md](AGENTS.md) and [find the rule for your task](docs/README.md).
+Run `python3 scripts/doc_context.py --task "change invoice defaults"` for the relevant decisions, guides and tests.
+[How agents receive and enforce the rules](docs/development/agent-guidance.md) covers automatic reminders and CI.
+
 ## Repository map
 
 | Project or directory | Responsibility |
@@ -18,12 +24,15 @@ An invoicing **tenant** is a management group containing biller businesses. Each
 | [Core](src/Niobium.Invoicing.Core) | Issue/upsert/email/HTML flows, domains, embedded template and configuration. |
 | [Server](src/Niobium.Invoicing.Server) | Functions triggers, middleware and service registration. |
 | [Core.Tests](src/Niobium.Invoicing.Core.Tests) | Unit tests using mocked infrastructure and synthetic data. |
+| [Integration.Tests](src/Niobium.Invoicing.Integration.Tests) | Local component, storage, compatibility and release contracts. |
+| [Deployment.Tests](src/Niobium.Invoicing.Deployment.Tests) | Separate deployed TEST harness. |
+| [Operations](src/Niobium.Invoicing.Operations) | Internal release inspection helper. The incident page lives in Server. |
 | [infra](infra), [workflows](.github/workflows), [azure.yaml](azure.yaml) | Declared resources, provisioning hooks, deployment and publication. |
 | [docs](docs/README.md) | Product, architecture, contracts, operations, decisions and validation evidence. |
 
 ## Start safely
 
-Read [AGENTS.md](AGENTS.md) for working rules and [configuration and development](docs/configuration-and-development.md) for prerequisites and command status. `global.json` requests .NET SDK 10.0.100 with `latestFeature` roll-forward and Microsoft.Testing.Platform. Validation used SDK 10.0.403 on Linux and existing restored dependencies. The original discovery baseline had 26 unit tests and the security follow-up had 60. See the [verification record](docs/implementation-progress.md#public-registration-verification) for the registration release.
+Read [AGENTS.md](AGENTS.md) for working rules and [configuration and development](docs/configuration-and-development.md) for prerequisites and command status. `global.json` requests .NET SDK 10.0.100 with `latestFeature` roll-forward and Microsoft.Testing.Platform. Use the [test guide](docs/integration-tests.md) for local isolation and deployed verification.
 
 ```sh
 dotnet build Niobium.Invoicing.slnx --configuration Release --no-restore --nologo
@@ -36,12 +45,12 @@ These commands require restored packages. The [clean-cache build](docs/configura
 
 ## Read next
 
-- [Documentation index and analyzed baseline](docs/README.md)
+- [Task index and guide catalog](docs/README.md)
 - [Architecture and invoice flows](docs/architecture.md)
 - [Domain, money and persistence](docs/domain-and-data.md)
 - [API and messaging contracts](docs/api-and-messaging.md)
 - [Niobium package provenance](docs/niobium-integration.md)
 - [Confirmed decisions and planned improvements](docs/decisions-and-risks.md)
-- [Validation results and limitations](docs/discovery/validation.md)
+- [Current implementation and dated receipts](docs/implementation-progress.md)
 
 Source inspection describes implementation, not production correctness or readiness. Documents distinguish Observed, Verified, Owner-confirmed, Inferred, Proposed and Unknown claims. This repository uses [MIT license text](LICENSE.md).

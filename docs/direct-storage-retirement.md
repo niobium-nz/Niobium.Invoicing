@@ -1,5 +1,12 @@
 # Direct storage retirement and invoice placement plan (#164)
 
+> **Staged plan.** The inventory below records an earlier consumer baseline.
+> [Owned queries](interfaces/owned-application-queries.md) and
+> [billee commands](interfaces/owned-billee-commands.md) now exist in source.
+> Their presence does not establish consumer adoption, grant retirement or production migration.
+> Check [current placement](invoice-item-isolation.md) and [publisher activation](reviewed-release-activation.md)
+> before relying on a proposed stage.
+
 This is a source inventory and staged design, not a production migration, grant change, storage cleanup or claim that all external clients have been inventoried. Baseline Invoicing protected main `d953c8af33633242c781699ed6e5443fac39bff5`, checked against the active operations/Identity candidate and the architecture WIP. Portal `bb425e61782dc3fa9e3680767cc3d1d00d2dec73` (local development only, owner-confirmed; no hosted Portal). Store `422020b99417f72c95ff113644aacd8827f4a398`.
 
 ## Observed supported consumers and authority

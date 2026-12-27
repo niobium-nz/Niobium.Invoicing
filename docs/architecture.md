@@ -1,5 +1,24 @@
 # Architecture and flows
 
+<a id="rule-composition"></a>
+
+<!-- rule:composition -->
+Register each application module once per IServiceCollection with TryBeginModuleRegistration. Server chooses concrete providers and resource control order. Core owns application, domain and billing configuration. Reusing a collection preserves its original configuration. Never use process-wide loaded flags or change the IdentityModel PII switch in a module, even for development.
+<!-- /rule -->
+
+<a id="rule-notification"></a>
+
+<!-- rule:notification -->
+Keep invoice-specific fixtures and end-to-end tests in Invoicing. Notification is an independent service. Map the biller to its Tenant at the boundary and leave template values unencoded. HTTP and reviewed MCP issuance never notify. Only eligible retries reuse the frozen payload and message identity. Notification owns downstream recovery and suppression.
+<!-- /rule -->
+
+[Compiled interface inventory](interfaces/release-contracts.md) · [Application queries](interfaces/owned-application-queries.md) · [Billee commands](interfaces/owned-billee-commands.md) · [MCP issuance](mcp-invoice-issuance.md)
+
+Server exposes the read-only [incident page](operations/invoice-incident-page.md)
+and receives delivery and failure events from Notification.
+The [Operations executable](../src/Niobium.Invoicing.Operations/Program.cs)
+is a separate inspection helper for the reviewed release process.
+
 ## Context and ownership
 
 The application is a .NET 10 Azure Functions isolated worker. `Contracts` supplies shared models/arithmetic, `Core` orchestrates and renders, and `Server` supplies transport entry points and composition. `Core.Tests` references Core and Contracts. Server references Core, which references Contracts. Niobium NuGet packages provide infrastructure abstractions/adapters; [matched versions](niobium-integration.md) matter.

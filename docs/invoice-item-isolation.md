@@ -1,14 +1,23 @@
 # Biller-scoped invoice-item storage
 
-Q28 #8 asks for a compatible key and rollout design after the first MCP
-increment. This assessment uses Invoicing main at `99c5257` and its resolved
-Niobium packages. Production migration is a separate decision.
+<a id="rule-placement"></a>
+
+<!-- rule:placement -->
+Q16 and Q28 #8 require compatibility across both layouts. Reviewed MCP issuance always selects biller-scoped lines. Ordinary HTTP and queue issuance currently select scoped lines only with the pilot flag enabled in TEST. Reads, edits and retries follow the committed invoice layout without fallback. A single parent does not prove legacy ownership. Production migration requires separate authorization.
+<!-- /rule -->
+
+[InvoiceItemPlacementPolicy](../src/Niobium.Invoicing.Core/Items/InvoiceItemPlacementPolicy.cs)
+selects the layout for new invoices. [Server composition](../src/Niobium.Invoicing.Server/DependencyModule.cs)
+supplies the ordinary policy. [The collision test](../src/Niobium.Invoicing.Integration.Tests/InvoiceMcpIssueStorageTests.cs)
+checks reviewed issuance alongside legacy HTTP and queue requests.
+The original assessment used `99c5257`. Its package references describe that baseline.
+
 [Owner decision](decisions-and-risks.md#q28-business-decision-follow-up) · [Current client inventory and retirement plan (#164)](direct-storage-retirement.md)
 
 ## Storage and client dependencies
 
 The invoice uses a biller GUID partition and a canonical reverse-millisecond
-invoice row key. The item table uses the invoice row key as its partition. A
+invoice row key. The legacy item table uses the invoice row key as its partition. A
 line has a decimal `long` row key. The pinned adapter formats the full
 `long` value, while the public `InvoiceItem.BuildRowKey` helper accepts
 `int`. A legacy row contains the parent issue instant through its key.
@@ -34,15 +43,16 @@ direct Table clients, active grants and cooperating writers before cutover.
 [Store order](https://github.com/niobium-nz/Niobium.Store/blob/1e705e560a40c04aaeef35ed41d292c40800efa0/src/Niobium.Store.Core/Domains/OrderDomain.cs) ·
 [Store producer](https://github.com/niobium-nz/Niobium.Store/blob/1e705e560a40c04aaeef35ed41d292c40800efa0/src/Niobium.Store.Core/Flows/InvoiceFlow.cs)
 
-The current ownership control checks the parent under the authenticated biller
-and issues a Query grant for one legacy partition. The framework accepts the
+For a legacy invoice the ownership control checks the parent under the authenticated
+biller and issues a Query grant for one legacy partition. Scoped grants use the
+[committed parent layout](#compatible-key-and-access). The framework accepts the
 first applicable grant, including externally configured entitlements. Issued
 SAS credentials authorize queries until their expiry or effective revocation.
 The application's default SAS lifetime is one day.
 [Resource-token contract](api-and-messaging.md#resource-token-and-direct-table-contract) ·
 [SignatureService 4.2.80](https://github.com/niobium-nz/Niobium/blob/e82065df679af28d78b02ce1b25d78b970c57172/Niobium.Platform.Identity/SignatureService.cs)
 
-The pinned direct Table repository defaults its table name to its model type.
+The direct Table repository assessed at 4.2.66 defaults the table name to its model type.
 It also decodes the legacy item partition as a reverse timestamp. Changing
 only the table in the legacy repository still fails to read a biller-scoped
 line. The loopback storage case proves that boundary and reads both scoped
@@ -195,7 +205,7 @@ from the proposal.
 
 ## Evidence and acceptance
 
-An isolated check with the installed StorageTable 4.2.66 mapper round-tripped
+An isolated check with the historical StorageTable 4.2.66 mapper round-tripped
 five legacy decimal line keys, including both `long` limits and a timestamp
 line ID. The two proposed partitions for synthetic billers with the same
 invoice row key mapped distinctly, with the same line key retained in each.
@@ -213,8 +223,7 @@ fixture read verifies that the excluded rows exist. The probe cleans its own
 rows using their markers and ETags. The legacy grant test exercises the service
 endpoint and its current partition format. [Deployed SAS tests](../src/Niobium.Invoicing.Deployment.Tests/ResourceTokenTests.cs)
 
-A rollout pilot still needs the selected internal table, parent-based grant
-issuance, existing rows and links, group checks and the deployed direct-table
-client. Test interrupted copy, a lost commit response, concurrent preparation
+Before migrating existing rows, verify the selected internal table, parent-based
+grants, retained links, group checks and every deployed direct-table client. Test interrupted copy, a lost commit response, concurrent preparation
 and duplicate commands. Verify totals, history reads, archive visibility,
 frozen replay and rollback before and after destination writes.

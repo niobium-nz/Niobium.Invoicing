@@ -1,5 +1,11 @@
 # Configuration and local development
 
+For local checks, use the commands below and the [loopback integration guide](integration-tests.md#run-locally).
+Before changing deployment inputs, check the [environment inventory](environment-configuration.md),
+[provisioning flow](delivery-and-operations.md#provisioning-and-settings-flow) and
+[Profile routing](identity-profile-environments.md). The named builds below
+record historical results. Verify the current revision independently.
+
 ## Toolchain and safe commands
 
 The solution and separate deployed-test project target net10.0. Server is
@@ -78,7 +84,7 @@ dotnet build "$niobium_deployed_tests" --configuration Release --no-restore --no
   -p:RestoreConfigFile="$niobium_restore_root/NuGet.Config"
 ```
 
-The resulting binaries passed 316 Core cases, 215 component and loopback
+Those historical binaries passed 316 Core cases, 215 component and loopback
 Table cases, and four focused recovery-handoff cases, all with zero skips.
 The component tests used a disposable local Azurite Table process.
 [Local integration tests](integration-tests.md#run-locally)
@@ -102,11 +108,13 @@ No `local.settings.json` is tracked. The project copies one to output when suppl
 
 ## Runtime configuration catalog
 
-Names below use `:`; environment equivalents use `__`. “Required” means needed by the indicated path, not necessarily validated at startup. Defaults are source defaults, not confirmed deployed values. Secret values are never shown.
+Verify framework defaults against the resolved version for the current build. Names below use `:`. Environment equivalents use `__`. “Required” means needed by the indicated path, not necessarily validated at startup. Defaults are source defaults, not confirmed deployed values. Secret values are never shown.
 
 | Key / section members | Consumer and purpose | Required / default | Secret? |
 | --- | --- | --- | --- |
 | `BillingOptions:InvoiceTokenSecretSalt` | Legacy v2 link-token derivation on freeze | Use a high-entropy secret when issuing new legacy tokens. No default or startup validation. Saved-token validation/reuse does not depend on this value. | Yes |
+| `BillingOptions:UseBillerScopedItemsForNewInvoices` | [Ordinary initial item placement](environment-configuration.md#application-tables-and-item-placement) | TEST true, PROD false. MCP issuance uses scoped storage independently | No |
+| `BillingOptions:RecipientLinkKeyVersion` | Select the managed signing key when creating a credential | Defaults to 1. Keep keys required for existing links | No |
 | `BillingOptions:ManagedRecipientLinksEnabled`, `ManagedRecipientLinkBillerAllowlist` | Select [managed issuance](invoice-recipient-links.md#policy-for-new-links) on freeze. The optional biller list affects only link issuance. | TEST enabled, production activation separate | No |
 | `BillingOptions:RecipientLinkSigningSecrets:<version>` | Derive managed credentials and reproduce eligible retries | Independent [Key Vault secret](delivery-and-operations.md#managed-recipient-link-signing-in-test) per version and tier | Yes |
 | `BillingOptions:GetInvoiceEndpoint` | InvoiceDomain notification URL base | Required for useful links; no default | No |
@@ -154,9 +162,9 @@ For the existing test biller, approved recipient and production read-only invoic
 
 | Input | Purpose / default |
 | --- | --- |
-| `AZURE_ENV_NAME` | Bicep environment; default `dev`, workflows use test/prod |
+| `AZURE_ENV_NAME` | Required by [main.bicepparam](../infra/main.bicepparam). Use a registered environment with an exact [Profile origin](../src/Niobium.Invoicing.Server/profile-environments.json). No cloud fallback |
 | `APP_SHORT_NAME` | Resource prefix, default `niobiuminvoicing` |
-| `CUSTOM_DOMAIN_NAME` | Optional host/certificate binding, default empty |
+| `CUSTOM_DOMAIN_NAME` | Template default empty. The reviewed publisher requires the exact tier hostname even with OAuth disabled |
 | `SERVICE_BUS_QUEUE_NAMES` | Comma-separated queues; default `issueinvoicecommand` |
 | `IS_INTERACTIVE_DEPLOYER` | RBAC principal type; default true, workflow false |
 | `AZURE_LOCATION`, `AZURE_RESOURCE_GROUP`, `AZURE_SUBSCRIPTION_ID`, `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` | azd/Azure login and target selection; protected identifiers, no values reproduced |

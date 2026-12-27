@@ -1,5 +1,11 @@
 # Committed invoice history
 
+<a id="rule-history"></a>
+
+<!-- rule:history -->
+Q28 #6 requires ten years of history, including soft deletion. Read only the verified revision chain reachable from the invoice. Scans include abandoned candidates. Commit the business change and history reference together under the invoice ETag, preserving the schema-2 writer fence. Audit snapshots cannot restore live checkpoints. Retention and purge controls still need separate validation.
+<!-- /rule -->
+
 Q28/B08 covers committed snapshots, authenticated history reading and soft
 deletion. The [implementation ledger](implementation-progress.md) records the
 delivery evidence. The ten-year retention requirement still needs a validated
@@ -25,9 +31,9 @@ are available before soft deletion.
 The owning biller can browse history or record payment and cancellation evidence
 through the existing authenticated routes.
 
-Lifecycle schema 4 requires soft-deletion evidence and a committed history
-reference. History envelope 3 stores that evidence alongside any payment
-position. Older active rows and revisions keep their existing schemas. Older
+Lifecycle schema 4 introduced soft-deletion evidence with a committed
+history reference. History envelope 3 stores that evidence alongside any
+payment position. Managed links use [later schemas](invoice-lifecycle.md#representation-and-compatibility). Older active rows and revisions keep their existing schemas. Older
 workers reject the new lifecycle version, so a rollback after soft deletion
 requires a compatible reader and writer. Existing biller-scoped Table grants
 can still return stored invoices. Compatible direct clients can use
@@ -114,13 +120,14 @@ rules. Exact replays do not add a material revision. A conditional conflict can
 leave an unreferenced candidate, while the winning invoice and history remain
 unchanged. Later payment evidence and enqueue acknowledgement preserve cancellation.
 
-The manual payment candidate uses history envelope version 2 when a snapshot has
-a payment summary. Its operation and business balance are auditable without
-exposing posting/index storage references. Version-1 envelopes remain readable and
-unchanged for invoices without payment records. The proposed payment position is
-captured in the target snapshot before the verified revision and payment root are
-anchored together by the invoice ETag. The owner can use the operation to retrieve
-the detailed [payment evidence](invoice-payments.md).
+[InvoiceRevision](../src/Niobium.Invoicing.Core/History/InvoiceRevision.cs)
+selects the envelope from the facts present. Version 1 covers ordinary
+snapshots, 2 adds payment summaries and 3 records soft deletion. Versions
+4 through 7 retain managed links and applicable payment or deletion evidence.
+A receipt or reversal appears in the target snapshot before the verified
+revision and payment root commit together under the invoice ETag. Use the
+operation ID to retrieve [payment evidence](invoice-payments.md) without
+exposing storage references.
 
 ## Identity, representation and attribution
 
@@ -171,8 +178,8 @@ invariants and are not removed by this work.
 
 The existing `lifecycle-v1` checkpoint retains its physical name. Lifecycle JSON
 schema 2 adds the model-owned `HistoryRevision` reference. Schema 1 remains readable
-without a history reference. The domain advances to schema 2 only when referencing
-a verified revision; a schema-1 row with a history reference is invalid. The current
+without a history reference. The domain advances from schema 1 to schema 2 only when referencing
+a verified revision. A schema-1 row with a history reference is invalid. The current
 model also rejects storing an unanchored lifecycle over an anchored invoice before
 mutating its serialized value, preserving the chain and old-writer fence. The actual
 prior schema-1 model/domain is pinned in the integration suite. Its unsafe control
@@ -200,6 +207,5 @@ fencing and owned cleanup. The candidate deployed suite must verify actual histo
 through authenticated HTTP and the existing test tables. The existing approved
 manual-email test also verifies that actual freeze/enqueue transitions retain a
 history snapshot matching the live invoice, without adding another send. Production verification
-continues to use the same five GET-only checks. Record exact-head feature tests,
-native review, separate approval, protected merge and terminal production/package
-results before describing this increment as delivered.
+continues to use the same five GET-only checks. Follow the [current review process](pr-approval-handoff.md) for
+changes to the application or the trusted harness.

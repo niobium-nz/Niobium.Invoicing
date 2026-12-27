@@ -1,5 +1,11 @@
 # Security and privacy boundaries
 
+<a id="rule-rendering"></a>
+
+<!-- rule:rendering -->
+Q18. Encode invoice and line text once at HTML rendering, including stored values. Validate logo URLs separately and URI-escape contact values before HTML attribute encoding. Leave notification parameters unencoded for the downstream renderer. Never log credentials or invoice contents. Keep process-wide IdentityModel PII settings untouched during module registration.
+<!-- /rule -->
+
 Current cancellation/payment-history behavior and the versioned checkpoint fence are documented in [invoice lifecycle](invoice-lifecycle.md). Historical evidence below retains its original scope.
 
 This page records controls and assumptions, not a security certification. Detailed suspected weaknesses remain in private discovery findings pending disclosure/remediation decisions; they are not reproduced as exploit instructions. Do not infer production readiness from passing unit tests.
@@ -8,13 +14,15 @@ This page records controls and assumptions, not a security certification. Detail
 
 Evidence: [Program](../src/Niobium.Invoicing.Server/Program.cs), [NewInvoice.Run](../src/Niobium.Invoicing.Server/NewInvoice.cs), [DependencyModule](../src/Niobium.Invoicing.Server/DependencyModule.cs), and [matched Niobium middleware](niobium-integration.md).
 
-- [Registration and exchange](identity-business-binding.md#implementation-boundary) verify the Identity assertion against the selected app, exact audience and matching application claim, signature, issuer, lifetime and user ID. The [5.0.0 assertion contract](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/authentication-contract.md#assertion-contract) describes strict validation. Keep assertion keys separate from service access-token, MCP and invoice-link signing keys.
+- [Registration and exchange](identity-business-binding.md#implementation-boundary) verify the Identity assertion against the selected app, exact audience and matching application claim, signature, issuer, lifetime and user ID. The [Identity assertion contract](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/authentication-contract.md#assertion-contract) describes strict validation. Keep assertion keys separate from service access-token, MCP and invoice-link signing keys.
 - `NewInvoice` requires GUID Sid and GroupSid claims matching the requested biller and management group. An Anonymous trigger does not bypass these handler checks. It returns explicit 403 status results for mismatches. Local integration tests execute ASP.NET results with principals parsed by the installed framework; deployed test cases verify missing/invalid authentication and mismatched biller/group claims through the real Functions middleware. This does not audit direct-resource grants or all external identities.
 - `POST /token` checks the registered biller before assigning application roles. `POST /oauth/token` redeems MCP codes and [rotates confidential-client refresh tokens](authentication-and-mcp-oauth.md#refresh-and-revocation). `POST /oauth/revoke` ends renewal for that session. `/rsas` obtains a scoped resource grant. Keep MCP and application grants separate.
+- [Owned queries](interfaces/owned-application-queries.md) and [billee commands](interfaces/owned-billee-commands.md) require a verified application bearer. [Incident diagnosis](operations/invoice-incident-page.md) additionally requires the operator role and the exact group entitlement. Keep diagnostic requests read-only.
 - Incoming Service Bus commands trust authorized infrastructure producers, intentionally without HTTP user-principal checks (Q05). Queue access control is therefore essential; no public producer access is intended. Deployed RBAC and all producer identities were not audited.
 - Q26 supersedes Q05's debug-route removal: `EmailInvoice` is restored with host-enforced `AuthorizationLevel.Function`. A function key is privileged manual notification access, without a biller JWT check. Use the `x-functions-key` header and protect the key; bearer credentials alone do not satisfy this boundary. Local tests inspect the binding and flow behavior; deployed test cases require missing/invalid keys and bearer-only calls to return 401, and a valid test key to reach the real notification path. These cases never run against production. The side-effecting email GET remains excluded from the read-only production allowlist.
 - Q27 adds `DebugInvoice`, a separate Function-key-protected, read-only HTML route at `/debug/{issuer}/invoices/{invoice}`. It intentionally permits operational viewing without a saved link token, including unsent invoices. It reuses encoded rendering, returns `Cache-Control: no-store`, never returns the saved token, and performs no save, freeze or notification. Host keys/function keys are privileged across billers; bearer credentials alone do not authorize this route. Public token checks remain mandatory and unchanged.
 - Public HTML viewing requires a token matching the current saved invoice. It works without a recipient account. The read checks the current persisted row and sends `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. See [legacy and managed link validation](invoice-recipient-links.md).
+- [MCP visual links](mcp-invoice-issuance.md#visual-links) are private 30-minute capabilities. Anyone holding one can open it while valid. Protect it like a credential. It cannot substitute for an invoice recipient link.
 - [MCP access](invoice-mcp.md#access) requires an authorized principal. Invoicing OAuth tokens are scoped to the MCP resource. The application exchange token cannot authorize MCP. The biller sign-in flow does not replace the managed identity used for Profile access.
 
 ## Direct resource access
@@ -30,7 +38,7 @@ B07 adds local ownership-control cases and deployed resource-token/SAS cases usi
 
 ## Inputs and rendered output
 
-`required` members, type conversion and the framework DataAnnotations helper do not provide comprehensive business validation. Core enforces the decided currency, ownership, item, date and overflow invariants described in [billing validation](billing-validation.md). Negative/credit/rounding policy remains undecided under U01. Stored profile/biller and billee data is still external input, even when submitted through a trusted path.
+`required` members, type conversion and the framework DataAnnotations helper do not provide comprehensive business validation. Core enforces the decided currency, ownership, item, date and overflow invariants described in [billing validation](billing-validation.md). Preserve current calculations until the [proposed calculation changes](invoice-calculation-policy.md) receive a decision. Stored profile/biller and billee data is still external input, even when submitted through a trusted path.
 
 HTML uses an embedded template with single-pass, HTML-encoded substitution through `HtmlTemplate.Render`. Names, addresses, terms, payment instructions and line text are treated as text, including previously stored markup. Inserted values are not processed as further placeholders. Logo URLs must be absolute HTTP/HTTPS URLs without control characters; unsupported URLs render empty. Contact destinations are URI-escaped beneath fixed mailto/tel schemes and HTML-encoded separately from their displayed text. The template sets a no-referrer policy for browser requests. External logo/CSS/font resources still create browser dependencies; no server-side fetching or general rich-HTML sanitizer is introduced.
 
@@ -46,8 +54,7 @@ HMAC credential using the configured salt and full invoice identity.
 A [managed link](invoice-recipient-links.md#managed-link-validation) has no
 legacy `Token`. Its exact credential must match the current digest and active
 generation within the 90-day window. Replacement and revocation invalidate
-the previous URL. An invoice with neither representation cannot be opened
-publicly. Freeze saves the selected representation before enqueue. If an
+the previous URL. The public recipient route denies invoices with neither representation. Freeze saves the selected representation before enqueue. If an
 original managed generation becomes unusable, [notification replay](invoice-recipient-links.md#replacement-revocation-and-notification-replay)
 stops. Keep all link credentials out of logs.
 
@@ -57,7 +64,18 @@ Invoices snapshot business/billee names, addresses, email, identifiers, contacts
 
 Use synthetic names/identifiers and `.invalid` URLs in examples. Do not copy real credentials, private keys, biller/billee records, complete JWT/SAS/link tokens or raw production messages into issues, public docs or logs. Configuration catalogs identify keys and secret classification only. The owner confirmed tracked development values as public/demo examples (Q07); that is not permission to reuse them as real credentials.
 
-Core enables IdentityModel PII logging for the framework's development environment classification. The development broker logs message content. Error middleware logs exception information, and repository errors may include storage identifiers or underlying responses. No application-wide redaction filter or correlation policy is demonstrated. A `dev`/`test` label does not make sensitive logging or live resources safe.
+[Core registration](../src/Niobium.Invoicing.Core/DependencyModule.cs)
+leaves the process-wide IdentityModel PII switch unchanged, including in
+development. [Container composition tests](../src/Niobium.Invoicing.Integration.Tests/ContainerCompositionTests.cs)
+verify that registering independent hosts preserves the initial setting.
+Keep diagnostics under host control. Treat broker messages, exception details
+and storage responses as sensitive even in TEST. Use synthetic data and check
+the actual telemetry path before relying on redaction.
+
+The [production verifier](environment-configuration.md#production-read-only-verification)
+uses protected fixture coordinates and an existing saved credential.
+Keep the optional `TEST_INVOICE_TOKEN` fallback in the environment secret.
+Never log either credential or use fixture data to authorize a user.
 
 ## Retention, recovery and review
 
@@ -66,7 +84,10 @@ measured recovery of a single invoice. Operational ownership, sustained
 backup coverage and whole-account recovery against the one-hour RPO and
 four-hour RTO targets remain open. [Invoice history](invoice-history.md) · [Remaining validation work](decisions-and-risks.md#accepted-unknowns)
 
-The accepted B06 boundary requires Notification to authenticate provider webhooks before persisting events and publishing authenticated internal confirmations. Legacy enqueue timestamps must not be presented as verified delivery.
+Notification authenticates provider webhooks before persisting events and
+publishing [internal delivery evidence](api-and-messaging.md#incoming-delivery-evidence).
+Protect access to both Service Bus queues. A legacy enqueue timestamp alone
+cannot establish delivery.
 
 Cancellation preserves an otherwise valid recipient link and shows the
 Cancelled view. An owning biller can revoke a managed link, including

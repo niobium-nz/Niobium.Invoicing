@@ -1,16 +1,23 @@
 # Cancellation and historical payment evidence
 
-Q28 permits cancellation at any delivery stage before any payment has occurred.
-Q29 requires reconciliation when legacy payment history is unknown. This increment
-implements those rules in `InvoiceDomain`, with authenticated HTTP access through
-`InvoiceLifecycleFlow` and `InvoiceLifecycleFunctions`. The
-[manual payment candidate](invoice-payments.md) records receipts/reversals and
-preserves permanent payment evidence. [Committed history](invoice-history.md)
-covers material changes and authenticated browsing. Authenticated provider receipts
-add delivery evidence to the invoice status while the remaining retention and restore
-controls continue under B08.
-The [delivery ledger](implementation-progress.md) records verification;
-source presence alone does not establish a production release.
+<a id="rule-cancellation"></a>
+
+<!-- rule:cancellation -->
+Under Q28 #3 and Q29, allow cancellation at any delivery stage only when evidence shows no payment ever occurred. A zero balance is insufficient. Reconcile unknown legacy history first. Refunds and reversals preserve payment evidence. Late receipts preserve cancellation. Keep usable recipient links working and display Cancelled without payment instructions.
+<!-- /rule -->
+
+<a id="rule-delivery"></a>
+
+<!-- rule:delivery -->
+Q28 #2 and #4 reserve authenticated Delivered status for verified recipient mail-server acceptance. The stored `Delivered` timestamp records enqueue acknowledgement only. Legacy enqueue evidence alone leaves confirmation unknown. Correlate events with the original frozen notification, retain payment and cancellation facts and handle duplicate or out-of-order events without sending again.
+<!-- /rule -->
+
+[InvoiceDomain](../src/Niobium.Invoicing.Core/Domains/InvoiceLifecycle.cs)
+owns cancellation and reconciliation. `InvoiceLifecycleFlow` and
+`InvoiceLifecycleFunctions` expose authenticated HTTP access. See
+[manual payments](invoice-payments.md) for immutable receipts and reversals,
+[committed history](invoice-history.md) for audit and browsing, and the
+[delivery ledger](implementation-progress.md) for release evidence.
 
 ## Business behavior
 
@@ -110,8 +117,8 @@ the existing managed identity receiver access to
 `notificationsubmissionfailureevent-invoicing` in the matching environment.
 Notification provisions that queue before the receiver deployment. The Function
 App settings deploy after the queue role assignment. Notification's explicit
-`Invoice` route controls when events are published. Enable production publishing
-after the receiver deployment succeeds.
+`Invoice` route controls when events are published. The [Notification rollout](https://github.com/niobium-nz/Niobium.Notification/pull/21)
+enabled publishing after the [Invoicing receiver](https://github.com/niobium-nz/Niobium.Invoicing/pull/58) deployed.
 [Queue provisioning](https://github.com/niobium-nz/Niobium.Notification/pull/18)
 
 ## HTTP contracts
@@ -156,9 +163,9 @@ draft is subsequently prepared.
 `lifecycle-biller-lines-v1` selects the biller-scoped item table for an invoice
 with committed history. It shares the bounded lifecycle JSON representation
 and preserves the history reference. Subsequent lifecycle writes retain the
-stored checkpoint. The TEST pilot chooses the scoped layout in an invoice's
-first preparation checkpoint. Production initializes new invoices on the
-legacy layout.
+stored checkpoint. The first preparation selects the layout once. Reviewed
+MCP issuance always uses scoped lines, including in production. The TEST
+pilot flag controls ordinary HTTP and queue creation only.
 [Item storage compatibility](invoice-item-isolation.md#compatible-key-and-access)
 
 The old framework adapter uses Replace. An old model can therefore erase a newly
@@ -186,8 +193,8 @@ All four omit the credential and digest. Writers that support only schema 6
 reject schema 7 before they can erase the original link.
 [Recipient link operations](invoice-recipient-links.md#replacement-revocation-and-notification-replay)
 
-Deploy the reviewed trusted-harness compatibility increment before this application
-change. Existing invoice keys, tokens, monetary values, v1 content fingerprints,
+For schema changes, deploy compatible independent verification before
+activating a writer. Existing invoice keys, tokens, monetary values, v1 content fingerprints,
 notification identities and frozen parameters retain their representation. No
 historical rows are migrated on read. After new-format rows exist, recovery must
 use a compatible host; do not roll back to a writer/renderer that cannot interpret
@@ -195,9 +202,8 @@ them or downgrade their checkpoint. Old readers during deployment overlap are no
 a cancellation-aware view. Arbitrary direct storage writers can still bypass Core
 invariants; this protocol does not authorize their use or a production migration.
 
-The installed 4.0.60 adapter can omit the returned write ETag. The existing read-back
-check now compares the opaque lifecycle column as well as all prior persisted
-content. A model-owned write identity distinguishes otherwise identical writes.
+If a write result lacks its ETag, [PersistInvoiceAsync](../src/Niobium.Invoicing.Core/Domains/InvoicePreparation.cs)
+reloads and compares the opaque lifecycle column and all other persisted content. A model-owned write identity distinguishes otherwise identical writes.
 State and its small bounded audit are one row update. Immutable history and
 payment candidates are written and verified first; only the invoice's conditional
 reference commits them. Invoice items and message publication remain separate
@@ -215,9 +221,10 @@ they cover all three route identities, reconciliation/cancellation, stored evide
 saved links and competing operations. They send no additional notifications.
 Production verification retains its five existing GET-only checks.
 
-This snapshot holds at most two reconciliation findings and one cancellation audit.
-It is not the full ten-year B08 invoice/line history, legal hold, soft-delete or
-recovery implementation. The manual payment candidate adds schema 3 with real
+The lifecycle snapshot holds at most two reconciliation findings and one
+cancellation audit. [Soft deletion](invoice-history.md#audited-soft-deletion)
+uses schema 4 or a compatible later schema. Retention, holds and account
+recovery need separate verification. The manual payment rollout added schema 3 with committed
 history and payment references, fencing prior schema-2 writers before they can
 discard the new representation. Receipt and reversal rules, verification limits
 and delivery state are documented in [manual payments](invoice-payments.md).

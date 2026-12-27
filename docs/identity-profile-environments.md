@@ -60,6 +60,11 @@ flowchart LR
   TI -.->|"blocked: wrong destination"| STOP["No production call"]
 ```
 
+The [registration Profile adapter](../src/Niobium.Invoicing.Server/BillingProfiles.cs)
+uses the server workload to check the exact verified group and user. It treats
+only a 404 with the explicit missing-profile marker as absence. A plain 404,
+an access denial or a timeout cannot open [registration](identity-business-binding.md#interactive-biller).
+
 ## Why a valid TEST workload received a 403
 
 A new invoice needs the issuer's profile. For the failed deployed test, the TEST workflow had set the **production** Profile origin. TEST obtained a workload credential, then called the wrong Identity service. The production provider denied the read. A workload credential alone is not authorization; a missing required app-only claim or a missing matching read grant can both result in the same 403. The historical token and the complete policy in effect at that instant were not inspected. Invoicing surfaced the upstream error as an invoice-issuance failure. The repair in [#79](https://github.com/niobium-nz/Niobium.Invoicing/pull/79) established an authoritative TEST-to-TEST origin in infrastructure. Its [deployed run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/48764873499) passed both the candidate and trusted suites. The repair did **not** require granting TEST access in PROD. A valid host mapping alone does not prove a particular caller is permitted or that a fixture exists.

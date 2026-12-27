@@ -1,19 +1,30 @@
 # Opt-in biller workflow access
 
-The billee directory, invoice browsing and invoice issuance use the existing
-Invoicing MCP authorization server, not the Portal token exchange. Each tool
-must check its grant and the authenticated biller and management group. List
-filtering is not a substitute for authorizing a direct call.
+<a id="rule-mcp"></a>
 
+<!-- rule:mcp -->
+Declare a canonical MCP tool name, typed capability and actor boundary on each method. Verify the registered and served SDK inventories and the matched method. Require read plus the tool’s own permission on direct calls. Check biller and group ownership. Unknown tools remain protocol errors. No grant authorizes sending, payments or cancellation.
+<!-- /rule -->
+
+The original read and draft tools are available under the base and optional draft grants.
+Additional tools require directory, billee management or issue permissions.
+A particular client may see fewer tools. Use [MCP OAuth](authentication-and-mcp-oauth.md)
+for delegated access. The Portal application token cannot authorize MCP.
+
+The [release contract test](../src/Niobium.Invoicing.Integration.Tests/McpReleaseContractTests.cs)
+generates the following matrix from actual SDK discovery under synthetic grants.
+
+<!-- grants -->
 | Scope requested in addition to `invoicing.mcp.read` | Tools enabled |
 | --- | --- |
-| None | Existing `get_invoice_status`, `preview_invoice_draft`, `get_invoice_draft` |
+| None | `get_invoice_draft`, `get_invoice_status`, `preview_invoice_draft` |
+| `invoicing.mcp.billees` | `create_billee`, `disable_billee`, `update_billee` |
+| `invoicing.mcp.directory` | `get_billee`, `get_invoice`, `list_billees`, `list_invoices`, `preview_invoice_issue` |
 | `invoicing.mcp.draft` | `create_invoice_draft` |
-| `invoicing.mcp.directory` | `list_billees`, `get_billee`, `list_invoices`, `get_invoice`, `preview_invoice_issue` |
-| `invoicing.mcp.billees` | `create_billee`, `update_billee`, `disable_billee` |
 | `invoicing.mcp.issue` | `issue_invoice` |
+<!-- /grants -->
 
-The three new permissions are independent; a directory-only client cannot
+The three workflow permissions are independent. A directory-only client cannot
 write, a billee-management client cannot issue, and issuance does not grant
 draft or billee-management permissions. Request directory and issue access
 together for an end-to-end preview and issue flow. A client that manages
@@ -34,6 +45,14 @@ a grant from a client registration stops refresh of that grant; any already
 issued access token retains its original short expiry.
 
 ## Verification and deployment
+
+[InvoiceMcpToolPermissions](../src/Niobium.Invoicing.Server/InvoiceMcpToolPermissions.cs)
+derives the rules from SDK methods. [Server composition](../src/Niobium.Invoicing.Server/DependencyModule.cs)
+checks the registry and filters discovery and invocation.
+[Release contract tests](../src/Niobium.Invoicing.Integration.Tests/McpReleaseContractTests.cs)
+export the discovered tools, schemas and minimum sufficient grants.
+[HTTP tests](../src/Niobium.Invoicing.Integration.Tests/InvoiceMcpHttpTests.cs)
+also attempt calls directly, including denied and unknown tools.
 
 For an isolated synthetic host, configure a client with an explicit
 `AllowedScopes` list and matching resource/callback for that host. For example,

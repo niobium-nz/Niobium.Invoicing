@@ -1,11 +1,11 @@
 # Domain and data model
 
-Current cancellation/payment-history behavior and the versioned checkpoint fence are documented in [invoice lifecycle](invoice-lifecycle.md). Historical evidence below retains its original scope.
-
-The [manual payment candidate](invoice-payments.md) adds immutable receipt,
-posting and operation-index models. Their annotated `Biller`/`ID` properties map
-to Table keys; each model privately owns its hash, serialized layout and routing.
-The invoice domain owns payment/reversal rules and the conditional commit.
+Use this guide for invoice fields and storage relationships. Before editing,
+check the relevant [billing defaults](billing-validation.md), [item layout](invoice-item-isolation.md),
+[lifecycle](invoice-lifecycle.md), [manual payments](invoice-payments.md),
+[committed history](invoice-history.md) and [recipient links](invoice-recipient-links.md).
+The invoice domain owns business decisions and conditional commits. Each
+[model](model-contracts.md) owns its keys and serialized representation.
 
 ## Money, tax and settlement
 
@@ -16,14 +16,15 @@ line cents = UnitPriceCents * Quantity
 subtotal cents = sum(line cents)
 tax cents = Round(subtotal cents * TaxRatePercentile / 10000, 0)
 grand total cents = subtotal cents + tax cents
-displayed due cents = max(grand total cents - SettledCents, 0)
+live settlement cents = committed payment balance if present, otherwise SettledCents
+displayed due cents = max(grand total cents - live settlement cents, 0)
 ```
 
 `long` amounts represent cents; `int` quantities are whole units. Tax rate `1500` means 15%, not 1500% or 0.15%. `Math.Round` uses midpoint-to-even unless specified otherwise. Decimal display helpers round to two decimals; stored totals are recalculated on update. The helpers may enumerate input more than once, so callers need repeatable item sequences. Core now validates ownership, currency consistency, date ordering and checked arithmetic before persistence; see [billing validation](billing-validation.md). Quantity signs and credit policy remain unchanged. A stored line total is overwritten during update; rendering uses stored values.
 
 **Q09 clarification:** tax-inclusive means the final HTML grand total includes tax. It does not mean tax must be backed out of `UnitPriceCents`. For a synthetic line of 10,000 cents, quantity 1 and rate 1500, current subtotal is 10,000, tax 1,500 and final total 11,500 cents. This is consistent with that clarification. Biller-level 0% represents exemption in this product, not a universal statement about legal tax classifications.
 
-`Settled` is not a payment transaction: nonzero amounts must match the invoice currency, and zero is currency-neutral. Its cents are copied without payment reconciliation. Manual bank-transfer overpayment is allowed by intended policy (Q03); due display clamps at zero. Automated collection for the exact outstanding balance is planned. Detailed rounding, fractional quantities and negative/credit policy remain [U01](decisions-and-risks.md#accepted-unknowns).
+The issuance request's `Settled` field records an amount without creating a payment transaction. Zero is currency-neutral. Nonzero settlement requires matching currency. Manual bank-transfer overpayment is allowed (Q03). The displayed amount due stops at zero. Automated collection remains deferred. The [U01 proposal](invoice-calculation-policy.md) for new rounding, fractional quantities and credits remains undecided.
 
 For an invoice with a committed payment position, live HTML and the balance API
 use that position's settlement instead of the frozen `SettledCents` column.
@@ -40,7 +41,8 @@ Evidence: [Invoice](../src/Niobium.Invoicing.Contracts/Invoice.cs), [InvoiceItem
 | Type / default table | Partition key | Row key | Access patterns |
 | --- | --- | --- | --- |
 | Invoice | `Invoice.BuildPartitionKey(biller)`: standard GUID string | `Created` mapped to reverse Unix milliseconds, padded to at least 12 characters; `BuildRowKey(id)` | Retrieve one biller+invoice; direct biller-partition query |
-| InvoiceItem | `Invoice` issue instant mapped to the same reverse invoice timestamp | `ID` converted to decimal text | Query all lines by invoice ID; replace supplied set; no biller/group column in key |
+| InvoiceItem (legacy) | Reverse invoice timestamp without biller or group | Decimal `ID` | Query only when the invoice selects legacy storage |
+| [BillerInvoiceItem](../src/Niobium.Invoicing.Core/Items/BillerInvoiceItem.cs) | `InvoiceIdentity` combines the biller GUID, underscore and invoice row key | Decimal `ID` | Read or replace the selected biller-scoped partition |
 | Billee | `Biller.ToKey()` | `ID.ToKey()` | Retrieve billee within biller; direct personalized CRUD |
 | Billable | No key attributes or PartitionKey property declared | No key attribute or RowKey property declared | Direct resource entitlement exists; no app catalog flow or complete mapped schema established |
 | Biller | External IProfile PartitionKey = group = registered App ID | External IProfile RowKey = [biller](identity-business-binding.md), a user or trusted website | Retrieved via profile HTTP service, not a local Biller repository |
@@ -48,25 +50,28 @@ Evidence: [Invoice](../src/Niobium.Invoicing.Contracts/Invoice.cs), [InvoiceItem
 
 Default keys use hyphenated GUID strings. Framework legacy GUID formatting can differ, but this app does not enable it. Reverse invoice IDs use `anchorUnixMilliseconds - createdUnixMilliseconds`, with anchor **2100-01-01 UTC** in the matched default; a framework legacy option uses 2050. The app does not enable that option. `Invoice.ParseID` encodes/decodes; `GetFullID` is `invoiceID@biller`. Owner shorthand “timestamp ID” must not be substituted for this wire encoding. `InvoiceItem.BuildNew` uses ordinary Unix milliseconds for the line ID; its public `BuildRowKey` takes `int` even though ID is `long`.
 
-Q02 establishes that global invoice-ID uniqueness is not guaranteed. Exactly one group per biller (Q12) does not add biller identity to item keys. Q16 explicitly defers this risk under current usage assumptions; it is not a safety guarantee. Ownership and uniqueness assumptions need review before schema changes; do not invent relational foreign keys or transactions. Item inputs are not rewritten to the request invoice key by `UpsertFlow`.
+Q02 allows the same invoice ID under different billers. On legacy rows this
+can produce a shared line partition even though each biller belongs to exactly
+one group. Read the [placement and rollout rules](invoice-item-isolation.md)
+before changing storage or grants. Validation rejects mismatched line parents.
 
 Mapping uses public properties, with `EntityKey` renaming the partition/row/timestamp/ETag properties. Keys are strings in storage; non-key scalar properties retain Azure-supported scalar types (such as GUID, integer, string and DateTimeOffset). Null properties are not stored as ordinary null-valued table columns. Timestamp is service metadata and is skipped on writes. ETag is separate SDK metadata. Ordinary JSON ignores table-key attributes: it uses model property names rather than renaming `Biller` to `partitionKey`.
 
-No table creation or schema migration is declared here. The repository obtains clients for existing table names. Adding a nullable property is still a compatibility change for serializers, existing entities and direct table clients; there is no automatic backfill/version migration mechanism.
+[Infrastructure](../infra/main.bicepparam) declares the application tables. The repository obtains clients for existing table names. Adding a nullable property is still a compatibility change for serializers, existing entities and direct table clients. There is no automatic backfill/version migration mechanism.
 
 ## Persistence and concurrency
 
 `UpsertFlow.RunAsync` loads the existing aggregate and preserves its snapshots. A conditional preparation claim precedes item replacement; read-back verification precedes readiness; content and token are frozen before enqueue. Exact replays avoid business writes and may republish the same notification. See [preparation and recovery](invoice-recovery.md) for states, failure handling, compatibility and limitations.
 
-The installed adapter retains ETags on reads but loses them on write results. The domain reloads and verifies persisted content before continuing. Local Azurite tests establish stale-ETag rejection and real adapter behavior. These checks do not establish live Azure deployment behavior or atomicity across tables and messaging.
+The 4.0.60 adapter used at discovery lost ETags on write results. If a returned version is missing, the domain reloads and verifies persisted content before continuing. Local Azurite tests establish stale-ETag rejection and real adapter behavior. These checks do not establish live Azure deployment behavior or atomicity across tables and messaging.
 
-The table adapter groups transactions by partition and at most 100 operations, executing batches sequentially. Separate groups can partially complete. No outbox/inbox, key migration, automatic abandoned-writer takeover or downstream delivery guarantee is introduced.
+The table adapter groups transactions by partition and at most 100 operations, executing batches sequentially. Separate groups can partially complete. Invoicing cannot assume atomic publication or take over an uncertain writer. Notification owns the [downstream inbox and retries](invoice-recovery.md#accepted-downstream-recovery-requirements).
 
 ## Lifecycle, dates and presentation
 
 `Invoice.BuildNew` snapshots biller contact/address/tax data and billee identity/address/email/currency/culture/timezone. It creates particulars/reference and sets `DueBy = UtcNow + 7 days`. Update preserves the default due date when no override is supplied and rejects dates before issue. Terms, billing period, totals and settlement are applied. Particulars, Reference and PaymentInstructions accept trimmed overrides; null inherits defaults and an empty string clears the value. Replays preserve the stored snapshots and original defaults (Q11/Q20).
 
-`Delivered` records enqueue completion. [Delivery receipts and cancellation](invoice-lifecycle.md), [payment records](invoice-payments.md) and [committed history](invoice-history.md) have separate evidence. A refund or reversal preserves prior payment history and cannot restore cancellation eligibility.
+The legacy `Invoice.Delivered` field records enqueue acknowledgement. Authenticated Delivered status requires verified recipient mail-server acceptance. [Delivery receipts and cancellation](invoice-lifecycle.md), [payment records](invoice-payments.md) and [committed history](invoice-history.md) have separate evidence. A refund or reversal preserves prior payment history and cannot restore cancellation eligibility.
 
 Q28 replaces five-year retention with ten years and requires committed material-change versions with invoice/line snapshots, actor, reason and timestamps for edits, freeze, cancellation and settlement changes. Soft deletion hides ordinary use while retaining history. Invoice/history share a deadline; validate the candidate financial-year clock and hold/privacy handling for AU/NZ before any automatic purge. No version store, expiry, migration or backup mechanism is inferred from table storage.
 
@@ -86,9 +91,12 @@ integer cents using the currency's existing display convention.
 
 ## Field catalog
 
-The tables below cover every declared application contract property. `required` records the C# modifier, not runtime business validation. `?` means nullable. Unless an initializer/factory is described, numbers default to zero, booleans to false, GUIDs to empty, nullable/reference fields to null and non-nullable DateTimeOffset to its default in an uninitialized object. Required members must be supplied by callers/compatible JSON deserialization; Core validation separately checks the billing invariants described above. Factories and update behavior are described separately above.
-
-JSON uses the queue camelCase conventions described in [API/messaging](api-and-messaging.md); no per-field JSON renaming is declared. Only IssueInvoiceCommand event metadata has explicit JsonIgnore. Configuration types follow the catalog in [development](configuration-and-development.md).
+This is a selected catalog of the issuance models. `required` identifies a C#
+modifier and `?` a nullable field. Review the current
+[Contracts sources](../src/Niobium.Invoicing.Contracts) and [wire behavior](api-and-messaging.md)
+for complete shapes. JSON and Table mappings differ. For example, the
+`JsonIgnore` attribute keeps lifecycle checkpoints, directory metadata and
+command event metadata out of ordinary JSON. It does not exclude Table columns.
 
 ### Biller
 
@@ -110,7 +118,7 @@ Source: [Biller.cs](../src/Niobium.Invoicing.Contracts/Biller.cs).
 | `Country` | `string?` | Optional country code; invoice rendering parses it to a country name. |
 | `Email` | `string?` | Biller contact email copied to the invoice, not the notification destination. |
 | `Logo` | `string?` | Optional logo reference copied into the invoice template parameters. |
-| `PaymentInstructions` | `string?` | Default payment text copied by BuildNew; UpdateAsync subsequently assigns the request value, including null. |
+| `PaymentInstructions` | `string?` | BuildNew captures the default. A null override inherits the snapshot, while an explicit blank clears the text. |
 | `ContactName` | `string?` | Biller contact person copied into the invoice. |
 | `Phone` | `string?` | Biller contact telephone copied into the invoice. |
 | `TaxID` | `string?` | Tax registration identifier copied into the invoice; no jurisdictional validation is implemented. |
@@ -132,7 +140,9 @@ Source: [Billee.cs](../src/Niobium.Invoicing.Contracts/Billee.cs).
 | `ID` | `Guid` | Billee identifier within the biller partition, mapped to the row key. |
 | `Timestamp` | `DateTimeOffset?` | Storage modification timestamp, distinct from Created. |
 | `ETag` | `string?` | Optional storage ETag for precondition-aware repository operations. |
-| `Created` | `DateTimeOffset?` | Optional creation time; populated by the framework on create when absent. |
+| `Created` | `DateTimeOffset?` | Optional creation time, populated by the framework on create when absent. |
+| `DisabledAt`, `DisableRequestVersion` | `DateTimeOffset?`, `string?` | Directory disablement and conditional retry evidence. Preserve the separate durable marker. |
+| `CreationFingerprint`, `DirectoryActor` | `string?`, `Guid?` | Initial create fingerprint and latest verified directory actor. |
 | `AddressLine1` | `string?` | First postal-address line. |
 | `AddressLine2` | `string?` | Optional second postal-address line. |
 | `Suburb` | `string?` | Optional postal suburb or locality. |
@@ -220,7 +230,11 @@ Source: [Invoice.cs](../src/Niobium.Invoicing.Contracts/Invoice.cs).
 | `SettledCents` | `long` | Reported amount already settled in cents; nonzero settlement must use the invoice currency; zero is currency-neutral and overpayment remains allowed. |
 | `Delivered` | `DateTimeOffset?` | UTC time recorded after notification enqueueing succeeds and this invoice is saved; not recipient-delivery confirmation. |
 | `Token` | `string?` | Legacy bearer token, reused on resend. Absent for a [managed link](invoice-recipient-links.md#managed-link-validation), whose digest, dates, generation and revocation live in lifecycle state. |
-| `Template` | `string?` | Copied profile template reference; current HTML rendering ignores it in favor of the embedded template. |
+| `Template` | `string?` | Saved profile selector. The renderer uses the embedded template. |
+| `IssuanceState`, `LifecycleData` | `string?` | [Checkpoint and lifecycle codec](invoice-lifecycle.md#representation-and-compatibility), including the item layout and references to committed history and payments. |
+| `IssuanceFingerprint`, `IssuanceOperation`, `IssuanceNotificationEndpoint` | `string?` | [Preparation and freeze](invoice-recovery.md#preparation-and-freeze) evidence. |
+| `IssuanceDefaultParticulars`, `IssuanceDefaultReference`, `IssuanceDefaultPaymentInstructions` | `string?` | Captured defaults for later edits. |
+| `McpIssueOperation` | `string?` | Durable identity of the reviewed MCP operation that created the invoice. |
 
 ### InvoiceItem
 
@@ -228,7 +242,7 @@ Source: [InvoiceItem.cs](../src/Niobium.Invoicing.Contracts/InvoiceItem.cs).
 
 | Field | C# type / modifier | Meaning and behavior |
 | --- | --- | --- |
-| `Invoice` | `DateTimeOffset` required | Parent invoice issue instant, mapped to the reverse-timestamp partition key; it contains no biller or management-group identifier. |
+| `Invoice` | `DateTimeOffset` required | Parent issue instant. Only the legacy layout uses its reverse timestamp alone as a partition key. |
 | `ID` | `long` required | Line identifier mapped to the row key; BuildNew uses current ordinary Unix milliseconds. |
 | `UpdatedAt` | `DateTimeOffset?` | Storage modification timestamp for the line. |
 | `ETag` | `string?` | Optional storage ETag for precondition-aware operations. |
@@ -246,7 +260,8 @@ Source: [IssueInvoiceRequest.cs](../src/Niobium.Invoicing.Contracts/IssueInvoice
 
 | Field | C# type / modifier | Meaning and behavior |
 | --- | --- | --- |
-| `InvoiceID` | `long` | Consumer-supplied reverse Unix millisecond identifier; HTTP issuance checks its decoded issue time against a 30-minute age limit. |
+| `ChangeReason` | `string?` | Optional reason for a material change, nonblank and at most 500 characters when supplied. |
+| `InvoiceID` | `long` | Positive reverse Unix millisecond identifier. HTTP issuance checks a 30-minute upper age limit. |
 | `Tenant` | `Guid` required | Invoicing management group; HTTP issuance requires equality with the GroupSid claim. |
 | `BillerID` | `Guid` required | Issuing business; HTTP issuance requires equality with the Sid claim. |
 | `BilleeID` | `Guid` required | Billee row identifier used when no embedded billee is supplied. |
@@ -272,4 +287,4 @@ Source: [IssueInvoiceCommand.cs](../src/Niobium.Invoicing.Contracts/IssueInvoice
 | `Occurried` | `DateTimeOffset` | Domain-event occurrence time, excluded from JSON; retains default unless assigned. |
 | `Source` | `DomainEventAudience` | Internal source audience set by the constructor and excluded from JSON. |
 | `Target` | `DomainEventAudience` | Internal target audience set by the constructor and excluded from JSON. |
-| `Billee` | `Billee` required | Embedded billee snapshot used by trusted queue issuance; Sanitize copies its ID to BilleeID. |
+| `Billee` | `Billee` required | Trusted queue snapshot. Sanitize fills only a missing BilleeID. Core rejects conflicting identifiers. |

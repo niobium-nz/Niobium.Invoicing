@@ -1,0 +1,304 @@
+[
+  {
+    "id": "issue",
+    "decisions": ["Q28-12", "Q29"],
+    "title": "Issue or retry a reviewed invoice",
+    "guide": "mcp-invoice-issuance.md",
+    "terms": ["issue_invoice", "preview_invoice_issue", "reviewed issue", "reviewed issuance", "reviewed quote", "issue via MCP", "issue an invoice through MCP", "MCP issuance", "MCP invoice issuance", "MCP issue", "MCP invoice retry", "retry an MCP invoice", "InvoiceMcpIssue", "operation UUID"],
+    "paths": ["*InvoiceMcpTools.Issue.cs", "*InvoiceMcpIssue*", "*InvoiceIssueOperation*"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/InvoiceMcpIssueStorageTests.cs", "src/Niobium.Invoicing.Core.Tests/Flows/InvoiceMcpIssueTests.cs"]
+  },
+  {
+    "id": "mcp",
+    "decisions": ["Q29"],
+    "title": "Grant or add MCP tools",
+    "guide": "mcp-workflow-authorization.md",
+    "terms": ["MCP", "issue_invoice", "preview_invoice_issue", "get_invoice", "list_invoices", "list_billees", "get_billee", "update_billee", "disable_billee", "create_billee", "tool permission", "tool discovery", "tool grant", "tool scope"],
+    "paths": ["*InvoiceMcp*", "*McpRelease*", "*mcp-release*", "*McpScopePolicy*", "config/mcp-wire-version.json"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/InvoiceMcpHttpTests.cs", "src/Niobium.Invoicing.Integration.Tests/McpReleaseContractTests.cs"]
+  },
+  {
+    "id": "preview",
+    "decisions": ["Q29"],
+    "title": "Render a temporary MCP preview",
+    "guide": "mcp-invoice-issuance.md",
+    "terms": ["visual link", "preview link", "includeHtmlLink", "invoice views", "HTML preview"],
+    "paths": ["*VisualLink*", "*InvoiceHtmlLink*", "*InvoiceMcpTools.Browse*", "*InvoiceMcpTools.Issue*"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/InvoiceVisualLinkStorageTests.cs"]
+  },
+  {
+    "id": "owned",
+    "title": "Query or change owned records",
+    "guide": "interfaces/owned-application-queries.md",
+    "terms": ["billee application", "application bearer", "owned queries", "billees/query", "billees/get", "billees/create", "billees/update", "billees/disable", "invoices/query", "invoices/get", "billee directory", "disable a billee", "update a billee", "application API", "InvoiceApplicationAuthorization"],
+    "paths": ["*OwnedInvoicing*", "*OwnedBillee*", "*OwnedQueries*", "*InvoiceOperationsApi*", "*BilleeDirectory*", "*/Billees/*", "*/Browsing/*", "docs/interfaces/owned-billee-commands.md"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/OwnedInvoicingQueryTests.cs", "src/Niobium.Invoicing.Integration.Tests/OwnedBilleeCommandTests.cs"]
+  },
+  {
+    "id": "identity",
+    "decisions": ["Q02", "Q12", "R01"],
+    "title": "Register billers and bind groups",
+    "guide": "identity-business-binding.md",
+    "terms": ["register a biller", "biller registration", "identity app", "identity profile", "group binding", "profile partition", "BillerHome", "website biller", "tenant mapping", "management group"],
+    "paths": ["*BillerRegistration*", "*RegisteredGroup*", "*InvoiceIdentity*", "*BillingProfiles*", "*IdentityProfile*", "*profile-environments*", "*registration-readiness*", "*registration_readiness*"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/BillerRegistrationTests.cs", "src/Niobium.Invoicing.Integration.Tests/RegisteredGroupTests.cs", "src/Niobium.Invoicing.Integration.Tests/IdentityProfileEnvironmentTests.cs"]
+  },
+  {
+    "id": "oauth",
+    "title": "Change OAuth login or refresh",
+    "guide": "authentication-and-mcp-oauth.md",
+    "terms": ["oauth", "pkce", "refresh token", "refresh session", "login challenge", "browser sign in", "MCP token"],
+    "paths": ["*OAuth*", "*InvoiceMcpIdentityLogin*", "*InvoiceMcpRegistration*", "*InvoiceMcpScopePolicy*", "*InvoiceMcpRequestAdmission*", "src/Niobium.Invoicing.Operations/*"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/OAuthRefreshStorageTests.cs", "src/Niobium.Invoicing.Integration.Tests/InvoiceMcpOAuthCompositionTests.cs"]
+  },
+  {
+    "id": "signed-client",
+    "title": "Test the signed ChatGPT client",
+    "guide": "signed-chatgpt-client-test.md",
+    "terms": ["CIMD", "signed client", "signed ChatGPT", "private_key_jwt", "client metadata document"],
+    "paths": ["*Cimd*", "*OAuthChatGptSignedClient*"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/CimdWireStorageTests.cs", "src/Niobium.Invoicing.Core.Tests/CimdClientAssertionTests.cs"]
+  },
+  {
+    "id": "defaults",
+    "decisions": ["Q19", "Q20", "R04"],
+    "title": "Apply invoice defaults and validation",
+    "guide": "billing-validation.md",
+    "terms": ["payment instructions", "particulars", "payment reference", "due date", "due by", "display defaults", "validate invoices", "invoice validation", "invoice defaults"],
+    "paths": ["*IssueInvoiceRequest*", "*InvoicePreparation*", "*InvoiceValidation*", "*InvoicePlanning*", "*.Contracts/Invoice.cs", "*InvoiceReplay*", "*UpsertFlow*"],
+    "tests": ["src/Niobium.Invoicing.Core.Tests/Flows/InvoiceReplayTests.cs", "src/Niobium.Invoicing.Core.Tests/Flows/InvoiceValidationTests.cs"]
+  },
+  {
+    "id": "calculations",
+    "decisions": ["Q03", "Q09", "Q28-10", "R03"],
+    "title": "Calculate money and tax",
+    "guide": "invoice-calculation-policy.md",
+    "terms": ["tax", "rounding", "quantity", "quantities", "credit note", "currency", "settlement", "overpayment", "GST", "invoice totals", "invoice arithmetic"],
+    "paths": ["*InvoiceExtensions*", "*InvoiceValidation*", "*InvoicePlanning*", "*ContractCalculation*", "*InvoicePreparation*", "*.Contracts/InvoiceItem.cs"],
+    "tests": ["src/Niobium.Invoicing.Core.Tests/ContractCalculationTests.cs", "src/Niobium.Invoicing.Core.Tests/Flows/InvoiceValidationTests.cs"]
+  },
+  {
+    "id": "placement",
+    "decisions": ["Q16", "Q28-8"],
+    "title": "Select item storage and keys",
+    "guide": "invoice-item-isolation.md",
+    "terms": ["item storage", "item partition", "item layout", "line placement", "scoped lines", "invoice item", "invoice items", "invoice lines", "direct storage", "scoped layout", "issue_invoice", "MCP invoice issuance", "MCP issuance", "MCP issue", "retry an MCP invoice"],
+    "paths": ["*InvoiceItem*", "*/Items/*", "*UpsertFlow*", "*InvoiceMcpIssue*", "*InvoiceMcpTools.Issue.cs", "*.Server/DependencyModule.cs", "*item-layout*", "*item_layout*", "infra/main.bicepparam", "docs/direct-storage-retirement.md"],
+    "tests": ["src/Niobium.Invoicing.Core.Tests/InvoiceItemPlacementPolicyTests.cs", "src/Niobium.Invoicing.Integration.Tests/InvoiceMcpIssueStorageTests.cs"]
+  },
+  {
+    "id": "grants",
+    "decisions": ["Q05", "Q15"],
+    "title": "Grant direct item reads",
+    "guide": "api-and-messaging.md",
+    "terms": ["SAS", "resource token", "table entitlement", "item access", "item grant", "direct grant", "direct table", "InvoiceItemAccessControl"],
+    "paths": ["*InvoiceItemAccess*", "*ResourceOwnership*", "*ResourceToken*", "*InvoiceItemsFunctions*", "*.Server/DependencyModule.cs"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/ResourceOwnershipTests.cs", "src/Niobium.Invoicing.Integration.Tests/InvoiceItemsHttpTests.cs"]
+  },
+  {
+    "id": "replay",
+    "decisions": ["Q11", "Q21", "R08"],
+    "title": "Prepare or replay a frozen invoice",
+    "guide": "invoice-recovery.md",
+    "terms": ["invoice replay", "invoice retry", "queue retry", "retry issuance", "freeze", "frozen", "resend", "abandoned writer", "conditional save", "replay invoice"],
+    "paths": ["*UpsertFlow*", "*EmailFlow*", "*/IssueFlow.cs", "*InvoicePreparation*", "*InvoiceReplay*", "*IssueInvoiceCommand*", "*InvoiceDomain.cs"],
+    "tests": ["src/Niobium.Invoicing.Core.Tests/Flows/InvoiceReplayTests.cs", "src/Niobium.Invoicing.Integration.Tests/StorageFlowTests.cs"]
+  },
+  {
+    "id": "payment",
+    "decisions": ["Q28-3", "Q29", "R05"],
+    "title": "Record or reverse a payment",
+    "guide": "invoice-payments.md",
+    "terms": ["record a payment", "manual payments", "manual payment", "payment reversal", "reverse a payment", "reverse payment", "post a payment", "payment index", "payment history", "reversal", "full reversal", "refund", "fully reversed"],
+    "paths": ["*InvoicePayment*", "*/Payments/*", "*PaymentScenario*", "*PaymentFixture*", "*InvoiceLifecycle*"],
+    "tests": ["src/Niobium.Invoicing.Core.Tests/Payments/InvoicePaymentDomainTests.cs", "src/Niobium.Invoicing.Integration.Tests/InvoicePaymentStorageTests.cs"]
+  },
+  {
+    "id": "cancellation",
+    "decisions": ["Q28-3", "Q29", "R07"],
+    "title": "Cancel or reconcile an invoice",
+    "guide": "invoice-lifecycle.md",
+    "terms": ["cancel", "cancelled", "cancellation", "reversal", "reverse a payment", "reverse payment", "refund", "reversed", "zero balance", "zero settlement", "reconcile payment", "payment history", "historical payments"],
+    "paths": ["*InvoiceLifecycle*", "*InvoicePayment*", "*/Payments/*", "*InvoiceNotificationDelivery*", "*PaymentScenario*"],
+    "tests": ["src/Niobium.Invoicing.Core.Tests/Payments/InvoicePaymentDomainTests.cs", "src/Niobium.Invoicing.Core.Tests/Flows/InvoiceLifecycleConcurrencyTests.cs"]
+  },
+  {
+    "id": "history",
+    "decisions": ["Q28-6", "R13"],
+    "title": "Commit history and soft deletes",
+    "guide": "invoice-history.md",
+    "terms": ["invoice history", "audit history", "committed revision", "soft delete", "soft deletion", "invoice retention", "retention clock", "audit snapshot", "old writer"],
+    "paths": ["*InvoiceHistory*", "*InvoiceCheckpoint*", "*InvoiceRevision*", "*/History/*", "*InvoiceSoftDelet*", "*InvoiceLifecycle*", "*InvoicePayments*"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/InvoiceHistoryReaderStorageTests.cs", "src/Niobium.Invoicing.Integration.Tests/InvoiceMixedVersionTests.cs"]
+  },
+  {
+    "id": "links",
+    "decisions": ["Q17", "Q27", "Q28-11", "R14"],
+    "title": "Validate or replace recipient links",
+    "guide": "invoice-recipient-links.md",
+    "terms": ["recipient link", "recipient links", "legacy token", "managed link", "managed links", "public view", "public invoice", "emailed link", "invoice link", "resend", "link expiry"],
+    "paths": ["*RecipientLink*", "*ManagedRecipient*", "*GetHtmlInvoice*", "*HTMLFlow*", "*InvoiceDomain.cs", "*EmailFlow*", "*.Contracts/Invoice.cs", "*InvoiceNotification.cs"],
+    "tests": ["src/Niobium.Invoicing.Core.Tests/Flows/ManagedRecipientNotificationTests.cs", "src/Niobium.Invoicing.Core.Tests/Flows/InvoiceRecipientLinkTests.cs"]
+  },
+  {
+    "id": "rendering",
+    "decisions": ["Q18"],
+    "title": "Render HTML or debug an invoice",
+    "guide": "security.md",
+    "terms": ["render", "rendering", "html", "template", "debug invoice", "logo URL", "encode", "encoding", "XSS"],
+    "paths": ["*HtmlTemplate*", "*InvoiceTemplate*", "*HTMLFlow*", "*GetHtmlInvoice*", "*DebugInvoice*", "*InvoiceExtensions*", "*InvoiceItemExtensions*"],
+    "tests": ["src/Niobium.Invoicing.Core.Tests/Flows/HTMLFlowTests.cs", "src/Niobium.Invoicing.Integration.Tests/DebugInvoiceTests.cs"]
+  },
+  {
+    "id": "delivery",
+    "decisions": ["Q28-2", "Q28-4", "R10"],
+    "title": "Handle notification receipts",
+    "guide": "invoice-lifecycle.md",
+    "terms": ["delivered", "delivering", "delivery status", "delivery receipts", "delivery confirmation", "notification", "notifications", "enqueue", "resend", "late receipt", "submission failure", "email invoice"],
+    "paths": ["*InvoiceNotification*", "*EmailFlow*", "*EmailInvoice*", "*IssueInvoiceCommandConsumer*", "*/Delivery/*", "*NotificationQueueOptions*"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/InvoiceNotificationDeliveryTests.cs", "src/Niobium.Invoicing.Integration.Tests/InvoiceNotificationFailureTests.cs"]
+  },
+  {
+    "id": "notification",
+    "decisions": ["Q28-1", "Q28-5", "R09"],
+    "title": "Integrate with Notification",
+    "guide": "architecture.md",
+    "terms": ["notification", "notifications", "sender tenant", "mailbox", "notification fixture", "email retries", "resend", "notify command"],
+    "paths": ["*EmailFlow*", "*EmailInvoice*", "*NotificationQueueOptions*", "*IssueInvoiceCommand*", "*InvoiceNotification*", "*service-bus.bicep"],
+    "tests": ["src/Niobium.Invoicing.Core.Tests/Flows/EmailFlowTests.cs", "src/Niobium.Invoicing.Integration.Tests/TransportEntryTests.cs"]
+  },
+  {
+    "id": "models",
+    "title": "Design a model or durable key",
+    "guide": "model-contracts.md",
+    "terms": ["model", "entity key", "entitykey", "partition key", "row key", "table key", "serialization", "serialized", "storage key", "fingerprint", "wire format", "file reference"],
+    "paths": ["*.Contracts/*.cs", "*/Items/*", "*/Payments/*", "*/History/*", "*/Drafts/*", "*InvoiceCheckpoint*"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/InvoiceMixedVersionTests.cs", "src/Niobium.Invoicing.Integration.Tests/StorageFlowTests.cs"]
+  },
+  {
+    "id": "domains",
+    "title": "Change a domain, flow or repository",
+    "guide": "domain-data-access.md",
+    "terms": ["domain", "flow", "repository", "repository adapter", "ETag", "save async", "conditional update", "rich domain"],
+    "paths": ["*.Core/Domains/*", "*.Core/Flows/*", "*.Core/Items/*", "*.Core/Payments/*", "*.Core/Billees/*", "*Domain.cs"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/StorageFlowTests.cs", "src/Niobium.Invoicing.Core.Tests/Flows/InvoiceReplayTests.cs"]
+  },
+  {
+    "id": "composition",
+    "title": "Register modules or change logging",
+    "guide": "architecture.md",
+    "terms": ["PII", "logging", "service collection", "container composition", "dependency injection", "dependency module", "registration order", "IdentityModel"],
+    "paths": ["*DependencyModule*", "*ContainerComposition*", "*.Server/Program.cs"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/ContainerCompositionTests.cs"]
+  },
+  {
+    "id": "dependencies",
+    "title": "Upgrade dependencies or the SDK",
+    "guide": "niobium-integration.md",
+    "terms": ["package upgrade", "upgrade dependencies", "nuget", "framework", "dependency upgrade", "package reference", "SDK version"],
+    "paths": ["*.csproj", "*.slnx", "global.json", ".github/workflows/package-publish.yml"],
+    "tests": ["scripts/test_verify_published_contracts.py"]
+  },
+  {
+    "id": "fixtures",
+    "title": "Verify legacy writers",
+    "guide": "development/agent-guidance.md",
+    "terms": ["compatibility fixture", "legacy writer", "old writer", "prior writer"],
+    "paths": ["*/Legacy/*", "*/LegacyLifecycleV1/*", "*/LegacyLifecycleV2/*", "*InvoiceMixedVersion*", "*InvoiceHistoryVersion*", "*InvoicePaymentVersion*"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/InvoiceMixedVersionTests.cs", "src/Niobium.Invoicing.Integration.Tests/InvoiceHistoryVersionTests.cs", "src/Niobium.Invoicing.Integration.Tests/InvoicePaymentVersionTests.cs"]
+  },
+  {
+    "id": "testing",
+    "decisions": ["Q14", "Q28-13"],
+    "title": "Choose tests and isolation",
+    "guide": "integration-tests.md",
+    "terms": ["integration test", "integration tests", "unit tests", "coverage", "azurite", "local smoke", "deployed tests", "test fixture", "test fixtures"],
+    "paths": ["*.Deployment.Tests/*", "test-support/*", "scripts/*coverage*", "*functions-smoke*", "docs/testing-and-conventions.md"],
+    "tests": ["scripts/test_local_functions_smoke.py"]
+  },
+  {
+    "id": "infrastructure",
+    "decisions": ["Q06"],
+    "title": "Compose Azure resources and secrets",
+    "guide": "delivery-and-operations.md",
+    "terms": ["bicep", "appsetting", "app settings", "Key Vault", "table SAS", "function app", "infrastructure", "provisioning", "resource naming", "app configuration", "storage signing"],
+    "paths": ["infra/*", "azure.yaml", "*/azure-deploy.yml", "scripts/test-resources.py"],
+    "tests": ["scripts/test_app_settings.py", "scripts/test_key_vault_hook.py"]
+  },
+  {
+    "id": "settings",
+    "title": "Select environment inputs",
+    "guide": "environment-configuration.md",
+    "terms": ["configuration", "environment variable", "environment settings", "GitHub secret", "fixture settings", "APPSETTING", "TEST_INVOICE_BILLER", "TEST_NOTIFICATION_RECIPIENT", "TEST_INVOICE_ID", "MCP_OAUTH_ACCESS"],
+    "paths": ["infra/scripts/*", "*azure-deploy.yml", "*registration_readiness*", "*test_environment_settings*", "docs/authentication-rollout.md"],
+    "tests": ["scripts/test_environment_settings.py", "scripts/test_production_mcp.py"]
+  },
+  {
+    "id": "production",
+    "decisions": ["Q23", "Q26"],
+    "title": "Verify production safely",
+    "guide": "environment-configuration.md",
+    "terms": ["production verification", "production fixture", "production tests", "prod verification", "production checks", "read only production", "TEST_INVOICE_TOKEN", "TEST_INVOICE_BILLER", "TEST_INVOICE_ID", "debug email"],
+    "paths": ["*read-only*", "*read_only*", "*azure-deploy.yml", "*EmailInvoice*", "*DebugInvoice*"],
+    "tests": ["scripts/test_read_only_fixture.py", "scripts/test_read_only_deployment.py"]
+  },
+  {
+    "id": "incidents",
+    "decisions": ["Q28-13"],
+    "title": "Diagnose incidents and queue alerts",
+    "guide": "incident-diagnostics.md",
+    "terms": ["alert", "alerts", "incident", "queue metrics", "queue age", "queue backlog", "dead letter", "operations page", "telemetry"],
+    "paths": ["*incident*", "*InvoiceOperations*", "*/OperationsPage/*", "*QueueMetrics*", "*QueueTelemetry*", "docs/queue-observability.md"],
+    "tests": ["scripts/test_incident_alerts.py", "src/Niobium.Invoicing.Integration.Tests/InvoiceOperationsApiTests.cs"]
+  },
+  {
+    "id": "rehearsal",
+    "decisions": ["Q28-7"],
+    "title": "Rehearse recovery in TEST",
+    "guide": "recovery-rehearsal-operations.md",
+    "terms": ["rehearsal", "restore drill", "invoice restore", "restore an invoice", "data recovery", "storage recovery", "retained copy", "backup", "RPO", "RTO"],
+    "paths": ["*recovery*py", "*recovery*cjs", "*recovery*yml", "*Restore*", "*RetainedInvoice*", "*RecoveryEvidence*", "scripts/recovery-state/*"],
+    "tests": ["scripts/test_recovery_admission_resources.py", "src/Niobium.Invoicing.Deployment.Tests/InvoiceAggregateRestoreTests.cs"]
+  },
+  {
+    "id": "release",
+    "title": "Check release and wire compatibility",
+    "guide": "release-rollback.md",
+    "terms": ["wire", "rollback", "release custody", "release package", "release identity", "health endpoint", "serializer", "queue payload", "HTTP contract", "API change"],
+    "paths": ["*rollback*", "*release_custody*", "*release-package*", "*DeploymentInfo*", "*ApplicationReleaseContract*", "*NewInvoice.cs", "*.Contracts/*", "*OwnedInvoicing*", "*OwnedBillee*", "*InvoiceNotification*Consumer*", "*IssueInvoiceCommand*", "*.Server/*Functions.cs"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/ApplicationReleaseContractTests.cs", "scripts/test_rollback_release.py"]
+  },
+  {
+    "id": "activation",
+    "title": "Stage or activate a reviewed publisher",
+    "guide": "reviewed-release-activation.md",
+    "terms": ["publisher", "reviewed pipeline", "protected pipeline", "protected workflow", "release activation", "activation manifest", "activate a workflow", "release controller"],
+    "paths": [".github/reviewed-pipelines/*", "*azure-deploy.yml", "*deployment_identity*", "*release_custody*", "*verify-release-package-only*", "*reviewed-pipeline*", "*test-publisher*", "infra/main.bicepparam"],
+    "tests": ["scripts/reviewed-pipeline-activation.test.cjs"]
+  },
+  {
+    "id": "promotion",
+    "title": "Verify active TEST deployment",
+    "guide": "reviewed-test-promotion.md",
+    "terms": ["promotion", "active test", "deployment verified", "PR readiness", "feature deployment"],
+    "paths": ["*promotion*", "*readiness-source*", "*pr-readiness*", "*delivery-policy*"],
+    "tests": ["scripts/test-promotion.test.cjs", "scripts/readiness-source.test.cjs"]
+  },
+  {
+    "id": "review",
+    "decisions": ["Q24", "Q25", "R12"],
+    "title": "Hand off an independent PR review",
+    "guide": "pr-approval-handoff.md",
+    "terms": ["PR review", "PR approval", "reviewer", "pull request", "approval blocker", "PR handoff", "skip ci", "merge", "code review", "security review"],
+    "paths": ["*delivery-policy*", "*pr-readiness*", "*pr-promotion*"],
+    "tests": ["scripts/delivery-policy.test.cjs"]
+  },
+  {
+    "id": "documentation",
+    "title": "Maintain guidance and navigation",
+    "guide": "development/agent-guidance.md",
+    "terms": ["documentation", "AGENTS.md", "task routing", "context hook", "design decision", "doc index", "docs", "documentation rules"],
+    "paths": ["AGENTS.md", "*/AGENTS.md", ".codex/*", "scripts/*doc*.py", "docs/routes.json", "docs/README.md", "README.md"],
+    "tests": ["scripts/test_documentation.py"]
+  }
+]

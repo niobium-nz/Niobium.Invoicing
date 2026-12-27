@@ -1,5 +1,7 @@
 # Validation and handoff
 
+> **Historical discovery only.** Follow the [task index](../README.md) and [current maintenance procedure](../development/agent-guidance.md) for new work.
+
 ## Scope and environment
 
 Baseline: commit `f403f50aa6358e9c56dd5561d9f6073d7a73a1eb`, branch `work`, `/workspace/Niobium.Invoicing`, initially clean. See the [central baseline](../README.md#baseline-and-evidence-language) and [coverage ledger](coverage.md). Work was approved on 2026-10-29 (Pacific/Auckland) for Markdown/XML comments only.

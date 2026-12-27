@@ -1,18 +1,37 @@
 # Delivery and operations
 
+<a id="rule-infrastructure"></a>
+
+<!-- rule:infrastructure -->
+Keep the reusable Function App module application neutral. Compose application resources and derived settings in `infra/main.bicep`, pass generic `appSettings` to `infra/function-app.bicep`, and keep dependencies in the same environment. Send only placeholders for `APPSETTING_KV_` values through Bicep. Write secrets directly to Key Vault and refresh host references after all writes succeed.
+<!-- /rule -->
+
+## Choose the operation
+
+| Task | Start here |
+| --- | --- |
+| Push a change, including documentation | [Required sequence](#required-delivery-sequence), [independent review](pr-approval-handoff.md), [active TEST deployment](reviewed-test-promotion.md) |
+| Change a workflow, publisher or protected helper | Check the [protected paths](../scripts/delivery-policy.cjs) and [reviewed activation procedure](reviewed-release-activation.md) before changing any active file |
+| Change a route, serializer or queue contract | [Release compatibility](release-rollback.md#one-operator-workflow) and [compiled application contract](../src/Niobium.Invoicing.Integration.Tests/ApplicationReleaseContractTests.cs) |
+| Change settings or infrastructure | [Environment inventory](environment-configuration.md), [provisioning flow](#provisioning-and-settings-flow), [same-tier Profile requirements](identity-profile-environments.md) |
+| Test registration and Portal access | [Integration suites](integration-tests.md), [ChatGPT setup](authentication-rollout.md), [pinned Portal browser acceptance](operations/portal-live-acceptance.md) |
+| Investigate an incident | [Queue measurements](queue-observability.md), [aggregate diagnostics and alerts](incident-diagnostics.md), [private invoice investigation](operations/invoice-incident-page.md) |
+| Recover a writer, rehearse data recovery or restore a binary | [Conditional invoice recovery](invoice-recovery.md), [TEST rehearsal](recovery-rehearsal-operations.md), [package rollback](release-rollback.md) |
+| Check past evidence | [Hosted receipts for 26 December 2026](operations/verified-hosted-receipts-2026-12-26.md) describe those runs only. Verify the exact current revision separately. |
+
 ## Required delivery sequence
 
-The owner clarified this process on **2026-10-31 (Pacific/Auckland)**. Q25 assigns PR creation to the branch author, superseding workflow-created PRs. Earlier corrections removed the request-before-PR rule, independent-reviewer restriction, independent production gate and isolated notification sink.
+The 26 December 2026 [review handoff](pr-approval-handoff.md) governs every
+candidate. Q25 assigns PR creation to the branch author. Standing delivery
+authority includes normal TEST deployment and fixtures, review follow-up,
+protected merge and subsequent production verification. Keep that scope
+separate from production data mutations, migrations and optional activations.
+Earlier research restrictions and temporary review exceptions are historical.
+The owner's 12 November reaffirmation still applies. A resumed historical
+goal does not remove standing authority for normal delivery. Do not request
+it again or skip CI.
 
-The owner reaffirmed the agreed process on **2026-11-12 (Pacific/Auckland)** after
-a continuation incorrectly reapplied the original research goal's restrictions.
-PR creation/submission, ordinary feature deployment and test fixtures, monitoring
-native review, fixes, and merge/production verification after current-head approval
-remain authorized. A repeated historical goal snapshot does not revoke that later
-authorization. Do not ask for it again or use skip-CI markers to avoid the required
-pipeline. Production data mutations and migrations remain outside this authority.
-
-1. Implement on a feature branch, run applicable local checks, and push directly. Do not push to `main`, create an untested PR, or use skip-CI markers. Slash-containing branches and documentation-only changes also run verification.
+1. Implement on a `feature/**` branch, run applicable local checks, and push directly. Do not push to `main`, create an untested PR, or use skip-CI markers. Slash-containing branches and documentation-only changes also run verification.
 2. `Azure Deployment` restores/builds the solution and deployed-test project, runs policy/tooling tests, and runs unit/local integration tests with coverage. Authored Contracts/Core/Server source must reach **90% combined line coverage and 80% per module**. Generated `obj`/`bin` code is excluded; authored application files are not.
 3. Deploy the feature commit to **the existing test environment**, then run deployed integration tests against its actual Functions host, Table storage, Service Bus and Notification service. Run the candidate suite and, on a fresh runner, the previously reviewed suite from an immutable main commit. The second runner checks out only main, including all project references, build inputs and the read-only client; it consumes no feature artifacts. Use test data in the real resources, without extra Azure test stacks, substitute queues or notification sinks. A workflow-wide concurrency lock covers build, deployment and both integration runners across feature branches. Both suites must see the exact feature SHA at `/health`.
 4. Verify the current commit's terminal CI/CD result, including test deployment and integration. Fix failures; do not substitute a local pass, an older green commit, a skip or a running job for success. Coverage/TRX/read-only results are uploaded as run artifacts.
@@ -122,6 +141,12 @@ query merely to pass custody checks. Application config and migration remain
 separate from these preparation/activation steps.
 
 #### Review and activate the MCP workflow publisher pair
+
+**Historical transition.** These hashes and steps describe the original
+MCP permission rollout only. For any new publisher change, follow the
+[current activation procedure](reviewed-release-activation.md) against the
+actual protected registry and reviewed manifest. For current access settings
+use [workflow permissions](environment-configuration.md#opt-in-to-biller-workflow-permissions).
 
 The reviewed staging PR kept the exact blobs from publisher proposal
 `fd6d5dc5efc5745cacf66967c6799ef1bb2c805c` as data, following
@@ -380,13 +405,21 @@ attempt.
 
 Required repository settings are PR-only main updates with no direct-push bypass, **one** required approval, stale-approval dismissal, up-to-date branches, and the required `Test deployment verified` status. Actions does not need permission to create or approve PRs; disable that repository setting to reinforce author-controlled creation. Verify the authenticated author before creating a PR: GitHub cannot request its author as reviewer and normally disallows formal self-approval. The owner has authorized `5he11` as reviewer when `niobium-nz` authors the PR. The current owner operating process designates a genuinely separate agent review through `5he11`, recording actual model/effort. Do not silently omit the reviewer or independent handoff, impersonate the account, substitute implementation-agent approval, or change platform protections. No CODEOWNERS approval requirement is introduced.
 
-The connected GitHub identity cannot administer repository rules or Actions permissions. PR #6 installed the trusted listener through an owner-approved one-time exception, then restored the required custom status. Its production run [41157164240](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/41157164240) and all five read-only checks passed for merge `18323085062ad49abb62f85c6529e0b857037c9d`. The audit verified required `test` deployment, the GitHub Actions status, one approval, stale-review dismissal, resolved threads, up-to-date main and no bypass actors; the owner intentionally left signed commits disabled. Historical workflow PR creation is superseded by Q25. Verify external settings separately; source changes do not configure them. GitHub Actions cannot prevent someone opening a PR manually before tests; protected checks and the author/agent process enforce the intended review sequence.
+At the PR #6 installation the connected GitHub identity could not administer repository rules or Actions permissions. PR #6 installed the trusted listener through an owner-approved one-time exception, then restored the required custom status. Its production run [41157164240](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/41157164240) and all five read-only checks passed for merge `18323085062ad49abb62f85c6529e0b857037c9d`. The audit verified required `test` deployment, the GitHub Actions status, one approval, stale-review dismissal, resolved threads, up-to-date main and no bypass actors. The owner intentionally left signed commits disabled. Historical workflow PR creation is superseded by Q25. Verify external settings separately. Source changes do not configure them. GitHub Actions cannot prevent someone opening a PR manually before tests. Protected checks and the author/agent process enforce the intended review sequence.
 
 ## Real-environment integration and configuration
 
-The [GitHub environment configuration inventory](environment-configuration.md) is the operator and onboarding reference for the existing `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID`, `TEST_NOTIFICATION_RECIPIENT` and production `TEST_INVOICE_TOKEN` settings. Reuse the approved identities in Invoicing-owned tests. Keep invoice-specific end-to-end checks here; Notification owns generic service tests and must not import these invoice fixtures. The production token is still required by the read-only client.
+Use the [fixture inventory](environment-configuration.md#required-environment-settings)
+for TEST inputs and [production read-only verification](environment-configuration.md#production-read-only-verification)
+for the designated existing PROD invoice. Keep fixtures in Invoicing.
+Notification runs its own service tests independently.
 
-The test function uses its normal `niobiumnotify-sb-test.servicebus.windows.net` namespace. Tests never receive or complete messages from the Notification service's queue. They send one invoice notification to the approved `TEST_NOTIFICATION_RECIPIENT` **environment secret**, using a test biller, and wait for Invoicing's persisted enqueue acknowledgement. That verifies the real outgoing transport; `Delivered` still does not prove the email provider accepted or delivered a message. Provider receipts remain outside this repository's observable contract.
+The TEST suites use the real Notification namespace and approved
+`TEST_NOTIFICATION_RECIPIENT` mailbox. They never consume Notification's
+outbound work queue. Invoicing processes dedicated [delivery and failure
+receipts](invoice-lifecycle.md#provider-delivery-receipts). A saved enqueue
+acknowledgement alone cannot establish recipient mail-server acceptance.
+See [deployed verification and cleanup](integration-tests.md#deployed-test-environment-suite).
 
 The test workflow reads and preserves its existing signing key instead of rotating shared authentication configuration for every run. Credential setup reads actual test resource metadata and keys; it does not create tables, queues or a separate test stack. The prior extra sink queue is no longer declared or used; incremental provisioning does not automatically delete old resources.
 
@@ -396,19 +429,26 @@ Supply `TEST_INVOICE_BILLER` and `TEST_INVOICE_ID` together.
 Both suites use the pair only to exercise existing invoice behavior. Keep the approved reference invoice in place.
 Temporary case records are cleaned up separately.
 
-Production requires its **own existing** test fixture using environment variables `TEST_INVOICE_BILLER`, `TEST_INVOICE_ID` and environment secret `TEST_INVOICE_TOKEN`. The production test command is:
+The protected [fixture verifier](../scripts/read-only-fixture.py) resolves the
+credential and runs the [HTTP verifier](../scripts/read-only-deployment.py).
+Both the normal merge and manual current-release deployment use this path.
+See the [production suite](integration-tests.md#read-only-production-suite)
+for the unchanged allowlist. Production deployment writes configuration.
+The subsequent tests must remain read-only.
 
-```sh
-python scripts/read-only-deployment.py --require-fixture --report artifacts/production-read-only.json
-```
-
-[`read-only-deployment.py`](../scripts/read-only-deployment.py) has no Azure storage/queue SDK, authentication mutation or fixture-writing path. Its HTTP client permits only same-origin `GET /health` and `GET /{biller}/invoices/{id}`, rejects other methods/routes and redirects, and omits response bodies and tokens from failure reports. It checks the deployed merge SHA, missing-invoice/token behavior, the designated invoice's HTML and rejection of a wrong token. Missing production fixture configuration fails; no invoice is created to work around it. All five checks from the same client run inside the test HTTP case before its temporary invoice is cleaned up, with the read-only report uploaded alongside the TRX.
-
-`SourceRevisionId` stamps the deployed commit into Server metadata. `/health` exposes only `status` and `commit`; it is a binary-identity probe, not a complete dependency health check. Azure login/provision/deploy uses the existing GitHub OIDC configuration. Production deployment naturally writes application/infrastructure configuration; the **subsequent production test step** is read-only.
-
-No package or Niobium dependency upgrade is part of this change. Contracts publication retains its existing OIDC/version rules and runs only if that project changed in the merged PR. A production failure requires an immediate agent response, not an automatic rollback or a direct push that bypasses review.
+[DeploymentInfo](../src/Niobium.Invoicing.Server/DeploymentInfo.cs) returns
+status, commit, release run, attempt, publisher and compatibility markers at
+`/health`. Match the [release provenance](release-rollback.md#release-identity-and-private-custody)
+for package verification. The health endpoint alone cannot establish
+dependency health or compatibility. Investigate a failed deployment through
+the reviewed process. No automatic rollback or direct push is authorized.
 
 ## Provisioning and settings flow
+
+Use [the Azure naming convention](https://github.com/niobium-nz/Niobium.DevOps/blob/f437f5a77dbec45296c0586b5bbe828d36eeb38b/docs/azure-resource-naming.md).
+The resource group is `rg-niobium-invoicing-<env>` and the compact prefix is `niobiuminvoicing`.
+Functions and vaults follow `<prefix>-<abbr>-<env>`. Packages use `<prefix>sts<env>`.
+Application data and the `AzureWebJobsStorage` Blob and Table endpoints use `<prefix>std<env>`.
 
 The owner confirmed the following design on 2026-11-05 (Pacific/Auckland). Environment selection changes resource names and configuration values through the same composition path. It must not require application-specific test branches in the reusable Function App module.
 
@@ -458,7 +498,11 @@ The owner-requested correction reverts PR #11's test-specific Bicep parameter, s
 
 This value is an account signing key, not an already issued SAS or a new test-only credential. `SetKeyVaultSecrets.ps1` writes it to the existing `STORAGETABLEOPTIONS--KEY` secret. Bicep receives only the setting name and empty placeholder, and the host setting contains the generated Key Vault reference. Incremental provisioning does not delete the existing secret when its special-case Bicep declaration is removed; the generic hook now owns populating that same secret. App Service can cache versionless references for 24 hours, so the hook performs the documented [reference refresh](https://learn.microsoft.com/azure/app-service/app-service-key-vault-references#understand-rotation) after secret writes and before code deployment. This preserves immediate use of a changed signing key without restoring application-specific Bicep ordering.
 
-The Function App binds this value to `StorageTableOptions.Key`. Niobium 4.0.60's [AzureTableSignatureIssuer](https://github.com/niobium-nz/Niobium/blob/1fa044968f504ef575021720c728a17dc72bb067/Niobium.Platform.StorageTable/AzureTableSignatureIssuer.cs) uses it to sign scoped Table SAS credentials returned through the resource-token endpoint. This is normal application runtime functionality for authorized callers, not code restricted to integration tests. The registered issuer serves the application's Table resource grants, including invoice-item ownership grants. Its [AzureTableClientFactory](https://github.com/niobium-nz/Niobium/blob/1fa044968f504ef575021720c728a17dc72bb067/Niobium.Database.StorageTable/AzureTableClientFactory.cs) continues using identity credentials for the server's direct Table operations.
+The Function App binds this value to `StorageTableOptions.Key`.
+Check the [Server project](../src/Niobium.Invoicing.Server/Niobium.Invoicing.Server.csproj)
+and [matched framework source](niobium-integration.md) for current dependencies.
+
+Historical PR #11 evidence uses Niobium 4.0.60. Its [AzureTableSignatureIssuer](https://github.com/niobium-nz/Niobium/blob/1fa044968f504ef575021720c728a17dc72bb067/Niobium.Platform.StorageTable/AzureTableSignatureIssuer.cs) uses it to sign scoped Table SAS credentials returned through the resource-token endpoint. This is normal application runtime functionality for authorized callers, not code restricted to integration tests. That release used this issuer for application Table resource grants, including invoice-item ownership grants. Its [AzureTableClientFactory](https://github.com/niobium-nz/Niobium/blob/1fa044968f504ef575021720c728a17dc72bb067/Niobium.Database.StorageTable/AzureTableClientFactory.cs) continues using identity credentials for the server's direct Table operations.
 
 The integration runner separately reads the same account key as `TEST_STORAGE_KEY` for creating, checking and cleaning up its own fixtures. It does not consume the host's runner setting or read this vault secret. The resource-token case obtains a scoped SAS from the actual Function App and probes that credential's read/write boundaries against storage. These three uses must be distinguished: host signing key, runner fixture credential and returned scoped SAS. This key is unrelated to invoice-link token derivation and Functions HTTP authorization keys.
 
@@ -479,7 +523,11 @@ Do not run provisioning hooks merely to validate documentation. Settings and pre
 | Key Vault | App-setting references; purge protection false in declared module inputs | Do not infer production policy or successful secret rotation |
 | Network / browser | Public access and wildcard CORS declared for relevant resources; optional custom domain/managed certificate | No deployed firewall/edge/security audit performed |
 
-Azure Verified Modules and API versions are pinned in Bicep. Some comments describe a container app, but the declared app is a Function App. No SQL schema/migration, scheduler, payment processor or local Notification provider is provisioned here. Table creation is not declared by the app or these templates. The solution includes `infra/RBAC.bicep` with different casing from the tracked file; this is a navigation inconsistency, not changed by documentation.
+Azure Verified Modules and API versions are pinned in Bicep. Some comments describe a container app, but the declared app is a Function App. [Application composition](../infra/main.bicep) provisions tables from the
+[configured list](../infra/main.bicepparam) plus required application tables.
+See [table settings](environment-configuration.md#application-tables-and-item-placement)
+before overriding that list. No SQL migration, payment processor or local
+Notification provider is provisioned here. The solution uses `infra/RBAC.bicep`, while Git tracks [rbac.bicep](../infra/rbac.bicep).
 
 ### Invoice request capacity
 
@@ -510,9 +558,9 @@ or a general throughput guarantee.
 
 Matched Niobium service defaults configure OpenTelemetry logs (formatted messages/scopes), ASP.NET/HTTP client/runtime metrics and tracing, service name/version/environment attributes, optional OTLP and Azure Monitor exporters. App code does not establish a durable correlation ID connecting request, invoice, queue and downstream provider. Message ID/full invoice identity help investigation, but do not constitute a complete tracing policy.
 
-`GET /health` identifies the responding binary. The host has no `/alive` route. Framework health-check registration does not by itself test dependencies through this endpoint. No application alert rules, on-call procedure or queue replay tool are tracked here.
+`GET /health` identifies the responding binary. The host has no `/alive` route. Framework health-check registration does not by itself test dependencies through this endpoint. The [incident guide](incident-diagnostics.md) describes two opt-in Azure Monitor rules, aggregate diagnosis and the limits of each signal. Use the [private operations page](operations/invoice-incident-page.md) for an exact invoice. Neither path authorizes replay.
 
-The [TEST recovery workflow](../.github/workflows/invoice-recovery-rehearsal.yml)
+The [TEST recovery rehearsal](recovery-rehearsal-operations.md)
 captures and restores an owned fixture. Production backup scheduling,
 whole-account restoration and on-call ownership still require operational
 evidence. A successful health response does not establish recoverability.
@@ -589,6 +637,11 @@ for an account. These figures establish neither a cloud bill nor an
 approved schedule.
 
 ### One-use MCP Billee protocol transition
+
+**Historical transition to wire version 2.** The instructions below describe
+the original cutover. Current staging files can belong to a different
+transition. Use [reviewed release activation](reviewed-release-activation.md)
+to determine which changes are staged and which are active.
 
 The inert files in `.github/reviewed-pipelines/` prepare the publisher and
 workflow together. Their exact Git blobs and the complete unchanged predecessor
