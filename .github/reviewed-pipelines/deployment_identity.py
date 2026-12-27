@@ -36,6 +36,13 @@ LAYOUT_AZD_SHA256 = "47280b59b6d3b34436f42b426ab1001e65244cca216be3f48248fba2013
 LAYOUT_COMPILER_SHA256 = "34ed5bae619f0f3ed2a131ea8b297a4a7236ca848ff31118a36732b52885a01f"
 LAYOUT_APP_PROJECTION_SHA256 = "55488c081d9714e4c6493bc857515e93892eb63466cb6b9540539377b60906db"
 LAYOUT_SITE_PROJECTION_SHA256 = "293af5c3333fa5c9ac38efc859f867aeb44b04b8df090b5ffd3e93b3fa2ca163"
+LAYOUT_CONTRIBUTOR_SHA256 = {
+    "notificationFailureSettings": "d1cb85304ab323ca42ff5d7580c502fae9580091acf9bf2199c394a5527f8a47",
+    "testRecipientLinkSettings": "441bfc5fbb661725a0f8c7813afe80de7a599fa283b354c90715fa2223b1d92a",
+    "publicBillingEndpointSettings": "244ac3bc430f248ab5a2f37bf297591425a8cf6566521f118997ef26ba9cdcdd",
+    "invoiceMcpOAuthSettings": "b609cee5ee875993099f03a991d76a6c086d25b2141a396b32bf8b01b212079b",
+    "profileSettings": "a733659d588420efed09a8458ea559f2244b89e1d229dc901b7f9e90fb1d660d",
+}
 LAYOUT_MODULE_SNAPSHOT_SHA256 = "313b8915f08d5f9bfd55b3788fb97bae994d2d4a55ad3c37d0f5ffb798ff5153"
 LAYOUT_PUBLIC_MODULES = [
     "bicep$avm$res$insights$component/0.7.2$",
@@ -833,12 +840,21 @@ def require_compiled_layout_contract(stage, layout, params, template):
     app = template["resources"]["app"]["properties"]
     incoming = app["parameters"]["appSettings"]["value"]
     configs = app["template"]["resources"]["functionApp"]["properties"]["parameters"]["configs"]["value"]
-    # Pin only the two expressions that route and reserve the setting, not the entire template.
-    # A changed projection requires review; unrelated infra, code and ordinary feature changes do not.
+    # Pin the two expressions that route and reserve the setting, then close their
+    # five indirect name-bearing contributions below. The other contributors have
+    # literal key names in these pinned expressions. Unrelated infra may still change.
     require("reviewed compiled Function App settings projection", type(incoming) is str
             and hashlib.sha256(incoming.encode()).hexdigest() == LAYOUT_APP_PROJECTION_SHA256
             and hashlib.sha256(json.dumps(configs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             == LAYOUT_SITE_PROJECTION_SHA256)
+    # Do not trust just the projection text: ARM resolves these variables when
+    # concatenating settings. Another contributor could otherwise add the same key,
+    # a case/colon alias or a KV_ alias. Pin the complete definitions, including
+    # both conditional branches, without hashing independent template resources.
+    require("reviewed compiled Function App settings contributors", all(
+        name in v and hashlib.sha256(json.dumps(v[name], sort_keys=True,
+                                                separators=(",", ":")).encode()).hexdigest() == fingerprint
+        for name, fingerprint in LAYOUT_CONTRIBUTOR_SHA256.items()))
     key = "useBillerScopedItemsForNewInvoices"
     expr = rows[0]["value"]
     if expr == "[if(equals(parameters('environmentName'), 'test'), 'true', 'false')]":

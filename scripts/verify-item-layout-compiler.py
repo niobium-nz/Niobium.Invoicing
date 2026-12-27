@@ -19,7 +19,22 @@ ROOT = Path(__file__).resolve().parents[1]
 INPUT = "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES"
 
 
-def check_case(policy, source, explicit, stage, value, compiler, azd, pwsh):
+def add_competing_contributor(work, contributor, alias, layout):
+    # Only a disposable source copy is changed; compilation itself must detect this.
+    path=work/"infra/main.bicep"
+    original=path.read_text()
+    anchor=f"var {contributor} = "
+    assert original.count(anchor)==1
+    preserved="syntheticOriginal"+contributor
+    assert preserved not in original
+    different="false" if layout=="true" else "true"
+    injected=(f"var {contributor} = concat({preserved}, "
+              f"[{{ name: '{alias}', value: '{different}' }}])\n"
+              f"var {preserved} = ")
+    path.write_text(original.replace(anchor,injected))
+
+
+def check_case(policy, source, explicit, stage, value, compiler, azd, pwsh, *, conflict=None):
     preferred = (stage == "test") == (value == "true")
     with tempfile.TemporaryDirectory(prefix="iv-proof-") as name:
         outer = Path(name)
@@ -58,14 +73,39 @@ def check_case(policy, source, explicit, stage, value, compiler, azd, pwsh):
             os.chdir(work)
             selected = {"REVIEWED_LAYOUT_COMPILER":str(compiler)}
             with policy["bind_item_layout"](stage,value):
+                if conflict and conflict[2]=="before-hook":
+                    add_competing_contributor(work,conflict[0],conflict[1],value)
                 try:
                     policy["require_compiled_item_layout"](stage,value,selected)
                 except SystemExit as exc:
+                    if conflict and conflict[2]=="before-hook":
+                        assert "reviewed compiled Function App settings contributors" in str(exc)
+                        assert not (work/"infra/main.bicepparam.backup").exists()
+                        return "competing placement source refused before hook"
                     if explicit or preferred or "no cutover" not in str(exc):
                         raise
                     assert not (work/"infra/main.bicepparam.backup").exists()
                     return "refused before hook"
+                assert not conflict or conflict[2]=="inside-compiler"
                 assert explicit or preferred
+                if conflict and conflict[2]=="inside-compiler":
+                    # The same source that passed credential-free preflight is changed only
+                    # after the real preprovision hook. Prove the actual adapter emits no bytes.
+                    try:
+                        with policy["provision_layout_compiler"](stage,value,selected) as shim:
+                            hook=run(["hooks","run","preprovision","--environment",stage,"--no-prompt"])
+                            assert hook.returncode==0
+                            add_competing_contributor(work,conflict[0],conflict[1],value)
+                            command=shlex.join([shim,"build-params",str(work/"infra/main.bicepparam"),"--stdout"])
+                            result=run(["exec","--environment",stage,"--no-prompt","--shell","sh",
+                                        command+" > competing-output.json"])
+                            assert result.returncode != 0
+                            assert b"reviewed compiled Function App settings contributors" in result.stderr
+                            assert (work/"competing-output.json").stat().st_size==0
+                    except SystemExit as exc:
+                        assert "actual verified Azd parameter compilation" in str(exc)
+                        return "competing placement source refused by actual compiler, no bytes"
+                    raise AssertionError("Unverified actual compiler was accepted.")
                 with policy["provision_layout_compiler"](stage,value,selected) as shim:
                     hook = run(["hooks","run","preprovision","--environment",stage,"--no-prompt"])
                     assert hook.returncode == 0, hook.stderr.decode(errors="replace")[-500:]
@@ -128,6 +168,15 @@ def main():
             for value in ("false","true"):
                 result=check_case(policy,source,explicit,stage,value,args.compiler.resolve(),azd,args.pwsh_directory.resolve())
                 print("explicit" if explicit else "predecessor",stage,value,result,flush=True)
+    # All five unresolved contributors are exercised using actual modified Bicep:
+    # one predecessor preflight and the matching explicit actual adapter after hook.
+    for contributor in sorted(policy["LAYOUT_CONTRIBUTOR_SHA256"]):
+        for source,explicit,mode,alias,stage in (
+            (paths[0][0],False,"before-hook","BillingOptions__UseBillerScopedItemsForNewInvoices","test"),
+            (paths[1][0],True,"inside-compiler","kv_billingoptions:USEBILLERSCOPEDITEMSFORNEWINVOICES","prod")):
+            result=check_case(policy,source,explicit,stage,"true",args.compiler.resolve(),azd,
+                              args.pwsh_directory.resolve(),conflict=(contributor,alias,mode))
+            print(contributor,mode,result,flush=True)
 
 
 if __name__=="__main__":

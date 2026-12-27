@@ -545,6 +545,44 @@ class ItemLayoutContractTests(unittest.TestCase):
                     with self.assertRaises(SystemExit):
                         p.require_compiled_layout_contract(stage,desired,tested,wrong)
 
+    def test_all_unresolved_setting_contributors_refuse_competing_layout_keys(self):
+        from copy import deepcopy
+        p=self.policy
+        fixture=json.loads((ROOT/"scripts/fixtures/ordinary-layout-compiled.json").read_text())
+        params={"environmentName":{"value":"test"}}
+        p.require_compiled_layout_contract("test","true",params,fixture)
+        names={"notificationFailureSettings", "testRecipientLinkSettings",
+               "publicBillingEndpointSettings", "invoiceMcpOAuthSettings", "profileSettings"}
+        self.assertEqual(names,set(p.LAYOUT_CONTRIBUTOR_SHA256))
+        aliases=(SETTING, "bILLINGOPTIONS:usebillerscopeditemsfornewinvoices",
+                 "KV_BillingOptions__UseBillerScopedItemsForNewInvoices",
+                 "kv_billingoptions:USEBILLERSCOPEDITEMSFORNEWINVOICES")
+        for name in names:
+            for alias in aliases:
+                for value in ("true","false"):
+                    with self.subTest(contributor=name,alias=alias,value=value):
+                        bad=deepcopy(fixture)
+                        definition=bad["variables"][name]
+                        if isinstance(definition,list):
+                            definition.append({"name":alias,"value":value})
+                        else:
+                            # Preserve the original contribution and append the conflicting key.
+                            self.assertIsInstance(definition,str)
+                            self.assertTrue(definition.startswith("[") and definition.endswith("]"))
+                            bad["variables"][name]=(
+                                "[concat("+definition[1:-1]+", createArray(createObject('name', '"
+                                +alias+"', 'value', '"+value+"')))]")
+                        with self.assertRaisesRegex(SystemExit,"reviewed compiled Function App settings contributors"):
+                            p.require_compiled_layout_contract("test","true",params,bad)
+            missing=deepcopy(fixture)
+            del missing["variables"][name]
+            with self.assertRaisesRegex(SystemExit,"reviewed compiled Function App settings contributors"):
+                p.require_compiled_layout_contract("test","true",params,missing)
+        # The pinned local projection does not freeze unrelated ARM resources/variables.
+        unrelated=deepcopy(fixture)
+        unrelated["variables"]["fictionalResourceName"]="other"
+        p.require_compiled_layout_contract("test","true",params,unrelated)
+
     def test_publish_rejects_preparation_drift_before_any_read_or_package(self):
         self.assertEqual(("Missing or invalid same prepared TEST invoice item writer mode.",[],0,0,0,0,0,0),
             self._test_publish([],prepared="false"))

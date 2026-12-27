@@ -7,6 +7,37 @@
         "name": "[variables('scopedItemPilotSetting')]",
         "value": "[if(equals(parameters('environmentName'), 'test'), 'true', 'false')]"
       }
+    ],
+    "notificationFailureSettings": "[if(variables('useNotificationFailureQueue'), createArray(), createArray(createObject('name', 'AzureWebJobs.InvoiceNotificationFailureConsumer.Disabled', 'value', 'true')))]",
+    "testRecipientLinkSettings": "[if(equals(parameters('environmentName'), 'test'), createArray(createObject('name', 'KV_BILLINGOPTIONS__RECIPIENTLINKSIGNINGSECRETS__1', 'value', ''), createObject('name', 'BILLINGOPTIONS__MANAGEDRECIPIENTLINKSENABLED', 'value', 'true')), createArray())]",
+    "publicBillingEndpointSettings": "[if(and(equals(parameters('environmentName'), 'test'), not(empty(parameters('customDomainName')))), createArray(createObject('name', 'BILLINGOPTIONS__GETINVOICEENDPOINT', 'value', format('https://{0}', parameters('customDomainName')))), createArray())]",
+    "invoiceMcpOAuthSettings": [
+      {
+        "name": "INVOICEMCPOAUTHOPTIONS__ENABLED",
+        "value": "[if(variables('invoiceMcpOAuthEnabled'), 'true', 'false')]"
+      },
+      {
+        "name": "INVOICEMCPOAUTHOPTIONS__CLEANUPENABLED",
+        "value": "[if(variables('invoiceMcpOAuthCleanupEnabled'), 'true', 'false')]"
+      },
+      {
+        "name": "AzureWebJobs.InvoiceMcpOAuthCleanup.Disabled",
+        "value": "[if(variables('invoiceMcpOAuthCleanupEnabled'), 'false', 'true')]"
+      },
+      {
+        "name": "AzureWebJobs_InvoiceMcpOAuthCleanup_Disabled",
+        "value": "[if(variables('invoiceMcpOAuthCleanupEnabled'), 'false', 'true')]"
+      }
+    ],
+    "profileSettings": [
+      {
+        "name": "INVOICING_DEPLOYMENT_ENVIRONMENT",
+        "value": "[parameters('environmentName')]"
+      },
+      {
+        "name": "ProfileOptions__ProfileServiceHost",
+        "value": "[variables('effectiveProfileOrigin')]"
+      }
     ]
   },
   "resources": {

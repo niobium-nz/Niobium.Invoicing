@@ -162,7 +162,13 @@ their digest, and compiles offline. Both the mandatory build and optional native
 snapshot use an explicit clean Bicep configuration; this repository has no
 custom Bicep configuration. A new one needs separate review. It uses no login, cloud settings or production
 home. A new public module or a changed Function App settings projection requires
-review of the corresponding constraint. Application-only changes do not.
+review of the corresponding constraint. The compiler also verifies all five
+indirect compiled setting-name contributions in that projection, including both
+branches of conditional definitions. A competing canonical, case/colon or Key
+Vault alias from any of those contributors is rejected before fencing and by
+the actual compiler. A deliberate change to one of these complete definitions
+requires review of its mapping; unrelated resources and application-only
+changes do not.
 
 The legacy template preserves only TEST=true and PROD=false. The explicit
 template must compile the reviewed Boolean. The publisher refuses a changed or
