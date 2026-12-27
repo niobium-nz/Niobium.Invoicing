@@ -50,6 +50,12 @@ and `text/event-stream` in `Accept`. Responses carry `Cache-Control: no-store`.
 
 ## Tools
 
+<a id="rule-drafts"></a>
+
+<!-- rule:drafts -->
+Preview and retrieval require read access. Saving a draft also requires draft permission. For a new draft verify the active billee belongs to the signed biller. Check biller, group and draft UUID on reads and replays. Retry with the same UUID and content. Preserve the original actor and creation time. Drafts never issue an invoice or send email.
+<!-- /rule -->
+
 The invoice recipient belongs to the biller and is called a **billee**.
 The MCP contract uses `billee` and `billees` throughout. The older names are intentionally removed; reconnect after updating the requested scope. See the [terminology and cutover guide](biller-billee-terminology.md).
 

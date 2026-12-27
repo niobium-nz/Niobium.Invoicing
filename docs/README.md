@@ -11,6 +11,7 @@ The lookup returns the rule itself and all related checks. See [automatic contex
 | --- | --- | --- | --- |
 | [Issue or retry a reviewed invoice](mcp-invoice-issuance.md#rule-issue) | `issue` | [Q28-12](decisions-and-risks.md#q28-12), [Q29](decisions-and-risks.md#q29) | [InvoiceMcpIssueStorageTests.cs](../src/Niobium.Invoicing.Integration.Tests/InvoiceMcpIssueStorageTests.cs) |
 | [Grant or add MCP tools](mcp-workflow-authorization.md#rule-mcp) | `mcp` | [Q29](decisions-and-risks.md#q29) | [InvoiceMcpHttpTests.cs](../src/Niobium.Invoicing.Integration.Tests/InvoiceMcpHttpTests.cs) |
+| [Preview or save an invoice draft](invoice-mcp.md#rule-drafts) | `drafts` | [Q29](decisions-and-risks.md#q29) | [InvoiceDraftStorageTests.cs](../src/Niobium.Invoicing.Integration.Tests/InvoiceDraftStorageTests.cs) |
 | [Render a temporary MCP preview](mcp-invoice-issuance.md#rule-preview) | `preview` | [Q29](decisions-and-risks.md#q29) | [InvoiceVisualLinkStorageTests.cs](../src/Niobium.Invoicing.Integration.Tests/InvoiceVisualLinkStorageTests.cs) |
 | [Query or change owned records](interfaces/owned-application-queries.md#rule-owned) | `owned` |  | [OwnedInvoicingQueryTests.cs](../src/Niobium.Invoicing.Integration.Tests/OwnedInvoicingQueryTests.cs) |
 | [Register billers and bind groups](identity-business-binding.md#rule-identity) | `identity` | [Q02](decisions-and-risks.md#q02), [Q12](decisions-and-risks.md#q12), [R01](product.md#r01) | [BillerRegistrationTests.cs](../src/Niobium.Invoicing.Integration.Tests/BillerRegistrationTests.cs) |

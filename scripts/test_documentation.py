@@ -58,6 +58,12 @@ class DocumentationTests(unittest.TestCase):
                     self.assertIn(path, self.files)
                     self.assertRegex(path, r"(Tests\.cs|test_[^/]+\.py|\.test\.cjs)$")
 
+    def test_code_and_workflows_have_a_route(self):
+        sources = (".cs", ".csproj", ".py", ".cjs", ".ps1", ".bicep", ".bicepparam", ".yml")
+        missing = sorted(p for p in self.files if p.startswith(("src/", "scripts/", "infra/", ".github/workflows/"))
+                         and p.endswith(sources) and not context.lookup(self.routes, paths=[p]))
+        self.assertEqual([], missing, "Connect new code to a current guide and a real regression check")
+
     def test_catalog_hooks_and_instruction_budget(self):
         self.assertLessEqual((ROOT / "AGENTS.md").stat().st_size, 8192)
         root, expected = generated.root_instructions(self.routes)
@@ -100,6 +106,8 @@ class DocumentationTests(unittest.TestCase):
 
     def test_before_design(self):
         cases = {
+            "Save an invoice draft": {"drafts", "mcp"},
+            "Modify Invoice.Token on public HTML": {"links", "rendering"},
             "Apply Q28 #3": {"payment", "cancellation"},
             "MCP invoice issuance": {"issue", "mcp", "placement"},
             "Retry an MCP invoice after a timeout": {"issue", "mcp", "placement"},
@@ -118,6 +126,7 @@ class DocumentationTests(unittest.TestCase):
                 self.assertLessEqual(expected, self.matching(task))
 
     def test_related_paths_and_negative_controls(self):
+        self.assertIn("owned", self.matching("", "src/Niobium.Invoicing.Core/Flows/InvoiceBrowseFlow.cs"))
         self.assertLessEqual({"links", "replay", "delivery", "notification", "domains"},
                              self.matching("", "src/Niobium.Invoicing.Core/Flows/EmailFlow.cs"))
         self.assertLessEqual({"composition", "placement", "grants"},

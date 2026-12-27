@@ -74,10 +74,12 @@ The Portal uses the logical line route only when the loaded invoice declares bil
 
 ## Requests, serialization and errors
 
-The complete [field catalog](domain-and-data.md#field-catalog) covers `IssueInvoiceRequest`, `InvoiceItem`, party snapshots and the derived `IssueInvoiceCommand`. Functions binds the ordinary invoice request. The [owned application routes](interfaces/owned-application-queries.md) use separate bounded JSON readers. Queue serialization is established by matched Niobium `JsonMarshaller`: camelCase output, case-insensitive input, ordinary System.Text.Json values, with null/default values included. Dates are ISO-8601 strings, GUIDs are strings, IDs/cents are JSON integers, cycles/tax kinds are numeric, and `Amount` is an object such as `{"cents":0,"currency":"NZD"}`. `Occurried`, `Source`, `Target` are ignored on command JSON. Required C# members do not validate currencies, relationships or amount ranges.
+The selected [field catalog](domain-and-data.md#field-catalog) covers `IssueInvoiceRequest`, `InvoiceItem`, party snapshots and the derived `IssueInvoiceCommand`. Functions binds the ordinary invoice request. The [owned application routes](interfaces/owned-application-queries.md) use separate bounded JSON readers. Queue serialization is established by matched Niobium `JsonMarshaller`: camelCase output, case-insensitive input, ordinary System.Text.Json values, with null/default values included. Dates are ISO-8601 strings, GUIDs are strings, IDs/cents are JSON integers, cycles/tax kinds are numeric, and `Amount` is an object such as `{"cents":0,"currency":"NZD"}`. `Occurried`, `Source`, `Target` are ignored on command JSON. Required C# members do not validate currencies, relationships or amount ranges.
 
 The HTTP endpoint invokes DataAnnotations validation. On the queue,
-`IssueInvoiceCommand.Sanitize` copies embedded `Billee.ID` into `BilleeID`.
+[`IssueInvoiceCommand.Sanitize`](../src/Niobium.Invoicing.Contracts/IssueInvoiceCommand.cs)
+fills an empty `BilleeID` from the embedded `Billee.ID` when present. It preserves
+a conflicting explicit ID so Core can reject the request.
 Both paths then use [Core billing validation](billing-validation.md)
 to check ownership, line identities, currency, dates and arithmetic before writing.
 

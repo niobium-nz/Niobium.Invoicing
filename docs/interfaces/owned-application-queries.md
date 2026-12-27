@@ -3,7 +3,7 @@
 <a id="rule-owned"></a>
 
 <!-- rule:owned -->
-For application queries and billee commands, derive the biller and group from the verified application bearer. Reject MCP tokens, caller-supplied owners and unverified host principals. Reuse the shared directory flow and its BillerHome check. Keep operator permissions separate. Never fall back to unverified legacy lines or add a direct Table writer.
+For application queries and billee commands, derive the biller and group from the verified application bearer. Reject MCP tokens, caller-supplied owners and unverified host principals. Billee queries and commands use BilleeDirectoryFlow with BillerHome. Invoice queries use InvoiceBrowseFlow with the biller partition and stored tenant. Return detail lines only from verified committed history. Keep operator permissions separate. Never add a direct Table writer.
 <!-- /rule -->
 
 ## Queries and authorization
@@ -16,6 +16,12 @@ bearer through `PrincipalParser`. The shared
 [`InvoiceApplicationAuthorization.Resolve`](../../src/Niobium.Invoicing.Server/InvoiceOperationsApi.cs)
 checks the registered group, signed subject and configured resource. An operator role
 is unnecessary for these owner operations.
+
+[BilleeDirectoryFlow](../../src/Niobium.Invoicing.Core/Billees/BilleeDirectoryFlow.cs)
+checks the biller’s registered home for directory reads and commands.
+[InvoiceBrowseFlow](../../src/Niobium.Invoicing.Core/Flows/InvoiceBrowseFlow.cs)
+isolates the invoice partition by biller and checks the stored owner and tenant.
+The detail domain also validates the requested invoice ID.
 
 | POST route | Request | Response |
 | --- | --- | --- |

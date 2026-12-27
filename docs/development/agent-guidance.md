@@ -48,7 +48,7 @@ For a new rule, add one short paragraph in its current guide between a standalon
 
 ## 3. Check the rules in CI
 
-[The normal build](../../.github/workflows/azure-deploy.yml) discovers [documentation checks](../../scripts/test_documentation.py) after the Release builds. These validate the catalog, instruction fingerprints, task index, relative links, active guidance, representative matches and compiled contract tables. A reader must still review business semantics. Add an executable behavior test for every costly regression. Never substitute a lookup test for a business test.
+[The normal build](../../.github/workflows/azure-deploy.yml) discovers [documentation checks](../../scripts/test_documentation.py) after the Release builds. These validate the catalog, instruction fingerprints, task index, relative links, active guidance, representative matches and compiled contract tables. Every C# source, project, Python or CommonJS script, PowerShell file, Bicep file and YAML workflow covered by the routing test must match at least one current guide. For new files, choose a meaningful owner and confirm the rule in the lookup before widening a glob. A reader must still review business semantics. Add an executable behavior test for every costly regression. Never substitute a lookup test for a business test.
 
 ```sh
 python3 scripts/generate_docs.py
