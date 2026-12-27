@@ -76,7 +76,8 @@ public sealed partial class DeployedInvoiceTests
 
         using HttpResponseMessage initial = await Exchange(assertion, resource, app);
         await AssertDeniedExchange(initial, "registration_required");
-        const string business = "Synthetic TEST biller";
+        // A different account's cached profile must not satisfy the fresh invoice assertion.
+        string business = "Synthetic TEST biller " + Guid.NewGuid().ToString("N");
         using HttpResponseMessage saved = await RegisterAsync(business, app);
         Assert.AreEqual(HttpStatusCode.Created, saved.StatusCode, "Every deployment must demonstrate a first Profile write.");
         using HttpResponseMessage retry = await RegisterAsync(business, app);

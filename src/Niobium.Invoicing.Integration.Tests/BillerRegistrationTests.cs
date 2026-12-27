@@ -1,15 +1,17 @@
-using System.Net;
-using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
-using Azure.Core;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using Niobium.Database.StorageTable;
 using Niobium.Invoicing.Authentication;
 using Niobium.Invoicing.Server;
+using Niobium.Profile;
 
 namespace Niobium.Invoicing.Integration.Tests;
 
@@ -143,81 +145,117 @@ public sealed partial class OAuthTransactionStorageTests
             It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    internal sealed class Workload(Guid resource) : TokenCredential
+    [TestMethod]
+    [DataRow(ProfileOutcome.Missing, RegistrationStatus.Missing)]
+    [DataRow(ProfileOutcome.AccessDenied, RegistrationStatus.Unavailable)]
+    [DataRow(ProfileOutcome.Unavailable, RegistrationStatus.Unavailable)]
+    [DataRow(ProfileOutcome.InvalidResponse, RegistrationStatus.Conflict)]
+    [DataRow(ProfileOutcome.Conflict, RegistrationStatus.Conflict)]
+    [DataRow(ProfileOutcome.Rejected, RegistrationStatus.Unavailable)]
+    [DataRow(ProfileOutcome.Uncertain, RegistrationStatus.Unavailable)]
+    [DataRow(ProfileOutcome.Found, RegistrationStatus.Conflict)]
+    public async Task Enrollment_requires_confirmed_authoritative_missing(ProfileOutcome outcome, RegistrationStatus expected)
     {
-        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken)
-            => throw new NotSupportedException();
-        public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
+        BillerAccount account = new(Guid.NewGuid(), Guid.NewGuid());
+        Mock<IAuthoritativeProfileService<Biller>> service = new(MockBehavior.Strict);
+        service.Setup(r => r.ReadAuthoritativeAsync(account.ApplicationId, account.UserId, default))
+            .ReturnsAsync(new ProfileReadResult<Biller>(outcome));
+        BillingProfiles profiles = new(service.Object);
+        Assert.AreEqual(expected, (await profiles.GetAsync(account, default)).Status);
+        service.VerifyAll();
+    }
+
+    [TestMethod]
+    public async Task A_found_profile_must_match_both_keys_and_pass_billing_validation()
+    {
+        BillerAccount account = new(Guid.NewGuid(), Guid.NewGuid());
+        Biller biller = new()
         {
-            CollectionAssert.AreEqual(new[] { $"api://{resource:D}/.default" }, requestContext.Scopes);
-            return ValueTask.FromResult(new AccessToken("synthetic-workload", DateTimeOffset.UtcNow.AddMinutes(10)));
+            PartitionKey = account.ApplicationId, RowKey = account.UserId, BusinessName = "Example",
+            Culture = "en-NZ", Currency = "NZD", TimeZone = "Pacific/Auckland",
+        };
+        Mock<IAuthoritativeProfileService<Biller>> service = new(MockBehavior.Strict);
+        service.Setup(r => r.ReadAuthoritativeAsync(account.ApplicationId, account.UserId, default))
+            .ReturnsAsync(new ProfileReadResult<Biller>(ProfileOutcome.Found, biller));
+        BillingProfiles profiles = new(service.Object);
+        Assert.AreEqual(RegistrationStatus.Active, (await profiles.GetAsync(account, default)).Status);
+        biller.PartitionKey = Guid.NewGuid();
+        Assert.AreEqual(RegistrationStatus.Conflict, (await profiles.GetAsync(account, default)).Status);
+        biller.PartitionKey = account.ApplicationId;
+        biller.RowKey = Guid.NewGuid();
+        Assert.AreEqual(RegistrationStatus.Conflict, (await profiles.GetAsync(account, default)).Status);
+        biller.RowKey = account.UserId;
+        biller.BusinessName = " ";
+        Assert.AreEqual(RegistrationStatus.Conflict, (await profiles.GetAsync(account, default)).Status);
+    }
+
+    [TestMethod]
+    [DataRow(ProfileOutcome.Created, RegistrationStatus.Created)]
+    [DataRow(ProfileOutcome.Conflict, RegistrationStatus.Active)]
+    [DataRow(ProfileOutcome.Uncertain, RegistrationStatus.Unavailable)]
+    [DataRow(ProfileOutcome.AccessDenied, RegistrationStatus.Unavailable)]
+    public async Task Registration_reconciles_the_exact_profile_without_repeating_a_conditional_write(
+        ProfileOutcome write, RegistrationStatus expected)
+    {
+        BillerAccount account = new(Guid.NewGuid(), Guid.NewGuid());
+        BillerHome home = BillerHome.For(account);
+        using CancellationTokenSource source = new();
+        CancellationToken ct = source.Token;
+        Mock<IRepository<BillerHome>> homes = new(MockBehavior.Strict);
+        homes.Setup(r => r.RetrieveAsync(home.UserPrefix, BillerHome.BuildRowKey(account.UserId), null, ct))
+            .ReturnsAsync(home);
+        Biller saved = JsonSerializer.Deserialize<Biller>(JsonSerializer.SerializeToUtf8Bytes(Example))!;
+        saved.PartitionKey = account.ApplicationId;
+        saved.RowKey = account.UserId;
+        Mock<IAuthoritativeProfileService<Biller>> service = new(MockBehavior.Strict);
+        service.SetupSequence(r => r.ReadAuthoritativeAsync(account.ApplicationId, account.UserId, ct))
+            .ReturnsAsync(new ProfileReadResult<Biller>(ProfileOutcome.Missing))
+            .ReturnsAsync(new ProfileReadResult<Biller>(ProfileOutcome.Found, saved));
+        service.Setup(r => r.CreateIfAbsentAsync(account.ApplicationId, account.UserId, Example,
+                ProfileRegistrationFieldNames.DeclaredMemberNames, ct))
+            .ReturnsAsync(write);
+        BillerRegistrationDomain domain = new(new BillingProfiles(service.Object), homes.Object, [account.ApplicationId]);
+
+        Assert.AreEqual(expected, await domain.RegisterAsync(account, Example, ct));
+        // Simulate a write that reached the authority but lost its acknowledgement.
+        if (expected == RegistrationStatus.Unavailable)
+            Assert.AreEqual(RegistrationStatus.Active, await domain.RegisterAsync(account, Example, ct));
+        service.Verify(r => r.ReadAuthoritativeAsync(account.ApplicationId, account.UserId, ct), Times.Exactly(2));
+        service.Verify(r => r.CreateIfAbsentAsync(account.ApplicationId, account.UserId, Example,
+            ProfileRegistrationFieldNames.DeclaredMemberNames, ct), Times.Once);
+    }
+
+    [TestMethod]
+    public void Registration_composition_reuses_existing_exact_workload_and_shared_profile_capability()
+    {
+        Guid caller = Guid.NewGuid(), api = Guid.NewGuid();
+        ServiceProvider Compose(string? workload, string? resource, string? selected = null)
+        {
+            HostApplicationBuilder builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+            builder.Configuration["ProfileOptions:ProfileServiceHost"] = "https://localhost";
+            builder.Configuration["ProfileOptions:ProfileAppID"] = resource;
+            builder.Configuration["ProfileOptions:WorkloadIdentityClientId"] = selected;
+            builder.Configuration["AzureWebJobsStorage:clientId"] = workload;
+            builder.Configuration["InvoiceIdentityOptions:Applications:0"] = Guid.NewGuid().ToString("D");
+            Niobium.Platform.Profile.DependencyModule.AddProfile(builder, useServicePrincipalAuthentication: true);
+            builder.Services.AddBillerRegistration(builder.Configuration);
+            return builder.Services.BuildServiceProvider();
         }
-    }
 
-    internal sealed class ProfileHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => respond(request);
-    }
+        // Resolve the actual shared clients without requesting credentials or sending a request.
+        using ServiceProvider provider = Compose(caller.ToString("D"), api.ToString("D"));
+        ProfileOptions options = provider.GetRequiredService<IOptions<ProfileOptions>>().Value;
+        Assert.AreEqual(caller.ToString("D"), options.WorkloadIdentityClientId);
+        Assert.AreEqual(TimeSpan.FromSeconds(20), options.AuthoritativeTimeout);
+        Assert.AreEqual(api.ToString("D"), options.ProfileAppID);
+        Assert.IsInstanceOfType<BillingProfiles>(provider.GetRequiredService<IBillingProfiles>());
+        Assert.IsNotNull(provider.GetRequiredService<IProfileService<Biller>>());
 
-    [TestMethod]
-    [DataRow(404, false, RegistrationStatus.Unavailable)]
-    [DataRow(404, true, RegistrationStatus.Missing)]
-    [DataRow(403, true, RegistrationStatus.Unavailable)]
-    [DataRow(503, true, RegistrationStatus.Unavailable)]
-    [DataRow(302, false, RegistrationStatus.Unavailable)]
-    [DataRow(200, false, RegistrationStatus.Conflict)]
-    [DataRow(0, false, RegistrationStatus.Unavailable)]
-    public async Task Enrollment_requires_a_confirmed_authorized_miss(int status, bool marked, RegistrationStatus expected)
-    {
-        using HttpClient http = new(new ProfileHandler(_ =>
-        {
-            if (status == 0) throw new TaskCanceledException();
-            HttpResponseMessage response = new((HttpStatusCode)status) { Content = new StringContent("{}") };
-            if (marked) response.Headers.Add("Niobium-Profile", "missing");
-            return Task.FromResult(response);
-        })) { BaseAddress = new Uri("https://identity.example.invalid/") };
-        Guid resource = Guid.NewGuid();
-        BillingProfiles profiles = new(http, new Workload(resource), resource);
-        var result = await profiles.GetAsync(new BillerAccount(Guid.NewGuid(), Guid.NewGuid()), default);
-        Assert.AreEqual(expected, result.Status);
-    }
-
-    [TestMethod]
-    public async Task Profile_calls_use_the_workload_and_both_verified_keys_and_check_each_HTTP_outcome()
-    {
-        Guid resource = Guid.NewGuid(), user = Guid.NewGuid();
-        BillerAccount account = new(Guid.NewGuid(), user);
-        int putStatus = 201;
-        BillerAccount expected = account;
-        using HttpClient http = new(new ProfileHandler(async request =>
-        {
-            Assert.AreEqual("Bearer synthetic-workload", request.Headers.Authorization!.ToString());
-            Assert.AreEqual($"https://identity.example.invalid/profile/{expected.ApplicationId:D}/{user:D}", request.RequestUri!.ToString());
-            Assert.IsTrue(request.Headers.CacheControl!.NoStore);
-            if (request.Method == HttpMethod.Put)
-            {
-                Assert.AreEqual("*", request.Headers.IfNoneMatch.Single().Tag);
-                string json = await request.Content!.ReadAsStringAsync();
-                Assert.AreEqual(Example, JsonSerializer.Deserialize<BillerRegistration>(json));
-                Assert.IsFalse(json.Contains("PartitionKey") || json.Contains("RowKey"));
-                return new HttpResponseMessage((HttpStatusCode)putStatus);
-            }
-            var content = JsonSerializer.SerializeToNode(Example)!.AsObject();
-            content["PartitionKey"] = account.ApplicationId;
-            content["RowKey"] = account.UserId;
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(content) };
-        })) { BaseAddress = new Uri("https://identity.example.invalid/") };
-        BillingProfiles profiles = new(http, new Workload(resource), resource);
-        Assert.AreEqual(RegistrationStatus.Created, await profiles.CreateAsync(account, Example, default));
-        putStatus = 412;
-        Assert.AreEqual(RegistrationStatus.Conflict, await profiles.CreateAsync(account, Example, default));
-        putStatus = 403;
-        Assert.AreEqual(RegistrationStatus.Unavailable, await profiles.CreateAsync(account, Example, default));
-        putStatus = 200;
-        Assert.AreEqual(RegistrationStatus.Unavailable, await profiles.CreateAsync(account, Example, default));
-        Assert.AreEqual(new BillingProfileResult(RegistrationStatus.Active, Example), await profiles.GetAsync(account, default));
-        expected = account with { ApplicationId = Guid.NewGuid() };
-        Assert.AreEqual(RegistrationStatus.Conflict, (await profiles.GetAsync(expected, default)).Status);
+        using ServiceProvider conflicting = Compose(caller.ToString("D"), api.ToString("D"), Guid.NewGuid().ToString("D"));
+        using ServiceProvider noCaller = Compose(null, api.ToString("D"));
+        using ServiceProvider noResource = Compose(caller.ToString("D"), null);
+        foreach (ServiceProvider invalid in new[] { conflicting, noCaller, noResource })
+            Assert.ThrowsExactly<InvalidOperationException>(() => _ = invalid.GetRequiredService<IOptions<ProfileOptions>>().Value);
     }
 }
 

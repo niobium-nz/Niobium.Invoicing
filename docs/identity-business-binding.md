@@ -86,9 +86,10 @@ unchanged. See [the Identity model contract](https://github.com/niobium-nz/Niobi
    Collect business name, currency, culture and time zone plus applicable
    contact, address, tax and payment details. Derive both IDs on the server.
    Reject attempts to assign a different biller or change groups.
-4. Validate the information and use [create-only SetProfile](https://github.com/niobium-nz/Niobium.Identity/issues/14)
-   with `If-None-Match: *`. Verify the saved profile. On contention or an
-   uncertain response, read the same pair, never overwrite another submission.
+4. Validate the information and use the [shared conditional create](niobium-integration.md#choosing-a-profile-client)
+   with `If-None-Match: *`. On creation or contention, read the same pair
+   again and compare the saved details. An uncertain result returns 503.
+   An explicit retry checks the profile again and never overwrites another submission.
    Resume the browser-bound transaction only after successful registration.
    Preserve CSRF, state, callback, scope and S256 PKCE checks. Failure,
    cancellation or expiry cannot issue a code.

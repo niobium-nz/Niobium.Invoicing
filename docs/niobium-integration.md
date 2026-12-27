@@ -9,12 +9,38 @@ Keep Niobium dependencies as published packages. Verify each consuming project's
 ## Current dependencies
 
 See [direct references and the resolved Server graph](interfaces/release-contracts.md#niobium-packages).
-The installed NuGet metadata at this update identifies [5.0.139](https://github.com/niobium-nz/Niobium/tree/4ef057081d193c517f72366eaa18cc9fcaa4ae59),
-[5.0.142](https://github.com/niobium-nz/Niobium/tree/59ca77572d04ce58fc0ed1384420fce05dbbc494)
+The installed NuGet metadata identifies [5.0.160](https://github.com/niobium-nz/Niobium/tree/319b090d11a345e296048686d3c9f8630986add6),
+[5.0.164](https://github.com/niobium-nz/Niobium/tree/8f4a8d7c1a6fdd1eb5e066e6c91f166209e45087),
+[5.0.169](https://github.com/niobium-nz/Niobium/tree/665f6939d733d34b7f75e57cd858a73d11df641f),
+[5.0.172](https://github.com/niobium-nz/Niobium/tree/a96a89f84624cc473f32061f5333e32652cef3f5)
 and [Notification.Contracts 2.0.26](https://github.com/niobium-nz/Niobium.Notification/tree/f7376907c25a614e05fddcb8f79beccb58af964a).
 Use [application exchange](identity-business-binding.md#application-exchange),
 [receipt handling](invoice-lifecycle.md#provider-delivery-receipts) and
 [item grants](invoice-item-isolation.md#compatible-key-and-access) for current behavior.
+
+## Choosing a Profile client
+
+| Use case | Shared capability |
+| --- | --- |
+| Registration, exchange eligibility and group checks | `IAuthoritativeProfileService<Biller>.ReadAuthoritativeAsync` reads the exact application and subject without a cache. Only `Missing` permits registration. |
+| Explicit first registration | `CreateIfAbsentAsync` with `ProfileRegistrationFieldNames.DeclaredMemberNames` preserves existing stored field names. Identity stores the spelling it receives, so a case-insensitive read cannot establish write compatibility. |
+| Invoice preview and issuance | Keep `IProfileService<Biller>.RetrieveAsync` and the existing snapshot rules. A nullable read cannot establish absence for registration. Never use `MergeAsync` to register. |
+
+The [shared adapter](https://github.com/niobium-nz/Niobium/blob/a96a89f84624cc473f32061f5333e32652cef3f5/Niobium.Profile/GenericProfileService.cs)
+owns freshness, response markers, exact key checks and conditional requests.
+Its dedicated authoritative transport disables redirects. In hosts with registered
+applications, [Invoicing](../src/Niobium.Invoicing.Server/BillingProfiles.cs)
+binds the existing `AzureWebJobsStorage:clientId` and `ProfileOptions:ProfileAppID`
+to the [container's workload credential](https://github.com/niobium-nz/Niobium/blob/a96a89f84624cc473f32061f5333e32652cef3f5/Niobium.Platform.Profile/ProfileWorkloadTokenSource.cs).
+The authoritative deadline is 20 seconds. Keep the [environment checks](identity-profile-environments.md)
+and the [biller and group rules](identity-business-binding.md#register-a-biller) in Invoicing.
+
+For [#160](https://github.com/niobium-nz/Niobium.Invoicing/issues/160), pair the
+[signed shared release](https://github.com/niobium-nz/Niobium/issues/50#issuecomment-8094311405)
+with the [Identity TEST authority](https://github.com/niobium-nz/Niobium.Identity/issues/28#issuecomment-8125218659).
+Verify the authority release before and after both [deployed suites](integration-tests.md#deployed-test-environment-suite).
+The [framework tests](https://github.com/niobium-nz/Niobium/blob/a96a89f84624cc473f32061f5333e32652cef3f5/tests/Niobium.Platform.Tests/AuthoritativeProfileTests.cs)
+cover transport and credential isolation. The consumer tests cover registration policy and invoice reads.
 
 > **Historical evidence below.** The following sections record earlier dependency graphs and behavior.
 > Do not carry a middleware, adapter or notification assumption across releases without checking the current package.

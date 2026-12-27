@@ -264,8 +264,10 @@ Profile API and Service Bus transport. They cannot certify Azure grants.
 The [application exchange tests](../src/Niobium.Invoicing.Deployment.Tests/DeployedIdentityExchangeTests.cs)
 authenticate two new users of A1 and, when configured, a new user of A2 through
 [verified email in TEST](environment-configuration.md#synthetic-login-reader).
-Both test suites must create a fresh profile, retry it, reject conflicting
-details and exercise a returning sign-in. They check application isolation,
+Both test suites must create a fresh profile (201), retry it (200), reject
+conflicting details (409) and exercise a returning sign-in. Each account uses
+a distinct synthetic business name. A new invoice without a prior snapshot
+must contain that account's saved name. The suites check application isolation,
 wrong scopes and cross-user invoice access. The reference invoice grants
 no privileges. The trusted [OAuth verification](authentication-rollout.md)
 starts with an unused synthetic address when interactive access is enabled.
