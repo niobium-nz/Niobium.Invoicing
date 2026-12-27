@@ -234,7 +234,11 @@ def prepare(env):
     user_settings(env)
     # This is a no-cutover release of an existing environment. Refuse a
     # mismatch before any signing-key/registration mutation.
-    require_current_item_layout(env)
+    layout = require_current_item_layout(env)
+    # Exercise exclusive creation in this checkout before registration or
+    # signing changes. The actual provision uses a fresh binding after build.
+    with bind_item_layout(env["AZURE_ENV_NAME"], layout):
+        pass
     if access(env) == "disabled":
         return "", ""
     hashed = digest(env)
@@ -679,6 +683,9 @@ def publish(env):
         require("same prepared TEST invoice item writer mode",
                 env.get("REVIEWED_ITEM_LAYOUT_VALUE") == requested_layout)
         require_current_item_layout(env)
+        # Preparation used the reviewed main checkout on a different runner.
+        with bind_item_layout(stage, requested_layout):
+            pass
     expected_commit = env.get("SourceRevisionId", "")
     capture_policy = env.get("CAPTURE_RELEASE_OAUTH_POLICY") == "true"
     if capture_policy:
@@ -705,32 +712,34 @@ def publish(env):
         manifest = create_manifest(package, env, version)
         require("same requested and custody invoice item writer mode",
                 manifest_item_layout_value(manifest) == requested_layout)
-        cutover = False
-        if version == 1:
-            require_legacy_predecessor(env)
-        if version == 2:
-            observed = deployed_identity(stage)
-            require("existing deployed wire version", observed is not None)
-            if observed[0] == 1:
-                # Do not mutate the existing wire fence if the separately
-                # configured ordinary item layout became inconsistent.
-                require_current_item_layout(env)
-                establish_fence(env)
-                guard_billee_cutover(env)
-                cutover = True
-            elif fence_settings(env).get(FENCE, "").lower() == "true":
-                # A failed prior activation may leave the new binary behind its fence.
-                # Keep both gates closed until this exact revision is verified.
-                require("existing MCP fence", fence_closed(env))
-                cutover = True
-        staged = dict(settings)
-        if cutover:
-            staged["APPSETTING_" + FENCE] = "true"
-            staged["APPSETTING_" + OAUTH_ENABLED] = "false"
-        # Recheck immediately before infrastructure mutation. This is a
-        # fresh observation under the existing deployment lock, not a claim
-        # of atomic exclusion of external configuration writers.
+        # Claim the path again after packaging and before any legacy fence
+        # mutation. Keep it for the entire provision, including recompilation.
         with bind_item_layout(stage, requested_layout):
+            cutover = False
+            if version == 1:
+                require_legacy_predecessor(env)
+            if version == 2:
+                observed = deployed_identity(stage)
+                require("existing deployed wire version", observed is not None)
+                if observed[0] == 1:
+                    # Do not mutate the existing wire fence if the separately
+                    # configured ordinary item layout became inconsistent.
+                    require_current_item_layout(env)
+                    establish_fence(env)
+                    guard_billee_cutover(env)
+                    cutover = True
+                elif fence_settings(env).get(FENCE, "").lower() == "true":
+                    # A failed prior activation may leave the new binary behind its fence.
+                    # Keep both gates closed until this exact revision is verified.
+                    require("existing MCP fence", fence_closed(env))
+                    cutover = True
+            staged = dict(settings)
+            if cutover:
+                staged["APPSETTING_" + FENCE] = "true"
+                staged["APPSETTING_" + OAUTH_ENABLED] = "false"
+            # Recheck immediately before infrastructure mutation. This is a
+            # fresh observation under the existing deployment lock, not a claim
+            # of atomic exclusion of external configuration writers.
             require_current_item_layout(env)
             subprocess.run(["azd", "provision", "--no-state", "--no-prompt"], check=True, env=environment | staged)
         verify_release_item_layout(env, manifest)

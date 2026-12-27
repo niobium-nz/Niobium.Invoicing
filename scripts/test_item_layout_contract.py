@@ -201,7 +201,44 @@ class ItemLayoutContractTests(unittest.TestCase):
                 self.assertTrue(alias.is_symlink())
                 self.assertEqual("stale", target.read_text())
 
-    def _test_publish(self, readbacks, *, prepared="true", layout="biller-scoped-write", observed=(2,"a"*40)):
+    def test_invalid_binding_stops_preparation_and_prod_before_signing(self):
+        for stage, p in (("test", self.prepare_policy), ("prod", self.policy)):
+            env = {INPUT: "true", "AZURE_ENV_NAME": stage, "AZURE_RESOURCE_GROUP": "rg-niobium-invoicing-" + stage,
+                   "CUSTOM_DOMAIN_NAME": p.HOSTS[stage], "SourceRevisionId": "a"*40}
+            with TemporaryDirectory() as directory, ExitStack() as stack:
+                stale = Path(directory) / "stale"
+                stale.write_text("existing")
+                alias = Path(directory) / "alias"
+                alias.symlink_to(stale)
+                stack.enter_context(patch.object(p, "reviewed_version", return_value=2))
+                stack.enter_context(patch.object(p, "user_settings", return_value={}))
+                stack.enter_context(patch.object(p, "access", return_value="read"))
+                stack.enter_context(patch.object(p, "read_existing_item_layout", return_value="true"))
+                signing = stack.enter_context(patch.object(p, "signing_reference"))
+                digest = stack.enter_context(patch.object(p, "digest"))
+                command = stack.enter_context(patch.object(p.subprocess, "run"))
+                for path in (stale, alias, Path(directory) / "missing" / "binding"):
+                    with patch.object(p, "ITEM_LAYOUT_BINDING", path), self.assertRaisesRegex(SystemExit, "binding"):
+                        if stage == "test":
+                            p.prepare(env)
+                        else:
+                            p.publish(env)
+                signing.assert_not_called()
+                digest.assert_not_called()
+                command.assert_not_called()
+                self.assertTrue(alias.is_symlink())
+                self.assertEqual("existing", stale.read_text())
+
+    def test_binding_created_during_build_stops_before_legacy_fence(self):
+        for kind in ("file", "symlink"):
+            refusal, commands, reads, *rest = self._test_publish(["true"], observed=(1, "a"*40), collision=kind)
+            self.assertIn("fresh invoice item binding", refusal)
+            self.assertEqual([["azd", "package"]], commands)
+            self.assertEqual(1, reads)
+            self.assertEqual([0, 0, 0, 0, 0], rest)
+
+    def _test_publish(self, readbacks, *, prepared="true", layout="biller-scoped-write", observed=(2,"a"*40),
+                      collision=None):
         p=self.policy
         env={INPUT:"true",
             "REVIEWED_ITEM_LAYOUT_VALUE":prepared,
@@ -241,13 +278,22 @@ class ItemLayoutContractTests(unittest.TestCase):
                     self.assertEqual("true", kwargs["env"][INPUT])
                 else:
                     self.assertFalse(binding.exists())
+                    if collision == "file":
+                        binding.write_text("stale")
+                    elif collision == "symlink":
+                        binding.symlink_to(binding.parent / "absent")
             command=stack.enter_context(patch.object(p.subprocess,"run",side_effect=observe))
             refused=None
             try:
                 p.publish(env)
             except SystemExit as ex:
                 refused=str(ex)
-            self.assertFalse(binding.exists())
+            if collision == "file":
+                self.assertEqual("stale", binding.read_text())
+            elif collision == "symlink":
+                self.assertTrue(binding.is_symlink())
+            else:
+                self.assertFalse(binding.exists())
             return (refused,[call.args[0][:2] for call in command.call_args_list],read.call_count,
                     fence.call_count,guard.call_count,reconcile.call_count,custody.call_count,receipt.call_count)
 

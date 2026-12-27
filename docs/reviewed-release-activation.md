@@ -138,9 +138,11 @@ just because the controller was activated.
 
 ## Ordinary invoice item placement (#164)
 
-The staged publisher creates `infra/.reviewed-item-layout` exclusively for
-the ordinary provision command, after validating the same nonsecret
-selection against the release manifest. Only the target tier and the
+The staged publisher checks exclusive creation of
+`infra/.reviewed-item-layout` before signing or packaging. It acquires the
+file afresh after validating the nonsecret selection against the release
+manifest, before any wire fence change, and retains it throughout ordinary
+provisioning. Only the target tier and the
 canonical Boolean enter this short-lived file. A stale file or symbolic
 link stops publication. The publisher removes its own file on normal exit
 and on exceptions. Never seed, commit or recover it for a later run.
