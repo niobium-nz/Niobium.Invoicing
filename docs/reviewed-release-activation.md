@@ -136,6 +136,27 @@ The normal merged PROD path independently verifies the actual deployed
 package and read-only fixture; no history revert or optional session revoke
 just because the controller was activated.
 
+## Ordinary invoice item placement (#164)
+
+The staged publisher creates `infra/.reviewed-item-layout` exclusively for
+the ordinary provision command, after validating the same nonsecret
+selection against the release manifest. Only the target tier and the
+canonical Boolean enter this short-lived file. A stale file or symbolic
+link stops publication. The publisher removes its own file on normal exit
+and on exceptions. Never seed, commit or recover it for a later run.
+
+The separate runtime change must compare this selection during every
+compilation of `main.bicepparam`. The selected Azd environment can shadow
+the runner's process variables. Verify agreement and rejection of opposite,
+absent or malformed selections in a credential-free compiler test before
+runtime admission. The predecessor template still selects layout by tier
+and ignores this file. Staging alone changes no deployment behavior.
+
+Retain the complete protected predecessor and activate the exact reviewed
+pair and helpers separately. Establish current equivalent environment
+values through the separately authorized configuration process first.
+Neither the binding nor its tests authorize a layout switch or migration.
+
 ## Source checkpoint versus release
 
 The cumulative inactive WIP is a development checkpoint, not a branch to

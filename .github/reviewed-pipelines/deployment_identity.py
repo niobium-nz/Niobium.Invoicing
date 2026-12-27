@@ -30,6 +30,7 @@ KEY_NAME = "INVOICEMCPOAUTHOPTIONS--SIGNINGKEY"
 SIGNED_SETTING = "MCP_OAUTH_TEST_SIGNED_CHATGPT"
 SIGNED_CLIENT = "https://chatgpt.com/oauth/client.json"
 SIGNED_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
+ITEM_LAYOUT_BINDING = Path("infra/.reviewed-item-layout")
 ITEM_LAYOUT_INPUT = "USE_BILLER_SCOPED_ITEMS_FOR_NEW_INVOICES"
 ITEM_LAYOUT_SETTING = "BillingOptions__UseBillerScopedItemsForNewInvoices"
 
@@ -557,6 +558,26 @@ def requested_item_layout(env):
     return value
 
 
+@contextmanager
+def bind_item_layout(stage, layout):
+    """Bind the reviewed choice independently of the environment Azd gives Bicep."""
+    require("reviewed invoice item placement", stage in HOSTS and layout in ("true", "false"))
+    path = ITEM_LAYOUT_BINDING
+    require("invoice item binding directory", path.parent.is_dir() and not path.parent.is_symlink())
+    # The one-use file contains only the tier and the validated public Boolean.
+    # Do not accept a stale input or follow a pre-existing file or link.
+    try:
+        binding = path.open("x", encoding="ascii")
+    except OSError:
+        raise SystemExit("Cannot create a fresh invoice item binding.") from None
+    try:
+        with binding:
+            binding.write(f"{stage}:{layout}")
+        yield
+    finally:
+        path.unlink()
+
+
 def read_existing_item_layout(env):
     # One CLI-projected result: names are needed to detect normalized aliases
     # but only the exact canonical reviewed nonsecret setting may return its
@@ -709,8 +730,9 @@ def publish(env):
         # Recheck immediately before infrastructure mutation. This is a
         # fresh observation under the existing deployment lock, not a claim
         # of atomic exclusion of external configuration writers.
-        require_current_item_layout(env)
-        subprocess.run(["azd", "provision", "--no-state", "--no-prompt"], check=True, env=environment | staged)
+        with bind_item_layout(stage, requested_layout):
+            require_current_item_layout(env)
+            subprocess.run(["azd", "provision", "--no-state", "--no-prompt"], check=True, env=environment | staged)
         verify_release_item_layout(env, manifest)
         reconcile_authorization(env, staged)
         if cutover:

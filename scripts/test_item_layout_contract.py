@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -171,6 +172,35 @@ class ItemLayoutContractTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.policy.verify_release_item_layout({},SimpleNamespace(itemLayout="biller-scoped-write"))
 
+    def test_compiler_binding_is_exact_exclusive_and_removed_after_failure(self):
+        p = self.policy
+        self.assertEqual(Path("infra/.reviewed-item-layout"), p.ITEM_LAYOUT_BINDING)
+        with TemporaryDirectory() as directory:
+            target = Path(directory) / "binding"
+            with patch.object(p, "ITEM_LAYOUT_BINDING", target):
+                for stage in ("test", "prod"):
+                    for value in ("true", "false"):
+                        with self.assertRaisesRegex(RuntimeError, "synthetic"):
+                            with p.bind_item_layout(stage, value):
+                                self.assertEqual(f"{stage}:{value}", target.read_text())
+                                raise RuntimeError("synthetic")
+                        self.assertFalse(target.exists())
+                for stage, value in (("dev", "true"), ("prod", "TRUE"), ("test", None)):
+                    with self.assertRaises(SystemExit), p.bind_item_layout(stage, value):
+                        self.fail("Invalid input reached provision")
+                self.assertFalse(target.exists())
+                target.write_text("stale")
+                with self.assertRaises(SystemExit), p.bind_item_layout("test", "false"):
+                    self.fail("Stale binding reached provision")
+                self.assertEqual("stale", target.read_text())
+                alias = Path(directory) / "alias"
+                alias.symlink_to(target)
+                with patch.object(p, "ITEM_LAYOUT_BINDING", alias):
+                    with self.assertRaises(SystemExit), p.bind_item_layout("test", "false"):
+                        self.fail("Symlink reached provision")
+                self.assertTrue(alias.is_symlink())
+                self.assertEqual("stale", target.read_text())
+
     def _test_publish(self, readbacks, *, prepared="true", layout="biller-scoped-write", observed=(2,"a"*40)):
         p=self.policy
         env={INPUT:"true",
@@ -184,6 +214,8 @@ class ItemLayoutContractTests(unittest.TestCase):
         with ExitStack() as stack:
             def m(name,**kwargs):
                 return stack.enter_context(patch.object(p,name,**kwargs))
+            binding = Path(stack.enter_context(TemporaryDirectory())) / "binding"
+            stack.enter_context(patch.object(p, "ITEM_LAYOUT_BINDING", binding))
             m("deployment_target",return_value=("test","fixture"))
             m("reviewed_version",return_value=2)
             m("user_settings",return_value={})
@@ -203,12 +235,19 @@ class ItemLayoutContractTests(unittest.TestCase):
             custody=m("AzureCustody")
             receipt=m("write_receipt")
             stack.enter_context(patch.object(p.tempfile,"TemporaryDirectory",return_value=nullcontext("/fictional")))
-            command=stack.enter_context(patch.object(p.subprocess,"run"))
+            def observe(args, **kwargs):
+                if args[1] == "provision":
+                    self.assertEqual("test:true", binding.read_text())
+                    self.assertEqual("true", kwargs["env"][INPUT])
+                else:
+                    self.assertFalse(binding.exists())
+            command=stack.enter_context(patch.object(p.subprocess,"run",side_effect=observe))
             refused=None
             try:
                 p.publish(env)
             except SystemExit as ex:
                 refused=str(ex)
+            self.assertFalse(binding.exists())
             return (refused,[call.args[0][:2] for call in command.call_args_list],read.call_count,
                     fence.call_count,guard.call_count,reconcile.call_count,custody.call_count,receipt.call_count)
 

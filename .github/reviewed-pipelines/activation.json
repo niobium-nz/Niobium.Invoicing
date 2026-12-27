@@ -27,7 +27,7 @@
     {
       "path": "scripts/deployment_identity.py",
       "staged": ".github/reviewed-pipelines/deployment_identity.py",
-      "sha": "40c47999d03fced605ab9ffae9cb63bd0bbac941"
+      "sha": "fd388e833721ce7c4aae282fcfce18bb1f139c5e"
     },
     {
       "path": "scripts/release_custody.py",
