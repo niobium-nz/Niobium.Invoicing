@@ -17,6 +17,15 @@ Use this index to locate the current behavior guide. A source capability, an ena
 | U01 | [Calculation review](invoice-calculation-policy.md) | Preserve current totals pending an approved versioned policy. |
 | U02 | [Legacy and managed recipient links](invoice-recipient-links.md) | Verify tier-specific activation and signing configuration separately. |
 
+## Current dependency and client acceptance
+
+The [28 December 2026 accepted shared Profile and Identity releases](niobium-integration.md#accepted-dependency-evidence-28-december-2026)
+record the completed #160 and Identity #27 dependencies and the delivered
+Invoicing display-only #170 portion. Private/published MCP client acceptance
+and broader authority consolidation remain separate claims. See [current client verification](invoice-mcp.md#discovery-and-verification)
+and the [read-only missing-record guidance](invoice-mcp.md#finding-an-expected-invoice-or-billee);
+neither implies that an empty search means records were deleted.
+
 ## Earlier checkpoints
 
 These links retain historical citations. Use the current guides above to design changes.

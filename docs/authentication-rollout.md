@@ -331,7 +331,12 @@ manually disconnect or recreate their plugin.
    claiming a successful silent or automatic reconnect. Verify grants and
    metadata again after any user sign-in (use the intended account, then
    **Continue to ChatGPT** from the successful Invoicing sign-in page).
-5. **Recover safely.** If metadata is stale, refresh/re-scan or correct the
+5. **Recover safely.** If an expected invoice or billee is missing, follow the
+   [read-only account and search checks](invoice-mcp.md#finding-an-expected-invoice-or-billee)
+   before treating it as an authentication failure or creating another record.
+   A correct shared-service release does not itself verify the user's private
+   connector account, owned read or published same-listing update.
+   If metadata is stale, refresh/re-scan or correct the
    staged configuration, not the user's saved invoice or OAuth data. If a
    genuinely invalid grant is presented, the resource sends a discovery
    challenge and the client can guide the user through reauthorization. A
@@ -360,6 +365,19 @@ first-parent baseline with the credential-free [MCP release compatibility job](.
 The job captures synthetic actual discovery and emits a classified contract
 report, both revisions and a SHA-256 digest. Failure to produce exact report
 provenance refuses the opt-in path; it does not block normal deployment.
+
+For supported JSON Schema values and bounds in the credential-free
+[release compatibility report](../scripts/mcp-release-compatibility.py), compare JSON
+numbers by their exact mathematical value, not rounded binary floating-point
+approximations; this is not general metadata or annotation validation. Equivalent number spellings are equal, while
+numbers, strings and booleans remain distinct. The report distinguishes input
+bounds that narrow accepted values and output bounds that widen returned values
+from the reverse, compatible changes. Missing bounds are unconstrained;
+explicit null, boolean, malformed bounds and fractional or negative collection
+or string counts require review rather than a compatibility conclusion.
+Unrepresentable or nonfinite JSON numbers refuse the report. This is synthetic
+source-contract comparison only, not client acceptance or an authorization,
+session or publication decision.
 
 After a successful deployment and its existing tier-specific verification, the
 reconciliation component independently checks the exact live release, discovery,

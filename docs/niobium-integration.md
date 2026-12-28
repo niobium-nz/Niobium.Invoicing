@@ -42,6 +42,38 @@ Verify the authority release before and after both [deployed suites](integration
 The [framework tests](https://github.com/niobium-nz/Niobium/blob/a96a89f84624cc473f32061f5333e32652cef3f5/tests/Niobium.Platform.Tests/AuthoritativeProfileTests.cs)
 cover transport and credential isolation. The consumer tests cover registration policy and invoice reads.
 
+### Accepted dependency evidence (28 December 2026)
+
+The independently delivered [Invoicing #189](https://github.com/niobium-nz/Niobium.Invoicing/pull/189)
+merged into the then-current main `eb3e025f`. Its exact
+[feature TEST deployment with candidate and trusted-main integration jobs](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/52172311308)
+succeeded and [#160](https://github.com/niobium-nz/Niobium.Invoicing/issues/160)
+is closed as completed. This is recorded delivery evidence for the shared
+Profile adoption, not a new implementation or permission decision.
+
+The Identity owning service subsequently accepted its separate
+[configured email-verification delivery release #32](https://github.com/niobium-nz/Niobium.Identity/pull/32)
+on main `f0289fcd`. Actual isolated TEST registration and returning sign-in
+qualified the configured operator-assisted delivery path; the reviewed
+[main TEST and PROD deployment](https://github.com/niobium-nz/Niobium.Identity/actions/runs/52214432486)
+succeeded without provisioning. Identity [#27](https://github.com/niobium-nz/Niobium.Identity/issues/27#issuecomment-8137584160)
+is closed. The owning service's [public presentation contract](https://github.com/niobium-nz/Niobium.Identity/blob/f0289fcd1deb933a7b21a75a75c41e06eca0cefd/docs/email-registration.md#configured-delivery-and-consumer-presentation)
+provides display-only `operator-assisted` and `check-mailbox` hints, not an
+authentication capability. Invoicing independently delivered the display-only
+portion of [#170](https://github.com/niobium-nz/Niobium.Invoicing/issues/170#issuecomment-8140408538)
+in [PR #190](https://github.com/niobium-nz/Niobium.Invoicing/pull/190), merged main
+`9ddad322`. The [feature TEST run](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/52220185014)
+passed both 143-case deployed suites; the exact anonymous Operations readback
+confirmed the configured TEST guidance and unchanged public configuration.
+[Normal merged PROD verification](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/52231696869)
+passed all five read-only checks. This does not establish full PROD browser
+sign-in acceptance, broader authority consolidation, or the separate signed
+client capability. Neither shared dependency nor presentation delivery proves
+private ChatGPT owned reads after reconnect, published same-listing updates,
+or the proposed stable MCP account-identification tool.
+Keep those [consumer acceptance checks](invoice-mcp.md#discovery-and-verification)
+separate.
+
 > **Historical evidence below.** The following sections record earlier dependency graphs and behavior.
 > Do not carry a middleware, adapter or notification assumption across releases without checking the current package.
 
