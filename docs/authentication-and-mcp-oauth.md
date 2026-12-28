@@ -200,7 +200,9 @@ confidential ChatGPT registration also needs a secret. The service stores
 its SHA-256 digest. Keep the original in the protected connection and the
 matching GitHub environment secret. Use the [TEST inputs](environment-configuration.md#invoicing-owned-mcp-oauth-in-test)
 or [production configuration](environment-configuration.md#production-mcp-oauth)
-and the callback displayed for that private plugin. Only the isolated TEST prototype can advertise signed client metadata support.
+and the callback displayed for that private plugin. Only the explicitly enabled
+isolated TEST signed registration can advertise client metadata support. See the
+[actual private TEST pilot evidence](signed-chatgpt-client-test.md#accepted-test-pilot-evidence-29-december-2026).
 
 ## Endpoint and discovery contract
 

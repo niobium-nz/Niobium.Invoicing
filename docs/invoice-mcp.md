@@ -22,8 +22,12 @@ endpoint is `/mcp`. The Azure Functions route delegates protocol handling to the
 
 For ChatGPT, use separate private plugins for [TEST](authentication-rollout.md#chatgpt-verification-before-cutover)
 and [production](authentication-rollout.md#production-chatgpt-connection).
-The deployed client uses a static registration and the exact callback from ChatGPT.
-The [signed TEST prototype](signed-chatgpt-client-test.md) requires separate activation and evidence.
+Existing static clients use the exact registered ChatGPT callback. A separate
+read-only [signed TEST pilot](signed-chatgpt-client-test.md#accepted-test-pilot-evidence-29-december-2026)
+has verified private metadata-based setup, an owned synthetic read and
+same-connection continuity beyond the maximum access-token lifetime, without a
+manually copied client secret or repeated sign-in. Its renewal evidence and
+limits are recorded in that guide; no existing or published client is replaced.
 Invoicing hosts the sign-in form and authenticates the user through Niobium.Identity.
 The [public registration
 contract](identity-business-binding.md) derives the group from the verified

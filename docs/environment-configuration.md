@@ -220,6 +220,13 @@ The service verifies assertions in TEST even if OAuth is off.
    current release itself. Do not replay an older workflow. Review the public
    `/health` commit and each test outcome. Disabled discovery is a separate test.
 
+The additional default-off read-only signed ChatGPT TEST registration uses the
+nonsecret `MCP_OAUTH_TEST_SIGNED_CHATGPT` setting. The [isolated signed-client
+pilot guide](signed-chatgpt-client-test.md#supported-isolated-test-setup-and-operator-boundary)
+owns its exact reviewed settings-only, discovery and separate private-client
+procedure. Do not change the existing static client, signing reference, broader
+permissions or PROD to qualify that pilot.
+
 ### Opt in to biller workflow permissions
 
 During initial staging the publisher kept `MCP_OAUTH_WORKFLOW_PERMISSIONS`
