@@ -266,7 +266,7 @@ var verificationPresentationSettings = [
     value: verificationPresentationHint
   }
 ]
-var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, invoiceMcpOAuthSettings, profileSettings, testProfileWorkloadSettings, verificationPresentationSettings)
+var deploymentSettings = concat(concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, invoiceMcpOAuthSettings, profileSettings, testProfileWorkloadSettings), verificationPresentationSettings)
 var normalizedDeploymentSettingNames = map(deploymentSettings, setting => replace(toLower(setting.name), '__', ':'))
 var reservedDeploymentSettingNames = flatten(map(normalizedDeploymentSettingNames, settingName => [
   settingName

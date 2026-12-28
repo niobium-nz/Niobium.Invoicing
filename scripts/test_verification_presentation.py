@@ -20,7 +20,7 @@ class VerificationPresentationTests(unittest.TestCase):
         self.assertIn("param verificationPresentationHint string = ''", template)
         self.assertEqual(1, template.count("name: 'InvoiceVerificationPresentation__Hint'"))
         self.assertRegex(template, r"var verificationPresentationSettings = \[\s*\{\s*name: 'InvoiceVerificationPresentation__Hint'\s*value: verificationPresentationHint\s*\}\s*\]")
-        self.assertEqual(1, template.count("var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, invoiceMcpOAuthSettings, profileSettings, testProfileWorkloadSettings, verificationPresentationSettings)"))
+        self.assertEqual(1, template.count("var deploymentSettings = concat(concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, invoiceMcpOAuthSettings, profileSettings, testProfileWorkloadSettings), verificationPresentationSettings)"))
         # Existing normalized name and Key Vault alias filtering also applies to the new reserved setting.
         self.assertIn("replace(toLower(setting.name), '__', ':')", template)
         self.assertIn("'kv_${settingName}'", template)
