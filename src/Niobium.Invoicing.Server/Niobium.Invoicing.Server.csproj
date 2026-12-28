@@ -54,7 +54,7 @@
     <PackageReference Include="Niobium.Platform.Identity" Version="5.0.169" />
     <PackageReference Include="Niobium.Platform.StorageTable" Version="5.0.169" />
     <PackageReference Include="Niobium.Platform.ServiceBus" Version="5.0.169" />
-    <PackageReference Include="Niobium.Platform.Profile" Version="5.0.172" />
+    <PackageReference Include="Niobium.Platform.Profile" Version="5.0.186" />
   </ItemGroup>
 
   <ItemGroup>

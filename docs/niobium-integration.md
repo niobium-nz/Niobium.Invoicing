@@ -12,7 +12,8 @@ See [direct references and the resolved Server graph](interfaces/release-contrac
 The installed NuGet metadata identifies [5.0.160](https://github.com/niobium-nz/Niobium/tree/319b090d11a345e296048686d3c9f8630986add6),
 [5.0.164](https://github.com/niobium-nz/Niobium/tree/8f4a8d7c1a6fdd1eb5e066e6c91f166209e45087),
 [5.0.169](https://github.com/niobium-nz/Niobium/tree/665f6939d733d34b7f75e57cd858a73d11df641f),
-[5.0.172](https://github.com/niobium-nz/Niobium/tree/a96a89f84624cc473f32061f5333e32652cef3f5)
+[5.0.178](https://github.com/niobium-nz/Niobium/tree/152ec113e6c434f7e16af75e2411b016dd0d979f),
+[5.0.186](https://github.com/niobium-nz/Niobium/tree/37df11aa1eead000d4785fcd75a90dbe0960275d)
 and [Notification.Contracts 2.0.26](https://github.com/niobium-nz/Niobium.Notification/tree/f7376907c25a614e05fddcb8f79beccb58af964a).
 Use [application exchange](identity-business-binding.md#application-exchange),
 [receipt handling](invoice-lifecycle.md#provider-delivery-receipts) and
@@ -26,12 +27,12 @@ Use [application exchange](identity-business-binding.md#application-exchange),
 | Explicit first registration | `CreateIfAbsentAsync` with `ProfileRegistrationFieldNames.DeclaredMemberNames` preserves existing stored field names. Identity stores the spelling it receives, so a case-insensitive read cannot establish write compatibility. |
 | Invoice preview and issuance | Keep `IProfileService<Biller>.RetrieveAsync` and the existing snapshot rules. A nullable read cannot establish absence for registration. Never use `MergeAsync` to register. |
 
-The [shared adapter](https://github.com/niobium-nz/Niobium/blob/a96a89f84624cc473f32061f5333e32652cef3f5/Niobium.Profile/GenericProfileService.cs)
-owns freshness, response markers, exact key checks and conditional requests.
+The [shared adapter](https://github.com/niobium-nz/Niobium/blob/37df11aa1eead000d4785fcd75a90dbe0960275d/Niobium.Profile/GenericProfileService.cs)
+owns received HTTP status classification, successful-read validation, exact key checks and conditional requests.
 Its dedicated authoritative transport disables redirects. In hosts with registered
 applications, [Invoicing](../src/Niobium.Invoicing.Server/BillingProfiles.cs)
 binds the existing `AzureWebJobsStorage:clientId` and `ProfileOptions:ProfileAppID`
-to the [container's workload credential](https://github.com/niobium-nz/Niobium/blob/a96a89f84624cc473f32061f5333e32652cef3f5/Niobium.Platform.Profile/ProfileWorkloadTokenSource.cs).
+to the [container's workload credential](https://github.com/niobium-nz/Niobium/blob/37df11aa1eead000d4785fcd75a90dbe0960275d/Niobium.Platform.Profile/ProfileWorkloadTokenSource.cs).
 The authoritative deadline is 20 seconds. Keep the [environment checks](identity-profile-environments.md)
 and the [biller and group rules](identity-business-binding.md#register-a-biller) in Invoicing.
 
@@ -39,8 +40,62 @@ For [#160](https://github.com/niobium-nz/Niobium.Invoicing/issues/160), pair the
 [signed shared release](https://github.com/niobium-nz/Niobium/issues/50#issuecomment-8094311405)
 with the [Identity TEST authority](https://github.com/niobium-nz/Niobium.Identity/issues/28#issuecomment-8125218659).
 Verify the authority release before and after both [deployed suites](integration-tests.md#deployed-test-environment-suite).
-The [framework tests](https://github.com/niobium-nz/Niobium/blob/a96a89f84624cc473f32061f5333e32652cef3f5/tests/Niobium.Platform.Tests/AuthoritativeProfileTests.cs)
+The original [framework tests](https://github.com/niobium-nz/Niobium/blob/a96a89f84624cc473f32061f5333e32652cef3f5/tests/Niobium.Platform.Tests/AuthoritativeProfileTests.cs)
 cover transport and credential isolation. The consumer tests cover registration policy and invoice reads.
+
+### Profile response contract migration
+
+The owner-approved [Identity #42](https://github.com/niobium-nz/Niobium.Identity/issues/42)
+[decision](https://github.com/niobium-nz/Niobium.Identity/issues/42#issuecomment-8143522130)
+uses actual received GET status, not a custom missing-row header. The signed
+[Framework #64 release](https://github.com/niobium-nz/Niobium/pull/64) at
+`37df11aa1eead000d4785fcd75a90dbe0960275d` published
+[Niobium.Profile 5.0.186](https://www.nuget.org/packages/Niobium.Profile/5.0.186)
+and [Niobium.Platform.Profile 5.0.186](https://www.nuget.org/packages/Niobium.Platform.Profile/5.0.186)
+([publish run](https://github.com/niobium-nz/Niobium/actions/runs/52330519885));
+repository signatures and exact package source metadata were independently
+[verified](https://github.com/niobium-nz/Niobium.Identity/issues/42#issuecomment-8156804400).
+The signed source includes the [updated response regression matrix](https://github.com/niobium-nz/Niobium/blob/37df11aa1eead000d4785fcd75a90dbe0960275d/tests/Niobium.Platform.Tests/AuthoritativeProfileTests.cs). The
+required Abstractions, Helper and Identity minimums align to signed 5.0.178;
+those dependency floors have unchanged authored source compared with the
+previously consumed respective versions. The Platform transitive floor is
+also 5.0.178 with no authored difference from 5.0.169.
+
+For ordinary nullable `RetrieveAsync`, a received GET 404 returns null, and
+non-404 HTTP errors or a lost response remain failures. For authoritative
+reads, the same received 404 maps to `Missing` independent of old marker,
+error body or cache metadata, and HTTP 409 remains `Conflict`. A caller does
+not probe another endpoint or retry to establish absence; route health is a
+deployment/monitoring concern. A 404 on a write is not success, and a later
+missing read is not proof that an earlier write never committed. Successful
+responses still undergo identity/content validation for authoritative reads
+and the existing bounded successful JSON behavior; no new token, identity,
+grant, endpoint, registration precondition or conditional write is introduced
+by the consumer change. The existing application still owns which business
+path follows each outcome. A nullable invoice read is never registration
+authority. The [ordinary invoice flow tests](../src/Niobium.Invoicing.Core.Tests/Flows/ProfileConsumerCompatibilityTests.cs)
+exercise the actual published package with invented HTTP responses and
+private storage mocks, preserving no writes on failed/missing biller and
+successful invoice snapshot/totals. The [authoritative consumer fixture](../src/Niobium.Invoicing.Integration.Tests/AuthoritativeProfileConsumerTests.cs)
+uses the actual published public Profile module, its dedicated HTTPS client,
+`BillingProfiles` and the existing read-only registration check on invented
+apps. A dedicated Linux test child trusts only a temporary test CA for the
+IPv4 loopback fixture (see [the supported OpenSSL trust configuration](https://learn.microsoft.com/en-us/dotnet/standard/security/cross-platform-cryptography));
+no OS or parent trust store, real token, grant, data or service is changed.
+The child consumes a fresh private-directory handoff and the matching
+parent-supplied one-time input before opening the HTTP client; an ambient
+origin is not accepted. The parent checks the handoff was consumed and
+checks the exact selected and other-app GETs without automatic writes or probes,
+including plain, legacy-marked and unmatched-route 404s, conflict, denial and
+unavailable responses. The normal Ubuntu verifier must
+run this case; non-Linux local developers receive an explicit inconclusive
+result instead of modifying platform certificate trust.
+
+This consumer source is qualified first against Identity's existing marked
+response. Only after accepted consumer release does the owning Identity service
+remove its legacy response markers under its own review and qualification;
+this PR does not perform that server change. Local package fixtures alone are
+not deployed consumer acceptance and do not establish a new access capability.
 
 ### Accepted dependency evidence (28 December 2026)
 

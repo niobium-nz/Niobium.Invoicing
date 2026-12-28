@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "root=$(git rev-parse --show-toplevel) && runner=\"$root/scripts/doc_context.py\" && test \"$(git hash-object --no-filters \"$runner\")\" = f806b772902cdf4cc06e0d394cd4e541174cceb2 && python3 -I -S -B \"$runner\" --hook 1316fbe5b6a83ca8988775f67cb9ce820fb8ab3ee7e3f5a27879dee9fb7b654b",
+            "command": "root=$(git rev-parse --show-toplevel) && runner=\"$root/scripts/doc_context.py\" && test \"$(git hash-object --no-filters \"$runner\")\" = f806b772902cdf4cc06e0d394cd4e541174cceb2 && python3 -I -S -B \"$runner\" --hook 9413d1c991e3c842b2ac9846613a007630f1ac4ee9672d37d8b77094b7662e37",
             "timeout": 5
           }
         ]
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "root=$(git rev-parse --show-toplevel) && runner=\"$root/scripts/doc_context.py\" && test \"$(git hash-object --no-filters \"$runner\")\" = f806b772902cdf4cc06e0d394cd4e541174cceb2 && python3 -I -S -B \"$runner\" --hook 1316fbe5b6a83ca8988775f67cb9ce820fb8ab3ee7e3f5a27879dee9fb7b654b",
+            "command": "root=$(git rev-parse --show-toplevel) && runner=\"$root/scripts/doc_context.py\" && test \"$(git hash-object --no-filters \"$runner\")\" = f806b772902cdf4cc06e0d394cd4e541174cceb2 && python3 -I -S -B \"$runner\" --hook 9413d1c991e3c842b2ac9846613a007630f1ac4ee9672d37d8b77094b7662e37",
             "timeout": 5
           }
         ]

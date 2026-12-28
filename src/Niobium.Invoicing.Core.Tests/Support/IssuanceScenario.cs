@@ -185,7 +185,7 @@ internal sealed class IssuanceScenario
             });
     }
 
-    internal IssueFlow CreateFlow()
+    internal IssueFlow CreateFlow(IProfileService<Biller>? profileService = null)
     {
         IOptions<BillingOptions> options = Microsoft.Extensions.Options.Options.Create(Options);
         GenericDomainRepository<InvoiceDomain, Invoice> domains = new(
@@ -196,7 +196,7 @@ internal sealed class IssuanceScenario
         broker.Setup(b => b.EnqueueAsync(It.IsAny<IEnumerable<MessagingEntry<NotifyCommand>>>(), It.IsAny<CancellationToken>()))
             .Callback<IEnumerable<MessagingEntry<NotifyCommand>>, CancellationToken>((messages, token) => { Seen(token); Messages.AddRange(messages); if (FailEnqueue) { throw new TimeoutException("Synthetic uncertain enqueue"); } })
             .Returns(() => AfterEnqueue?.Invoke() ?? Task.CompletedTask);
-        return new IssueFlow(new UpsertFlow(domains, ItemStore, BilleeRepo.Object, Profiles.Object, Disablements),
+        return new IssueFlow(new UpsertFlow(domains, ItemStore, BilleeRepo.Object, profileService ?? Profiles.Object, Disablements),
             new EmailFlow(domains, ItemStore, broker.Object, options, NullLogger<EmailFlow>.Instance));
     }
 

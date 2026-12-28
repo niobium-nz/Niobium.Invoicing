@@ -49,8 +49,8 @@
     "title": "Register billers and bind groups",
     "guide": "identity-business-binding.md",
     "terms": ["register a biller", "biller registration", "identity app", "identity profile", "group binding", "profile partition", "BillerHome", "website biller", "tenant mapping", "management group", "application exchange"],
-    "paths": ["*BillerRegistration*", "*RegisteredGroup*", "*InvoiceIdentity*", "*BillingProfiles*", "*IdentityProfile*", "*profile-environments*", "*registration-readiness*", "*registration_readiness*", "*profile_environment*", "*.Server/Placeholder.cs", "*SyntheticLoginReader*"],
-    "tests": ["src/Niobium.Invoicing.Integration.Tests/BillerRegistrationTests.cs", "src/Niobium.Invoicing.Integration.Tests/RegisteredGroupTests.cs", "src/Niobium.Invoicing.Integration.Tests/IdentityProfileEnvironmentTests.cs"]
+    "paths": ["*BillerRegistration*", "*RegisteredGroup*", "*InvoiceIdentity*", "*BillingProfiles*", "*IdentityProfile*", "*AuthoritativeProfileConsumerTests.cs", "*profile-environments*", "*registration-readiness*", "*registration_readiness*", "*profile_environment*", "*.Server/Placeholder.cs", "*SyntheticLoginReader*"],
+    "tests": ["src/Niobium.Invoicing.Integration.Tests/BillerRegistrationTests.cs", "src/Niobium.Invoicing.Integration.Tests/RegisteredGroupTests.cs", "src/Niobium.Invoicing.Integration.Tests/IdentityProfileEnvironmentTests.cs", "src/Niobium.Invoicing.Integration.Tests/AuthoritativeProfileConsumerTests.cs"]
   },
   {
     "id": "oauth",
@@ -232,8 +232,8 @@
     "title": "Upgrade dependencies or the SDK",
     "guide": "niobium-integration.md",
     "terms": ["package upgrade", "upgrade dependencies", "nuget", "framework", "dependency upgrade", "package reference", "SDK version"],
-    "paths": ["*.csproj", "*.slnx", "global.json", ".github/workflows/package-publish.yml", "*package-policy*", "*published-contracts*", "*/AssemblyInfo.cs"],
-    "tests": ["scripts/test_verify_published_contracts.py"]
+    "paths": ["*.csproj", "*.slnx", "global.json", ".github/workflows/package-publish.yml", "*package-policy*", "*published-contracts*", "*/AssemblyInfo.cs", "*ProfileConsumerCompatibilityTests.cs"],
+    "tests": ["scripts/test_verify_published_contracts.py", "src/Niobium.Invoicing.Core.Tests/Flows/ProfileConsumerCompatibilityTests.cs"]
   },
   {
     "id": "fixtures",
