@@ -26,6 +26,14 @@ and broader authority consolidation remain separate claims. See [current client 
 and the [read-only missing-record guidance](invoice-mcp.md#finding-an-expected-invoice-or-billee);
 neither implies that an empty search means records were deleted.
 
+## Current package recovery acceptance
+
+The [28 December compatible TEST recovery and return-current](release-rollback.md#accepted-compatible-test-recovery)
+proves the exact accepted same-compatible package pair, actual synthetic refresh
+and owned-invoice continuity, and successful normal return to reviewed main.
+This is separate from persisted invoice/account recovery, restored-writer
+transition, genuine ChatGPT-signed client continuity and actual PROD restoration.
+
 ## Earlier checkpoints
 
 These links retain historical citations. Use the current guides above to design changes.
