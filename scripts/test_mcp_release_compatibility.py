@@ -1,7 +1,11 @@
 import copy
+from decimal import localcontext
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     "mcp_release_compatibility", Path(__file__).with_name("mcp-release-compatibility.py"))
@@ -96,6 +100,238 @@ class ReleaseCompatibilityTests(unittest.TestCase):
         old, new = contract(), contract()
         new["tools"][0]["grantOptions"] = [[READ, DIRECTORY]]
         self.assertTrue(any("consent" in change["reason"] for change in self.compare(old, new, module.BREAKING)))
+
+    def test_exact_json_number_bounds_are_not_collapsed_by_float_parsing(self):
+        def read_schema(raw, direction):
+            template = contract()
+            template["tools"][0][direction + "Schema"] = "schema-placeholder"
+            with tempfile.TemporaryDirectory() as scratch:
+                path = Path(scratch) / "contract.json"
+                path.write_text(json.dumps(template).replace('"schema-placeholder"', raw), encoding="utf-8")
+                return module.read_contract(path)
+
+        for larger, smaller in (
+            ("9007199254740993.0", "9007199254740992.0"),
+            ("1e310", "1e309"),
+            ("1e23", "99999999999999999999999"),
+            ("1e-400", "1e-401"),
+            ("0.1000000000000000000000000000000001", "0.1000000000000000000000000000000000"),
+        ):
+            for direction in ("input", "output"):
+                with self.subTest(larger=larger, smaller=smaller, direction=direction):
+                    old = read_schema('{"type":"number","maximum":' + larger + '}', direction)
+                    new = read_schema('{"type":"number","maximum":' + smaller + '}', direction)
+                    narrowing = module.BREAKING if direction == "input" else module.COMPATIBLE
+                    widening = module.COMPATIBLE if direction == "input" else module.BREAKING
+                    changes = self.compare(old, new, narrowing)
+                    self.assertEqual(["/tools/get_invoice/" + direction + "Schema/maximum"], [c["path"] for c in changes])
+                    self.compare(new, old, widening)
+
+        old = read_schema('{"type":"number","minimum":-1e23}', "input")
+        new = read_schema('{"type":"number","minimum":-99999999999999999999999}', "input")
+        self.compare(old, new, module.BREAKING)
+        self.compare(new, old, module.COMPATIBLE)
+
+    def test_numeric_schema_keys_are_exact_type_distinct_and_scale_independent(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "schema.json"
+            def read(raw):
+                path.write_text(raw, encoding="utf-8")
+                return module.read_contract(path)
+
+            def classify(a, b, expected):
+                old, new = contract(), contract()
+                old["tools"][0]["inputSchema"] = read(a)
+                new["tools"][0]["inputSchema"] = read(b)
+                return self.compare(old, new, expected)
+
+            # Integer vs decimal vs exponent, including signed zero. Nested
+            # object/array values retain their usual key and array semantics.
+            self.assertEqual([], classify(
+                '{"maximum":1e3,"enum":[-0.0,1.00,9007199254740993.000,{"x":[1.20,0e50]}]}',
+                '{"enum":[{"x":[1.2,-0]},9007199254740993,1,0],"maximum":1000}',
+                module.COMPATIBLE))
+            classify('{"enum":[9007199254740993.0]}',
+                     '{"enum":[9007199254740992.0]}', module.BREAKING)
+            classify('{"const":true}', '{"const":1}', module.BREAKING)
+            classify('{"const":"1"}', '{"const":1}', module.BREAKING)
+            classify('{"const":{"v":[1,2]}}', '{"const":{"v":[2,1]}}', module.BREAKING)
+            classify('{"minimum":true}', '{"minimum":1}', module.REVIEW)
+            classify('{"maximum":null}', '{"maximum":1}', module.REVIEW)
+            classify('{}', '{"maximum":null}', module.REVIEW)
+            classify('{"minimum":true}', '{}', module.REVIEW)
+            classify('{"minLength":1.5}', '{"minLength":2}', module.REVIEW)
+            classify('{"maxItems":-1}', '{"maxItems":0}', module.REVIEW)
+            classify('{"maxProperties":1e-400}', '{}', module.REVIEW)
+            self.assertEqual([], classify('{"minimum":1}', '{"minimum":1.0}', module.COMPATIBLE))
+            self.assertEqual([], classify('{"minItems":1e1}', '{"minItems":10.00}', module.COMPATIBLE))
+            self.assertEqual([], classify('{"maxProperties":-0.00}', '{"maxProperties":0}', module.COMPATIBLE))
+            classify('{"maxItems":1e2}', '{"maxItems":99}', module.BREAKING)
+            self.assertEqual("1e310", module.ordered_json(read('{"n":1e310}')["n"]))
+            with localcontext() as context:
+                context.prec = 2
+                classify('{"maximum":0.100000000000000000000000000001}',
+                         '{"maximum":0.100000000000000000000000000000}', module.BREAKING)
+
+    def test_identical_invalid_numeric_bounds_require_review_without_reflection(self):
+        for direction in ("input", "output"):
+            for key, malformed in (("minimum", True), ("maximum", None), ("exclusiveMinimum", "private-value"),
+                                   ("maxItems", -1), ("minLength", 1.5), ("minContains", False),
+                                   ("maxContains", -1001), ("maxProperties", [])):
+                with self.subTest(direction=direction, key=key):
+                    old = contract()
+                    old["tools"][0][direction + "Schema"] = {key: malformed}
+                    changes = self.compare(old, copy.deepcopy(old), module.REVIEW)
+                    self.assertEqual([{
+                        "classification": module.REVIEW,
+                        "path": "/tools/get_invoice/" + direction + "Schema/" + key,
+                        "reason": "Malformed numeric schema bound; prove compatibility",
+                    }], changes)
+
+    def test_invalid_bounds_in_known_schema_positions_not_instance_data(self):
+        old = contract()
+        old["tools"][0]["inputSchema"] = {
+            "properties": {"a/b~c": {"minimum": None}},
+            "patternProperties": {"^x$": {"maxLength": -1}},
+            "$defs": {"Def": {"maxItems": False}},
+            "definitions": {"Old": {"minProperties": -1}},
+            "dependentSchemas": {"id": {"exclusiveMaximum": True}},
+            "dependencies": {"id": {"maximum": None}, "name": ["id"]},
+            "additionalProperties": {"maxItems": -1},
+            "items": [{"allOf": [{"maximum": "private-value"}, {"maximum": 1}]}],
+            "additionalItems": {"minItems": 1.5},
+            "contains": {"minimum": None},
+            "propertyNames": {"minLength": True},
+            "not": {"maxProperties": -1},
+            "if": {"maximum": None},
+            "then": {"minItems": -1},
+            "else": {"maxLength": -1},
+            "unevaluatedItems": {"maximum": None},
+            "unevaluatedProperties": {"minimum": None},
+            "anyOf": [{"maxItems": -1}],
+            "oneOf": [{"minItems": -1}],
+            "prefixItems": [{"minContains": -1}],
+            "allOf": [{"maximum": 1}, {"maximum": None}],
+            "enum": [{"maximum": None}], "const": {"maxItems": -1},
+            "default": {"maxLength": False}, "examples": [{"minimum": None}],
+            "futureKeyword": {"minLength": -1},
+        }
+        changes = self.compare(old, copy.deepcopy(old), module.REVIEW)
+        root = "/tools/get_invoice/inputSchema"
+        suffixes = [
+            "/properties/a~1b~0c/minimum", "/patternProperties/^x$/maxLength", "/$defs/Def/maxItems",
+            "/definitions/Old/minProperties", "/dependentSchemas/id/exclusiveMaximum",
+            "/dependencies/id/maximum", "/additionalProperties/maxItems", "/items/0/allOf/0/maximum",
+            "/additionalItems/minItems", "/contains/minimum", "/propertyNames/minLength", "/not/maxProperties",
+            "/if/maximum", "/then/minItems", "/else/maxLength", "/unevaluatedItems/maximum",
+            "/unevaluatedProperties/minimum", "/anyOf/0/maxItems", "/oneOf/0/minItems",
+            "/prefixItems/0/minContains", "/allOf/1/maximum",
+        ]
+        self.assertEqual(sorted(root + suffix for suffix in suffixes), [change["path"] for change in changes])
+        self.assertTrue(all(change["classification"] == module.REVIEW for change in changes))
+        self.assertNotIn("private-value", json.dumps(changes))
+
+    def test_new_or_removed_schema_paths_are_inspected_for_malformed_bounds(self):
+        old, new = contract(), contract()
+        new["tools"][0]["inputSchema"]["properties"]["optional"] = {"maxLength": -1}
+        new["tools"][0]["outputSchema"]["properties"]["optional"] = {"minItems": 1.5}
+        self.assertEqual({
+            "/tools/get_invoice/inputSchema/properties/optional/maxLength",
+            "/tools/get_invoice/outputSchema/properties/optional/minItems",
+        }, {change["path"] for change in self.compare(old, new, module.REVIEW)
+             if change["classification"] == module.REVIEW})
+        self.assertEqual(2, sum(change["classification"] == module.REVIEW
+                                for change in self.compare(new, old, module.BREAKING)))
+
+        old, new = contract(), contract()
+        new["scopes"].append("invoicing.mcp.new")
+        added = tool("new", [["invoicing.mcp.new"]])
+        added["inputSchema"] = {"maximum": None}
+        added["outputSchema"] = {"items": {"minimum": False}}
+        new["tools"].append(added)
+        expected = ["/tools/new/inputSchema/maximum", "/tools/new/outputSchema/items/minimum"]
+        for base, candidate, level in ((old, new, module.REVIEW), (new, old, module.BREAKING)):
+            self.assertEqual(expected, [change["path"] for change in self.compare(base, candidate, level)
+                                        if change["classification"] == module.REVIEW])
+
+    def test_malformed_bound_and_valid_directional_change_are_both_reported_once(self):
+        old = contract()
+        root = "/tools/get_invoice/inputSchema"
+        old["tools"][0]["inputSchema"] = {"minimum": True, "maximum": 10,
+                                          "properties": {"x": {"maxItems": -1}}}
+        new = copy.deepcopy(old)
+        new_schema = new["tools"][0]["inputSchema"]
+        new_schema["minimum"] = None
+        new_schema["maximum"] = 9
+        changes = self.compare(old, new, module.BREAKING)
+        self.assertEqual({root + "/minimum": module.REVIEW,
+                          root + "/properties/x/maxItems": module.REVIEW,
+                          root + "/maximum": module.BREAKING},
+                         {change["path"]: change["classification"] for change in changes})
+        self.assertEqual(3, len(changes))
+        # A changed complex count bound is reviewed once, not also duplicated
+        # by the general complex-keyword review path.
+        old["tools"][0]["outputSchema"] = {"maxContains": None}
+        new["tools"][0]["outputSchema"] = {"maxContains": -1}
+        changes = self.compare(old, new, module.BREAKING)
+        self.assertEqual(1, sum(change["path"].endswith("/maxContains") for change in changes))
+        self.assertEqual(4, len(changes))
+
+    def test_valid_numeric_schema_and_matching_instance_data_still_compatible(self):
+        old, new = contract(), contract()
+        for value, bound in ((old, 1), (new, 1.0)):
+            value["tools"][0]["inputSchema"] = {
+                "maximum": bound, "minItems": 0, "maxContains": bound,
+                "properties": {"id": {"minimum": bound}, "data": {"enum": [{"minimum": None}]}},
+                "items": {"const": {"maxItems": -1}},
+                "default": {"minProperties": -1},
+            }
+        self.assertEqual([], self.compare(old, new, module.COMPATIBLE))
+
+    def test_unrepresentable_and_nonfinite_metadata_refuse_without_report(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "contract.json"
+            for literal in ("NaN", "Infinity", "-Infinity", "1e99999999999999999999999"):
+                path.write_text('{"maximum":' + literal + '}', encoding="utf-8")
+                with self.subTest(literal=literal), self.assertRaisesRegex(ValueError, "Invalid JSON number"):
+                    module.read_contract(path)
+
+            before, after = Path(scratch) / "old.json", Path(scratch) / "new.json"
+            report, summary = Path(scratch) / "report.json", Path(scratch) / "summary.md"
+            before.write_text(json.dumps(contract()), encoding="utf-8")
+            value = contract()
+            value["tools"][0]["inputSchema"] = {"maximum": "invalid-number"}
+            after.write_text(json.dumps(value).replace('"invalid-number"', "1e99999999999999999999999"), encoding="utf-8")
+            with patch("sys.argv", ["comparison", str(before), str(after), "--old-revision", "a" * 40,
+                                    "--new-revision", "b" * 40, "--report", str(report), "--summary", str(summary)]):
+                with self.assertRaisesRegex(ValueError, "Invalid JSON number"):
+                    module.main()
+            self.assertFalse(report.exists())
+            self.assertFalse(summary.exists())
+
+    def test_exact_numeric_comparison_preserves_standard_report_output(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            before, after = directory / "old.json", directory / "new.json"
+            report, summary = directory / "report.json", directory / "summary.md"
+            template = contract()
+            template["tools"][0]["inputSchema"] = {"type": "number", "maximum": "numeric-placeholder"}
+            shape = json.dumps(template)
+            before.write_text(shape.replace('"numeric-placeholder"', "9007199254740993.0"), encoding="utf-8")
+            after.write_text(shape.replace('"numeric-placeholder"', "9007199254740992.0"), encoding="utf-8")
+            args = ["mcp-release-compatibility.py", str(before), str(after),
+                    "--old-revision", "a" * 40, "--new-revision", "b" * 40,
+                    "--report", str(report), "--summary", str(summary)]
+            with patch("sys.argv", args):
+                module.main()
+            value = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(1, value["formatVersion"])
+            self.assertEqual(module.BREAKING, value["classification"])
+            self.assertEqual("a" * 40, value["oldRevision"])
+            self.assertEqual("b" * 40, value["newRevision"])
+            self.assertEqual("/tools/get_invoice/inputSchema/maximum", value["changes"][0]["path"])
+            self.assertIn("**breaking**", summary.read_text(encoding="utf-8"))
+            self.assertTrue(all(isinstance(v, str) for v in value["changes"][0].values()))
 
     def test_input_widening_and_output_narrowing_are_compatible(self):
         old, new = contract(), contract()

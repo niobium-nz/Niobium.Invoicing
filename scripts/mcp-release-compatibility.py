@@ -1,7 +1,9 @@
 """Compare two synthetic MCP discovery contracts without mutating any OAuth grant."""
 
 import argparse
+from decimal import Decimal, InvalidOperation
 import json
+import math
 import re
 from pathlib import Path
 
@@ -15,11 +17,68 @@ SCHEMA_SINGLE = {"items", "additionalProperties", "additionalItems", "contains",
 SCHEMA_ARRAYS = {"allOf", "anyOf", "oneOf", "prefixItems"}
 LOWER = {"minimum", "exclusiveMinimum", "minLength", "minItems", "minProperties"}
 UPPER = {"maximum", "exclusiveMaximum", "maxLength", "maxItems", "maxProperties"}
+NUMERIC_BOUNDS = LOWER | UPPER | {"minContains", "maxContains"}
 ALL_TYPES = {"object", "array", "string", "integer", "noninteger-number", "boolean", "null"}
 
 
+def exact_number(value):
+    """Return the JSON numeric value without a binary-float comparison."""
+    if type(value) is Decimal:
+        result = value
+    elif type(value) is int:
+        result = Decimal(value)
+    elif type(value) is float and math.isfinite(value):
+        # Python-only callers/tests may supply a float; use the JSON numeric
+        # spelling it would serialize, not the underlying binary approximation.
+        result = Decimal(str(value))
+    else:
+        raise ValueError("Invalid JSON number.")
+    if not result.is_finite():
+        raise ValueError("Invalid JSON number.")
+    return result
+
+
+def parse_decimal(value):
+    try:
+        return exact_number(Decimal(value))
+    except (InvalidOperation, ValueError, OverflowError):
+        raise ValueError("Invalid JSON number.") from None
+
+
+def bound_number(key, value):
+    number = exact_number(value)
+    if key not in {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"}:
+        # Collection/string counts are nonnegative mathematical integers.
+        # Inspect coefficient/exponent without context rounding or expansion.
+        _, digits, exponent = number.as_tuple()
+        if number < 0 or (not number.is_zero() and exponent < 0
+                          and (-exponent > len(digits) or any(digits[exponent:]))):
+            raise ValueError("Invalid JSON Schema count bound.")
+    return number
+
+
 def ordered_json(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    # Canonical comparison key for JSON Schema values. Equal mathematical
+    # numbers (including 1, 1.0, 1e0 and signed zero) share a key, whereas
+    # booleans, strings and numbers remain distinct. Do not normalize using
+    # Decimal's ambient precision context or expand an extreme exponent.
+    if type(value) in (int, float, Decimal):
+        number = exact_number(value)
+        if number.is_zero():
+            return "0"
+        sign, digits, exponent = number.as_tuple()
+        coefficient = "".join(str(digit) for digit in digits)
+        shortened = coefficient.rstrip("0")
+        exponent += len(coefficient) - len(shortened)
+        return ("-" if sign else "") + shortened + ("e" + str(exponent) if exponent else "")
+    if isinstance(value, list):
+        return "[" + ",".join(ordered_json(item) for item in value) + "]"
+    if isinstance(value, dict):
+        if not all(type(key) is str for key in value):
+            raise ValueError("Invalid JSON object key.")
+        return "{" + ",".join(ordered_json(key) + ":" + ordered_json(value[key])
+                              for key in sorted(value)) + "}"
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
 def canonical_schema(value):
@@ -47,6 +106,39 @@ def canonical_schema(value):
 
 def pointer(path, name):
     return path + "/" + str(name).replace("~", "~0").replace("/", "~1")
+
+
+def invalid_numeric_bound_paths(schema, path):
+    """Inspect actual schema positions, independently of equality and direction.
+
+    Instance data under enum, const, default, and descriptive annotations are
+    not schema positions. Legacy tuple items and schema-valued dependencies
+    are inspected for malformed bounds without otherwise classifying them.
+    """
+    if not isinstance(schema, dict):
+        return
+    for key in sorted(schema.keys() & NUMERIC_BOUNDS):
+        try:
+            bound_number(key, schema[key])
+        except ValueError:
+            yield pointer(path, key)
+    for key in sorted(schema.keys() & (SCHEMA_MAPS | {"dependencies"})):
+        children = schema[key]
+        if isinstance(children, dict):
+            for name, child in children.items():
+                yield from invalid_numeric_bound_paths(child, pointer(pointer(path, key), name))
+    for key in sorted(schema.keys() & SCHEMA_SINGLE):
+        child = schema[key]
+        if key == "items" and isinstance(child, list):
+            for index, member in enumerate(child):
+                yield from invalid_numeric_bound_paths(member, pointer(pointer(path, key), index))
+        else:
+            yield from invalid_numeric_bound_paths(child, pointer(path, key))
+    for key in sorted(schema.keys() & SCHEMA_ARRAYS):
+        children = schema[key]
+        if isinstance(children, list):
+            for index, child in enumerate(children):
+                yield from invalid_numeric_bound_paths(child, pointer(pointer(path, key), index))
 
 
 def strings(value, name):
@@ -87,6 +179,16 @@ def tool_index(contract):
 class Comparison:
     def __init__(self):
         self.changes = []
+        self.invalid_bounds = set()
+
+    def validate_numeric_bounds(self, before, after, path):
+        # Validate both original schema trees, including unchanged and newly
+        # introduced/removed subtrees. A report must not claim compatibility
+        # merely because both contracts contain the same malformed bound.
+        invalid = set(invalid_numeric_bound_paths(before, path)) | set(invalid_numeric_bound_paths(after, path))
+        for field in sorted(invalid - self.invalid_bounds):
+            self.note(REVIEW, field, "Malformed numeric schema bound; prove compatibility")
+        self.invalid_bounds.update(invalid)
 
     def note(self, level, path, reason):
         self.changes.append({"classification": level, "path": path, "reason": reason})
@@ -99,6 +201,10 @@ class Comparison:
                   label + (" remains compatible" if allowed else " changes the accepted/emitted value set incompatibly"))
 
     def schema(self, before, after, path, direction):
+        self.validate_numeric_bounds(before, after, path)
+        self.compare_schema(before, after, path, direction)
+
+    def compare_schema(self, before, after, path, direction):
         before, after = canonical_schema(before), canonical_schema(after)
         if ordered_json(before) == ordered_json(after):
             return
@@ -126,8 +232,10 @@ class Comparison:
         complex_context = (before.keys() | after.keys()) - simple
         if complex_context:
             for key in sorted(complex_context):
-                self.note(REVIEW, pointer(path, key),
-                          "Complex constraint or semantic metadata in a changed schema; prove directional compatibility")
+                field = pointer(path, key)
+                if field not in self.invalid_bounds:
+                    self.note(REVIEW, field,
+                              "Complex constraint or semantic metadata in a changed schema; prove directional compatibility")
             return
 
         def types(value):
@@ -175,7 +283,7 @@ class Comparison:
                       "Declared property added" + ("; conflicts with previous client contract" if incompatible
                       else "; previously unconstrained/extra input may now be interpreted differently" if inspect else ""))
         for name in sorted(prop_a.keys() & prop_b.keys()):
-            self.schema(prop_a[name], prop_b[name], pointer(pointer(path, "properties"), name), direction)
+            self.compare_schema(prop_a[name], prop_b[name], pointer(pointer(path, "properties"), name), direction)
 
         # The absent additionalProperties and items keywords have unconstrained defaults.
         for key in ("items", "additionalProperties"):
@@ -183,15 +291,21 @@ class Comparison:
             if ordered_json(a) == ordered_json(b):
                 continue
             if isinstance(a, (dict, bool)) and isinstance(b, (dict, bool)):
-                self.schema(a, b, pointer(path, key), direction)
+                self.compare_schema(a, b, pointer(path, key), direction)
             else:
                 self.note(REVIEW, pointer(path, key), "Tuple or complex shape changed; prove compatibility")
         for key in sorted(LOWER | UPPER):
-            a, b = before.get(key), after.get(key)
-            if a == b:
+            try:
+                # Missing is the unconstrained default. Explicit null or
+                # booleans are not numeric bounds, even where Python equality
+                # would coerce them to an integer or confuse null with absence.
+                a = bound_number(key, before[key]) if key in before else None
+                b = bound_number(key, after[key]) if key in after else None
+            except ValueError:
+                # Already recorded once by the original-tree validation pass.
+                # Do not assert a directional relation for malformed bounds.
                 continue
-            if (a is not None and type(a) not in {int, float}) or (b is not None and type(b) not in {int, float}):
-                self.note(REVIEW, pointer(path, key), "Complex bound changed")
+            if a == b:
                 continue
             if key in LOWER:
                 self.relation(b is None or a is not None and a >= b,
@@ -250,10 +364,16 @@ class Comparison:
         for name in sorted(before_profiles.keys() & after_profiles.keys()):
             self.authorization(before_profiles[name], after_profiles[name], pointer("/registrationProfiles", name))
         for name in sorted(old_tools.keys() - new_tools.keys()):
-            self.note(BREAKING, pointer("/tools", name), "Previously discoverable tool removed")
+            tool, _ = old_tools[name]
+            path = pointer("/tools", name)
+            self.validate_numeric_bounds(tool["inputSchema"], None, pointer(path, "inputSchema"))
+            self.validate_numeric_bounds(tool.get("outputSchema"), None, pointer(path, "outputSchema"))
+            self.note(BREAKING, path, "Previously discoverable tool removed")
         for name in sorted(new_tools.keys() - old_tools.keys()):
             tool, options = new_tools[name]
             path = pointer("/tools", name)
+            self.validate_numeric_bounds(None, tool["inputSchema"], pointer(path, "inputSchema"))
+            self.validate_numeric_bounds(None, tool.get("outputSchema"), pointer(path, "outputSchema"))
             self.note(COMPATIBLE, path, "New tool added")
             if any(option <= old_scopes for option in options):
                 self.note(REVIEW, pointer(path, "grantOptions"),
@@ -292,7 +412,9 @@ def strict_object(pairs):
 def read_contract(path):
     if path.stat().st_size > 2 * 1024 * 1024:
         raise ValueError("MCP release contract exceeds diagnostic size limit.")
-    return json.loads(path.read_text(), object_pairs_hook=strict_object,
+    # Keep integer fields as integers, but never round JSON fractional or
+    # exponent spellings through float before compatibility comparison.
+    return json.loads(path.read_text(), object_pairs_hook=strict_object, parse_float=parse_decimal,
                       parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Invalid JSON number.")))
 
 

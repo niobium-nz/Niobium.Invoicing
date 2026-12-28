@@ -135,6 +135,39 @@ carrying both `invoicing.mcp.read` and `invoicing.mcp.draft`. No current grant p
 cancellation or payment. Q29 requires a separate permission decision for each.
 [Business decisions](decisions-and-risks.md#q29-delivery-follow-through-and-accepted-business-recommendations)
 
+## Finding an expected invoice or billee
+
+An empty list, an unavailable invoice, or a sign-in prompt is not proof that
+an invoice or customer record was deleted. Use the existing read-only tools
+to investigate before creating another record.
+
+1. Check that the connection is for the intended TEST or PROD service and
+   that the account and management group selected in the normal sign-in
+   flow are the intended ones. The same email address or display name can
+   identify different application-bound accounts. The proposed stable MCP
+   account-identification tool ([#183](https://github.com/niobium-nz/Niobium.Invoicing/issues/183))
+   is not a currently established tool or evidence that two connections own
+   the same data.
+2. Clear unintended list filters. Disabled billees are hidden by default;
+   a list can return zero matches on a page while still returning a cursor.
+   Continue with the original signed-in biller, filters and page size until
+   the cursor is absent. A completed empty search means no matches for that
+   authorized search, not a statement about another account's data.
+3. If you have an existing known record identifier, use its corresponding
+   read tool with the intended account. An unavailable or denied record is
+   not evidence of deletion. Do not create, issue, send or change a record
+   solely to check whether sign-in worked.
+4. If the client actually requests sign-in again, use its supported reconnect
+   flow on the same intended connection. A wrong account, unavailable
+   record or missing business permission is not resolved by repeatedly
+   requesting consent, expanding scopes, or creating a new connector.
+   See [connection and recovery guidance](authentication-rollout.md).
+
+Record the observed behavior and environment for support without including
+email codes, access tokens, private account or record data. In particular,
+do not treat a healthy deployment or a successful sign-in as proof of
+a successful owned-data read.
+
 ## Discovery and verification
 
 With OAuth enabled, an unauthenticated request to `/mcp` returns a Bearer
@@ -147,7 +180,6 @@ an alternate issuer.
 Local HTTP tests check both modes, including rejection of a synthetic
 token matching the retired interactive biller authentication configuration. Azure TEST verifies the registered client, sign-in, separate scope
 grants, replay and ownership when [interactive OAuth](environment-configuration.md#invoicing-owned-mcp-oauth-in-test)
-is enabled. Verify the real ChatGPT connection separately and record the
-result in [issue #96](https://github.com/niobium-nz/Niobium.Invoicing/issues/96).
+is enabled. Verify the real ChatGPT connection separately. The [completed deployment-continuity issue #96](https://github.com/niobium-nz/Niobium.Invoicing/issues/96) is historical; record current private connection and reauthorization evidence in [#130](https://github.com/niobium-nz/Niobium.Invoicing/issues/130), published same-listing update evidence in [#135](https://github.com/niobium-nz/Niobium.Invoicing/issues/135), and stable account-identification acceptance in [#183](https://github.com/niobium-nz/Niobium.Invoicing/issues/183).
 Automated production verification remains limited to the [five read-only checks](integration-tests.md#read-only-production-suite).
 For the private production plugin, verify an authorized invoice status read separately.
