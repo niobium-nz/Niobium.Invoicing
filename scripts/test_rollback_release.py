@@ -171,6 +171,35 @@ class RollbackContractTests(unittest.TestCase):
             self.assertTrue(evidence["verifiedHealth"])
             self.assertEqual("required",evidence["acceptance"])
 
+    def test_same_running_package_rechecks_without_deploying(self):
+        with TemporaryDirectory() as root:
+            current,_,p,_,settings,report=fixture(root,"rollback")
+            selected=json.loads(settings["ROLLBACK_SELECTION"])
+            selected["target"]=selected["current"].copy()
+            settings=settings | {"ROLLBACK_SELECTION":json.dumps(selected)}
+            private=Mock()
+            private.load_manifest.side_effect=[current,current]
+            with patch.object(module.custody,"AzureCustody",return_value=private), \
+                 patch.object(module,"compatible_configuration",return_value={"same":"value"}) as configuration, \
+                 patch.object(module,"deploy_exact") as deploy,patch("builtins.print"):
+                self.assertEqual(0,module.main(settings,p,p,report,False))
+                deploy.assert_not_called()
+                private.restore_bytes.assert_called_once()
+                self.assertEqual(current,private.restore_bytes.call_args.args[0])
+                self.assertEqual(3,configuration.call_count)
+                for observed in configuration.call_args_list:
+                    self.assertEqual((settings|{"CUSTOM_DOMAIN_NAME":module.delivery.HOSTS["test"]},current,current),observed.args)
+            evidence=json.loads(report.read_text())
+            self.assertEqual("already_running",evidence["status"])
+            self.assertEqual("complete",evidence["phase"])
+            self.assertTrue(evidence["packageBytesVerified"])
+            self.assertTrue(evidence["verifiedHealth"])
+            self.assertEqual(current.source,evidence["current"])
+            self.assertEqual(current.source,evidence["target"])
+            self.assertEqual(current.run,evidence["currentRun"])
+            self.assertEqual(current.run,evidence["targetRun"])
+            self.assertEqual("required",evidence["acceptance"])
+
     def test_changed_configuration_during_custody_download_never_deploys(self):
         with TemporaryDirectory() as root:
             current,target,p,q,settings,report=fixture(root,"rollback")

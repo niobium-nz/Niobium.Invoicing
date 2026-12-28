@@ -11,6 +11,7 @@ const step=name=>({name,status:"completed",conclusion:"success"});
 const job=(name,steps=[],conclusion="success")=>({name,status:"completed",conclusion,steps:steps.map(step)});
 function fixture(opts={}){
  const tier=opts.tier??"test",mode=opts.mode??"check";
+ const selectedRun=opts.selectedRun??targetId;
  const source=tier==="test"?head:merge;
  const run=(id)=>({id,run_attempt:2,path:".github/workflows/azure-deploy.yml",status:"completed",conclusion:"success",
    head_sha:head,head_repository:ownerRepo,event:tier==="test"?"push":"pull_request",head_branch:"feature/test",
@@ -33,7 +34,7 @@ function fixture(opts={}){
      getContent:async({ref,path})=>{comparisons.push({ref,path});return {data:{type:"file",sha:opts.badBlob===path&&ref===head?other:fixtureTree}};},
      getCommit:async({ref})=>({data:{commit:{tree:{sha:ref===head&&opts.badTree?other:fixtureTree}}}}),
      getCombinedStatusForRef:async()=>({data:{statuses:opts.noStatus?[]:[{
-       context:"Test deployment verified",state:"success",target_url:"https://github.com/"+full+"/actions/runs/"+targetId}]}}),
+       context:"Test deployment verified",state:"success",target_url:"https://github.com/"+full+"/actions/runs/"+selectedRun}]}}),
    },
    pulls:{
      get:async()=>({data:pr}),
@@ -50,7 +51,7 @@ function fixture(opts={}){
    },
  },paginate:async(fn,args)=>fn(args)};
  const context={repo:{owner:"niobium-nz",repo:"Niobium.Invoicing"},ref:"refs/heads/main",sha:main,eventName:"workflow_dispatch",
-   payload:{inputs:{environment:tier,action:mode,release_run:String(targetId)}}};
+   payload:{inputs:{environment:tier,action:mode,release_run:String(selectedRun)}}};
  const observe=async()=>({source,publisher:tier==="test"?baseline:merge,run:currentId,attempt:2,...opts.observed});
  return {github,context,observe,comparisons};
 }
@@ -69,6 +70,16 @@ test("selects exact reviewed prior TEST and current immutable run without an own
    assert.equal(f.comparisons.filter(x=>x.path===path&&x.ref===head).length,2);
    assert.equal(f.comparisons.filter(x=>x.path===path&&x.ref===baseline).length,2);
  }
+});
+test("selects the same reviewed current package as an idempotent rollback target",async()=>{
+ const result=await selectRollback(fixture({mode:"rollback",selectedRun:currentId}));
+ assert.equal(result.tier,"test");
+ assert.equal(result.action,"rollback");
+ assert.equal(result.current.run,currentId);
+ assert.equal(result.target.run,currentId);
+ assert.equal(result.target.artifact,currentArtifact);
+ for(const field of ["tier","source","publisher","run","attempt","artifact","digest"])
+   assert.equal(result.current[field],result.target[field]);
 });
 test("current failed acceptance remains identifiable but cannot be used as a rollback target",async()=>{
  const f=fixture({currentRun:{conclusion:"failure"}});

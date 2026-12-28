@@ -158,9 +158,11 @@ functions and disabling the active OAuth cleanup remain refusals. No setting is 
 merely to make the rollback check pass. The helper does not read connection strings
 or key values, print selected setting values or change settings. Broader compatibility needs independently reviewed
 consumer evidence, not runtime health alone or a manual bypass. No previously
-retained package is retroactively given descriptor evidence. Until two
-distinct accepted compatible schema-2 releases exist and actual controlled TEST
-restoration succeeds, general cross-version rollback remains unqualified.
+retained package is retroactively given descriptor evidence. The
+[accepted current-pair TEST drill](#accepted-compatible-test-recovery)
+establishes recovery for its exact two compatible schema-2 historical ABI1
+packages. It does not qualify incompatible contracts, a mixed writer transition,
+future ABI2 packages, or actual PROD restoration.
 The ordinary one-click operator path should still select the accepted release,
 not require a separate script, digest paste or client inventory. This change to
 the protected release compatibility contract follows its own exact reviewed
@@ -172,7 +174,13 @@ The explicitly selected rollback deploys only the exact retained package with az
 It neither provisions infrastructure nor rebuilds, publishes NuGet, rotates credentials, restores
 or reverses business data, changes environment settings, or revokes current users' sessions.
 It verifies the restored exact package marker and relevant current configuration. A retry when
-the same verified package is already running leaves it in place and performs post-checks.
+the same authenticated source/run/attempt/publisher and exact package bytes are
+already running leaves the package in place and performs post-checks. The
+[synthetic native source-selection test](../scripts/rollback-source.test.cjs) and
+[synthetic no-deploy helper test](../scripts/test_rollback_release.py) require that
+same-package selection, verified bytes, unchanged configuration and
+`already_running` outcome without invoking deployment. These are deterministic
+idempotence regressions, not a second live restore or a retry of a failed operation.
 
 In TEST, the dedicated static confidential synthetic continuity drill establishes a read-scope grant and exact
 owned test invoice status *before* restore, retains only that synthetic refresh credential
@@ -202,8 +210,9 @@ proved both retained packages and current configuration compatible. The separate
 authorized [TEST restoration drill 51936712998](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/51936712998#summary-160578081878)
 repeated that proof, then stopped with `phase=deployment`, `status=unverified`.
 Fresh public TEST readiness still identified the original accepted revision and
-run; neither a successful restore nor refresh continuity was established. No
-further restoration/return or settings change followed that failure.
+run; neither a successful restore nor refresh continuity was established. At
+that point no retry, return operation or settings change followed. The stopped
+operation and target were not reused for the later compatible pair.
 
 The original subprocess excluded the existing GitHub OIDC request context from
 its explicit environment boundary. The official
@@ -223,9 +232,58 @@ any AZD command. Fixed stage-level outcomes distinguish environment creation,
 resource-group binding, package deployment and post-deploy identity verification
 without raw CLI output or exception arguments. The credential-free contract
 workflow exercises the actual C# environment filter and Python exact-command
-boundary with fictional inputs. A passing source test does not authorize or
-constitute another actual TEST restoration: obtain separately scoped permission
-after the normal reviewed source gates and current exact readiness are proven.
+boundary with fictional inputs. A passing source test does not constitute an
+actual TEST restoration. Routine reviewed isolated TEST operations within the
+owner's documented standing authorization need no repeated approval; an actual
+restore still requires an intentionally selected current pair, the normal
+reviewed source gates and exact current readiness. A previously stopped or
+separately denied operation is not authorized by that standing scope or a
+passing check; assess a distinct new operation rather than retrying it.
+
+<a id="accepted-compatible-test-recovery"></a>
+
+### Accepted compatible TEST recovery and return-current (28 December 2026)
+
+A separately selected, newly compatible pair established actual recovery and
+return-current without repeating the historical stopped operation. Both original
+feature TEST releases were independently reviewed, passed candidate and
+pinned-main deployed suites (143/143 each), and were merged normally:
+
+| Original accepted TEST release | Immutable source | Publisher | Original run/attempt |
+| --- | --- | --- | --- |
+| Previous target [PR #190](https://github.com/niobium-nz/Niobium.Invoicing/pull/190) | `236555a0b2a21c242ed0e85352a66a41d5c0c1fd` | `eb3e025f71d4294b8ff21638da6bffb1e315df47` | [52220185014](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/52220185014), 1 |
+| Current before drill [PR #191](https://github.com/niobium-nz/Niobium.Invoicing/pull/191) | `6b38be14536eba435950e40a91b64889166da3f3` | `9ddad322b1d90d0335d5a256c2bc6f5cd1af72fa` | [52233264247](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/52233264247), 1 |
+
+The reviewed main for the three distinct operations was
+`d42054ed94f1d165b620158b2a09b621c4e55c76`. All three ran once through
+their documented native workflows, without repeating either historical run.
+
+| Actual native operation | Result |
+| --- | --- |
+| [TEST check-only 52243938351](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/52243938351) | Exact selected pair, `compatible_verified_check`, bytes verified, phase complete. All restoration and PROD steps skipped. Independent public health confirmed the original current package unchanged. |
+| [Controlled TEST restore and continuity 52246491244](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/52246491244) | Original pair reverified, actual dedicated hosted continuity test 1/1 passed, zero failed or skipped. The same pre-restore synthetic read-scope family renewed without sign-in, same owner/group and same invoice status, exact synthetic family cleanup and acknowledged invoice cleanup. Independent public health confirmed the previous target's exact original source/publisher/run/attempt. All PROD steps skipped. |
+| [Normal current-main TEST return 52247765537](https://github.com/niobium-nz/Niobium.Invoicing/actions/runs/52247765537) | Reviewed current-main source validated; full corresponding interactive deployed suite 143/143 passed, zero failed or skipped. Optional session invalidation and PROD steps skipped. Independent final public health verified ready on `d42054ed`, new run 52247765537 attempt 1, publisher `d42054ed`, wire2/private1/challenge1. |
+
+The accepted check and restore contract jobs passed 8 Node, 29 rollback
+Python, 9 custody Python and 25 fictional child-environment .NET tests on
+the reviewed main used for the actual drill. The bounded check, restore and
+return evidence artifacts were 18029172955, 18030906405, and 18032212298
+respectively; the returned package custody digest receipt was 18030637976.
+Use current native evidence and unexpired exact receipts for future selections,
+not these historical IDs as a standing operation authorization.
+
+The restore path used only the existing reviewed isolated TEST harness and
+omitted persistent notification-fixture setup. Its actual continuity and
+cleanup assertions passed; the synthetic registration may remain in TEST.
+The normal return-current path was the documented **Azure Deployment**
+current-main TEST redeploy with optional incompatible-session invalidation
+disabled, not reuse of the old feature artifact. It reapplied current reviewed
+TEST settings and used the ordinary full synthetic integration suite. No
+production restoration, real customer action, broad grant invalidation,
+data migration or public package publication occurred. The accepted result does
+not establish a genuine ChatGPT-signed refresh family's continuity, arbitrary
+future release or mixed-ABI compatibility, or any broader account/data
+recovery capability.
 
 The prepared restoration verifier's operational rollback remains restricted to
 historical ABI1 packages. Even equal ABI2 manifests are not operationally
