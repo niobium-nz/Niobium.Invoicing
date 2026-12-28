@@ -3,10 +3,12 @@ using 'main.bicep'
 // Missing or unregistered environments must not silently inherit any cloud Profile service.
 var targetEnvironment = readEnvironmentVariable('AZURE_ENV_NAME')
 var profileOrigins = loadJsonContent('../src/Niobium.Invoicing.Server/profile-environments.json')
+var verificationPresentation = loadJsonContent('verification-presentation.json')
 var usesNotificationDestinations = targetEnvironment == 'test' || targetEnvironment == 'prod'
 
 param environmentName = targetEnvironment
 param profileServiceHost = string(profileOrigins[targetEnvironment])
+param verificationPresentationHint = verificationPresentation[targetEnvironment]
 param notificationReceiptResourceGroup = usesNotificationDestinations ? 'rg-niobium-notify-${targetEnvironment}' : ''
 param enableNotificationSubmissionFailures = usesNotificationDestinations
 // A disabled authority can still have unexpired browser transactions from the previous release.

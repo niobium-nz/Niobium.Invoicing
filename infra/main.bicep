@@ -13,6 +13,10 @@ param appSettings array = []
 @description('Optional compatibility assertion for the environment-owned Profile origin. It cannot override the origin.')
 param profileServiceHost string = ''
 
+@allowed(['', 'operator-assisted', 'check-mailbox'])
+@description('Nonsecret display-only verification guidance from the reviewed deployment presentation descriptor.')
+param verificationPresentationHint string = ''
+
 @description('Automatically set by azd. True if the app already exists.')
 param appExists bool = false
 
@@ -256,7 +260,13 @@ var testProfileWorkloadSettings = environmentName == 'test' ? [
     value: sharedManagedIdentity.outputs.clientId
   }
 ] : []
-var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, invoiceMcpOAuthSettings, profileSettings, testProfileWorkloadSettings)
+var verificationPresentationSettings = [
+  {
+    name: 'InvoiceVerificationPresentation__Hint'
+    value: verificationPresentationHint
+  }
+]
+var deploymentSettings = concat(scopedItemPilotSettings, testRecipientLinkSettings, publicBillingEndpointSettings, invoiceMcpOAuthSettings, profileSettings, testProfileWorkloadSettings, verificationPresentationSettings)
 var normalizedDeploymentSettingNames = map(deploymentSettings, setting => replace(toLower(setting.name), '__', ':'))
 var reservedDeploymentSettingNames = flatten(map(normalizedDeploymentSettingNames, settingName => [
   settingName

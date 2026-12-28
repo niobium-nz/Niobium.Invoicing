@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Azure.Functions.Worker;
+using Microsoft.Extensions.Configuration;
 using Niobium.Invoicing.Authentication;
 
 namespace Niobium.Invoicing.Server;
@@ -21,7 +22,8 @@ public interface IInvoiceMcpLogin
 /// <summary>Handles the browser side of a registered MCP client's authorization-code request.</summary>
 public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? codes = null, OAuthTransactionDomain? transactions = null,
     IInvoiceMcpLogin? login = null, InvoiceMcpOAuthTokenService? tokens = null,
-    InvoiceIdentityResolver? identities = null, IBillerRegistration? registration = null)
+    InvoiceIdentityResolver? identities = null, IBillerRegistration? registration = null,
+    IConfiguration? presentationConfiguration = null)
 {
     internal const string AuthorizeRoute = "oauth/authorize";
     private const string SignInRoute = "oauth/login";
@@ -209,9 +211,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
         string transaction, string csrf, Guid application, string email, bool failed)
     {
         string style = PageStyle(response, new Uri(authorization.RedirectUri).GetLeftPart(UriPartial.Authority));
-        string instruction = tokens!.Issuer.TrimEnd('/') == "https://test.api.invoicing.niobium.co.nz"
-            ? "No email is sent in TEST. Ask the TEST operator for your code."
-            : "Check your email for an eight-digit code. It expires in ten minutes.";
+        string instruction = InvoiceVerificationPresentation.Read(presentationConfiguration);
         string message = failed ? """<p role="alert">That code was invalid or expired. Try again or restart sign-in.</p>""" : String.Empty;
         return new ContentResult
         {

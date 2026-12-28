@@ -47,6 +47,23 @@ settings. The workflow [removes known stale bindings and checks the result](deli
 Changing an application GUID selects a different login and Profile partition.
 It does not move historical data or update existing grants.
 
+### Verification presentation
+
+The checked-in [nonsecret presentation descriptor](../infra/verification-presentation.json)
+is the explicit current owning-service display configuration for each named
+deployment: `operator-assisted` for TEST, `check-mailbox` for PROD. The existing
+application template passes it as `InvoiceVerificationPresentation__Hint` through
+generic app settings. This is not a GitHub secret, fixture, authorization option
+or delivery-mode setting. Existing normalized reserved-setting filtering prevents
+caller aliases from changing the selected value. The reusable Function App
+module, protected publisher/workflow and staging manifest are unchanged.
+Reconcile this descriptor with the independently reviewed Identity deployment
+before changing a value. Local or earlier deployments with no value show neutral
+instructions, never infer authority or mode from a hostname. See the
+[display rule](authentication-and-mcp-oauth.md#rule-verification-presentation).
+Actual candidate/trusted deployment and provisioning scope must be verified
+before promotion; source projection alone is not deployed evidence.
+
 ### Synthetic Login reader
 
 The [reviewed workflow](delivery-and-operations.md#deployment-authority)

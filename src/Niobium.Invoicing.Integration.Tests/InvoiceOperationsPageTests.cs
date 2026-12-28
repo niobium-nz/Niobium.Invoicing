@@ -245,6 +245,34 @@ public sealed class InvoiceOperationsPageTests
     }
 
     [TestMethod]
+    public void Operations_html_projects_only_known_presentation_copy_without_changing_existing_public_config()
+    {
+        Mock<IHttpClientFactory> transport = new(MockBehavior.Strict);
+        DefaultHttpContext context = new();
+        (string? Hint, string Expected)[] cases =
+        [
+            ("operator-assisted", "No email is sent in TEST. Contact your verification operator for assistance."),
+            ("check-mailbox", "Check your email for an eight-digit code. It expires in ten minutes."),
+            ("<unexpected-display-value>", "Follow the verification instructions provided by your sign-in service."),
+            (null, "Follow the verification instructions provided by your sign-in service."),
+        ];
+        foreach ((string? hint, string expected) in cases)
+        {
+            IConfigurationRoot configuration = Configuration();
+            configuration["InvoiceVerificationPresentation:Hint"] = hint;
+            InvoiceOperationsPage page = Page(transport.Object, configuration);
+            ContentResult html = (ContentResult)page.InvoiceOperationsPageHtml(context.Request);
+            StringAssert.Contains(html.Content, $"data-verification-instruction=\"{expected}\"");
+            Assert.IsFalse(html.Content!.Contains("<unexpected-display-value>", StringComparison.Ordinal));
+            JsonElement response = JsonSerializer.SerializeToElement(((JsonResult)page
+                .InvoiceOperationsPageConfiguration(context.Request)).Value);
+            Assert.HasCount(2, response.EnumerateObject().ToArray());
+            Assert.IsTrue(response.GetProperty("isTest").GetBoolean());
+            Assert.AreEqual(JsonValueKind.Null, response.GetProperty("application").ValueKind);
+        }
+    }
+
+    [TestMethod]
     public void Operations_page_packages_static_assets_and_only_exposes_public_config_for_exact_tier_and_registration()
     {
         Mock<IHttpClientFactory> transport = new(MockBehavior.Strict);
