@@ -122,12 +122,15 @@ class DocumentationTests(unittest.TestCase):
             "Change InvoiceMcpTools.Issue.cs": {"mcp", "issue", "placement"},
             "The queue backlog triggered an alert": {"incidents"},
             "Amend docs/routes.json": {"documentation"},
+            "Display verification instructions from explicit verification presentation": {"verification-presentation"},
         }
         for task, expected in cases.items():
             with self.subTest(task=task):
                 self.assertLessEqual(expected, self.matching(task))
 
     def test_related_paths_and_negative_controls(self):
+        self.assertIn("verification-presentation", self.matching("", "src/Niobium.Invoicing.Server/InvoiceVerificationPresentation.cs"))
+        self.assertIn("verification-presentation", self.matching("", "src/Niobium.Invoicing.Server/OperationsPage/index.html"))
         self.assertIn("owned", self.matching("", "src/Niobium.Invoicing.Core/Flows/InvoiceBrowseFlow.cs"))
         self.assertLessEqual({"links", "replay", "delivery", "notification", "domains"},
                              self.matching("", "src/Niobium.Invoicing.Core/Flows/EmailFlow.cs"))

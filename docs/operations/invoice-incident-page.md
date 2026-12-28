@@ -17,7 +17,7 @@ The authorized application administrator must provision `INVOICING.OPERATIONS.RE
 
 ## Single operation
 
-1. If the tier has one registered application it is preselected. If there are multiple, enter the known public application/management-group ID; the anonymous page never enumerates the full registry. Sign in using the existing verified-email code. In TEST, Identity uses its established TEST verification mechanism rather than sending real email.
+1. If the tier has one registered application it is preselected. If there are multiple, enter the known public application/management-group ID; the anonymous page never enumerates the full registry. Sign in using the existing verified-email code. In TEST, Identity uses its established TEST verification mechanism rather than sending real email. The current browser displays the fixed instructions selected by the explicit [verification-presentation rule](../authentication-and-mcp-oauth.md#rule-verification-presentation), not an issuer or site label.
 2. Enter one exact reference: `<numeric invoice ID>@<biller GUID>` or `<issue operation GUID>@<biller GUID>`. The group comes only from the signed access token, never from incident input.
 3. Inspect. The actual selected-tier server returns six fixed enum classifications, not business data or a resubmission token. Sign out when done.
 

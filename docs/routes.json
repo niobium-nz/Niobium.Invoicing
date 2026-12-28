@@ -61,6 +61,33 @@
     "tests": ["src/Niobium.Invoicing.Integration.Tests/OAuthRefreshStorageTests.cs", "src/Niobium.Invoicing.Integration.Tests/InvoiceMcpOAuthCompositionTests.cs"]
   },
   {
+    "id": "verification-presentation",
+    "title": "Display verification instructions",
+    "guide": "authentication-and-mcp-oauth.md",
+    "terms": [
+      "verification presentation",
+      "verification guidance",
+      "display verification instructions",
+      "operator assisted",
+      "check mailbox"
+    ],
+    "paths": [
+      "*InvoiceVerificationPresentation*",
+      "*InvoiceMcpOAuthBrowser.cs",
+      "*InvoiceOperationsPage.cs",
+      "*/OperationsPage/page.js",
+      "*/OperationsPage/index.html",
+      "infra/verification-presentation.json",
+      "scripts/*verification*presentation*"
+    ],
+    "tests": [
+      "src/Niobium.Invoicing.Integration.Tests/InvoiceVerificationPresentationTests.cs",
+      "src/Niobium.Invoicing.Integration.Tests/InvoiceOperationsPageTests.cs",
+      "scripts/test_verification_presentation.py",
+      "scripts/verification-presentation.test.cjs"
+    ]
+  },
+  {
     "id": "signed-client",
     "title": "Test the signed ChatGPT client",
     "guide": "signed-chatgpt-client-test.md",

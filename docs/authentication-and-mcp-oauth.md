@@ -16,6 +16,31 @@ before relying on a live connection.
 
 Niobium.Identity owns the shared authentication, assertion and Profile contracts. This guide covers Invoicing-specific OAuth, scopes, business identities and operations. [Identity authentication guide](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/authentication/README.md)
 
+<a id="rule-verification-presentation"></a>
+
+<!-- rule:verification-presentation -->
+Use the owning Identity service's reviewed configured verification-presentation hint only to choose fixed display instructions. Project the explicit nonsecret deployment descriptor to both existing browser surfaces, not an issuer or runtime site-name inference. Missing, unknown or malformed hints produce neutral instructions. Preserve the existing authority, challenge, destinations, submitted data, verification and delivery behavior; presentation never grants access or reveals verification material.
+<!-- /rule -->
+
+The [Identity owning contract](https://github.com/niobium-nz/Niobium.Identity/blob/f0289fcd1deb933a7b21a75a75c41e06eca0cefd/docs/email-registration.md#configured-delivery-and-consumer-presentation)
+defines the display-only `operator-assisted` and `check-mailbox` hints. Invoicing's
+[explicit deployment descriptor](../infra/verification-presentation.json) records
+the current matching TEST and PROD choices and projects one nonsecret setting.
+The MCP verification form and the existing Operations HTML use one fixed
+copy selector. The Operations configuration response and its preceding
+`isTest` field remain unchanged for cached assets; current JavaScript reads
+only the encoded fixed `data-verification-instruction` display attribute
+on the existing message element. No public JSON or request contract changes.
+An absent or unrecognized hint produces neutral guidance, not a delivery
+change. The historical TEST wording remains compatible with the independently
+pinned deployed browser suite. No public Identity endpoint, shared challenge
+schema or authority contract is added. This implements only the presentation
+portion of #170; the other authority/composition work and actual exact reviewed
+deployment acceptance remain separate.
+
+See [environment configuration](environment-configuration.md#verification-presentation)
+and the [display tests](../src/Niobium.Invoicing.Integration.Tests/InvoiceVerificationPresentationTests.cs).
+
 ## Fixed design decisions
 
 Invoicing is the OAuth authorization server for its MCP resource. Identity is the headless central authentication/profile service, not an Entra account-mapping layer for interactive billers. Invoicing owns any interactive login surface and uses Identity APIs to authenticate and complete challenges. It statically registers MCP clients, validates exact callbacks, supports Authorization Code with S256 PKCE, and issues its own resource-restricted access tokens. It also owns its RFC 8693 service exchange endpoint.

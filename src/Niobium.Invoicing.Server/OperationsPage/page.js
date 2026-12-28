@@ -2,7 +2,16 @@
 (() => {
   const by = id => document.getElementById(id);
   const message = by("message");
-  let accessToken = null, challengeId = null, isTest = false, busy = false;
+  const neutralVerificationInstruction = "Follow the verification instructions provided by your sign-in service.";
+  const verificationInstructions = new Set([
+    "No email is sent in TEST. Contact your verification operator for assistance.",
+    "Check your email for an eight-digit code. It expires in ten minutes.",
+    neutralVerificationInstruction
+  ]);
+  const projectedVerificationInstruction = message.getAttribute("data-verification-instruction");
+  const verificationInstruction = verificationInstructions.has(projectedVerificationInstruction)
+    ? projectedVerificationInstruction : neutralVerificationInstruction;
+  let accessToken = null, challengeId = null, busy = false;
   let signInApplication = null, signInEmail = null;
   const status = text => { message.textContent = text; };
   const clearResult = () => { by("report").replaceChildren(); by("result").hidden = true; };
@@ -46,7 +55,7 @@
     challengeId = (await res.json()).challengeId;
     if (!challengeId) throw Error();
     by("application").disabled = true; by("challenge").hidden = true; by("verification").hidden = false;
-    status(isTest ? "TEST does not send an email. Use the configured TEST verification mechanism." : "Check your email for the verification code.");
+    status(verificationInstruction);
     by("code").focus();
   }));
   by("verification").addEventListener("submit", run(async () => {
@@ -102,7 +111,7 @@
         by("group").hidden = true; by("application").value = config.application;
         by("application").required = false;
       }
-      isTest = config.isTest === true; reset("Sign in to continue.");
+      reset("Sign in to continue.");
     } catch { status("Operations sign-in is not configured for this environment."); }
   })();
 })();

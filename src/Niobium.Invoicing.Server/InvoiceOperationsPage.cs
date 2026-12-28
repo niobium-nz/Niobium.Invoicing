@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Claims;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http;
@@ -93,7 +94,12 @@ public sealed class InvoiceOperationsPage(
 
     [Function(nameof(InvoiceOperationsPageHtml))]
     public IActionResult InvoiceOperationsPageHtml([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "operations")] HttpRequest request)
-        => Asset(request, "html", "text/html; charset=utf-8");
+    {
+        ContentResult page = Asset(request, "html", "text/html; charset=utf-8");
+        string instruction = HtmlEncoder.Default.Encode(InvoiceVerificationPresentation.Read(configuration));
+        page.Content = page.Content!.Replace("data-verification-instruction=\"\"", $"data-verification-instruction=\"{instruction}\"", StringComparison.Ordinal);
+        return page;
+    }
 
     [Function(nameof(InvoiceOperationsPageScript))]
     public IActionResult InvoiceOperationsPageScript([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "operations/page.js")] HttpRequest request)
@@ -103,7 +109,7 @@ public sealed class InvoiceOperationsPage(
     public IActionResult InvoiceOperationsPageStyle([HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "operations/page.css")] HttpRequest request)
         => Asset(request, "css", "text/css; charset=utf-8");
 
-    private static IActionResult Asset(HttpRequest request, string suffix, string contentType)
+    private static ContentResult Asset(HttpRequest request, string suffix, string contentType)
     {
         Protect(request.HttpContext.Response);
         using Stream asset = typeof(InvoiceOperationsPage).Assembly.GetManifestResourceStream($"Niobium.Invoicing.OperationsPage.{suffix}")
