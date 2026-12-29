@@ -450,18 +450,21 @@ setup, implement refresh tokens or replace biller and management group checks.
 
 ### Future work to reduce manual ChatGPT configuration
 
-These items are unprioritized. Keep the current confidential client and
-authorization-code flow until replacements pass a live ChatGPT check.
+Keep the current confidential client and authorization-code flow unchanged.
+Separate TEST qualification does not authorize replacing an existing client.
 
 1. **Prefer automatic OAuth discovery.** Use the existing protected-resource
    and authorization-server metadata to populate endpoint URLs and scopes.
    Check which fields ChatGPT still needs manually and verify the selected
    issuer, exact resource, redirect URI and S256 support.
-2. **Evaluate Client ID Metadata Documents (CIMD) and `private_key_jwt`.**
-   Assess whether ChatGPT can supply trusted registration metadata and
-   authenticate with a signed assertion to remove shared-secret copying
-   and rotation. Plan URL trust checks, redirect validation, key rollover,
-   assertion audience and replay checks before enabling either mechanism.
+2. **Separate TEST Client ID Metadata Document (CIMD) registration.** The
+   [isolated read-only signed pilot](signed-chatgpt-client-test.md#accepted-test-pilot-evidence-29-december-2026)
+   has actual private setup, an owned synthetic read and subsequent
+   same-connection continuity beyond the maximum access-token lifetime,
+   without manually copying a client secret or repeating sign-in. Its
+   recorded evidence and operator limits are in
+   that guide. Existing static and published registrations are unchanged;
+   in-place conversion and external-client acceptance are separate.
 
 ## Required security tests
 
