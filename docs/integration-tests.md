@@ -39,6 +39,25 @@ Unknown-outcome storage failures and definite rejection injection are covered by
 the unit suite. The partial integration test explicitly creates an acknowledged
 partial checkpoint; it does not simulate a network timeout or prove safe takeover.
 
+## Legacy storage package compatibility
+
+`LegacyStoragePackageCompatibilityTests` exercises the actual signed storage
+package with a private in-memory SDK HTTP handler, not an emulator or Azure
+account. It verifies the default options and actual `AddDatabase` factory
+registration without invoking an authenticator or creating a real client. It
+also checks the exact fictional found value/ETag, the prior nullable 404
+behavior, the status and native inner failure of forbidden/unavailable reads,
+and positive/failed conditional updates with the original `If-Match`.
+One submitted private response does not prove whether a real uncertain write
+committed or authorize a retry. Retries are disabled **only in this fictional
+handler** for deterministic assertions; real configured policy is untouched.
+The same source passed 11/11 against each signed Database.StorageTable version
+in the isolated harness with current Core-selected shared dependency versions.
+The separately restored full runtime graph is not an actual application build.
+This is a partial #158 compatibility baseline, not semantic-mode activation,
+actual runtime or whole-host failure-classification acceptance. Preserve the
+ordinary native integration and independently pinned-main TEST suites.
+
 ## Application exchange compatibility preparation (#109)
 
 **Historical prerequisite.** Use [shared application exchange](#shared-application-exchange-109)

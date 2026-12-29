@@ -232,8 +232,8 @@
     "title": "Upgrade dependencies or the SDK",
     "guide": "niobium-integration.md",
     "terms": ["package upgrade", "upgrade dependencies", "nuget", "framework", "dependency upgrade", "package reference", "SDK version"],
-    "paths": ["*.csproj", "*.slnx", "global.json", ".github/workflows/package-publish.yml", "*package-policy*", "*published-contracts*", "*/AssemblyInfo.cs", "*ProfileConsumerCompatibilityTests.cs"],
-    "tests": ["scripts/test_verify_published_contracts.py", "src/Niobium.Invoicing.Core.Tests/Flows/ProfileConsumerCompatibilityTests.cs"]
+    "paths": ["*.csproj", "*.slnx", "global.json", ".github/workflows/package-publish.yml", "*package-policy*", "*published-contracts*", "*/AssemblyInfo.cs", "*ProfileConsumerCompatibilityTests.cs", "*LegacyStoragePackageCompatibilityTests.cs"],
+    "tests": ["scripts/test_verify_published_contracts.py", "src/Niobium.Invoicing.Core.Tests/Flows/ProfileConsumerCompatibilityTests.cs", "src/Niobium.Invoicing.Integration.Tests/LegacyStoragePackageCompatibilityTests.cs"]
   },
   {
     "id": "fixtures",

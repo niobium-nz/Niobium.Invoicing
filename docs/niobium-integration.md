@@ -13,11 +13,51 @@ The installed NuGet metadata identifies [5.0.160](https://github.com/niobium-nz/
 [5.0.164](https://github.com/niobium-nz/Niobium/tree/8f4a8d7c1a6fdd1eb5e066e6c91f166209e45087),
 [5.0.169](https://github.com/niobium-nz/Niobium/tree/665f6939d733d34b7f75e57cd858a73d11df641f),
 [5.0.178](https://github.com/niobium-nz/Niobium/tree/152ec113e6c434f7e16af75e2411b016dd0d979f),
+[5.0.182](https://github.com/niobium-nz/Niobium/tree/398a6c511eaf6dfcf256d30ff4d2c5cb75c51fb5),
 [5.0.186](https://github.com/niobium-nz/Niobium/tree/37df11aa1eead000d4785fcd75a90dbe0960275d)
 and [Notification.Contracts 2.0.26](https://github.com/niobium-nz/Niobium.Notification/tree/f7376907c25a614e05fddcb8f79beccb58af964a).
 Use [application exchange](identity-business-binding.md#application-exchange),
 [receipt handling](invoice-lifecycle.md#provider-delivery-receipts) and
 [item grants](invoice-item-isolation.md#compatible-key-and-access) for current behavior.
+
+## Storage package compatibility baseline (#158)
+
+The signed [shared StorageTable release 5.0.182](https://github.com/niobium-nz/Niobium/pull/62)
+([shared acceptance](https://github.com/niobium-nz/Niobium/issues/61#issuecomment-8153261696))
+updates the point-read semantics for callers that explicitly opt in. This consumer
+baseline selects Database.StorageTable 5.0.182 in Core and Platform.StorageTable
+5.0.182 in Server, including its required Platform.Identity 5.0.178 floor.
+Platform.StorageTable and Platform.Identity authored code is unchanged from the
+previous selected source; their corresponding source-module differences are
+README only. The Database.StorageTable change is confined to the explicit
+`ReportSemanticFailures` point-read branch and its failure classification.
+The default option, existing retry path and legacy mutation behavior remain.
+
+The exact current and candidate project references were restored separately with
+NuGet.org repository-signature trust required. Contracts resolves 40 packages
+unchanged; Core 52 and Operations 53 each change only Database.StorageTable;
+Server 87 changes exactly these three package versions, with its existing
+runtime-pack selection preserved. The identical new [legacy compatibility
+fixture](integration-tests.md#legacy-storage-package-compatibility) passed
+11/11 local cases with both the previous and selected signed packages. It tests
+ordinary nullable 404 including the previous missing-infrastructure result,
+actual value/ETag, non-missing read errors and conditional update outcomes.
+The fixture deliberately preserves the prior legacy behavior, including its
+limitations; it does not treat a lost/uncertain write as confirmed, or qualify
+new semantic callers. Its private registration/options check does not establish
+which options are effective on a deployed host.
+
+This package-and-fixture source baseline changes no semantic-mode setting,
+application domain exception mapping, application/role/credential binding,
+shared adapter registration or writer. No actual provider is exercised. Its
+compatibility claim is limited to the existing legacy/default-off behavior;
+confirm the intended existing setting is still false before qualification and
+do not deploy this as a legacy-only baseline if the effective mode is true or
+uncertain. The real whole-host #158 acceptance still needs coordinated typed
+consumer migration, reviewed effective mode and package/configuration/readback/
+rollback compatibility plus ordinary exact TEST and release qualification. Do
+not enable semantic mode or infer actual host acceptance from this local proof. See the current [provider failure boundary](architecture.md)
+and [deployed suites](integration-tests.md#deployed-test-environment-suite).
 
 ## Choosing a Profile client
 

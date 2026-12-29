@@ -72,7 +72,7 @@ For source pins see [Niobium integration](../niobium-integration.md).
 | Niobium.Abstractions | Contracts 5.0.178 | 5.0.178 |
 | Niobium.Channel | Transitive | 5.0.160 |
 | Niobium.Channel.Identity | Server 5.0.164 | 5.0.164 |
-| Niobium.Database.StorageTable | Core 5.0.164 | 5.0.164 |
+| Niobium.Database.StorageTable | Core 5.0.182 | 5.0.182 |
 | Niobium.Finance | Contracts 5.0.160 | 5.0.160 |
 | Niobium.Helper | Contracts 5.0.178 | 5.0.178 |
 | Niobium.Identity | Core 5.0.178 | 5.0.178 |
@@ -81,8 +81,8 @@ For source pins see [Niobium integration](../niobium-integration.md).
 | Niobium.Notification.Contracts | Core 2.0.26 | 2.0.26 |
 | Niobium.Platform | Transitive | 5.0.178 |
 | Niobium.Platform.Functions | Server 5.0.169 | 5.0.169 |
-| Niobium.Platform.Identity | Server 5.0.169 | 5.0.169 |
+| Niobium.Platform.Identity | Server 5.0.178 | 5.0.178 |
 | Niobium.Platform.Profile | Server 5.0.186 | 5.0.186 |
 | Niobium.Platform.ServiceBus | Server 5.0.169 | 5.0.169 |
-| Niobium.Platform.StorageTable | Server 5.0.169 | 5.0.169 |
+| Niobium.Platform.StorageTable | Server 5.0.182 | 5.0.182 |
 | Niobium.Profile | Contracts 5.0.186, Core 5.0.186 | 5.0.186 |
