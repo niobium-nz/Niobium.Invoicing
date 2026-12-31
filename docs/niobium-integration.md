@@ -14,7 +14,9 @@ The installed NuGet metadata identifies [5.0.160](https://github.com/niobium-nz/
 [5.0.169](https://github.com/niobium-nz/Niobium/tree/665f6939d733d34b7f75e57cd858a73d11df641f),
 [5.0.178](https://github.com/niobium-nz/Niobium/tree/152ec113e6c434f7e16af75e2411b016dd0d979f),
 [5.0.182](https://github.com/niobium-nz/Niobium/tree/398a6c511eaf6dfcf256d30ff4d2c5cb75c51fb5),
-[5.0.186](https://github.com/niobium-nz/Niobium/tree/37df11aa1eead000d4785fcd75a90dbe0960275d)
+[5.0.186](https://github.com/niobium-nz/Niobium/tree/37df11aa1eead000d4785fcd75a90dbe0960275d),
+[5.0.188](https://github.com/niobium-nz/Niobium/tree/d78aac0ad3229d58afe621d2ca1a51a340cd3ed6),
+[5.0.199](https://github.com/niobium-nz/Niobium/tree/51614dc9a50112929514847008074d13414b3716)
 and [Notification.Contracts 2.0.26](https://github.com/niobium-nz/Niobium.Notification/tree/f7376907c25a614e05fddcb8f79beccb58af964a).
 Use [application exchange](identity-business-binding.md#application-exchange),
 [receipt handling](invoice-lifecycle.md#provider-delivery-receipts) and
@@ -58,6 +60,41 @@ consumer migration, reviewed effective mode and package/configuration/readback/
 rollback compatibility plus ordinary exact TEST and release qualification. Do
 not enable semantic mode or infer actual host acceptance from this local proof. See the current [provider failure boundary](architecture.md)
 and [deployed suites](integration-tests.md#deployed-test-environment-suite).
+
+## Shared Identity client package preparation
+
+The [published shared 5.0.199 release](https://github.com/niobium-nz/Niobium/pull/69#issuecomment-8216159182)
+prepares the consumer dependency for [Identity #45](https://github.com/niobium-nz/Niobium.Identity/issues/45).
+Invoicing Server uses Channel.Identity 5.0.199, whose signed manifest
+requires Channel 5.0.178 and Identity 5.0.188. Align Core's direct Identity
+reference to the same actually resolved Server version. The .188 Identity
+source adds the typed app login request types; the shared Channel .178
+source change is documentation-only, and the legacy assertion transport
+refactors its single bearer-candidate parsing without changing its grammar.
+The existing Platform.Identity .178 and Profile/StorageTable dependencies
+remain selected. Package graph compatibility is verified separately, not
+assumed from the version numbers.
+
+This dependency preparation does not itself select the held typed app login
+route. The existing [MCP login adapter](../src/Niobium.Invoicing.Server/InvoiceMcpIdentityLogin.cs),
+Operations sign-in, application exchange, legacy email challenge and
+business registration still use their current contracts. The coordinated
+server/consumer switch and fresh TEST acceptance are separate.
+
+On 31 December 2026 the unchanged baseline and this candidate both restored
+and built the whole local Release solution with the official .NET SDK
+10.0.405, producing the same two existing test-analyzer warnings and no
+errors. The restored Server graph changes only Channel, Channel.Identity
+and Identity package resolutions. All three exact newly resolved artifacts
+passed `dotnet nuget verify --all`; the isolated simulated package-provenance
+and wire-descriptor tests passed 12/12 and 9/9. The table in the compiled
+interface inventory is derived from the actual restored assets. The local full
+compiled contract export requires Microsoft's test runner IPC. It stopped
+at a NamedPipeServerStream socket creation permission error before executing
+the export. The normal hosted tests must execute and compare the complete
+compiled interface/authorization grant inventory, not infer unchanged
+contracts from package pins or this package table alone. The reviewed
+deployed TEST candidate and independent pinned-main suites remain required.
 
 ## Choosing a Profile client
 

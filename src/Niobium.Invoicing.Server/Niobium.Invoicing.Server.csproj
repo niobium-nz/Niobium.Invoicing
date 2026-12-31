@@ -50,7 +50,7 @@
     <PackageReference Include="Microsoft.Azure.Functions.Worker.Sdk" Version="2.1.0" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
     <PackageReference Include="Niobium.Platform.Functions" Version="5.0.169" />
-    <PackageReference Include="Niobium.Channel.Identity" Version="5.0.164" />
+    <PackageReference Include="Niobium.Channel.Identity" Version="5.0.199" />
     <PackageReference Include="Niobium.Platform.Identity" Version="5.0.178" />
     <PackageReference Include="Niobium.Platform.StorageTable" Version="5.0.182" />
     <PackageReference Include="Niobium.Platform.ServiceBus" Version="5.0.169" />
