@@ -161,6 +161,12 @@ class RegistrationReadinessTests(unittest.TestCase):
                 output = stack.enter_context(redirect_stdout(StringIO()))
                 self.assertEqual(0 if store_ok else 1, audit.main(flags(stage, exchange=stage=="test", additional=True)))
                 self.assertNotIn(APP, output.getvalue())
+                identity_calls = [call for call in mocks["key_vault_references"].call_args_list
+                                  if call.args[0] == "identity"]
+                self.assertEqual(1, len(identity_calls))
+                self.assertEqual((stage, {"IDENTITYSERVICEOPTIONS__IDTOKENPRIVATEKEY",
+                                          "IDENTITYSERVICEOPTIONS__IDTOKENPRIVATEKEYPASSCODE"}, SUBSCRIPTION),
+                                 identity_calls[0].args[1:])
                 if stage=="test":
                     mocks["sender_access"].assert_not_called()
                     mocks["template"].assert_not_called()
@@ -253,7 +259,7 @@ class RegistrationReadinessTests(unittest.TestCase):
             with self.assertRaisesRegex(audit.Unverified,"selected"):
                 audit.provider_profile(stage, PRINCIPAL, provider, {"AZURE_CLIENT_ID":OTHER})
 
-    def test_issuer_and_public_key_reference_are_distinct_from_private_key_proof(self):
+    def test_issuer_and_matching_direct_public_key_are_distinct_from_private_key_proof(self):
         name="IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY"
         key="-----BEGIN PUBLIC KEY-----\nAQ==\n-----END PUBLIC KEY-----"
         config={"IDENTITY_ASSERTION_ISSUER":"niobium.platform"}
@@ -262,9 +268,26 @@ class RegistrationReadinessTests(unittest.TestCase):
                       {name:key.replace("AQ==","Ag==")},{name:"invalid"}):
             with self.assertRaises(audit.Unverified):
                 audit.provider_assertion(config,state,{name:key})
-        with redirect_stdout(StringIO()) as output:
-            audit.provider_assertion(config,{name:"@Microsoft.KeyVault(reference)"},{name:key})
-        self.assertIn("UNVERIFIED by metadata",output.getvalue())
+        reference = {name:"@Microsoft.KeyVault(reference)"}
+        for provider, consumer in ((reference, {name:key}), ({name:key}, reference),
+                                   (reference, reference)):
+            with self.assertRaisesRegex(audit.Unverified, "configured inline"):
+                audit.provider_assertion(config, provider, consumer)
+
+    def test_identity_private_key_and_passcode_references_are_required_in_both_tiers(self):
+        required = {"IDENTITYSERVICEOPTIONS__IDTOKENPRIVATEKEY",
+                    "IDENTITYSERVICEOPTIONS__IDTOKENPRIVATEKEYPASSCODE"}
+        for stage in ("test", "prod"):
+            prefix = (f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-niobium-identity-{stage}/providers/"
+                      f"Microsoft.Web/sites/niobiumidentity-func-{stage}/config/configreferences/appsettings/")
+            rows = [dict(id=prefix+name, vault=f"niobiumidentity-kv-{stage}", status="Resolved")
+                    for name in sorted(required)]
+            with patch.object(audit, "azure", return_value=dict(rows=rows, next=None)):
+                audit.key_vault_references("identity", stage, required, SUBSCRIPTION)
+            for missing in rows:
+                with patch.object(audit, "azure", return_value=dict(rows=[row for row in rows if row != missing], next=None)):
+                    with self.assertRaisesRegex(audit.Unverified, "missing required Key Vault reference"):
+                        audit.key_vault_references("identity", stage, required, SUBSCRIPTION)
 
     def test_reference_checks_are_ARM_metadata_only_and_require_resolved_same_tier(self):
         sub=str(uuid4())

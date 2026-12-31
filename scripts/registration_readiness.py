@@ -411,8 +411,7 @@ def public_key(settings):
     if not isinstance(value, str):
         raise Unverified("Identity public key configuration invalid")
     if value.startswith("@Microsoft.KeyVault("):
-        # We check its resolved reference separately, never fetch key vault secrets.
-        return None
+        raise Unverified("Identity public key must be configured inline, not as a Key Vault reference")
     match = re.fullmatch(r"-----BEGIN PUBLIC KEY-----\s*([A-Za-z0-9+/=\r\n]+)\s*-----END PUBLIC KEY-----",
                          value.strip())
     if not match:
@@ -426,10 +425,7 @@ def provider_assertion(config, settings, inv_settings):
         raise Unverified("Identity's assertion issuer differs")
     expected = public_key(inv_settings)
     actual = public_key(settings)
-    if actual is None:
-        print("INFO provider key is a Key Vault reference; equality of the underlying key is UNVERIFIED by metadata")
-        return
-    if expected is None or actual != expected:
+    if actual != expected:
         raise Unverified("provider public key differs from deployed verifier")
 
 
@@ -503,7 +499,7 @@ def main(env):
         ready &= check("Identity Profile same-tier storage, resource and caller policy", lambda: provider_profile(
             stage, state["caller"], state["identity"], state["inv"]))
     if {"inv", "identity", "config"} <= state.keys():
-        ready &= check("deployed Identity assertion issuer and configured public key or reference", lambda: provider_assertion(
+        ready &= check("deployed Identity assertion issuer and matching direct public key", lambda: provider_assertion(
             state["config"], state["identity"], state["inv"]))
     required = set(REQUIRED_PROD_REFERENCES if stage == "prod" else ())
     oauth = state.get("inv", {}).get("INVOICEMCPOAUTHOPTIONS__ENABLED")
@@ -513,11 +509,10 @@ def main(env):
     elif oauth.lower() == "true":
         required.add(SIGNING_REFERENCE)
     ready &= check("Invoicing Key Vault reference status", lambda: key_vault_references("invoicing", stage, required, subscription))
-    identity_required = {"IDENTITYSERVICEOPTIONS__IDTOKENPRIVATEKEY"}
-    if stage == "prod":
-        identity_required.add("IDENTITYSERVICEOPTIONS__IDTOKENPRIVATEKEYPASSCODE")
-    if stage == "test" or str(state.get("identity", {}).get("IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY", "")).startswith("@Microsoft.KeyVault("):
-        identity_required.add("IDENTITYSERVICEOPTIONS__IDTOKENPUBLICKEY")
+    # Both tiers use independently generated encrypted private keys and passcodes.
+    # The matching public PEM is an ordinary setting, checked above, not a secret.
+    identity_required = {"IDENTITYSERVICEOPTIONS__IDTOKENPRIVATEKEY",
+                         "IDENTITYSERVICEOPTIONS__IDTOKENPRIVATEKEYPASSCODE"}
     ready &= check("Identity Key Vault reference status", lambda: key_vault_references("identity", stage, identity_required, subscription))
     if stage == "test":
         print("N/A TEST Identity uses synthetic Login inspection, not Notification sender or EmailVerification templates.")
