@@ -70,12 +70,12 @@ For source pins see [Niobium integration](../niobium-integration.md).
 | Package | Direct references | Server resolution |
 | --- | --- | --- |
 | Niobium.Abstractions | Contracts 5.0.178 | 5.0.178 |
-| Niobium.Channel | Transitive | 5.0.160 |
-| Niobium.Channel.Identity | Server 5.0.164 | 5.0.164 |
+| Niobium.Channel | Transitive | 5.0.178 |
+| Niobium.Channel.Identity | Server 5.0.199 | 5.0.199 |
 | Niobium.Database.StorageTable | Core 5.0.182 | 5.0.182 |
 | Niobium.Finance | Contracts 5.0.160 | 5.0.160 |
 | Niobium.Helper | Contracts 5.0.178 | 5.0.178 |
-| Niobium.Identity | Core 5.0.178 | 5.0.178 |
+| Niobium.Identity | Core 5.0.188 | 5.0.188 |
 | Niobium.Messaging | Core 5.0.160 | 5.0.160 |
 | Niobium.Messaging.ServiceBus | Transitive | 5.0.164 |
 | Niobium.Notification.Contracts | Core 2.0.26 | 2.0.26 |
