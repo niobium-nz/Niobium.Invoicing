@@ -360,16 +360,21 @@ provider-owned allowlisted receipt.
    caller PROD uses if that selector is absent. An additional Entra role
    requirement is reported for the Identity operator to verify. It never
    reads a Profile row, signs in, or broadens access to satisfy the check.
-3. The provider's configured assertion issuer and public key, when the
-   provider exposes the public key inline. For a Key Vault reference, it
-   verifies reference health; it does not fetch even a public-key secret
-   or claim the metadata proves the underlying signing key pair; that
-   equality is separately labeled unverified. The
-   trusted deployed assertion tests remain independent runtime evidence.
+3. The provider's configured assertion issuer and matching direct public
+   PEM in both TEST and PROD. Identity and Invoicing use the same
+   `IdentityServiceOptions__IdTokenPublicKey` setting name within each
+   tier and independently generated signing material between tiers.
+   A missing, malformed, referenced or mismatched public verifier fails
+   readiness. Compare only the normalized ordinary public PEM values,
+   never a private key or passcode; this does not prove actual signing.
+   The trusted deployed assertion tests remain independent runtime evidence.
 4. [Key Vault reference resolution](https://learn.microsoft.com/en-us/rest/api/appservice/web-apps/get-app-settings-key-vault-references?view=rest-appservice-2024-11-01)
-   through App Service's ARM status API. Required references must be present,
-   resolved and in the correct tier. Secret values, versions, reference
-   details and signing material are never collected in the report.
+   through App Service's ARM status API. In both tiers Identity requires
+   resolved `IdentityServiceOptions__IdTokenPrivateKey` and
+   `IdentityServiceOptions__IdTokenPrivateKeyPasscode` references in the
+   correct tier; the public PEM is an ordinary setting, not a reference.
+   Secret values, versions, reference details and signing material are
+   never collected in the report.
 5. **PROD only**: verify Identity's actual `AzureWebJobsStorage:clientId`
    selects the exact attached UAI, its direct or inherited unconditional
    Service Bus Data Sender or Data Owner role on the selected Notification
