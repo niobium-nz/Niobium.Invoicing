@@ -2,18 +2,12 @@ using Microsoft.Extensions.Configuration;
 
 namespace Niobium.Invoicing.Server;
 
-/// <summary>Fixed display copy for the owning Identity service's configured verification presentation.</summary>
+/// <summary>Same ordinary verification copy for every configured Identity deployment.</summary>
 internal static class InvoiceVerificationPresentation
 {
-    internal const string Setting = "InvoiceVerificationPresentation:Hint";
-    internal const string OperatorInstruction = "No email is sent in TEST. Contact your verification operator for assistance.";
-    internal const string MailboxInstruction = "Check your email for an eight-digit code. It expires in ten minutes.";
-    internal const string NeutralInstruction = "Follow the verification instructions provided by your sign-in service.";
+    internal const string MailboxInstruction = "Check your email for a six-digit code. It expires in ten minutes.";
 
-    internal static string Read(IConfiguration? configuration) => configuration?[Setting] switch
-    {
-        "operator-assisted" => OperatorInstruction,
-        "check-mailbox" => MailboxInstruction,
-        _ => NeutralInstruction,
-    };
+    // Historical display settings are intentionally ignored. They cannot
+    // select inspection, delivery mode, authority or a different user hint.
+    internal static string Read(IConfiguration? _) => MailboxInstruction;
 }

@@ -105,12 +105,8 @@ async function activeTestDeployment(github,repo,sha) {
   return latest?.sha===sha?latest:null;
 }
 
-async function protectedRun(github,repo,sha,expectedRun) {
-  const {data:status}=await github.rest.repos.getCombinedStatusForRef({...repo,ref:sha});
-  const checks=status.statuses.filter(s=>s.context==='Test deployment verified');
-  const expected='https://github.com/'+FULL+'/actions/runs/'+expectedRun;
-  if(checks.length!==1||checks[0].state!=='success'||checks[0].target_url!==expected)
-    throw new Error('The exact protected TEST certification is required.');
+async function protectedRun(github,repo,sha,expectedRun,trustedMain,token,terminal,mode="current",expectedAttempt=null) {
+  return terminal({github,token,currentMain:trustedMain,candidate:sha,mode,expectedRun,expectedAttempt,expectedMain:trustedMain});
 }
 
 function controllerContext(context,workflowRef,trustedSha) {
@@ -120,7 +116,8 @@ function controllerContext(context,workflowRef,trustedSha) {
     throw new Error('Only the immutable reviewed main promotion controller can act.');
 }
 
-async function verifyPromotion({github,context,workflowRef,trustedSha,sha,runId,readHealth,tested=currentTestedRun}) {
+async function verifyPromotion({github,context,workflowRef,trustedSha,sha,runId,expectedAttempt=null,readHealth,tested=currentTestedRun,
+  token=process.env.GH_TOKEN,terminal=require("./identity-v2-transition-acquire-source.cjs").readNativeV2Terminal}) {
   controllerContext(context,workflowRef,trustedSha);
   if(!SHA.test(sha)||!positive(runId))throw new Error('Exact tested candidate and workflow run required.');
   const repo=context.repo;
@@ -129,18 +126,21 @@ async function verifyPromotion({github,context,workflowRef,trustedSha,sha,runId,
   const pr=await exactCurrentPr({github,repo,prNumber:found.number,sha,main:trustedSha});
   if(!await independentApproval(github,repo,pr))return {status:'no-independent-approval'};
   if(!await noUnresolvedThreads(github,repo,pr.number))return {status:'unresolved-review'};
-  await tested(github,repo.owner,repo.repo,sha,trustedSha,runId);
-  await protectedRun(github,repo,sha,runId);
+  const receipt=await protectedRun(github,repo,sha,runId,trustedSha,token,terminal,"current",expectedAttempt);
+  if(expectedAttempt!==null&&receipt.attempt!==expectedAttempt)throw new Error("TEST attempt was superseded.");
+  const verified=await tested(github,repo.owner,repo.repo,sha,receipt.baseline,runId);
+  if(verified.run_attempt!==receipt.attempt)throw new Error("TEST attempt was superseded.");
   const active=await activeTestDeployment(github,repo,sha);
-  if(!active||await readHealth()!==sha)return {status:'not-active-test'};
+  if(!active||active.deployment!==receipt.deployment||active.status!==receipt.deploymentStatus||await readHealth()!==sha)return {status:'not-active-test'};
   return {status:'eligible',pr:pr.number,sha,main:trustedSha,runId,active};
 }
 
 // Call only using the specifically scoped GitHub App token after the exact
 // built-in-read-token admission. Repeat all checks immediately before normal
 // native merge. No direct ref changes, review writes, or status fabrication.
-async function mergePromotion({github,appGithub,context,workflowRef,trustedSha,sha,runId,readHealth,tested=currentTestedRun}) {
-  const selected=await verifyPromotion({github,context,workflowRef,trustedSha,sha,runId,readHealth,tested});
+async function mergePromotion({github,appGithub,context,workflowRef,trustedSha,sha,runId,expectedAttempt=null,readHealth,tested=currentTestedRun,
+  token=process.env.GH_TOKEN,terminal=require("./identity-v2-transition-acquire-source.cjs").readNativeV2Terminal}) {
+  const selected=await verifyPromotion({github,context,workflowRef,trustedSha,sha,runId,expectedAttempt,readHealth,tested,token,terminal});
   if(selected.status!=='eligible')return selected;
   const repo=context.repo;
   const {pr,main}=selected;
@@ -228,7 +228,8 @@ async function priorPromotionReservation({github,context,trustedSha,readHealth,t
 
 // The non-privileged approval signal supplies no executable artifact; fetch the
 // actual immutable signal run and repository-owned current PR from GitHub.
-async function selectSignalPr({github,context,workflowRef,trustedSha}) {
+async function selectSignalPr({github,context,workflowRef,trustedSha,token=process.env.GH_TOKEN,
+  signalReader=require("./identity-v2-transition-acquire-source.cjs").candidateFromPublisherSignal}) {
   controllerContext(context,workflowRef,trustedSha);
   const repo=context.repo;
   if(context.eventName==='workflow_dispatch') {
@@ -247,9 +248,15 @@ async function selectSignalPr({github,context,workflowRef,trustedSha}) {
   if(run.id!==event.id||run.run_attempt!==event.run_attempt||run.path!==event.path||
      run.conclusion!=='success'||run.status!=='completed'||run.head_repository?.full_name!==FULL)
     throw new Error('The immutable completed promotion signal has changed.');
+  if(run.path==='.github/workflows/pr-readiness.yml'&&run.event==='workflow_run'){
+    const receipt=await signalReader({github,token,currentMain:trustedSha,run,mode:"current"});
+    if(!receipt)return null;
+    const pr=await findCandidatePr(github,repo,receipt.candidate,true);
+    return pr?{pr,signal:'terminal',runId:receipt.run,attempt:receipt.attempt}:{signal:'terminal-no-pr',sha:receipt.candidate,runId:receipt.run,attempt:receipt.attempt};
+  }
   if(run.path===deploymentPath&&run.event==='push'&&SHA.test(run.head_sha)) {
     const pr=await findCandidatePr(github,repo,run.head_sha,true);
-    return pr?{pr,signal:'deployment',runId:run.id}:{signal:'ordinary-completion',sha:run.head_sha,runId:run.id,attempt:run.run_attempt};
+    return pr?{pr,signal:'deployment',runId:run.id,attempt:run.run_attempt}:{signal:'ordinary-completion',sha:run.head_sha,runId:run.id,attempt:run.run_attempt};
   }
   if(run.path!=='.github/workflows/pr-promotion-signal.yml'||!['pull_request_review','pull_request'].includes(run.event))return null;
   const signalJobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
@@ -324,18 +331,22 @@ async function resumeDeferredQueue({github,context,trustedSha,readHealth,tested}
   return {status:'no-exact-deferred-ordinary-test'};
 }
 
-async function planPromotion({github,context,workflowRef,trustedSha,readHealth,tested=currentTestedRun}) {
-  const selected=await selectSignalPr({github,context,workflowRef,trustedSha});
+async function planPromotion({github,context,workflowRef,trustedSha,readHealth,tested=currentTestedRun,
+  token=process.env.GH_TOKEN,terminal=require("./identity-v2-transition-acquire-source.cjs").readNativeV2Terminal,
+  signalReader=require("./identity-v2-transition-acquire-source.cjs").candidateFromPublisherSignal}) {
+  const selected=await selectSignalPr({github,context,workflowRef,trustedSha,token,signalReader});
   if(!selected)return {status:'no-signal'};
   const repo=context.repo;
   if(selected.signal==='queue-release')return resumeDeferredQueue({github,context,trustedSha,readHealth,tested});
-  if(selected.signal==='ordinary-completion') {
+  if(['ordinary-completion','terminal-no-pr'].includes(selected.signal)) {
     const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
       {...repo,run_id:selected.runId,attempt_number:selected.attempt,per_page:100});
     if(isDeferredPromotion(jobs))return {status:'deferred-awaiting-slot-release'};
     // A normal completed maintainer feature without a PR can release the
     // ordinary backlog only after exact full independent test evidence.
-    await tested(github,repo.owner,repo.repo,selected.sha,trustedSha,selected.runId);
+    let receipt;try{receipt=await protectedRun(github,repo,selected.sha,selected.runId,trustedSha,token,terminal,"current",selected.attempt);}catch(_){return {status:'awaiting-exact-v2-terminal'};}
+    const verified=await tested(github,repo.owner,repo.repo,selected.sha,receipt.baseline,selected.runId);
+    if(receipt.attempt!==selected.attempt||verified.run_attempt!==receipt.attempt)throw new Error("TEST attempt was superseded.");
     return resumeDeferredQueue({github,context,trustedSha,readHealth,tested});
   }
   const sha=selected.pr.head.sha;
@@ -349,7 +360,7 @@ async function planPromotion({github,context,workflowRef,trustedSha,readHealth,t
   const run=await exactLatestFeatureRun(github,repo,pr);
   if(!run)return {status:'no-exact-push'};
   if(run.status!=='completed')return {status:'exact-candidate-already-in-flight'};
-  if(selected.signal==='deployment'&&run.id!==selected.runId)return {status:'superseded-completion'};
+  if(['deployment','terminal'].includes(selected.signal)&&(run.id!==selected.runId||run.run_attempt!==selected.attempt))return {status:'superseded-completion'};
   const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
     {...repo,run_id:run.id,attempt_number:run.run_attempt,per_page:100});
   if(run.conclusion==='success'&&isDeferredPromotion(jobs)) {
@@ -365,10 +376,12 @@ async function planPromotion({github,context,workflowRef,trustedSha,readHealth,t
     // ordinary candidates. Formal promotion itself remains review-gated.
     if(['review','pr-change'].includes(selected.signal))
       return resumeDeferredQueue({github,context,trustedSha,readHealth,tested});
-    if(selected.signal==='deployment'&&run.conclusion==='success') {
+    if(['deployment','terminal'].includes(selected.signal)&&run.conclusion==='success') {
       // Chain the next ordinary deferred candidate only after a completed
       // nondeferred verified TEST, never from the deferred failure path.
-      await tested(github,repo.owner,repo.repo,sha,trustedSha,run.id);
+      let receipt;try{receipt=await protectedRun(github,repo,sha,run.id,trustedSha,token,terminal,"current",run.run_attempt);}catch(_){return {status:'awaiting-exact-v2-terminal'};}
+      const verified=await tested(github,repo.owner,repo.repo,sha,receipt.baseline,run.id);
+      if(receipt.attempt!==run.run_attempt||verified.run_attempt!==receipt.attempt)throw new Error("TEST attempt was superseded.");
       return resumeDeferredQueue({github,context,trustedSha,readHealth,tested});
     }
     return {status:'no-independent-approval'};
@@ -377,11 +390,16 @@ async function planPromotion({github,context,workflowRef,trustedSha,readHealth,t
   if(run.conclusion!=='success')return {status:'candidate-tests-or-delivery-failed'};
   const active=await activeTestDeployment(github,repo,sha);
   if(active&&await readHealth()===sha) {
-    await tested(github,repo.owner,repo.repo,sha,trustedSha,run.id);
+    let receipt;try{receipt=await protectedRun(github,repo,sha,run.id,trustedSha,token,terminal,"current",run.run_attempt);}catch(_){return {status:'awaiting-exact-v2-terminal'};}
+    if(active.deployment!==receipt.deployment||active.status!==receipt.deploymentStatus)return {status:'not-active-test'};
+    const verified=await tested(github,repo.owner,repo.repo,sha,receipt.baseline,run.id);
+    if(receipt.attempt!==run.run_attempt||verified.run_attempt!==receipt.attempt)throw new Error("TEST attempt was superseded.");
     return {status:'candidate-active',pr:pr.number,sha,runId:run.id,attempt:run.run_attempt};
   }
-  if(selected.signal==='deployment')return {status:'completed-but-test-not-active'};
-  await tested(github,repo.owner,repo.repo,sha,trustedSha,run.id);
+  if(['deployment','terminal'].includes(selected.signal))return {status:'completed-but-test-not-active'};
+  const receipt=await protectedRun(github,repo,sha,run.id,trustedSha,token,terminal,"historical",run.run_attempt);
+  const verified=await tested(github,repo.owner,repo.repo,sha,receipt.baseline,run.id);
+  if(receipt.attempt!==run.run_attempt||verified.run_attempt!==receipt.attempt)throw new Error("TEST attempt was superseded.");
   return rerunPlan(jobs,pr,run);
 }
 function rerunPlan(jobs,pr,run) {
@@ -390,8 +408,10 @@ function rerunPlan(jobs,pr,run) {
     throw new Error('The exact complete reviewed publisher entry job is required to resume.');
   return {status:'rerun-eligible',pr:pr.number,sha:pr.head.sha,runId:run.id,attempt:run.run_attempt,jobId:candidates[0].id};
 }
-async function rerunPromotion({github,appGithub,context,workflowRef,trustedSha,readHealth,tested=currentTestedRun,expected}) {
-  const fresh=await planPromotion({github,context,workflowRef,trustedSha,readHealth,tested});
+async function rerunPromotion({github,appGithub,context,workflowRef,trustedSha,readHealth,tested=currentTestedRun,expected,
+  token=process.env.GH_TOKEN,terminal=require("./identity-v2-transition-acquire-source.cjs").readNativeV2Terminal,
+  signalReader=require("./identity-v2-transition-acquire-source.cjs").candidateFromPublisherSignal}) {
+  const fresh=await planPromotion({github,context,workflowRef,trustedSha,readHealth,tested,token,terminal,signalReader});
   if(fresh.status!=='rerun-eligible'||!expected||fresh.pr!==expected.pr||fresh.sha!==expected.sha||
      fresh.runId!==expected.runId||fresh.attempt!==expected.attempt||fresh.jobId!==expected.jobId)
     return {status:'promotion-plan-changed'};

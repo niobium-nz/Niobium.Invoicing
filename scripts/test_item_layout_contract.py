@@ -610,9 +610,11 @@ class ItemLayoutContractTests(unittest.TestCase):
         self.assertIn("predecessor-identity: ${{ steps.registration.outputs.predecessor-identity }}",self.workflow)
         self.assertIn("REVIEWED_PREDECESSOR_IDENTITY: ${{ needs.prepare.outputs.predecessor-identity }}",self.workflow)
         self.assertIn("REVIEWED_ITEM_LAYOUT_VALUE: ${{ needs.prepare.outputs.item-layout }}",self.workflow)
-        grant=self.workflow.split("Grant the shared OIDC identity read access to the TEST Login table",1)[1]
-        self.assertIn("REVIEWED_PREDECESSOR_IDENTITY: ${{ steps.registration.outputs.predecessor-identity }}",grant)
-        self.assertLess(grant.index("verify-item-layout"),grant.index("az deployment group create"))
+        guard=self.workflow.split("Recheck the exact prepared item layout",1)[1].split("\n  deploy-test:",1)[0]
+        self.assertIn("REVIEWED_PREDECESSOR_IDENTITY: ${{ steps.registration.outputs.predecessor-identity }}",guard)
+        self.assertIn("verify-item-layout",guard)
+        self.assertNotIn("az deployment group create",guard)
+        self.assertNotIn("infra/test-login-reader.bicep",self.workflow)
 
 if __name__ == "__main__":
     unittest.main()

@@ -34,7 +34,11 @@ function fixture(options={}){
     mergedState=true;if(options.lostAck)throw new Error('response lost');return {data:{merged:true,sha:merged}};}}}};
   const context={repo,ref:'refs/heads/main',sha:base,eventName:'workflow_run',payload:{workflow_run:options.eventRun??run}};
   return {github,appGithub,context,workflowRef:full+'/.github/workflows/pr-promotion.yml@refs/heads/main',
-    trustedSha:base,sha,runId:123,readHealth:async()=>options.health??sha,tested:async(...args)=>{calls.push(['tested',...args.slice(3)]);},
+    trustedSha:base,sha,runId:123,readHealth:async()=>options.health??sha,tested:async(...args)=>{calls.push(['tested',...args.slice(3)]);return {run_attempt:options.testedAttempt??1};},
+    terminal:async input=>{const statuses=options.statuses??[{context:'Identity trigger-only TEST deployment verified',state:'success',target_url:'publisher'}];
+      if(statuses.length!==1||statuses[0].context!=='Identity trigger-only TEST deployment verified'||statuses[0].state!=='success'||statuses[0].target_url!=='publisher')throw Error('Missing exact protected TEST v2 terminal receipt.');
+      return {baseline:base,run:input.expectedRun,attempt:1,deployment:12,deploymentStatus:17};},
+    signalReader:async input=>({candidate:sha,run:123,attempt:1,baseline:base}),
     calls,pr,run};
 }
 test('exact approved head, current main, protected certification, native TEST active and actual health required',async()=>{
@@ -244,3 +248,28 @@ test('successful nondeferred ordinary TEST completion wakes next unapproved defe
   const deferred=fixture({pr:{draft:true},reviews:[],jobs:deferredJobs()});
   assert.equal((await planPromotion(deferred)).status,'deferred-awaiting-slot-release');
 });
+
+ test('different downstream attempt cannot merge or resume a terminal candidate',async()=>{
+  const f=fixture({testedAttempt:2});
+  await assert.rejects(verifyPromotion(f),/TEST attempt was superseded/);
+  await assert.rejects(mergePromotion(f),/TEST attempt was superseded/);
+  await assert.rejects(planPromotion(f),/TEST attempt was superseded/);
+  assert.equal(f.calls.some(x=>['native-merge','rerun'].includes(x[0])),false);
+  const expected=fixture();await assert.rejects(mergePromotion({...expected,expectedAttempt:2}),/TEST attempt was superseded/);
+  const noPr=fixture({assoc:[],openPrs:[],testedAttempt:2});
+  await assert.rejects(planPromotion(noPr),/TEST attempt was superseded/);
+ });
+
+ test('native final read clients remain built-in and distinct from the scoped App writes',()=>{
+  const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'../.github/workflows/pr-promotion.yml'),'utf8');
+  const blocks=src.split(/(?=^      - name: )/m).filter(s=>s.startsWith('      - name: Resume only the exact verified original feature push')||s.startsWith('      - name: Merge only while exact independent TEST certification is active'));
+  assert.equal(blocks.length,2);
+  for(const block of blocks){
+    assert.match(block,/uses: actions\/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3/);
+    assert.ok(block.includes('GH_TOKEN: ${{ github.token }}'));
+    assert.ok(block.includes('PROMOTION_APP_TOKEN: ${{ steps.app.outputs.token }}'));
+    assert.match(block,/const appGithub=getOctokit\(process\.env\.PROMOTION_APP_TOKEN\);\s*delete process\.env\.PROMOTION_APP_TOKEN;\s*const readHealth=/);
+    assert.match(block,/github,appGithub,context/);
+    assert.doesNotMatch(block,/github-token:|appGithub:github/);
+  }
+ });

@@ -49,7 +49,7 @@
     "title": "Register billers and bind groups",
     "guide": "identity-business-binding.md",
     "terms": ["register a biller", "biller registration", "identity app", "identity profile", "group binding", "profile partition", "BillerHome", "website biller", "tenant mapping", "management group", "application exchange"],
-    "paths": ["*BillerRegistration*", "*RegisteredGroup*", "*InvoiceIdentity*", "*BillingProfiles*", "*IdentityProfile*", "*AuthoritativeProfileConsumerTests.cs", "*profile-environments*", "*registration-readiness*", "*registration_readiness*", "*profile_environment*", "*.Server/Placeholder.cs", "*SyntheticLoginReader*"],
+    "paths": ["*BillerRegistration*", "*RegisteredGroup*", "*InvoiceIdentity*", "*BillingProfiles*", "*IdentityProfile*", "*AuthoritativeProfileConsumerTests.cs", "*profile-environments*", "*registration-readiness*", "*registration_readiness*", "*profile_environment*", "*.Server/Placeholder.cs", "scripts/*identity-trigger-v2*", "scripts/test_identity_trigger_v2.py"],
     "tests": ["src/Niobium.Invoicing.Integration.Tests/BillerRegistrationTests.cs", "src/Niobium.Invoicing.Integration.Tests/RegisteredGroupTests.cs", "src/Niobium.Invoicing.Integration.Tests/IdentityProfileEnvironmentTests.cs", "src/Niobium.Invoicing.Integration.Tests/AuthoritativeProfileConsumerTests.cs"]
   },
   {
@@ -77,7 +77,8 @@
       "*InvoiceOperationsPage.cs",
       "*/OperationsPage/page.js",
       "*/OperationsPage/index.html",
-      "infra/verification-presentation.json",
+      "infra/main.bicep",
+      "infra/main.bicepparam",
       "scripts/*verification*presentation*"
     ],
     "tests": [
@@ -249,7 +250,7 @@
     "title": "Choose tests and isolation",
     "guide": "integration-tests.md",
     "terms": ["integration test", "integration tests", "unit tests", "coverage", "azurite", "local smoke", "deployed tests", "test fixture", "test fixtures"],
-    "paths": ["*.Deployment.Tests/*", "test-support/*", "scripts/*coverage*", "*functions-smoke*", "docs/testing-and-conventions.md", "*MSTestSettings*", "*DeployedHostDiagnostics*", "*HttpBoundaryTests*", "*test_delivery_tools*", "*functions-local-smoke*", "*portal-live-test*", "*local_functions_smoke*", "scripts/test_fixture_mutation_admission.py"],
+    "paths": ["*.Deployment.Tests/*", "test-support/*", "scripts/*coverage*", "*functions-smoke*", "docs/testing-and-conventions.md", "*MSTestSettings*", "*DeployedHostDiagnostics*", "*HttpBoundaryTests*", "*test_delivery_tools*", "*functions-local-smoke*", "docs/operations/portal-live-acceptance.md", "*local_functions_smoke*", "scripts/test_fixture_mutation_admission.py"],
     "tests": ["scripts/test_local_functions_smoke.py", "scripts/test_fixture_mutation_admission.py", "src/Niobium.Invoicing.Deployment.Tests/ReviewedRollbackEnvironmentTests.cs"]
   },
   {
@@ -311,6 +312,14 @@
     "terms": ["publisher", "reviewed pipeline", "protected pipeline", "protected workflow", "release activation", "activation manifest", "activate a workflow", "release controller"],
     "paths": [".github/reviewed-pipelines/*", "*azure-deploy.yml", "*deployment_identity*", "*release_custody*", "*verify-release-package-only*", "*reviewed-pipeline*", "*test-publisher*", "infra/main.bicepparam", "*reviewed_signed_publisher*", "*reviewed-manual-release*"],
     "tests": ["scripts/reviewed-pipeline-activation.test.cjs"]
+  },
+  {
+    "id": "identity-trigger-v2",
+    "title": "Verify trigger-only Identity acceptance",
+    "guide": "identity-trigger-only-v2.md",
+    "terms": ["trigger only", "notification handoff", "identity v2", "test inventory", "retired login reader"],
+    "paths": ["scripts/*identity-trigger-v2*", "scripts/test_identity_trigger_v2.py", "scripts/test_trigger_only_workflow_contract.py", "scripts/*identity_trigger_v2_artifact.py", "scripts/*identity_trigger_v2_native.py", "scripts/identity-trigger-v2-receipt.cjs", "scripts/identity-v2-transition-publisher-phase.cjs", "scripts/identity-v2-transition-native-source.cjs", "scripts/identity-v2-transition-request.cjs", "scripts/identity-trigger-v2-receipt.test.cjs", "scripts/identity-v2-transition-publisher-phase.test.cjs", "scripts/identity-v2-transition-native-source.test.cjs", "scripts/identity-v2-transition-request.test.cjs", "scripts/identity_trigger_v2_native_adapter.py", "scripts/test_identity_trigger_v2_native_adapter.py", "scripts/identity_trigger_v2_identity_bundle.py", "scripts/test_identity_trigger_v2_identity_bundle.py", "scripts/identity_trigger_v2_identity_native.py", "scripts/test_identity_trigger_v2_identity_native.py", "scripts/identity_trigger_v2_upload_link.py", "scripts/test_identity_trigger_v2_upload_link.py", "scripts/write_identity_v2_upload_link.py", "scripts/test_write_identity_v2_upload_link.py", "scripts/*identity_trigger_v2_composed.py", "scripts/identity-v2-transition-acquire-source.cjs", "scripts/identity-v2-transition-acquire-source.test.cjs", "scripts/*identity_trigger_v2_evidence_acquisition.py", "scripts/identity-v2-transition-publish.cjs", "scripts/identity-v2-transition-publish.test.cjs", ".github/workflows/identity-v2-transition-publisher.yml", ".github/workflows/identity-v2-transition-source-checks.yml", "scripts/delivery-policy.cjs", "scripts/test-promotion.cjs", "scripts/readiness-source.cjs", "scripts/recovery-source.cjs", "scripts/reviewed-manual-release.cjs", "scripts/rollback-source.cjs", ".github/workflows/pr-readiness.yml", ".github/workflows/pr-promotion.yml", ".github/workflows/registration-readiness.yml", ".github/workflows/invoice-recovery-rehearsal.yml", ".github/workflows/verified-release-rollback.yml"],
+    "tests": ["scripts/test_identity_trigger_v2.py", "scripts/test_trigger_only_workflow_contract.py", "scripts/test_fixture_mutation_admission.py", "scripts/test_identity_trigger_v2_artifact.py", "scripts/test_identity_trigger_v2_native.py", "scripts/identity-trigger-v2-receipt.test.cjs", "scripts/identity-v2-transition-publisher-phase.test.cjs", "scripts/identity-v2-transition-native-source.test.cjs", "scripts/identity-v2-transition-request.test.cjs", "scripts/test_identity_trigger_v2_native_adapter.py", "scripts/test_identity_trigger_v2_identity_bundle.py", "scripts/test_identity_trigger_v2_identity_native.py", "scripts/test_identity_trigger_v2_upload_link.py", "scripts/test_write_identity_v2_upload_link.py", "scripts/test_identity_trigger_v2_composed.py", "scripts/identity-v2-transition-acquire-source.test.cjs", "scripts/test_identity_trigger_v2_evidence_acquisition.py", "scripts/identity-v2-transition-publish.test.cjs", "scripts/delivery-policy.test.cjs", "scripts/test-promotion.test.cjs", "scripts/readiness-source.test.cjs", "scripts/recovery-source.test.cjs", "scripts/reviewed-manual-release.test.cjs", "scripts/rollback-source.test.cjs"]
   },
   {
     "id": "promotion",

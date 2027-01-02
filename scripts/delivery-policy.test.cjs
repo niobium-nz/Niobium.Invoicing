@@ -4,8 +4,17 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { approvedHead, eligibleRun, testedRun, mergeEligibility, readiness, PIPELINE_FILES } = require('./delivery-policy.cjs');
+const { approvedHead, eligibleRun, testedRun, mergeEligibility, historicalReadinessShape, PIPELINE_FILES } = require('./delivery-policy.cjs');
 const { contractsChanged } = require('./package-policy.cjs');
+// Preserve the old native verification regressions as historical read-only
+// invented shapes. The production helper cannot mint an actual status.
+async function readiness(input){
+  const old=input.github.rest.repos.createCommitStatus;
+  input.github.rest.repos.createCommitStatus=()=>{throw Error("retired status writer invoked");};
+  try{const result=await historicalReadinessShape(input);if(result){assert.equal(result.historical,true);assert.equal(result.current,false);input.state.statuses.push(result);}}
+  catch(error){if(error.legacyShape){assert.equal(error.legacyShape.historical,true);assert.equal(error.legacyShape.current,false);input.state.statuses.push(error.legacyShape);}throw error;}
+  finally{input.github.rest.repos.createCommitStatus=old;}
+}
 const trustedSha = 'a'.repeat(40);
 const run = { id: 42, run_attempt: 1, head_sha: 'head', event: 'push', head_branch: 'feature/test', conclusion: 'success',
   head_repository: { full_name: 'owner/repo' }, path: '.github/workflows/azure-deploy.yml',
@@ -59,7 +68,7 @@ function fixture() {
       },
     },
   };
-  return { state, github, pullNumber: 7, trustedSha, pause: async delay => state.evidenceWaits.push(delay),
+  return { state, github, pullNumber: 7, trustedSha,terminal:async()=>({baseline:trustedSha,run:run.id,attempt:run.run_attempt}), pause: async delay => state.evidenceWaits.push(delay),
     workflowRef: 'owner/repo/.github/workflows/pr-readiness.yml@refs/heads/main',
     context: { repo: { owner: 'owner', repo: 'repo' }, sha: trustedSha, ref: 'refs/heads/main', eventName: 'workflow_run', payload: { workflow_run: { ...run } } },
     core: { notice: message => state.notices.push(message) } };
@@ -289,7 +298,7 @@ test('pre-merge validation rejects closed, draft, foreign, and wrong-base PRs', 
   }
 });
 
-test('successful workflow completion publishes verification without creating a PR', async () => {
+test('historical read-only workflow completion shape cannot publish or create a PR', async () => {
   const input = fixture(); await readiness(input);
   assert.equal(input.state.created.length, 0);
   assert.equal(input.state.statuses.length, 1);
@@ -298,7 +307,7 @@ test('successful workflow completion publishes verification without creating a P
   assert.equal(input.state.statuses[0].sha, 'head'); assert.equal(input.state.statuses[0].context, 'Test deployment verified');
 });
 
-test('workflow verification works with no pull-request or branch-management API access', async () => {
+test('historical read-only verification shape works without PR or branch-management API access', async () => {
   const input = fixture(); delete input.github.rest.pulls;
   await readiness(input);
   assert.equal(input.state.statuses[0].state, 'success');
@@ -475,3 +484,8 @@ test('exact source-only reviewed promotion deferral is pending, never success', 
 // Also run the exact release-controller activation contract under the existing
 // active Azure Deployment local test entry point during preparation.
 require('./reviewed-pipeline-activation.test.cjs');
+
+ test('pre-merge cannot combine a terminal receipt with a new TEST attempt',async()=>{
+  const input=fixture(); input.terminal=async()=>{input.state.runs[0].run_attempt=2;return {baseline:trustedSha,run:42,attempt:1};};
+  await assert.rejects(mergeEligibility(input),/TEST attempt was superseded/);
+ });

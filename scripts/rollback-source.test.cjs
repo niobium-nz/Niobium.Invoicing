@@ -53,7 +53,7 @@ function fixture(opts={}){
  const context={repo:{owner:"niobium-nz",repo:"Niobium.Invoicing"},ref:"refs/heads/main",sha:main,eventName:"workflow_dispatch",
    payload:{inputs:{environment:tier,action:mode,release_run:String(selectedRun)}}};
  const observe=async()=>({source,publisher:tier==="test"?baseline:merge,run:currentId,attempt:2,...opts.observed});
- return {github,context,observe,comparisons};
+ return {github,context,observe,comparisons,terminal:async input=>{if(opts.noStatus||opts.oldStatus)throw Error("Missing exact v2 terminal receipt.");return {issuer:"steady",baseline,main,run:input.expectedRun};}};
 }
 
 test("selects exact reviewed prior TEST and current immutable run without an owner-supplied current revision",async()=>{
@@ -94,7 +94,7 @@ test("PROD source uses the approved exact merge rather than the feature head",as
  assert.equal(result.target.publisher,merge);
 });
 test("rejects expired receipt, unreviewed target, changed merge tree, absent protected status or wrong source",async()=>{
- for(const options of [{expired:true},{noReview:true},{badTree:true},{noStatus:true},{observed:{source:other}},
+ for(const options of [{expired:true},{noReview:true},{badTree:true},{noStatus:true},{oldStatus:true},{observed:{source:other}},
    {targetRun:{event:"workflow_dispatch",head_branch:"feature-not-main"}},{main:other},{ancestry:"behind"}])
    await assert.rejects(selectRollback(fixture(options)));
 });

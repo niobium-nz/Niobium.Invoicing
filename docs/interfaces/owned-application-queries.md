@@ -47,7 +47,7 @@ legacy invoices. If line evidence is `Unverified`, lines are omitted. These
 responses issue no HTML links, credentials or storage coordinates.
 
 The [local query tests](../../src/Niobium.Invoicing.Integration.Tests/OwnedInvoicingQueryTests.cs)
-and [deployed TEST scenarios](../../src/Niobium.Invoicing.Deployment.Tests/DeployedOwnedApplicationQueryTests.cs)
+and [historical v1 deployed TEST scenarios](https://github.com/niobium-nz/Niobium.Invoicing/blob/60cb27bda03a7297519fc5397b9932853c067432/src/Niobium.Invoicing.Deployment.Tests/DeployedOwnedApplicationQueryTests.cs)
 cover owner isolation and response boundaries. Portal adoption requires its own
 browser evidence for the selected revision. Existing direct grants, historical
 layouts and logical line routes remain unchanged. Follow the

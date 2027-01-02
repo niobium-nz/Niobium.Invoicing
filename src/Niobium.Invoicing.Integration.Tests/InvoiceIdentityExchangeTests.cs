@@ -71,15 +71,11 @@ public sealed partial class InvoiceIdentityExchangeTests
         {
             ++calls;
             Assert.AreEqual(HttpMethod.Post, request.Method);
-            Assert.AreEqual("https://identity.example.invalid/auth", request.RequestUri!.AbsoluteUri);
-            Assert.IsTrue(request.Headers.CacheControl?.NoStore == true);
-            Assert.AreEqual("Basic", request.Headers.Authorization?.Scheme);
-            string decoded = Encoding.UTF8.GetString(Convert.FromBase64String(request.Headers.Authorization!.Parameter!));
-            Assert.AreEqual(fixture.App.ToString("D") + "|" + account + ":PIN:" + password, decoded);
+            TypedRequest(request, fixture.App, "username", account, password);
 
-            HttpResponseMessage response = new(scenario == "challenge" ? HttpStatusCode.Forbidden : HttpStatusCode.OK);
+            HttpResponseMessage response = NoStore(scenario == "challenge" ? HttpStatusCode.Forbidden : HttpStatusCode.OK);
             if (scenario == "challenge")
-                response.Headers.TryAddWithoutValidation("WWW-Authenticate", "Email synthetic");
+                response.Content = System.Net.Http.Json.JsonContent.Create(new { method = "authenticator" });
             else
             {
                 string assertion = fixture.Assertion(scenario switch
@@ -105,7 +101,7 @@ public sealed partial class InvoiceIdentityExchangeTests
         {
             BaseAddress = new Uri("https://identity.example.invalid"),
         };
-        InvoiceMcpIdentityLogin login = new(client, fixture.Resolver);
+        InvoiceMcpIdentityLogin login = new(client, fixture.Resolver, fixture.Parser);
         BillerAccount? result = await login.AuthenticateAsync(fixture.App, account, password, default);
         Assert.AreEqual(1, calls);
         if (!expected)
@@ -122,29 +118,24 @@ public sealed partial class InvoiceIdentityExchangeTests
     {
         using Fixture fixture = new();
         fixture.Bindings.Applications = [fixture.App, fixture.OtherApp];
-        Guid challenge = Guid.NewGuid();
         int count = 0;
         using HttpClient client = new(new IdentityResponse(request =>
         {
             ++count;
-            Assert.AreEqual(HttpMethod.Post, request.Method);
             Guid expected = count == 1 ? fixture.App : fixture.OtherApp;
-            Assert.AreEqual($"https://identity.example.invalid/applications/{expected:D}/email-challenges", request.RequestUri!.AbsoluteUri);
-            Assert.IsTrue(request.Headers.CacheControl?.NoStore == true);
-            Assert.IsNull(request.Headers.Authorization);
-            return new HttpResponseMessage(HttpStatusCode.Accepted)
-            {
-                Content = System.Net.Http.Json.JsonContent.Create(new { challengeId = challenge }),
-            };
+            TypedRequest(request, expected, "email", "person@example.invalid", null);
+            HttpResponseMessage response = NoStore(HttpStatusCode.Accepted);
+            response.Content = System.Net.Http.Json.JsonContent.Create(new { method = "email" });
+            return response;
         })) { BaseAddress = new Uri("https://identity.example.invalid") };
-        InvoiceMcpIdentityLogin login = new(client, fixture.Resolver);
+        InvoiceMcpIdentityLogin login = new(client, fixture.Resolver, fixture.Parser);
         const string email = "person@example.invalid";
         Assert.AreEqual(HttpStatusCode.NotFound, (await login.RequestEmailAsync(Guid.NewGuid(), email, default)).Status);
-        Assert.IsNull(await login.VerifyEmailAsync(Guid.NewGuid(), email, challenge, "12345678", default));
-        Assert.IsNull(await login.VerifyEmailAsync(fixture.OtherApp, email, challenge, "1234567", default));
+        Assert.IsNull(await login.VerifyEmailAsync(Guid.NewGuid(), email, "012345", default));
+        Assert.IsNull(await login.VerifyEmailAsync(fixture.OtherApp, email, "1234567", default));
         Assert.AreEqual(0, count);
         foreach (var app in fixture.Bindings.Applications)
-            Assert.AreEqual(new EmailRequest(HttpStatusCode.Accepted, challenge), await login.RequestEmailAsync(app, email, default));
+            Assert.AreEqual(new EmailRequest(HttpStatusCode.Accepted, true), await login.RequestEmailAsync(app, email, default));
         Assert.AreEqual(2, count);
     }
 
@@ -157,25 +148,23 @@ public sealed partial class InvoiceIdentityExchangeTests
     public async Task Shared_email_challenge_receipt_rejects_unbounded_or_ambiguous_responses(string variant)
     {
         using Fixture fixture = new();
-        Guid challenge = Guid.NewGuid();
         string json = variant switch
         {
-            "duplicate" => $"{{\"challengeId\":\"{challenge:D}\",\"challengeId\":\"{Guid.NewGuid():D}\"}}",
-            "extra-field" => $"{{\"challengeId\":\"{challenge:D}\",\"extra\":true}}",
-            "oversized" => $"{{\"challengeId\":\"{challenge:D}\"}}" + new string(' ', 1024),
-            "empty" => $"{{\"challengeId\":\"{Guid.Empty:D}\"}}",
-            _ => $"{{\"challengeId\":\"{challenge:D}\"}}",
+            "duplicate" => """{"method":"email","method":"email"}""",
+            "extra-field" => """{"method":"email","extra":true}""",
+            "oversized" => """{"method":"email"}""" + new string(' ', 2048),
+            "empty" => """{"method":""}""",
+            _ => """{"method":"email"}""",
         };
         int calls = 0;
         using HttpClient client = new(new IdentityResponse(_ =>
         {
             ++calls;
-            return new HttpResponseMessage(HttpStatusCode.Accepted)
-            {
-                Content = new StringContent(json, Encoding.UTF8, variant == "non-json" ? "text/plain" : "application/json"),
-            };
+            HttpResponseMessage response = NoStore(HttpStatusCode.Accepted);
+            response.Content = new StringContent(json, Encoding.UTF8, variant == "non-json" ? "text/plain" : "application/json");
+            return response;
         })) { BaseAddress = new Uri("https://identity.example.invalid") };
-        InvoiceMcpIdentityLogin login = new(client, fixture.Resolver);
+        InvoiceMcpIdentityLogin login = new(client, fixture.Resolver, fixture.Parser);
         Assert.AreEqual(HttpStatusCode.BadRequest, (await login.RequestEmailAsync(fixture.App, "bad|mail@invalid", default)).Status);
         Assert.AreEqual(0, calls);
         Assert.AreEqual(HttpStatusCode.BadGateway, (await login.RequestEmailAsync(fixture.App, "person@example.invalid", default)).Status);
@@ -187,33 +176,94 @@ public sealed partial class InvoiceIdentityExchangeTests
     {
         using Fixture fixture = new();
         fixture.Bindings.Applications = [fixture.App, fixture.OtherApp];
-        Guid challenge = Guid.NewGuid();
-        const string email = "person@example.invalid", code = "12345678";
+        const string email = "person@example.invalid", code = "012345";
         int calls = 0;
         using HttpClient client = new(new IdentityResponse(request =>
         {
             Guid expected = ++calls == 1 ? fixture.App : fixture.OtherApp;
-            Assert.AreEqual(HttpMethod.Post, request.Method);
-            Assert.AreEqual("https://identity.example.invalid/auth", request.RequestUri!.AbsoluteUri);
-            Assert.IsTrue(request.Headers.CacheControl?.NoStore == true);
-            Assert.AreEqual("Basic", request.Headers.Authorization?.Scheme);
-            Assert.AreEqual($"{expected:D}|{email}:EMAIL:{challenge:N}:{code}", Encoding.UTF8.GetString(
-                Convert.FromBase64String(request.Headers.Authorization!.Parameter!)));
-            HttpResponseMessage response = new(HttpStatusCode.OK);
+            TypedRequest(request, expected, "email", email, code);
+            HttpResponseMessage response = NoStore(HttpStatusCode.OK);
             response.Headers.TryAddWithoutValidation("Authorization", "Bearer " + fixture.Assertion(calls == 2 ? "second" : "valid"));
             return response;
         })) { BaseAddress = new Uri("https://identity.example.invalid") };
-        InvoiceMcpIdentityLogin login = new(client, fixture.Resolver);
-        Assert.IsNull(await login.VerifyEmailAsync(Guid.NewGuid(), email, challenge, code, default));
-        Assert.IsNull(await login.VerifyEmailAsync(fixture.App, "bad|mail@invalid", challenge, code, default));
+        InvoiceMcpIdentityLogin login = new(client, fixture.Resolver, fixture.Parser);
+        Assert.IsNull(await login.VerifyEmailAsync(Guid.NewGuid(), email, code, default));
+        Assert.IsNull(await login.VerifyEmailAsync(fixture.App, "bad|mail@invalid", code, default));
         Assert.AreEqual(0, calls);
-        BillerAccount? first = await login.VerifyEmailAsync(fixture.App, email, challenge, code, default);
+        BillerAccount? first = await login.VerifyEmailAsync(fixture.App, email, code, default);
         Assert.AreEqual(fixture.App, first!.ApplicationId);
         Assert.AreEqual(fixture.Subject, first.UserId);
-        BillerAccount? second = await login.VerifyEmailAsync(fixture.OtherApp, email, challenge, code, default);
+        BillerAccount? second = await login.VerifyEmailAsync(fixture.OtherApp, email, code, default);
         Assert.AreEqual(fixture.OtherApp, second!.ApplicationId);
         Assert.AreEqual(fixture.SecondSubject, second.UserId);
         Assert.AreEqual(2, calls);
+    }
+
+    [TestMethod]
+    [DataRow("denied")]
+    [DataRow("throttled")]
+    [DataRow("rejected")]
+    [DataRow("no-store-missing")]
+    [DataRow("body-present")]
+    [DataRow("wrong-application")]
+    public async Task Typed_email_failures_never_resolve_a_biller(string scenario)
+    {
+        using Fixture fixture = new();
+        int calls = 0;
+        using HttpClient client = new(new IdentityResponse(request =>
+        {
+            ++calls;
+            TypedRequest(request, fixture.App, "email", "person@example.invalid", "012345");
+            HttpResponseMessage response = NoStore(scenario switch
+            {
+                "denied" => HttpStatusCode.Forbidden,
+                "throttled" => HttpStatusCode.TooManyRequests,
+                "rejected" => HttpStatusCode.Unauthorized,
+                _ => HttpStatusCode.OK,
+            });
+            if (response.StatusCode == HttpStatusCode.OK)
+                response.Headers.TryAddWithoutValidation("Authorization", "Bearer " +
+                    fixture.Assertion(scenario == "wrong-application" ? "application" : "valid"));
+            if (scenario == "no-store-missing")
+                response.Headers.CacheControl = null;
+            if (scenario == "body-present")
+                response.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+            return response;
+        })) { BaseAddress = new Uri("https://identity.example.invalid") };
+        InvoiceMcpIdentityLogin login = new(client, fixture.Resolver, fixture.Parser);
+        foreach (string invalid in new[] { "12345", "1234567", "12345678", "１２３４５６" })
+            Assert.IsNull(await login.VerifyEmailAsync(fixture.App, "person@example.invalid", invalid, default));
+        Assert.AreEqual(0, calls);
+        Assert.IsNull(await login.VerifyEmailAsync(fixture.App, "person@example.invalid", "012345", default));
+        Assert.AreEqual(1, calls);
+    }
+
+    private static HttpResponseMessage NoStore(HttpStatusCode status)
+    {
+        HttpResponseMessage response = new(status);
+        response.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoStore = true };
+        return response;
+    }
+
+    private static void TypedRequest(HttpRequestMessage request, Guid application, string kind, string identity, string? credential)
+    {
+        Assert.AreEqual(HttpMethod.Post, request.Method);
+        Assert.AreEqual($"https://identity.example.invalid/applications/{application:D}/auth", request.RequestUri!.AbsoluteUri);
+        Assert.IsTrue(request.Headers.CacheControl?.NoStore == true);
+        Assert.IsNull(request.Headers.Authorization);
+        Assert.AreEqual("application/json", request.Content!.Headers.ContentType!.MediaType);
+        using JsonDocument json = JsonDocument.Parse(request.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+        Assert.AreEqual(1, json.RootElement.EnumerateObject().Count());
+        JsonElement entries = json.RootElement.GetProperty("logins");
+        Assert.AreEqual(1, entries.GetArrayLength());
+        JsonElement entry = entries[0];
+        Assert.AreEqual(credential == null ? 2 : 3, entry.EnumerateObject().Count());
+        Assert.AreEqual(kind, entry.GetProperty("loginKind").GetString());
+        Assert.AreEqual(identity, entry.GetProperty("identity").GetString());
+        if (credential == null)
+            Assert.IsFalse(entry.TryGetProperty("credential", out _));
+        else
+            Assert.AreEqual(credential, entry.GetProperty("credential").GetString());
     }
 
     [TestMethod]

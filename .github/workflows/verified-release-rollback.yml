@@ -64,6 +64,11 @@ jobs:
           node --test scripts/rollback-source.test.cjs
           python3 -m unittest discover -s scripts -p test_rollback_release.py
           python3 -m unittest discover -s scripts -p test_release_custody.py
+      - name: Refuse retired TEST interactive rollback before protected operations
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'rollback' && inputs.environment == 'test'
+        run: |
+          echo 'TEST rollback requires a separately reviewed v2 continuity contract.' >&2
+          exit 1
       - name: Verify actual rollback child environment with fictional credentials only
         run: |
           dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj \
@@ -93,6 +98,8 @@ jobs:
           persist-credentials: false
       - id: verify
         uses: actions/github-script@v8
+        env:
+          GH_TOKEN: ${{ github.token }}
         with:
           script: |
             const plan = await require('./scripts/rollback-source.cjs').selectRollback({github,context});
@@ -172,34 +179,6 @@ jobs:
         env:
           AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
         run: azd auth login --federated-credential-provider github --client-id "$AZURE_CLIENT_ID" --tenant-id "$AZURE_TENANT_ID"
-      - name: Prepare existing TEST harness credentials without changing deployed settings
-        if: inputs.action == 'rollback' && inputs.environment == 'test'
-        run: python3 scripts/test-resources.py credentials
-      - name: Restore TEST and verify the same static confidential synthetic refresh family and invoice
-        if: inputs.action == 'rollback' && inputs.environment == 'test'
-        timeout-minutes: 30
-        env:
-          TEST_ROLLBACK_DRILL: 'true'
-          TEST_ROLLBACK_TARGET_SOURCE: ${{ needs.select.outputs.target-source }}
-          TEST_EXPECTED_COMMIT: ${{ needs.select.outputs.current-source }}
-          TEST_TOKEN_ISSUER: Niobium.Invoicing.Server.Test
-          TEST_TOKEN_AUDIENCE: Niobium.Invoicing.Client.Test
-          TEST_IDENTITY_EXCHANGE_CLIENT_ID: ${{ vars.IDENTITY_EXCHANGE_CLIENT_ID }}
-          TEST_IDENTITY_EXCHANGE_RESOURCE: ${{ vars.IDENTITY_EXCHANGE_RESOURCE }}
-          TEST_IDENTITY_APPLICATION_ID: ${{ vars.IDENTITY_APPLICATION_ID }}
-          TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS: ${{ vars.IDENTITY_ADDITIONAL_APPLICATION_IDS }}
-          TEST_MCP_OAUTH_ACCESS: ${{ vars.MCP_OAUTH_ACCESS }}
-          TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: ${{ vars.MCP_OAUTH_WORKFLOW_PERMISSIONS }}
-          TEST_MCP_OAUTH_SIGNED_CHATGPT: ${{ steps.custody.outputs.signed-client }}
-          TEST_MCP_WIRE_VERSION: '2'
-          TEST_OAUTH_VERIFICATION: interactive
-          TEST_MCP_OAUTH_CLIENT_ID: ${{ vars.MCP_OAUTH_CLIENT_ID }}
-          TEST_MCP_OAUTH_CALLBACK: ${{ vars.MCP_OAUTH_CALLBACK }}
-          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ secrets.MCP_OAUTH_CLIENT_SECRET }}
-        run: |
-          dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj \
-            --configuration Release --filter FullyQualifiedName=Niobium.Invoicing.Deployment.Tests.DeployedInvoiceTests.Deployed_scoped_MCP_OAuth_enforces_code_resource_and_biller_binding \
-            --report-trx --results-directory artifacts/rollback-test
       - name: Prove the existing designated PROD fixture works before any restore
         if: inputs.action == 'rollback' && inputs.environment == 'prod'
         env:
@@ -248,7 +227,6 @@ jobs:
           path: |
             ${{ runner.temp }}/rollback-plan.json
             ${{ runner.temp }}/rollback-verified.json
-            artifacts/rollback-test/*.trx
             artifacts/rollback-prod/before-read-only.json
             artifacts/rollback-prod/read-only.json
           if-no-files-found: ignore

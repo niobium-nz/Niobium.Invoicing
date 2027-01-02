@@ -147,24 +147,7 @@ group the form selects `IDENTITY_APPLICATION_ID` automatically. A new user
 can sign in before creating their billing profile. Preloading a website
 biller's Profile has no effect on sign-up for other users.
 
-Under **Sign in or create a free account with email**, choose a group and
-enter the address. Use the same form for a new or returning email account.
-The server checks the cookie, request proof and registered application
-before sending `POST /applications/{app}/email-challenges` to the matching
-Identity host. It stores only a challenge ID and an address digest bound to
-this browser and application. Identity sends the eight-digit code through
-Notification in production. In TEST use the [synthetic Login
-procedure](environment-configuration.md#synthetic-login-reader). No code is
-sent by email in TEST.
-
-Enter the code in the same browser within ten minutes. The original OAuth
-transaction can expire sooner. Each transaction allows five login attempts.
-A request for a code needs one attempt for the request and one remaining
-attempt for verification. A newer attempt supersedes pending responses.
-A delayed response cannot replace a newer challenge or complete sign-in.
-The adapter submits the code and stored
-challenge ID to `/auth`. The same issuer, user and application checks apply
-to the signed assertion from either sign-in method. The code is single use.
+Under **Sign in or create a free account with email**, select the configured group and keep the original browser transaction. The local typed candidate binds the exact app/mailbox and delivery-accepted transaction marker, uses the shared app-scoped `/auth` client, and accepts only a six-digit string and independently verified signed Identity assertion before service-owned registration/exchange. No old Basic/challenge fallback, stage-based reader, or real code retrieval in deployed CI. Normal product code verification and complete isolated scope/owner/PKCE tests remain; the deployed acceptance ends at the separate documented notification trigger/handoff. See [v2 contract](identity-trigger-only-v2.md).
 A change of email address, management group, cookie or transaction cannot
 complete the original request. Restart sign-in if the form expires. Wait
 before retrying a rate-limited request. Never put an assertion or code

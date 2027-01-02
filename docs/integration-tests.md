@@ -280,36 +280,7 @@ Profile API and Service Bus transport. They cannot certify Azure grants.
 
 ## Deployed test-environment suite
 
-The [application exchange tests](../src/Niobium.Invoicing.Deployment.Tests/DeployedIdentityExchangeTests.cs)
-authenticate two new users of A1 and, when configured, a new user of A2 through
-[verified email in TEST](environment-configuration.md#synthetic-login-reader).
-Both test suites must create a fresh profile (201), retry it (200), reject
-conflicting details (409) and exercise a returning sign-in. Each account uses
-a distinct synthetic business name. A new invoice without a prior snapshot
-must contain that account's saved name. The suites check application isolation,
-wrong scopes and cross-user invoice access. The reference invoice grants
-no privileges. The trusted [OAuth verification](authentication-rollout.md)
-starts with an unused synthetic address when interactive access is enabled.
-It verifies the code was consumed, submits the first billing profile, confirms
-the callback and signs in again without another registration. The MCP token
-can preview a draft. A fresh application exchange for that same user must
-issue a TEST invoice with the saved business name and notifications turned
-off. The MCP token itself has no application API access.
-
-With `read-draft`, two browser users in the primary app exercise ownership.
-The first user cannot retrieve the second user's draft. The draft must
-remain unchanged. The ordinary deployed draft test also checks this boundary
-with a second synthetic principal when interactive access is off. The local
-[OAuth browser test](../src/Niobium.Invoicing.Integration.Tests/OAuthTransactionStorageTests.cs)
-simulates email and password logins resolving to the same Identity user and
-checks that the second method skips enrollment. It does not link live logins.
-
-The trusted runner uses the **main** version of these checks. A feature that
-changes them first exercises the updated interactive checks on a subsequent
-eligible deployment after merge. A disabled-mode pass confirms that discovery is absent.
-[Release evidence](implementation-progress.md#public-registration-verification)
-distinguishes the configured groups, deployed API tests and interactive results.
-For one configured group, do not add another just to populate a test setting.
+The local source v2 [fixture acceptance manifest](identity-trigger-only-v2.md) distinguishes 141 exact discovered deployed cases and 591 isolated integration cases plus 439 Core cases, each independent. The two retired reader-dependent positive exchange journeys and the credentialed portions of mixed OAuth/Operations tests are covered under local signed and captured-broker tests instead. Keep public same-tier running release/discovery/challenge/anonymous and invalid-target refusal deployed, along with unrelated business fixture cases. No actual deployed email login, code read/redeem, mailbox, or authorization completion may be claimed. The historical [v1 deployed suite](https://github.com/niobium-nz/Niobium.Invoicing/blob/60cb27bda03a7297519fc5397b9932853c067432/docs/integration-tests.md#deployed-test-environment-suite) is evidence only. The old immutable-main controller cannot certify v2; no actual workflow or protected gate is changed by local source.
 
 `Niobium.Invoicing.Deployment.Tests` is outside the solution and runs explicitly after test deployment. Missing required configuration fails instead of skipping. It uses the existing MSTest SDK and installed Azure/Niobium versions.
 
@@ -687,9 +658,7 @@ records the limits of each result.
 
 ### Synthetic sign-in budget for scoped MCP acceptance
 
-The private TEST email-code provider [permits five challenges per mailbox in an hour](https://github.com/niobium-nz/Niobium.Identity/blob/7afabbc384c4aa7b05f20d99b7f5d46d4ca338bd/src/Niobium.Identity.API.Core/Login.Email.cs#L62-L75). The fully opted-in first biller spends one code on initial read-only sign-in, three on independent directory/billee/issue grants, and one on the legacy draft sign-in (or read-only sign-in when drafts are disabled). It verifies first issuance through MCP rather than spending a sixth code to repeat a backend-only exchange. Normal baseline and dedicated exchange tests still exercise application-token issuance. The second equally authorized biller's grant is used to verify its own independently labeled records at matching IDs, not to work around a code limit.
-
-An earlier TEST run completed the actual billee-to-invoice journey and then failed during legacy sign-in; its Invoicing 503 correlated with Identity 429 responses. Do not rotate accounts just to evade limits, increase Identity settings, or mistake that partial run for a full pass.
+Historical v1 evidence only: the previous [private TEST login-budget procedure](https://github.com/niobium-nz/Niobium.Invoicing/blob/60cb27bda03a7297519fc5397b9932853c067432/docs/integration-tests.md#synthetic-sign-in-budget-for-scoped-mcp-acceptance) used a private TEST reader and real code redemption, and an older run encountered Identity throttling. It is retired: never invoke the reader, retrieve/redeem real codes or rotate accounts to evade limits. The revised deployed criterion stops at the separate owning notification trigger/handoff; complete first-use/returning, scoped MCP grants and cross-biller denial remain exact isolated tests.
 
 For the restoration preparation, ordinary deployed integration verifies the
 actual GitHub run and attempt plus the exact health source/publisher/admission

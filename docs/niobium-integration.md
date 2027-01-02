@@ -183,6 +183,11 @@ succeeded and [#160](https://github.com/niobium-nz/Niobium.Invoicing/issues/160)
 is closed as completed. This is recorded delivery evidence for the shared
 Profile adoption, not a new implementation or permission decision.
 
+The following is historical v1 delivery evidence; the current local typed
+source retires the stage-specific display selector and uses the owner-approved
+trigger-only deployed acceptance. Do not reuse its old code reader or infer
+current provider receipt from this historical evidence.
+
 The Identity owning service subsequently accepted its separate
 [configured email-verification delivery release #32](https://github.com/niobium-nz/Niobium.Identity/pull/32)
 on main `f0289fcd`. Actual isolated TEST registration and returning sign-in

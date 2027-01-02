@@ -19,6 +19,8 @@ Read `.github/reviewed-pipelines/activation.json` from immutable main
 when a transition is staged. It selects the exact replacements.
 A past installation's path count or blob list never authorizes a new one.
 
+For the coordinated prospective [Identity trigger-only v2 transition](identity-trigger-only-v2.md), the retained staged preparation manifest must match exact final local Git blobs to pass the source contract. That local data is not itself activation or the native replacement gate. The independently reviewed native transition preserves existing protection until the genuine v2 proof is established; neither the old reader nor a synthetic v1 success may bootstrap it. The historical ordinary installation below does not authorize new execution.
+
 ## Installation receipts
 
 The two-phase installation was performed as separate protected reviewed

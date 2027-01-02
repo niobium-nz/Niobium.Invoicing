@@ -42,8 +42,8 @@ The following flow applies only after separate activation.
 With reviewed promotion mode enabled, only a distinct previously approved
 still-current successful active candidate may temporarily reserve TEST before
 another deployment. If the new public build is deferred to preserve that slot,
-the independent controller writes only explicit protected pending status,
-never a green deployed status.
+the prospective v2 controller produces no terminal positive receipt,
+never a green deployed status. The past v1 pending status is historical.
 An actual approval signal is non-privileged and carries no candidate artifacts.
 The immutable-main controller fetches the run and actual PR, review and current
 head via GitHub. If the exact approved candidate is active, promote it; if its
@@ -68,9 +68,12 @@ With independent deployed proof complete and the exact native TEST deployment
 still active, the immutable main controller rechecks formal review, current
 feature/main, independent trusted test, protected status target and actual
 public TEST health before submitting a normal expected-head squash merge.
-It verifies the resulting PR and exact squash tree/predecessor. A short wait
-allows the existing independent readiness controller to issue its status;
-the promotion controller does not mint successful certification or an approval.
+It verifies the resulting PR and exact squash tree/predecessor. The prospective
+protected v2 publisher must have a complete terminal original receipt; a
+status alone or superseded attempt cannot qualify. The promotion controller
+does not mint successful certification or an approval. The actual rule
+transition must follow the [v2 contract](identity-trigger-only-v2.md); no old
+reader or fallback.
 
 The shared TEST publisher will defer any subsequent actual deployment if another
 distinct approved candidate still has the active successful exact TEST proof

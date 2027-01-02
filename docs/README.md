@@ -43,6 +43,7 @@ The lookup returns the rule itself and all related checks. See [automatic contex
 | [Rehearse recovery in TEST](recovery-rehearsal-operations.md#rule-rehearsal) | `rehearsal` | [Q28-7](decisions-and-risks.md#q28-7) | [test_recovery_admission_resources.py](../scripts/test_recovery_admission_resources.py) |
 | [Check release and wire compatibility](release-rollback.md#rule-release) | `release` |  | [ApplicationReleaseContractTests.cs](../src/Niobium.Invoicing.Integration.Tests/ApplicationReleaseContractTests.cs) |
 | [Stage or activate a reviewed publisher](reviewed-release-activation.md#rule-activation) | `activation` |  | [reviewed-pipeline-activation.test.cjs](../scripts/reviewed-pipeline-activation.test.cjs) |
+| [Verify trigger-only Identity acceptance](identity-trigger-only-v2.md#rule-identity-trigger-v2) | `identity-trigger-v2` |  | [test_identity_trigger_v2.py](../scripts/test_identity_trigger_v2.py) |
 | [Verify active TEST deployment](reviewed-test-promotion.md#rule-promotion) | `promotion` |  | [test-promotion.test.cjs](../scripts/test-promotion.test.cjs) |
 | [Hand off an independent PR review](pr-approval-handoff.md#rule-review) | `review` | [Q24](decisions-and-risks.md#q24), [Q25](decisions-and-risks.md#q25), [R12](product.md#r12) | [delivery-policy.test.cjs](../scripts/delivery-policy.test.cjs) |
 | [Maintain guidance and navigation](development/agent-guidance.md#rule-documentation) | `documentation` |  | [test_documentation.py](../scripts/test_documentation.py) |
@@ -91,3 +92,5 @@ Original discovery used `f403f50aa6358e9c56dd5561d9f6073d7a73a1eb` on 29 October
 Inspect your current revision independently. **Owner-confirmed** records intent.
 **Observed** describes inspected source. **Verified** requires a specific check, environment and revision.
 **Proposed** describes future work. **Inferred** and **unknown** claims need more evidence.
+
+- [Identity trigger-only acceptance v2 (local source)](identity-trigger-only-v2.md)
