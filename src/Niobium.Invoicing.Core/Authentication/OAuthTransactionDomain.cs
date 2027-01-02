@@ -64,9 +64,8 @@ public sealed partial class OAuthTransactionDomain(IRepository<OAuthTransaction>
     public async Task<OAuthAuthorizationRequest?> ReadPendingAsync(string transaction, string browserSecret, CancellationToken cancellationToken)
     {
         OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
-        if (entity == null)
+        if (entity == null || entity.ReadBrowser() is not { } stored)
             return null;
-        OAuthTransaction.StoredTransaction stored = entity.Read();
         return stored.State == OAuthTransactionState.Pending && stored.Attempts < 5 && stored.MatchesBrowser(browserSecret)
             ? stored.Request : null;
     }
@@ -77,52 +76,51 @@ public sealed partial class OAuthTransactionDomain(IRepository<OAuthTransaction>
         if (!OAuthTransaction.MatchesLoginProof(transaction, browserSecret, csrf))
             return null;
         OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
-        if (entity == null)
+        if (entity == null || entity.ReadBrowser() is not { } stored)
             return null;
-        OAuthTransaction.StoredTransaction stored = entity.Read();
         // A code request also needs a later attempt to redeem it. Check before calling Identity.
         bool verifying = action == OAuthLoginAction.VerifyEmail;
         if (stored.State != OAuthTransactionState.Pending || stored.Attempts >= 5 || !stored.MatchesBrowser(browserSecret)
             || (action == OAuthLoginAction.RequestEmail && stored.Attempts >= 4)
-            || (verifying && stored.EmailChallenge == null)
+            || (verifying && !stored.TypedEmailDeliveryAccepted)
             || application == Guid.Empty || (stored.Application != null && stored.Application != application))
             return null;
         OAuthTransaction updated = entity.Change(stored with
         {
             Attempts = stored.Attempts + 1,
             Application = application,
-            EmailChallenge = verifying ? stored.EmailChallenge : null,
-            EmailDigest = verifying ? stored.EmailDigest : null,
+            EmailChallenge = null,
+            EmailDigest = null,
+            TypedEmailDeliveryAccepted = verifying && stored.TypedEmailDeliveryAccepted,
+            TypedEmailDigest = verifying ? stored.TypedEmailDigest : null,
         });
         bool persisted = await this.TryUpdateAsync(updated, cancellationToken);
         return persisted ? new OAuthLoginAttempt(stored.Request, stored.Attempts + 1) : null;
     }
 
-    /// <summary>Bind an opaque Identity challenge to the same browser and app without keeping an email or a code.</summary>
+    /// <summary>Bind accepted typed delivery to the same browser and app without storing email or code.</summary>
     public async Task<bool> BindEmailAsync(string transaction, string browserSecret, Guid application,
-        string email, Guid challenge, int attempt, CancellationToken cancellationToken)
-    {
-        OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
-        if (entity == null || challenge == Guid.Empty || application == Guid.Empty || String.IsNullOrEmpty(email))
-            return false;
-        OAuthTransaction.StoredTransaction stored = entity.Read();
-        if (stored.State != OAuthTransactionState.Pending || stored.Attempts != attempt || stored.Attempts is < 1 or >= 5
-            || stored.EmailChallenge != null
-            || stored.Application != application || !stored.MatchesBrowser(browserSecret))
-            return false;
-        return await this.TryUpdateAsync(entity.Change(stored.WithEmail(browserSecret, email, challenge)), cancellationToken);
-    }
-
-    public async Task<Guid?> EmailChallengeAsync(string transaction, string browserSecret, Guid application,
         string email, int attempt, CancellationToken cancellationToken)
     {
         OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
-        if (entity == null)
-            return null;
-        OAuthTransaction.StoredTransaction stored = entity.Read();
+        if (entity == null || entity.ReadBrowser() is not { } stored || application == Guid.Empty || !OAuthTransaction.IsEmailIdentity(email))
+            return false;
+        if (stored.State != OAuthTransactionState.Pending || stored.Attempts != attempt || stored.Attempts is < 1 or >= 5
+            || stored.TypedEmailDeliveryAccepted
+            || stored.Application != application || !stored.MatchesBrowser(browserSecret))
+            return false;
+        return await this.TryUpdateAsync(entity.Change(stored.WithEmail(browserSecret, email)), cancellationToken);
+    }
+
+    public async Task<bool> HasBoundEmailAsync(string transaction, string browserSecret, Guid application,
+        string email, int attempt, CancellationToken cancellationToken)
+    {
+        OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
+        if (entity == null || entity.ReadBrowser() is not { } stored)
+            return false;
         return stored.State == OAuthTransactionState.Pending && stored.Attempts == attempt && stored.Attempts is >= 2 and <= 5
             && stored.Application == application && stored.MatchesBrowser(browserSecret)
-            ? stored.EmailFor(browserSecret, email) : null;
+            && stored.EmailMatches(browserSecret, email);
     }
 
     public async Task<bool> RequireRegistrationAsync(string transaction, string browserSecret, OAuthBusinessGrant grant,
@@ -130,9 +128,8 @@ public sealed partial class OAuthTransactionDomain(IRepository<OAuthTransaction>
     {
         ArgumentNullException.ThrowIfNull(grant);
         OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
-        if (entity == null)
+        if (entity == null || entity.ReadBrowser() is not { } stored)
             return false;
-        OAuthTransaction.StoredTransaction stored = entity.Read();
         if (stored.State != OAuthTransactionState.Pending || stored.Attempts < 1 || stored.Attempts != attempt
             || !stored.MatchesBrowser(browserSecret)
             || stored.Application != grant.ManagementGroup || grant.Subject != grant.Biller || grant.Subject == Guid.Empty
@@ -143,6 +140,8 @@ public sealed partial class OAuthTransactionDomain(IRepository<OAuthTransaction>
             State = OAuthTransactionState.AwaitingRegistration,
             EmailChallenge = null,
             EmailDigest = null,
+            TypedEmailDeliveryAccepted = false,
+            TypedEmailDigest = null,
             Grant = grant,
         });
         return await this.TryUpdateAsync(updated, cancellationToken);
@@ -154,9 +153,8 @@ public sealed partial class OAuthTransactionDomain(IRepository<OAuthTransaction>
         if (!OAuthTransaction.MatchesLoginProof(transaction, browserSecret, csrf))
             return null;
         OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
-        if (entity == null)
+        if (entity == null || entity.ReadBrowser() is not { } stored)
             return null;
-        OAuthTransaction.StoredTransaction stored = entity.Read();
         if (stored.State != OAuthTransactionState.AwaitingRegistration || !stored.MatchesBrowser(browserSecret)
             || stored.Grant is not { } grant || stored.Application != grant.ManagementGroup || grant.Subject != grant.Biller
             || grant.Subject == Guid.Empty || grant.ManagementGroup == Guid.Empty || stored.Request.Scope != grant.Scope)
@@ -182,9 +180,8 @@ public sealed partial class OAuthTransactionDomain(IRepository<OAuthTransaction>
             || String.IsNullOrWhiteSpace(grant.Scope))
             throw new ArgumentException("The business grant must be resolved before code issuance.", nameof(grant));
         OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindTransactionKey(transaction), cancellationToken);
-        if (entity == null)
+        if (entity == null || entity.ReadBrowser() is not { } stored)
             return null;
-        OAuthTransaction.StoredTransaction stored = entity.Read();
         if ((stored.State != OAuthTransactionState.Pending && !(stored.State == OAuthTransactionState.Registering && stored.Grant == grant))
             || (stored.Application != null && (stored.Application != grant.ManagementGroup || grant.Subject != grant.Biller))
             || stored.Attempts != attempt || stored.Attempts is < 1 or > 5
@@ -196,6 +193,8 @@ public sealed partial class OAuthTransactionDomain(IRepository<OAuthTransaction>
             State = OAuthTransactionState.Authorized,
             EmailChallenge = null,
             EmailDigest = null,
+            TypedEmailDeliveryAccepted = false,
+            TypedEmailDigest = null,
             Grant = grant,
         }, transaction, clock.GetUtcNow().AddMinutes(2), out string code);
         bool persisted = await this.TryUpdateAsync(updated, cancellationToken);
@@ -208,9 +207,8 @@ public sealed partial class OAuthTransactionDomain(IRepository<OAuthTransaction>
         if (!OAuthTransaction.IsVerifier(verifier))
             return null;
         OAuthTransaction? entity = await this.LoadAsync(OAuthTransaction.FindAuthorizationCodeKey(code), cancellationToken);
-        if (entity == null)
+        if (entity == null || entity.ReadBrowser() is not { } stored)
             return null;
-        OAuthTransaction.StoredTransaction stored = entity.Read();
         if (stored.State != OAuthTransactionState.Authorized || stored.Grant == null || !stored.MatchesAuthorizationCode(code)
             || stored.Request.ClientId != clientId || stored.Request.RedirectUri != redirectUri || stored.Request.Resource != resource
             || !stored.MatchesProof(verifier))

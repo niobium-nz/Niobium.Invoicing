@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Niobium.Channel.Identity;
+using Niobium.Identity;
 using Niobium.Platform.Identity;
 using OpenTelemetry;
 using ChannelOptions = Niobium.Channel.Identity.IdentityServiceOptions;
@@ -74,9 +75,9 @@ internal sealed record OperationsLoginSettings(string Origin, string IdentityOri
 }
 
 internal sealed record OperationsChallenge(Guid Application, string Email);
-internal sealed record OperationsVerification(Guid Application, string Email, Guid Challenge, string Code);
+internal sealed record OperationsVerification(Guid Application, string Email, string Code);
 
-/// <summary>Stateless usage of the published shared native email and RFC 8693 client.</summary>
+/// <summary>Stateless usage of the published shared typed email and separate RFC 8693 client.</summary>
 public sealed class InvoiceOperationsPage(
     IConfiguration configuration,
     IOptions<InvoiceIdentityOptions> invoiceIdentity,
@@ -85,6 +86,7 @@ public sealed class InvoiceOperationsPage(
     PrincipalParser parser)
 {
     internal const string HttpClientName = "invoice-operations-identity";
+    internal const string CredentialHttpClientName = "invoice-operations-app-login";
     private static readonly JsonSerializerOptions InputJson = new(JsonSerializerDefaults.Web)
     {
         AllowDuplicateProperties = false,
@@ -148,11 +150,13 @@ public sealed class InvoiceOperationsPage(
         try
         {
             using IDisposable suppress = SuppressInstrumentationScope.Begin();
-            using HttpClient client = clients.CreateClient(HttpClientName);
-            var challenges = EmailClient(client, settings, input.Application);
-            EmailChallengeResponse result = await challenges.BeginAsync(input.Email, cancellationToken);
-            if (result.StatusCode == HttpStatusCode.Accepted && result.ChallengeId is Guid challenge && challenge != Guid.Empty)
-                return new JsonResult(new { challengeId = challenge }) { StatusCode = 202 };
+            using HttpClient client = clients.CreateClient(CredentialHttpClientName);
+            AppLoginResponse result = await LoginClient(client, settings, input.Application).AuthenticateAsync(
+                AppLoginRequest.Create(AppLoginEntry.EmailDelivery(input.Email)), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (result.Outcome == AppLoginOutcome.DeliveryAccepted && result.StatusCode == HttpStatusCode.Accepted
+                && result.RequestedMethod == AuthenticationKind.Email)
+                return new JsonResult(new { deliveryAccepted = true }) { StatusCode = 202 };
             return new StatusCodeResult(result.StatusCode == HttpStatusCode.TooManyRequests ? 429 : 503);
         }
         catch (Exception error) when (TransportFailure(error, cancellationToken))
@@ -173,19 +177,23 @@ public sealed class InvoiceOperationsPage(
             return new StatusCodeResult(StatusCodes.Status403Forbidden);
         OperationsVerification? input = await ReadInput<OperationsVerification>(request, cancellationToken);
         if (input == null || !settings.Applications.Contains(input.Application) || !ValidEmail(input.Email) ||
-            input.Challenge == Guid.Empty || input.Code is not { Length: 8 } || !input.Code.All(Char.IsAsciiDigit))
+            input.Code is not { Length: 6 } || !input.Code.All(Char.IsAsciiDigit))
             return new BadRequestResult();
         try
         {
             using IDisposable suppress = SuppressInstrumentationScope.Begin();
-            using HttpClient client = clients.CreateClient(HttpClientName);
-            var challenges = EmailClient(client, settings, input.Application);
-            AccessTokenResponse assertion = await challenges.RedeemAsync(new VerifiedEmailCredential(input.Email, input.Challenge, input.Code), cancellationToken);
-            if (assertion.Token is not { Length: > 0 and <= 8192 } subject)
+            using HttpClient credentials = clients.CreateClient(CredentialHttpClientName);
+            AppLoginResponse assertion = await LoginClient(credentials, settings, input.Application).AuthenticateAsync(
+                AppLoginRequest.Create(AppLoginEntry.EmailVerification(input.Email, input.Code)), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (assertion.Outcome != AppLoginOutcome.InteractiveAssertionVerified || assertion.StatusCode != HttpStatusCode.OK
+                || assertion.AssertionResponse?.Token is not { Length: > 0 and <= 8192 } subject)
                 return new StatusCodeResult(assertion.StatusCode == HttpStatusCode.TooManyRequests ? 429 :
                     assertion.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest ? 401 : 503);
+            using HttpClient client = clients.CreateClient(HttpClientName);
             IdentityService identity = Client(client, settings, input.Application);
             AccessTokenResponse exchange = await identity.RefreshAccessTokenAsync(subject, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (exchange.Token is not { Length: > 0 and <= 32768 } bearer)
                 return new StatusCodeResult(exchange.Error == Niobium.Identity.TokenExchangeErrorCodes.RegistrationRequired ? 403 :
                     exchange.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest ? 403 : 503);
@@ -193,6 +201,7 @@ public sealed class InvoiceOperationsPage(
             // each subsequent operation. Do not return a token to an ordinary
             // biller or a different management group even when exchange succeeds.
             ClaimsPrincipal principal = await parser.ParseAsync(bearer, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (InvoiceOperationsAuthorization.Authorize(principal, invoiceIdentity.Value, out Guid group) != 200 || group != input.Application)
                 return new StatusCodeResult(StatusCodes.Status403Forbidden);
             return new JsonResult(new
@@ -211,8 +220,8 @@ public sealed class InvoiceOperationsPage(
     }
 
     private OperationsLoginSettings? Settings() => OperationsLoginSettings.Read(configuration, invoiceIdentity.Value, sharedIdentity.Value);
-    private static VerifiedEmailChallengeClient EmailClient(HttpClient client, OperationsLoginSettings settings, Guid application)
-        => new(client, new IdentityAssertionOptions(application, settings.IdentityOrigin, "/auth"));
+    private AppLoginClient LoginClient(HttpClient client, OperationsLoginSettings settings, Guid application)
+        => new(client, new IdentityAssertionOptions(application, settings.IdentityOrigin, "/auth"), parser.ParseIdentityAssertionAsync);
 
     private IdentityService Client(HttpClient client, OperationsLoginSettings settings, Guid application)
         => new(client, Microsoft.Extensions.Options.Options.Create(settings.Channel(application, sharedIdentity.Value)), NullLogger<IdentityService>.Instance);

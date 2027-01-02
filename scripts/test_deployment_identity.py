@@ -581,7 +581,12 @@ class ApplicationSettingsTests(unittest.TestCase):
         deploy, candidate = deploy.split("\n  test:")
         candidate, trusted = candidate.split("\n  trusted-test:")
         trusted, production = trusted.split("\n  prod:")
-        self.assertIn("ref: refs/heads/main", verify)
+        for baseline in ("steps.transition.outputs.baseline", "needs.admit.outputs.transition-sha"):
+            checkout = ("ref: ${{ github.ref == 'refs/heads/feature/reviewed-release-identity-v2-cutover' "
+                        f"&& {baseline} || 'refs/heads/main' }}}}")
+            self.assertEqual(verify.count(checkout), 1)
+        self.assertIn("Select exact protected v2 baseline before checkout", verify)
+        self.assertEqual(verify.count('test "${#BASELINE_SHA}" -eq 40'), 2)
         self.assertIn("authorizePublisher", verify)
         self.assertIn("needs: publisher", prepare)
         successor = "\n  manual-prod:\n" in workflow
@@ -613,23 +618,17 @@ class ApplicationSettingsTests(unittest.TestCase):
                 self.assertIn("vars." + name + " || secrets." + name, job)
         for runner in (trusted, candidate):
             self.assertIn("TEST_NOTIFICATION_RECIPIENT: ${{ secrets.TEST_NOTIFICATION_RECIPIENT }}", runner)
-        self.assertEqual(1, workflow.count("infra/test-login-reader.bicep"))
-        self.assertIn("az deployment group create --resource-group rg-niobium-identity-test", prepare)
-        self.assertLess(prepare.index("verifyTestRun"), prepare.index("infra/test-login-reader.bicep"))
-        reader = (ROOT / "infra/test-login-reader.bicep").read_text()
-        for expected in ("deployer().objectId", "76199698-9eea-4c19-bc75-cec21354c6b6",
-                         "scope: login", "name: 'Login'", "name: 'niobiumidentitystdtest'",
-                         "resourceGroup().name == 'rg-niobium-identity-test'"):
-            self.assertIn(expected, reader)
-        self.assertEqual(1, reader.count("roleAssignments@"))
+        self.assertNotIn("infra/test-login-reader.bicep", workflow)
+        self.assertNotIn("Grant the shared OIDC identity read access", workflow)
+        self.assertFalse((ROOT / "infra/test-login-reader.bicep").exists())
         self.assertIn("TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS:", candidate)
         self.assertIn("TEST_IDENTITY_ADDITIONAL_APPLICATION_IDS:", trusted)
         self.assertNotIn("steps.source.outputs.available", trusted)
         self.assertIn("ref: ${{ needs.publisher.outputs.main }}", prepare)
         self.assertIn("needs: [publisher, prepare]", deploy)
         self.assertIn("needs: [publisher, prepare, deploy-test]", candidate)
-        self.assertIn("TEST_OAUTH_VERIFICATION: discovery", candidate)
-        self.assertIn("TEST_OAUTH_VERIFICATION: interactive", trusted)
+        self.assertIn("TEST_OAUTH_VERIFICATION: trigger-only-v2", candidate)
+        self.assertIn("TEST_OAUTH_VERIFICATION: trigger-only-v2", trusted)
         self.assertIn("ref: ${{ steps.source.outputs.sha }}", trusted)
         self.assertIn("github.event.pull_request.merged == true", production)
         if "scripts/read-only-fixture.py" in production:
@@ -724,15 +723,14 @@ class ApplicationSettingsTests(unittest.TestCase):
         self.assertIn("REVIEWED_OAUTH_WORKFLOW_PERMISSIONS: " + permission, deploy)
         for verifier in (candidate, trusted):
             self.assertIn("TEST_MCP_OAUTH_WORKFLOW_PERMISSIONS: " + permission, verifier)
-        # A saved plugin may remain configured while OAuth is disabled.
-        # Only the trusted, enabled runner gets the complete client.
-        gate = "(needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft')"
-        for suffix, value in (("CLIENT_ID", "needs.prepare.outputs.client"),
-                              ("CALLBACK", "needs.prepare.outputs.callback"),
-                              ("CLIENT_SECRET", "secrets.MCP_OAUTH_CLIENT_SECRET")):
+        # The old interactive client projection is retired. Preserve only the
+        # distinct prepared registration digest check outside the test step.
+        for suffix in ("CLIENT_ID", "CALLBACK", "CLIENT_SECRET"):
             key = "TEST_MCP_OAUTH_" + suffix
             self.assertNotIn(key + ":", candidate)
-            self.assertIn(key + ": ${{ " + gate + " && " + value + " || '' }}", trusted)
+            actual = trusted.split("Run trusted deployed integration tests at", 1)[1]
+            self.assertNotIn(key + ":", actual)
+        self.assertIn("TEST_MCP_OAUTH_CLIENT_SECRET:", trusted.split("Run trusted deployed integration tests at", 1)[0])
         self.assertIn("publisher-fingerprint: ${{ steps.principals.outputs.fingerprint }}", prepared)
         self.assertLess(deploy.index("PREPARED_PUBLISHER"), deploy.index("azure/login@"))
         self.assertLess(trusted.index("*check_test_publisher"), trusted.index("azure/login@"))

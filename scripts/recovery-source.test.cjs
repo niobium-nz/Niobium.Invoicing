@@ -19,7 +19,12 @@ function fixture(changes={}){
   return {calls,github,context:{repo:{owner:"niobium-nz",repo:"Niobium.Invoicing"},ref:changes.ref??"refs/heads/main",sha:main,
     eventName:changes.event??"workflow_dispatch",payload:{inputs:{deployment_run:changes.input??""}}},
     readHealth:async()=>changes.health??deployed,
-    testedRun:async(...args)=>{calls.push(["tested",...args.slice(3)]);}};
+    terminal:async input=>{assert.equal(input.currentMain,main);assert.equal(input.candidate,deployed);
+      const rows=changes.statuses??[{context:"Identity trigger-only TEST deployment verified",state:"success"}];
+      if(rows.length!==1||rows[0].context!=="Identity trigger-only TEST deployment verified"||rows[0].state!=="success"||
+        (input.expectedRun!==null&&input.expectedRun!==123)||changes.jobs?.length===0||changes.ancestry==="diverged")throw Error("Missing exact protected TEST v2 terminal receipt.");
+      return {run:123,attempt:1,baseline:trusted};},
+    testedRun:async(...args)=>{calls.push(["tested",...args.slice(3)]);return {run_attempt:changes.testedAttempt??1};}};
 }
 test("blank input selects running TEST commit and exact verified harness",async()=>{
   const f=fixture();
@@ -294,3 +299,7 @@ test("exact artifact-id downloads flatten the single receipt into report input d
   assert.match(yaml,/artifact-ids: \$\{\{ needs\.restore\.outputs\.artifactId \}\}[\s\S]*?path: \$\{\{ runner\.temp \}\}\/current-recovery\n\s+merge-multiple: true/);
   assert.match(yaml,/artifact-ids: \$\{\{ steps\.previous\.outputs\.artifactId \}\}[\s\S]*?path: \$\{\{ runner\.temp \}\}\/previous-recovery\n\s+merge-multiple: true/);
 });
+
+ test('different downstream attempt cannot admit recovery from historical receipt',async()=>{
+  await assert.rejects(selectRecovery(fixture({testedAttempt:2})),/TEST attempt was superseded/);
+ });

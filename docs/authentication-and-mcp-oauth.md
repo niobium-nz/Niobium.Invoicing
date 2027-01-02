@@ -19,24 +19,38 @@ Niobium.Identity owns the shared authentication, assertion and Profile contracts
 <a id="rule-verification-presentation"></a>
 
 <!-- rule:verification-presentation -->
-Use the owning Identity service's reviewed configured verification-presentation hint only to choose fixed display instructions. Project the explicit nonsecret deployment descriptor to both existing browser surfaces, not an issuer or runtime site-name inference. Missing, unknown or malformed hints produce neutral instructions. Preserve the existing authority, challenge, destinations, submitted data, verification and delivery behavior; presentation never grants access or reveals verification material.
+Use the same fixed mailbox instructions in every configured deployment. Presentation never selects an authority, delivery mode, destination or access policy and never reveals verification material.
 <!-- /rule -->
 
-The [Identity owning contract](https://github.com/niobium-nz/Niobium.Identity/blob/f0289fcd1deb933a7b21a75a75c41e06eca0cefd/docs/email-registration.md#configured-delivery-and-consumer-presentation)
-defines the display-only `operator-assisted` and `check-mailbox` hints. Invoicing's
-[explicit deployment descriptor](../infra/verification-presentation.json) records
-the current matching TEST and PROD choices and projects one nonsecret setting.
-The MCP verification form and the existing Operations HTML use one fixed
-copy selector. The Operations configuration response and its preceding
-`isTest` field remain unchanged for cached assets; current JavaScript reads
-only the encoded fixed `data-verification-instruction` display attribute
-on the existing message element. No public JSON or request contract changes.
-An absent or unrecognized hint produces neutral guidance, not a delivery
-change. The historical TEST wording remains compatible with the independently
-pinned deployed browser suite. No public Identity endpoint, shared challenge
-schema or authority contract is added. This implements only the presentation
-portion of #170; the other authority/composition work and actual exact reviewed
-deployment acceptance remain separate.
+The current local typed source uses ordinary six-digit, ten-minute mailbox
+instructions for both MCP and Operations. Historic operator-assisted and
+neutral presentation hints are ignored; the display descriptor and its
+template projection are retired. The public Operations configuration and
+its existing `isTest` field remain unchanged for compatibility, but neither
+current UI branches on it. The fixed encoded HTML display attribute remains
+for cached assets. No public JSON or request contract changes.
+
+The subsequent local-only typed Operations source candidate retains the
+existing same-origin proxy routes, configured group registry, bounded JSON,
+operator role and separate RFC 8693 exchange. Its dedicated shared credential
+transport uses only the app-scoped typed email route and local signed assertion
+validation; the deliveryAccepted flag is UI state, not a server proof or
+inbox receipt. The browser's immutable app/mailbox attempt takes six ASCII
+digits, never a challenge identifier. Old proxy request fields refuse.
+Only an independently verified assertion may be exchanged; only the same
+authorized operator group bearer may be returned. No registration, grant,
+incident mutation or credential persistence is introduced. The browser
+invalidates and aborts outstanding work on reset/pagehide and confirms
+access before retaining an in-memory bearer; stale delivery, verification,
+configuration, access and diagnosis results cannot restore a session.
+The fixed mailbox copy describes the typed six-digit, ten-minute source
+policy. This does not establish actual delivery or provider receipt.
+The owner-approved deployed acceptance is initiation through the documented
+notification handoff only; full redemption, exchange, registration and
+permission checks belong to isolated tests. No actual code reader, inbox
+or deployed code redemption is required or permitted by the current plan.
+The old deployed acceptance harness remains ineligible until coordinated
+replacement of the active protection; local source is not deployment proof.
 
 See [environment configuration](environment-configuration.md#verification-presentation)
 and the [display tests](../src/Niobium.Invoicing.Integration.Tests/InvoiceVerificationPresentationTests.cs).
@@ -96,9 +110,28 @@ returns the sign-in form directly. It verifies the transaction, browser cookie
 and CSRF value before the [Identity adapter](../src/Niobium.Invoicing.Server/InvoiceMcpIdentityLogin.cs)
 calls the same environment's Identity service. The browser offers password login
 and [verified email](identity-business-binding.md#sign-up-or-return-with-a-verified-email)
-for registered apps. Store only the challenge handle and a browser-bound
-digest of the submitted address in the pending transaction. Clear both
-when the user enters registration or completes authorization.
+for registered apps. The local-only typed MCP candidate for Identity #45
+uses the released shared typed client, verifies the signed assertion through
+the same app-specific principal parser, and preserves the independent
+Invoicing entitlement and OAuth callback checks. It has no legacy fallback.
+Accepted email delivery is not verified identity or an inbox receipt. The
+six-digit ASCII string preserves leading zeros. The pending transaction
+uses browser record version 5 (legacy browser 1, admission 2, refresh 3,
+CIMD replay 4 unchanged) and an explicit typed acceptance flag plus a
+domain-separated browser/app/mailbox digest. No raw mailbox, code, signed
+assertion or public challenge identifier is stored. Old, mixed or partial
+browser records (including ambiguous nested authorization/grant fields,
+noninteger state/attempt tokens, invalid HTTPS identifiers or unknown/missing
+read scope, and impossible pending/nonpending state combinations) refuse and require a fresh
+connection; no existing row migration. Clear marker fields at a nonverification start, registration or
+authorization. Old short-lived browser transactions must not be promoted.
+The existing password form uses the typed username/password source contract
+without trimming the submitted password, but actual password acceptance
+remains deferred (Identity #77); no new proof enrollment or fallback.
+Operations UI and deployed legacy fixture/reader retirement remain separate.
+This candidate is not eligible for a feature push (which triggers TEST
+deployment), actual route activation, or coordinated acceptance until those
+separate gates are met.
 
 ### A visible sign-in result
 

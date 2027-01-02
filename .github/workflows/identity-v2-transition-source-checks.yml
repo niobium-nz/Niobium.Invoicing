@@ -1,0 +1,29 @@
+name: Identity v2 transition source checks
+
+on:
+  pull_request:
+    branches: [identity-v2-transition]
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    name: Identity v2 transition source checks
+    if: github.repository == 'niobium-nz/Niobium.Invoicing'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact local source-only invented regressions
+        run: |
+          set -eu
+          python3 -B -m unittest discover -s scripts -p 'test_identity_trigger_v2*.py'
+          python3 -B -m unittest discover -s scripts -p 'test_write_identity_v2_upload_link.py'
+          python3 -B -m unittest discover -s scripts -p 'test_trigger_only_workflow_contract.py'
+          node --test scripts/identity-trigger-v2-receipt.test.cjs scripts/identity-v2-transition-*.test.cjs scripts/test-publisher-preflight.test.cjs

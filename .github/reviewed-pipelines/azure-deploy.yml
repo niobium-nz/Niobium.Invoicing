@@ -54,12 +54,179 @@ jobs:
       pull-requests: read
     outputs:
       admitted: ${{ steps.admission.outputs.admitted }}
+      transition-sha: ${{ steps.transition.outputs.baseline }}
     steps:
+      - name: Select exact protected v2 baseline before checkout
+        id: transition
+        if: github.ref == 'refs/heads/feature/reviewed-release-identity-v2-cutover'
+        uses: actions/github-script@v8
+        with:
+          script: |
+            try {
+              const {createHash}=require('node:crypto');
+              const repo={owner:'niobium-nz',repo:'Niobium.Invoicing'},full=repo.owner+'/'+repo.repo;
+              const feature='feature/reviewed-release-identity-v2-cutover',transition='identity-v2-transition';
+              const workflow='.github/workflows/azure-deploy.yml',admission='config/identity-v2-transition-admission.json';
+              const hex=(v,n)=>typeof v==='string'&&v.length===n&&new RegExp('^[0-9a-f]{'+n+'}$').test(v);
+              const id=v=>Number.isSafeInteger(v)&&v>0,need=v=>{if(!v)throw Error();};
+              const sameRepo=v=>v?.id===1329624089&&v.full_name===full;
+              const sameSet=(a,b)=>Array.isArray(a)&&a.length===b.length&&new Set(a).size===a.length&&b.every(x=>a.includes(x));
+              const canonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?
+                '['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
+              const digest=(domain,v)=>createHash('sha256').update('identity-v2-native-source:'+domain+'\0','ascii').update(canonical(v),'utf8').digest('hex');
+              const pin=raw=>({blob:createHash('sha1').update('blob '+raw.length+'\0','ascii').update(raw).digest('hex'),
+                sha256:createHash('sha256').update(raw).digest('hex')});
+              const get=async(route,params={})=>{
+                const r=await github.request(route,{...repo,...params,request:{signal:AbortSignal.timeout(20000),retries:0}});
+                need(r.status===200&&r.data!==null&&typeof r.data==='object'&&Buffer.byteLength(JSON.stringify(r.data))<=1024*1024);
+                need(!r.headers?.link);return r.data;
+              };
+              const branch=name=>get('GET /repos/{owner}/{repo}/branches/{branch}',{branch:name});
+              const commit=sha=>get('GET /repos/{owner}/{repo}/git/commits/{commit_sha}',{commit_sha:sha});
+              const pr=number=>get('GET /repos/{owner}/{repo}/pulls/{pull_number}',{pull_number:number});
+              const reviews=number=>get('GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews',{pull_number:number,per_page:100});
+              const sourceRef=v=>typeof v==='string'&&/^transition-source\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(v)
+                &&v===v.trim()&&!v.includes('..')&&!v.endsWith('.')&&!v.endsWith('.lock');
+              const approved=(p,rows)=>{
+                need(p.user?.login&&id(p.user.id)&&p.user.login.toLowerCase()!=='5he11'&&p.user.id!==965517
+                  &&Array.isArray(rows)&&rows.length<100);
+                const decisions=new Map(),seen=new Set();
+                for(const r of [...rows].sort((a,b)=>a.id-b.id)){
+                  if(!['APPROVED','CHANGES_REQUESTED','DISMISSED'].includes(r.state))continue;
+                  need(id(r.id)&&!seen.has(r.id)&&r.user?.login&&id(r.user.id));seen.add(r.id);decisions.set(r.user.id,r);
+                }
+                const a=decisions.get(965517);
+                need(![...decisions.values()].some(r=>r.state==='CHANGES_REQUESTED')&&a?.user.login.toLowerCase()==='5he11'
+                  &&a.user.type==='User'&&a.state==='APPROVED'&&a.commit_id===p.head.sha);
+              };
+              const raw=async(sha,path,limit)=>{
+                const r=await get('GET /repos/{owner}/{repo}/contents/{path}',{ref:sha,path});
+                need(r.type==='file'&&r.path===path&&r.encoding==='base64'&&id(r.size)&&r.size<=limit&&typeof r.content==='string');
+                const b64=r.content.replace(/\n/g,''),b=Buffer.from(b64,'base64');
+                need(b.toString('base64')===b64&&b.length===r.size&&pin(b).blob===r.sha);return b;
+              };
+              const tree=async sha=>{
+                const t=await get('GET /repos/{owner}/{repo}/git/trees/{tree_sha}',{tree_sha:sha});
+                need(hex(sha,40)&&t.sha===sha&&t.truncated===false&&Array.isArray(t.tree)&&t.tree.length<=1024);
+                need(new Set(t.tree.map(x=>x.path)).size===t.tree.length);return t.tree;
+              };
+              const entry=(rows,path,type,mode)=>{
+                const matches=rows.filter(x=>x.path===path);
+                need(matches.length===1&&matches[0].type===type&&matches[0].mode===mode&&hex(matches[0].sha,40));
+                return matches[0];
+              };
+              need(context.repo.owner===repo.owner&&context.repo.repo===repo.repo&&context.eventName==='push'
+                &&context.ref==='refs/heads/'+feature&&hex(context.sha,40)&&sameRepo(context.payload.repository)
+                &&context.payload.repository.fork===false&&context.payload.deleted===false&&context.payload.after===context.sha
+                &&process.env.GITHUB_WORKFLOW_SHA===context.sha&&process.env.GITHUB_WORKFLOW_REF===full+'/'+workflow+'@refs/heads/'+feature);
+              const repository=await get('GET /repos/{owner}/{repo}');
+              need(sameRepo(repository)&&repository.default_branch==='main');
+              const m=await branch('main'),b=await branch(transition),c=await branch(feature);
+              need(m.name==='main'&&m.protected===true&&hex(m.commit?.sha,40)&&b.name===transition&&b.protected===true
+                &&hex(b.commit?.sha,40)&&c.name===feature&&c.commit?.sha===context.sha);
+              const M=m.commit.sha,B=b.commit.sha,C=context.sha;
+              // One exact forward-only successor of previously reviewed B1; no reset or arbitrary ancestor.
+              const initial='1759148ce3618cb991d653866811c5fdc60148fa',initialTree='f3cf214bf8adf80fa7957a754f680b010127fed0',initialHead='539bf899a159d7b571352ca7bdf31c555aef4f3f';
+              const initialCandidate='b724961f42b06cf68eb43cf9fc6b01f80c80ce6f',previousCandidate='cd65aee8bbe33fc3eee9de9579a19434980a0cdc';
+              need(M==='60cb27bda03a7297519fc5397b9932853c067432'&&new Set([M,initial,B,initialCandidate,previousCandidate,C]).size===6);
+              const previous=await commit(previousCandidate),correctedCandidate=await commit(C);
+              need(previous.sha===previousCandidate&&previous.tree?.sha==='0680b79dc93161691a9325ce576031a5aa53a04e'&&Array.isArray(previous.parents)&&previous.parents.length===1&&previous.parents[0].sha===initialCandidate
+                &&correctedCandidate.sha===C&&Array.isArray(correctedCandidate.parents)&&correctedCandidate.parents.length===1&&correctedCandidate.parents[0].sha===previousCandidate);
+              const old=await commit(initial);
+              need(old.sha===initial&&old.tree?.sha===initialTree&&Array.isArray(old.parents)&&old.parents.length===1&&old.parents[0].sha===M);
+              // Related descendant PRs may be returned by this native endpoint. Only the unique exact merged owner is proof.
+              function associatedMerge(rows,sha){
+                need(Array.isArray(rows)&&rows.length>0&&rows.length<100&&rows.every(row=>row&&typeof row==='object'&&!Array.isArray(row)
+                  &&id(row.number)&&['open','closed'].includes(row.state)&&(row.merge_commit_sha===null||hex(row.merge_commit_sha,40)))
+                  &&new Set(rows.map(row=>row.number)).size===rows.length);
+                const matches=rows.filter(row=>row.merge_commit_sha===sha);
+                need(matches.length===1&&matches[0].state==='closed'&&matches[0].base?.ref===transition
+                  &&sameRepo(matches[0].base.repo)&&sameRepo(matches[0].head?.repo));return matches[0];
+              }
+              const oldAssociated=associatedMerge(await get('GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls',{commit_sha:initial,per_page:100}),initial);
+              need(oldAssociated.number===199);
+              const oldPR=await pr(199),oldReviews=await reviews(199),oldReviewed=await commit(initialHead);
+              need(oldPR.number===199&&oldPR.merged===true&&oldPR.state==='closed'&&oldPR.draft===false&&oldPR.merge_commit_sha===initial
+                &&oldPR.base?.ref===transition&&sameRepo(oldPR.base.repo)&&sameRepo(oldPR.head?.repo)&&oldPR.head.sha===initialHead
+                &&sourceRef(oldPR.head.ref)&&oldReviewed.sha===initialHead&&oldReviewed.tree?.sha===initialTree);
+              approved(oldPR,oldReviews);
+              need(oldReviews.filter(r=>r.id===6589836992&&r.user?.id===965517&&r.user.login.toLowerCase()==='5he11'&&r.user.type==='User'
+                &&r.state==='APPROVED'&&r.commit_id===initialHead).length===1);
+              const bc=await commit(B);
+              need(bc.sha===B&&Array.isArray(bc.parents)&&bc.parents.length===1&&bc.parents[0].sha===initial&&hex(bc.tree?.sha,40));
+              const associated=associatedMerge(await get('GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls',{commit_sha:B,per_page:100}),B);
+              const bp=await pr(associated.number);
+              need(bp.number===associated.number&&bp.merged===true&&bp.state==='closed'&&bp.draft===false
+                &&bp.merge_commit_sha===B&&bp.base?.ref===transition&&sameRepo(bp.base.repo)&&sameRepo(bp.head?.repo)
+                &&hex(bp.head.sha,40)&&sourceRef(bp.head.ref));
+              approved(bp,await reviews(bp.number));
+              const reviewed=await commit(bp.head.sha);
+              need(reviewed.sha===bp.head.sha&&reviewed.tree?.sha===bc.tree.sha);
+              // The approved exact tree, not the mutable branch, is the executable trust root.
+              const config=entry(await tree(bc.tree.sha),'config','tree','040000');
+              const record=entry(await tree(config.sha),'identity-v2-transition-admission.json','blob','100644');
+              const bytes=await raw(B,admission,8192);
+              need(pin(bytes).blob===record.sha);
+              const decoded=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),a=JSON.parse(decoded);
+              need(decoded===canonical(a)+'\n'&&sameSet(Object.keys(a),['schema','repositoryId','currentMain','candidate','featureRef',
+                'preReviewPR','candidateWorkflowPin','mainRulePins','ruleCustody','pipelinePin'])
+                &&a.schema===1&&a.repositoryId===1329624089&&a.currentMain===M&&a.candidate===C&&a.featureRef===feature
+                &&id(a.preReviewPR)&&a.preReviewPR!==bp.number&&hex(a.pipelinePin,64));
+              const pre=await pr(a.preReviewPR);
+              need(pre.number===a.preReviewPR&&pre.state==='open'&&pre.draft===false&&pre.merged===false
+                &&sameRepo(pre.base?.repo)&&sameRepo(pre.head?.repo)&&pre.base.ref==='main'&&pre.base.sha===M
+                &&pre.head.sha===C&&sourceRef(pre.head.ref));
+              approved(pre,await reviews(pre.number));
+              need((await branch(pre.head.ref)).commit?.sha===C);
+              const wp=pin(await raw(C,workflow,512*1024));
+              need(canonical(wp)===canonical(a.candidateWorkflowPin));
+              function canonicalRuleTime(value){
+                // Native ruleset API returns RFC3339 offsets and fractional seconds.
+                // Normalize the exact instant only; validation distinguishes a real
+                // calendar time from Date.parse normalization.
+                if(typeof value!=="string")return null;
+                const match=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+                if(!match||match[0].length!==value.length||!Number.isFinite(Date.parse(value))||match[1].startsWith("0000"))return null;
+                const wall=new Date(match[1]+"Z");
+                if(!Number.isFinite(wall.getTime())||wall.toISOString().slice(0,19)!==match[1])return null;
+                const zone=match[2];
+                if(zone!=="Z"&&(Number(zone.slice(1,3))>23||Number(zone.slice(4,6))>59))return null;
+                const canonical=new Date(value).toISOString();
+                return canonical.length===24?canonical:null;
+              }
+              const coreRules=['deletion','non_fast_forward','required_linear_history','pull_request','required_status_checks'];
+              const mainRules=[...coreRules,'required_deployments','code_quality','code_coverage'];
+              for(const [name,ruleId,expected,custody] of [['main',30316505,mainRules,a.ruleCustody?.main],
+                [transition,a.ruleCustody?.source?.ruleId,coreRules,a.ruleCustody?.source]]){
+                need(id(ruleId)&&custody?.ruleId===ruleId&&custody.bypassEmptyConfirmed===true);
+                const rule=await get('GET /repos/{owner}/{repo}/rulesets/{ruleset_id}',{ruleset_id:ruleId});
+                const visible={id:rule.id,target:rule.target,enforcement:rule.enforcement,conditions:rule.conditions,rules:rule.rules,updatedAt:canonicalRuleTime(rule.updated_at)};
+                need(rule.id===ruleId&&rule.target==='branch'&&rule.enforcement==='active'&&visible.updatedAt!==null&&visible.updatedAt===custody.updatedAt
+                  &&sameSet(rule.rules?.map(x=>x.type),expected)
+                  &&sameSet(rule.conditions?.ref_name?.include,[name==='main'?'~DEFAULT_BRANCH':'refs/heads/'+transition])
+                  &&sameSet(rule.conditions?.ref_name?.exclude,[])
+                  &&digest('native-rule-visible',visible)===custody.visiblePin
+                  &&digest('native-rule-admin-custody',{visible,bypassActors:[]})===custody.adminPin);
+                if(Object.hasOwn(rule,'bypass_actors'))need(Array.isArray(rule.bypass_actors)&&rule.bypass_actors.length===0);
+                const applied=await get('GET /repos/{owner}/{repo}/rules/branches/{branch}',{branch:name});
+                need(sameSet(applied.map(x=>x.type),expected)&&applied.every(x=>x.ruleset_id===ruleId
+                  &&x.ruleset_source_type==='Repository'&&x.ruleset_source===full));
+              }
+              const endM=await branch('main'),endB=await branch(transition),endC=await branch(feature);
+              need(endM.protected===true&&endM.commit?.sha===M&&endB.protected===true&&endB.commit?.sha===B&&endC.commit?.sha===C);
+              core.setOutput('baseline',B);
+            } catch (_) { throw new Error('Exact independent protected v2 baseline refused.'); }
+      - name: Require exact selected v2 baseline SHA
+        if: github.ref == 'refs/heads/feature/reviewed-release-identity-v2-cutover'
+        env:
+          BASELINE_SHA: ${{ steps.transition.outputs.baseline }}
+        run: test "${#BASELINE_SHA}" -eq 40 && [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ ]]
       - uses: actions/checkout@v4
         with:
-          ref: refs/heads/main
+          ref: ${{ github.ref == 'refs/heads/feature/reviewed-release-identity-v2-cutover' && steps.transition.outputs.baseline || 'refs/heads/main' }}
           persist-credentials: false
-      - id: admission
+      - name: Authorize exact current feature source
+        id: admission
         uses: actions/github-script@v8
         with:
           script: |
@@ -99,16 +266,70 @@ jobs:
           dotnet build src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --no-restore --nologo
       - name: Delivery policy tests
         run: |
-          node --test scripts/delivery-policy.test.cjs scripts/test-publisher-preflight.test.cjs scripts/test-promotion.test.cjs scripts/reviewed-manual-release.test.cjs scripts/rollback-source.test.cjs
+          node --test scripts/delivery-policy.test.cjs scripts/test-publisher-preflight.test.cjs scripts/test-promotion.test.cjs scripts/reviewed-manual-release.test.cjs scripts/rollback-source.test.cjs scripts/identity-trigger-v2-receipt.test.cjs scripts/identity-v2-transition-request.test.cjs scripts/identity-v2-transition-native-source.test.cjs scripts/identity-v2-transition-publisher-phase.test.cjs scripts/identity-v2-transition-acquire-source.test.cjs scripts/identity-v2-transition-publish.test.cjs
           python -m unittest discover -s scripts -p "test_*.py"
       - name: Unit tests with coverage
-        run: dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --results-directory artifacts/unit
+        run: dotnet test --project src/Niobium.Invoicing.Core.Tests/Niobium.Invoicing.Core.Tests.csproj --configuration Release --no-build --no-restore --report-trx --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --results-directory artifacts/unit
       - name: Local integration tests with coverage
         env:
           NIOBIUM_INVOICING_TEST_TABLE_ENDPOINT: 'http://127.0.0.1:10002/devstoreaccount1'
-        run: dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --no-build --no-restore --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --results-directory artifacts/local-integration
+        run: dotnet test --project src/Niobium.Invoicing.Integration.Tests/Niobium.Invoicing.Integration.Tests.csproj --configuration Release --no-build --no-restore --report-trx --coverage --coverage-output-format cobertura --coverage-output coverage.cobertura.xml --results-directory artifacts/local-integration
+      - name: Validate exact local v2 test inventories
+        run: |
+          set -eu
+          python3 -B scripts/verify-identity-trigger-v2.py core scripts/fixtures/identity-trigger-v2-inventory.json 347c0608d470e87f86ab88fdd69c00cbdacff98e416ae00c2d15b2edb6198a70 artifacts/unit/Niobium.Invoicing.Core.Tests_net10.0_x64.trx
+          python3 -B scripts/verify-identity-trigger-v2.py integration scripts/fixtures/identity-trigger-v2-inventory.json 347c0608d470e87f86ab88fdd69c00cbdacff98e416ae00c2d15b2edb6198a70 artifacts/local-integration/Niobium.Invoicing.Integration.Tests_net10.0_x64.trx
       - name: Check application coverage
         run: python scripts/check-coverage.py artifacts/unit/coverage.cobertura.xml artifacts/local-integration/coverage.cobertura.xml
+      - name: Upload exact local v2 TRX evidence
+        id: v2-local-trx
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: identity-v2-local-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: |
+            artifacts/unit/Niobium.Invoicing.Core.Tests_net10.0_x64.trx
+            artifacts/local-integration/Niobium.Invoicing.Integration.Tests_net10.0_x64.trx
+          if-no-files-found: error
+      - name: Write exact local v2 upload link
+        env:
+          LINK_KIND: local
+          LINK_CHECKOUT_SHA: ${{ github.sha }}
+          LINK_UPLOAD_STEP: v2-local-trx
+          LINK_ARTIFACT_ID: ${{ steps.v2-local-trx.outputs.artifact-id }}
+          LINK_ARTIFACT_DIGEST: ${{ steps.v2-local-trx.outputs.artifact-digest }}
+          LINK_TRUSTED: ''
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$LINK_CHECKOUT_SHA"
+          umask 077
+          closure="$(mktemp -d "$RUNNER_TEMP/identity-v2-source.XXXXXXXX")"
+          trap 'rm -rf -- "$closure"' EXIT
+          test -f scripts/write_identity_v2_upload_link.py && test ! -L scripts/write_identity_v2_upload_link.py
+          cp -- scripts/write_identity_v2_upload_link.py "$closure/"
+          printf '%s  %s\n' 'f589667c9230c4ec559eb0688562429e30de7327f956c739a8bfcf69c945e6bc' "$closure/write_identity_v2_upload_link.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_upload_link.py && test ! -L scripts/identity_trigger_v2_upload_link.py
+          cp -- scripts/identity_trigger_v2_upload_link.py "$closure/"
+          printf '%s  %s\n' '4c9df3a423740b37ae63ec1e3629e6445f0237e09808b9a1c05a2a8eeae04bd1' "$closure/identity_trigger_v2_upload_link.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_identity_bundle.py && test ! -L scripts/identity_trigger_v2_identity_bundle.py
+          cp -- scripts/identity_trigger_v2_identity_bundle.py "$closure/"
+          printf '%s  %s\n' '2e3334598935b284f12d2bc565bc1b140d57597df328534fa87b5e45dbc5b374' "$closure/identity_trigger_v2_identity_bundle.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_artifact.py && test ! -L scripts/identity_trigger_v2_artifact.py
+          cp -- scripts/identity_trigger_v2_artifact.py "$closure/"
+          printf '%s  %s\n' '8b8358ba901c052e511a7082109eee9191e8a8b759c91fc376a3ea6f7fbf3bd7' "$closure/identity_trigger_v2_artifact.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_native.py && test ! -L scripts/identity_trigger_v2_native.py
+          cp -- scripts/identity_trigger_v2_native.py "$closure/"
+          printf '%s  %s\n' '49704c4600c941ee3d7d210b56308b435c53057b2a872c41c600a22a7a1a4c03' "$closure/identity_trigger_v2_native.py" | sha256sum --check --status
+          test -f scripts/verify-identity-trigger-v2.py && test ! -L scripts/verify-identity-trigger-v2.py
+          cp -- scripts/verify-identity-trigger-v2.py "$closure/"
+          printf '%s  %s\n' '4fb9123376c6b0bd3a8578c66978df305ef7f22f7955c534d73fea6ba7c80668' "$closure/verify-identity-trigger-v2.py" | sha256sum --check --status
+          python3 -I -S -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from write_identity_v2_upload_link import main; main()' "$closure"
+      - name: Upload exact local v2 upload link
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: identity-v2-upload-link-local-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/identity-v2-upload-link-local/identity-v2-upload-link.json
+          if-no-files-found: error
+          overwrite: false
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -118,7 +339,7 @@ jobs:
 
   publisher:
     name: Verify deployment source on reviewed main
-    needs: verify
+    needs: [admit, verify]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -131,11 +352,24 @@ jobs:
       main: ${{ steps.source.outputs.sha }}
       wire-version: ${{ steps.source.outputs.wire-version }}
     steps:
+      - name: Require exact admitted v2 baseline SHA
+        if: github.ref == 'refs/heads/feature/reviewed-release-identity-v2-cutover'
+        env:
+          BASELINE_SHA: ${{ needs.admit.outputs.transition-sha }}
+        run: test "${#BASELINE_SHA}" -eq 40 && [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ ]]
       - uses: actions/checkout@v4
         with:
-          ref: refs/heads/main
+          ref: ${{ github.ref == 'refs/heads/feature/reviewed-release-identity-v2-cutover' && needs.admit.outputs.transition-sha || 'refs/heads/main' }}
           persist-credentials: false
-      - id: source
+      - name: Require the reviewed trigger-only v2 fixture before protected verification
+        run: |
+          set -eu
+          test -f scripts/verify-identity-trigger-v2.py && test ! -L scripts/verify-identity-trigger-v2.py
+          test -f scripts/fixtures/identity-trigger-v2-inventory.json && test ! -L scripts/fixtures/identity-trigger-v2-inventory.json
+          printf '%s  %s\n' '4fb9123376c6b0bd3a8578c66978df305ef7f22f7955c534d73fea6ba7c80668' scripts/verify-identity-trigger-v2.py | sha256sum --check --status
+          printf '%s  %s\n' '347c0608d470e87f86ab88fdd69c00cbdacff98e416ae00c2d15b2edb6198a70' scripts/fixtures/identity-trigger-v2-inventory.json | sha256sum --check --status
+      - name: Authorize exact reviewed deployment source
+        id: source
         uses: actions/github-script@v8
         with:
           script: |
@@ -159,7 +393,10 @@ jobs:
               const readHealth=async()=>(await exec.getExecOutput('python3',['-c',
                 "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
               ],{silent:true})).stdout.trim();
-              const prior=await gate.priorPromotionReservation({github,context,trustedSha,readHealth});
+              const reviewedMain=context.ref==='refs/heads/feature/reviewed-release-identity-v2-cutover'
+                ? (await github.rest.repos.getBranch({...context.repo,branch:'main'})).data.commit.sha
+                : trustedSha;
+              const prior=await gate.priorPromotionReservation({github,context,trustedSha:reviewedMain,readHealth});
               if(prior) {
                 promotion=false;
                 core.notice('Preserving exact approved active candidate PR #'+prior.pr+' for its native merge.');
@@ -344,7 +581,8 @@ jobs:
           # The checkout is immutable reviewed main. New imports are from its
           # pinned scripts directory, never from candidate source.
           PYTHONPATH="$PWD/scripts" python3 "$script" prepare-test
-      - name: Grant the shared OIDC identity read access to the TEST Login table
+
+      - name: Recheck the exact prepared item layout
         env:
           AZURE_ENV_NAME: test
           AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
@@ -358,12 +596,8 @@ jobs:
             activation) script=.github/reviewed-pipelines/deployment_identity.py ;;
             *) echo "::error::Unknown verified release publisher mode."; exit 1 ;;
           esac
-          # Recheck the same exact prepared selection before this existing
-          # TEST role action. No new role, scope or layout change is admitted.
+          # Preserve the independent prepared layout check without any Login role action.
           PYTHONPATH="$PWD/scripts" python3 "$script" verify-item-layout
-          az deployment group create --resource-group rg-niobium-identity-test \
-            --template-file infra/test-login-reader.bicep --name invoicing-test-login-reader \
-            --only-show-errors --output none
 
   deploy-test:
     name: Publish the approved TEST revision
@@ -592,9 +826,11 @@ jobs:
           TEST_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
           TEST_EXPECTED_STORAGE_CONTRACT: "1"
           TEST_EXPECTED_RELEASE_PUBLISHER: ${{ needs.publisher.outputs.main }}
-          TEST_OAUTH_VERIFICATION: discovery
+          TEST_OAUTH_VERIFICATION: trigger-only-v2
         run: &run_deployed_tests |
+          set -eu
           dotnet test --project src/Niobium.Invoicing.Deployment.Tests/Niobium.Invoicing.Deployment.Tests.csproj --configuration Release --report-trx --results-directory artifacts/deployed
+          python3 -B scripts/verify-identity-trigger-v2.py deployment scripts/fixtures/identity-trigger-v2-inventory.json 347c0608d470e87f86ab88fdd69c00cbdacff98e416ae00c2d15b2edb6198a70 artifacts/deployed/Niobium.Invoicing.Deployment.Tests_net10.0_x64.trx
       - name: Report generated test fixture identifiers
         if: always()
         run: |
@@ -611,6 +847,54 @@ jobs:
         if: always()
         timeout-minutes: 1
         run: python scripts/report-storage-recovery.py
+      - name: Upload exact candidate v2 TRX evidence
+        id: v2-candidate-trx
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: identity-v2-candidate-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: |
+            artifacts/deployed/Niobium.Invoicing.Deployment.Tests_net10.0_x64.trx
+          if-no-files-found: error
+      - name: Write exact candidate v2 upload link
+        env:
+          LINK_KIND: candidate
+          LINK_CHECKOUT_SHA: ${{ github.sha }}
+          LINK_UPLOAD_STEP: v2-candidate-trx
+          LINK_ARTIFACT_ID: ${{ steps.v2-candidate-trx.outputs.artifact-id }}
+          LINK_ARTIFACT_DIGEST: ${{ steps.v2-candidate-trx.outputs.artifact-digest }}
+          LINK_TRUSTED: ''
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$LINK_CHECKOUT_SHA"
+          umask 077
+          closure="$(mktemp -d "$RUNNER_TEMP/identity-v2-source.XXXXXXXX")"
+          trap 'rm -rf -- "$closure"' EXIT
+          test -f scripts/write_identity_v2_upload_link.py && test ! -L scripts/write_identity_v2_upload_link.py
+          cp -- scripts/write_identity_v2_upload_link.py "$closure/"
+          printf '%s  %s\n' 'f589667c9230c4ec559eb0688562429e30de7327f956c739a8bfcf69c945e6bc' "$closure/write_identity_v2_upload_link.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_upload_link.py && test ! -L scripts/identity_trigger_v2_upload_link.py
+          cp -- scripts/identity_trigger_v2_upload_link.py "$closure/"
+          printf '%s  %s\n' '4c9df3a423740b37ae63ec1e3629e6445f0237e09808b9a1c05a2a8eeae04bd1' "$closure/identity_trigger_v2_upload_link.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_identity_bundle.py && test ! -L scripts/identity_trigger_v2_identity_bundle.py
+          cp -- scripts/identity_trigger_v2_identity_bundle.py "$closure/"
+          printf '%s  %s\n' '2e3334598935b284f12d2bc565bc1b140d57597df328534fa87b5e45dbc5b374' "$closure/identity_trigger_v2_identity_bundle.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_artifact.py && test ! -L scripts/identity_trigger_v2_artifact.py
+          cp -- scripts/identity_trigger_v2_artifact.py "$closure/"
+          printf '%s  %s\n' '8b8358ba901c052e511a7082109eee9191e8a8b759c91fc376a3ea6f7fbf3bd7' "$closure/identity_trigger_v2_artifact.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_native.py && test ! -L scripts/identity_trigger_v2_native.py
+          cp -- scripts/identity_trigger_v2_native.py "$closure/"
+          printf '%s  %s\n' '49704c4600c941ee3d7d210b56308b435c53057b2a872c41c600a22a7a1a4c03' "$closure/identity_trigger_v2_native.py" | sha256sum --check --status
+          test -f scripts/verify-identity-trigger-v2.py && test ! -L scripts/verify-identity-trigger-v2.py
+          cp -- scripts/verify-identity-trigger-v2.py "$closure/"
+          printf '%s  %s\n' '4fb9123376c6b0bd3a8578c66978df305ef7f22f7955c534d73fea6ba7c80668' "$closure/verify-identity-trigger-v2.py" | sha256sum --check --status
+          python3 -I -S -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from write_identity_v2_upload_link import main; main()' "$closure"
+      - name: Upload exact candidate v2 upload link
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: identity-v2-upload-link-candidate-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ runner.temp }}/identity-v2-upload-link-candidate/identity-v2-upload-link.json
+          if-no-files-found: error
+          overwrite: false
       - name: Upload deployed test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -643,14 +927,30 @@ jobs:
         uses: actions/github-script@v8
         with:
           script: |
+            const expected = '${{ needs.publisher.outputs.main }}';
             const { data: main } = await github.rest.repos.getBranch({ ...context.repo, branch: 'main' });
-            const sha = main.commit.sha;
-            if (sha !== '${{ needs.publisher.outputs.main }}') throw new Error('Main changed during TEST verification.');
-            core.setOutput('sha', sha);
+            if (!/^[a-f0-9]{40}$/.test(expected) || main.name !== 'main' || main.protected !== true)
+              throw new Error('Protected TEST source changed.');
+            if (context.ref === 'refs/heads/feature/reviewed-release-identity-v2-cutover') {
+              const { data: transition } = await github.rest.repos.getBranch({ ...context.repo, branch: 'identity-v2-transition' });
+              if (main.commit.sha !== '60cb27bda03a7297519fc5397b9932853c067432' || expected === main.commit.sha || expected === '1759148ce3618cb991d653866811c5fdc60148fa' ||
+                  transition.name !== 'identity-v2-transition' || transition.protected !== true || transition.commit.sha !== expected)
+                throw new Error('Protected transition TEST source changed.');
+            } else if (main.commit.sha !== expected) {
+              throw new Error('Main changed during TEST verification.');
+            }
+            core.setOutput('sha', expected);
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.source.outputs.sha }}
           persist-credentials: false
+      - name: Require the reviewed trigger-only v2 fixture before protected verification
+        run: |
+          set -eu
+          test -f scripts/verify-identity-trigger-v2.py && test ! -L scripts/verify-identity-trigger-v2.py
+          test -f scripts/fixtures/identity-trigger-v2-inventory.json && test ! -L scripts/fixtures/identity-trigger-v2-inventory.json
+          printf '%s  %s\n' '4fb9123376c6b0bd3a8578c66978df305ef7f22f7955c534d73fea6ba7c80668' scripts/verify-identity-trigger-v2.py | sha256sum --check --status
+          printf '%s  %s\n' '347c0608d470e87f86ab88fdd69c00cbdacff98e416ae00c2d15b2edb6198a70' scripts/fixtures/identity-trigger-v2-inventory.json | sha256sum --check --status
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.x.x'
@@ -704,11 +1004,56 @@ jobs:
           TEST_MCP_WIRE_VERSION: ${{ needs.publisher.outputs.wire-version }}
           TEST_EXPECTED_STORAGE_CONTRACT: "1"
           TEST_EXPECTED_RELEASE_PUBLISHER: ${{ needs.publisher.outputs.main }}
-          TEST_OAUTH_VERIFICATION: interactive
-          TEST_MCP_OAUTH_CLIENT_ID: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && needs.prepare.outputs.client || '' }}
-          TEST_MCP_OAUTH_CALLBACK: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && needs.prepare.outputs.callback || '' }}
-          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ (needs.prepare.outputs.access == 'read' || needs.prepare.outputs.access == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
+          TEST_OAUTH_VERIFICATION: trigger-only-v2
         run: *run_deployed_tests
+      - name: Upload exact trusted v2 TRX evidence
+        id: v2-trusted-trx
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: identity-v2-trusted-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ steps.source.outputs.sha }}
+          path: |
+            artifacts/deployed/Niobium.Invoicing.Deployment.Tests_net10.0_x64.trx
+          if-no-files-found: error
+      - name: Write exact trusted v2 upload link
+        env:
+          LINK_KIND: trusted
+          LINK_CHECKOUT_SHA: ${{ steps.source.outputs.sha }}
+          LINK_UPLOAD_STEP: v2-trusted-trx
+          LINK_ARTIFACT_ID: ${{ steps.v2-trusted-trx.outputs.artifact-id }}
+          LINK_ARTIFACT_DIGEST: ${{ steps.v2-trusted-trx.outputs.artifact-digest }}
+          LINK_TRUSTED: ${{ steps.source.outputs.sha }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$LINK_CHECKOUT_SHA"
+          umask 077
+          closure="$(mktemp -d "$RUNNER_TEMP/identity-v2-source.XXXXXXXX")"
+          trap 'rm -rf -- "$closure"' EXIT
+          test -f scripts/write_identity_v2_upload_link.py && test ! -L scripts/write_identity_v2_upload_link.py
+          cp -- scripts/write_identity_v2_upload_link.py "$closure/"
+          printf '%s  %s\n' 'f589667c9230c4ec559eb0688562429e30de7327f956c739a8bfcf69c945e6bc' "$closure/write_identity_v2_upload_link.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_upload_link.py && test ! -L scripts/identity_trigger_v2_upload_link.py
+          cp -- scripts/identity_trigger_v2_upload_link.py "$closure/"
+          printf '%s  %s\n' '4c9df3a423740b37ae63ec1e3629e6445f0237e09808b9a1c05a2a8eeae04bd1' "$closure/identity_trigger_v2_upload_link.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_identity_bundle.py && test ! -L scripts/identity_trigger_v2_identity_bundle.py
+          cp -- scripts/identity_trigger_v2_identity_bundle.py "$closure/"
+          printf '%s  %s\n' '2e3334598935b284f12d2bc565bc1b140d57597df328534fa87b5e45dbc5b374' "$closure/identity_trigger_v2_identity_bundle.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_artifact.py && test ! -L scripts/identity_trigger_v2_artifact.py
+          cp -- scripts/identity_trigger_v2_artifact.py "$closure/"
+          printf '%s  %s\n' '8b8358ba901c052e511a7082109eee9191e8a8b759c91fc376a3ea6f7fbf3bd7' "$closure/identity_trigger_v2_artifact.py" | sha256sum --check --status
+          test -f scripts/identity_trigger_v2_native.py && test ! -L scripts/identity_trigger_v2_native.py
+          cp -- scripts/identity_trigger_v2_native.py "$closure/"
+          printf '%s  %s\n' '49704c4600c941ee3d7d210b56308b435c53057b2a872c41c600a22a7a1a4c03' "$closure/identity_trigger_v2_native.py" | sha256sum --check --status
+          test -f scripts/verify-identity-trigger-v2.py && test ! -L scripts/verify-identity-trigger-v2.py
+          cp -- scripts/verify-identity-trigger-v2.py "$closure/"
+          printf '%s  %s\n' '4fb9123376c6b0bd3a8578c66978df305ef7f22f7955c534d73fea6ba7c80668' "$closure/verify-identity-trigger-v2.py" | sha256sum --check --status
+          python3 -I -S -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from write_identity_v2_upload_link import main; main()' "$closure"
+      - name: Upload exact trusted v2 upload link
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: identity-v2-upload-link-trusted-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}-${{ steps.source.outputs.sha }}
+          path: ${{ runner.temp }}/identity-v2-upload-link-trusted/identity-v2-upload-link.json
+          if-no-files-found: error
+          overwrite: false
       - name: Upload trusted deployed test results
         if: always() && steps.source.outputs.sha != ''
         uses: actions/upload-artifact@v4
@@ -846,6 +1191,8 @@ jobs:
         run: node --test scripts/reviewed-manual-release.test.cjs
       - id: source
         uses: actions/github-script@v8
+        env:
+          GH_TOKEN: ${{ github.token }}
         with:
           script: |
             const release = await require('./scripts/reviewed-manual-release.cjs').verifyManualRelease({
@@ -911,6 +1258,13 @@ jobs:
         with:
           ref: ${{ needs.manual-source.outputs.commit }}
           persist-credentials: false
+      - name: Require the reviewed trigger-only v2 fixture before protected verification
+        run: |
+          set -eu
+          test -f scripts/verify-identity-trigger-v2.py && test ! -L scripts/verify-identity-trigger-v2.py
+          test -f scripts/fixtures/identity-trigger-v2-inventory.json && test ! -L scripts/fixtures/identity-trigger-v2-inventory.json
+          printf '%s  %s\n' '4fb9123376c6b0bd3a8578c66978df305ef7f22f7955c534d73fea6ba7c80668' scripts/verify-identity-trigger-v2.py | sha256sum --check --status
+          printf '%s  %s\n' '347c0608d470e87f86ab88fdd69c00cbdacff98e416ae00c2d15b2edb6198a70' scripts/fixtures/identity-trigger-v2-inventory.json | sha256sum --check --status
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.x.x'
@@ -1032,11 +1386,15 @@ jobs:
           TEST_MCP_WIRE_VERSION: ${{ env.REVIEWED_MCP_WIRE_VERSION }}
           TEST_EXPECTED_STORAGE_CONTRACT: "1"
           TEST_EXPECTED_RELEASE_PUBLISHER: ${{ github.sha }}
-          TEST_OAUTH_VERIFICATION: interactive
-          TEST_MCP_OAUTH_CLIENT_ID: ${{ (steps.registration.outputs.access == 'read' || steps.registration.outputs.access == 'read-draft') && vars.MCP_OAUTH_CLIENT_ID || '' }}
-          TEST_MCP_OAUTH_CALLBACK: ${{ (steps.registration.outputs.access == 'read' || steps.registration.outputs.access == 'read-draft') && vars.MCP_OAUTH_CALLBACK || '' }}
-          TEST_MCP_OAUTH_CLIENT_SECRET: ${{ (steps.registration.outputs.access == 'read' || steps.registration.outputs.access == 'read-draft') && secrets.MCP_OAUTH_CLIENT_SECRET || '' }}
+          TEST_OAUTH_VERIFICATION: trigger-only-v2
         run: *run_deployed_tests
+      - name: Upload exact manual v2 TRX evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: identity-v2-manual-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: |
+            artifacts/deployed/Niobium.Invoicing.Deployment.Tests_net10.0_x64.trx
+          if-no-files-found: error
       - name: Upload manual TEST verification evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Logging;
 using Niobium.Identity;
+using Niobium.Channel.Identity;
 using Niobium.Invoicing.Operations;
 using OpenTelemetry;
 
@@ -101,6 +102,12 @@ public static class InvoiceOperationsComposition
             client.Timeout = TimeSpan.FromSeconds(30);
             client.MaxResponseContentBufferSize = 65536;
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+        services.AddHttpClient(InvoiceOperationsPage.CredentialHttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(30);
+            client.MaxResponseContentBufferSize = 65536;
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            .ConfigureAppLoginTransport();
         services.TryAddEnumerable(ServiceDescriptor.Transient<IEntitlementDescriptor, InvoiceOperationsEntitlementDescriptor>());
         return services;
     }

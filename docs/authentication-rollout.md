@@ -83,13 +83,11 @@ keep the `OAuthTransaction` table and cleanup schedule when OAuth is turned
 off. Outstanding rows can expire without retaining client or signing settings
 in the application. Verify expiry and cleanup before retiring maintenance.
 
-The candidate deployment exercises public discovery. The trusted runner
-checks interactive login on the deployed host when enabled. Each suite
-verifies the expected build, application exchange and cross-biller denial.
-Use only synthetic TEST accounts for verification. Keep the approved
-mailbox, invoice fixtures and synthetic Login reader out of runtime settings.
+The current v2 source requires public discovery, exact same-tier release and refusal checks in deployed suites. Complete registered-client sign-in, code verification, registration and cross-biller denial remain isolated captured-broker/in-memory tests. The owning Identity notification trigger/handoff is separate; no real mailbox, deployed code read or redemption is required.
 
 ### ChatGPT verification before cutover
+
+Historical v1 optional connected-client procedure only. The current owner-approved v2 acceptance does not require a real ChatGPT login or code retrieval; see the [trigger-only contract](identity-trigger-only-v2.md). The remainder retains prior documented configuration and behavior, not authority to dispatch a real code/read or activate a connection.
 
 Use a private TEST plugin for this check. Identify an existing connection by its issuer and resource using the [historical client guide](delivery-and-operations.md#retiring-customer-entra-access). Confirm the [public health endpoint](https://test.api.invoicing.niobium.co.nz/health)
 reports the selected feature commit before signing in. Each deployed suite
@@ -144,28 +142,7 @@ workload grant is independent of the ChatGPT client.
 
 #### Sign in and register a TEST biller
 
-1. Verify the sign-in origin is `https://test.api.invoicing.niobium.co.nz`.
-   Choose **Sign in or create a free account with email** and the registered
-   management group. Request a code for a fresh synthetic address. In TEST
-   [read the code from the exact Login record](environment-configuration.md#synthetic-login-reader)
-   and enter it in the same form. There is no TEST sign-up email. Returning
-   password users can still use the original sign-in. A new user needs no
-   shared username or password. Never enter the OAuth client secret into
-   the sign-in form or use the notification mailbox for sign-up.
-2. A valid first-time user sees **Register as a biller**. Enter synthetic
-   business details. Confirm the business name, currency, culture and time
-   zone, then submit. Correct any reported errors. Cancel returns to the
-   client without a code. Retry the original information after an uncertain
-   response. A successful registration cannot be overwritten here.
-3. After successful registration or returning sign-in, verify the browser
-   displays **Signed in successfully**. Select **Continue to ChatGPT** within
-   two minutes. ChatGPT may return to Plugins: check there that the connection is
-   active. A returning biller should not see the registration form again.
-   Use the user's own invoice, draft and billee for follow-up checks.
-   A fixture belonging to a different biller should be inaccessible.
-   A new billing profile alone supplies no existing billee, invoice or
-   draft. Arrange authorized synthetic data for that biller before the
-   [four-tool check](#check-the-four-tools-in-chatgpt).
+The prior [operator-assisted procedure](https://github.com/niobium-nz/Niobium.Invoicing/blob/60cb27bda03a7297519fc5397b9932853c067432/docs/authentication-rollout.md#sign-in-and-register-a-test-biller) is historical and must not be run. Complete first-time/returning sign-in, registration, exact callback and owned/cross-biller results are covered by the revised isolated test suites; normal product authentication is unchanged except for the typed Identity contract. Deployed integration stops at notification trigger/handoff, not actual login.
 
 #### Check the four tools in ChatGPT
 
