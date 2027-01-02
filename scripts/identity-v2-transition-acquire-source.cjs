@@ -5,7 +5,7 @@ const {createHash}=require("node:crypto");
 const {readFileSync,lstatSync,mkdtempSync,writeFileSync,rmSync}=require("node:fs");
 const {resolve}=require("node:path");
 const {execFileSync}=require("node:child_process");
-const {verifyNativeSource,verifyProtection,canonicalRuleTime,INITIAL_TRANSITION,PINS,CANDIDATE_WORKFLOW,MAIN_RULES}=require("./identity-v2-transition-native-source.cjs");
+const {verifyNativeSource,verifyProtection,canonicalRuleTime,INITIAL_TRANSITION,associatedMerge,PINS,CANDIDATE_WORKFLOW,MAIN_RULES}=require("./identity-v2-transition-native-source.cjs");
 const {verifyRequestEnvelope,BRANCH,WORKFLOW,REQUEST}=require("./identity-v2-transition-request.cjs");
 const {approvedHead,PIPELINE_FILES}=require("./delivery-policy.cjs");
 const REPO="niobium-nz/Niobium.Invoicing",RID=1329624089,MAIN=30316505;
@@ -224,13 +224,12 @@ async function acquireSource({github,context,workflowSha,workflowRef,requestByte
     const baselineCommit=await api.commit(r.baseline),sourceCommit=await api.commit(source),
       candidateCommit=await api.commit(r.candidate);
     need(baselineCommit.sha===r.baseline&&sourceCommit.sha===source&&candidateCommit.sha===r.candidate);
+    await verifyCandidateParent(api);
     const baselineAssociated=await api.associated(r.baseline),requestAssociated=await api.associated(source);
-    need(baselineAssociated.length===1&&requestAssociated.length===1
-      &&id(baselineAssociated[0]?.number)&&id(requestAssociated[0]?.number)
-      &&baselineAssociated[0].merge_commit_sha===r.baseline&&requestAssociated[0].merge_commit_sha===source);
-    const baselinePR=await api.pr(baselineAssociated[0].number),requestPR=await api.pr(requestAssociated[0].number),
+    const baselineOwner=associatedMerge(baselineAssociated,r.baseline),requestOwner=associatedMerge(requestAssociated,source);
+    const baselinePR=await api.pr(baselineOwner.number),requestPR=await api.pr(requestOwner.number),
       candidatePR=await api.pr(r.candidatePR),preReview=await api.pr(a.preReviewPR);
-    need(baselinePR.number===baselineAssociated[0].number&&requestPR.number===requestAssociated[0].number
+    need(baselinePR.number===baselineOwner.number&&requestPR.number===requestOwner.number
       &&candidatePR.number===r.candidatePR&&preReview.number===a.preReviewPR
       &&hex(baselinePR.head?.sha,40)&&hex(requestPR.head?.sha,40));
     const reviewedBaseline=await api.commit(baselinePR.head.sha),reviewedRequest=await api.commit(requestPR.head.sha);
@@ -323,16 +322,19 @@ function sourcePR(pr,reviews,association,baseline,main){
 async function verifyInitialBaseline(api,main){
   const i=INITIAL_TRANSITION;
   need(main===i.main);
-  const prior=await api.commit(i.baseline),associated=await api.associated(i.baseline);
+  const prior=await api.commit(i.baseline),associated=associatedMerge(await api.associated(i.baseline),i.baseline);
   need(prior.sha===i.baseline&&prior.tree?.sha===i.tree&&Array.isArray(prior.parents)&&prior.parents.length===1&&prior.parents[0].sha===i.main
-    &&associated.length===1&&associated[0]?.number===i.pr&&associated[0].merge_commit_sha===i.baseline
-    &&associated[0].base?.ref===BRANCH&&sameRepo(associated[0].base.repo)&&sameRepo(associated[0].head?.repo));
+    &&associated.number===i.pr);
   const pr=await api.pr(i.pr),reviews=await api.reviews(i.pr),reviewed=await api.commit(i.head);
-  sourcePR(pr,reviews,associated[0],i.baseline,i.main);
+  sourcePR(pr,reviews,associated,i.baseline,i.main);
   need(pr.head.sha===i.head&&reviewed.sha===i.head&&reviewed.tree?.sha===i.tree
     &&reviews.filter(r=>r.id===i.review&&r.user?.id===965517&&r.user.login.toLowerCase()==="5he11"&&r.user.type==="User"
       &&r.state==="APPROVED"&&r.commit_id===i.head).length===1);
   return reviewPin(pr,reviews);
+}
+async function verifyCandidateParent(api){
+  const i=INITIAL_TRANSITION,c=await api.commit(i.candidateParent);
+  need(c.sha===i.candidateParent&&c.tree?.sha===i.candidateParentTree&&Array.isArray(c.parents)&&c.parents.length===1&&c.parents[0].sha===i.candidate);
 }
 function pipelineDigest(pins){
   return digest("transition-pipeline",pins);
@@ -362,16 +364,15 @@ async function verifyFeatureAdmission({github,context,workflowSha,workflowRef,ba
     const sourceRule=await api.rule(ruleIds[0]);
     verifyProtection(mainRule,sourceRule,mainApplicable,sourceApplicable,ruleIds[0],a.mainRulePins,a.ruleCustody);
     const initialPin=await verifyInitialBaseline(api,a.currentMain);
+    await verifyCandidateParent(api);
     const baseCommit=await api.commit(baseline),candidateCommit=await api.commit(context.sha);
     need(baseCommit.sha===baseline&&Array.isArray(baseCommit.parents)&&baseCommit.parents.length===1
       &&baseCommit.parents[0]?.sha===INITIAL_TRANSITION.baseline&&candidateCommit.sha===context.sha
-      &&context.sha!==INITIAL_TRANSITION.candidate&&Array.isArray(candidateCommit.parents)&&candidateCommit.parents.length===1&&candidateCommit.parents[0].sha===INITIAL_TRANSITION.candidate);
-    const association=await api.associated(baseline);
-    need(association.length===1&&id(association[0]?.number)&&association[0].merge_commit_sha===baseline
-      &&association[0].base?.ref===BRANCH&&sameRepo(association[0].base.repo)&&sameRepo(association[0].head?.repo));
-    const bpr=await api.pr(association[0].number),bReviews=await api.reviews(association[0].number),
+      &&context.sha!==INITIAL_TRANSITION.candidate&&context.sha!==INITIAL_TRANSITION.candidateParent&&Array.isArray(candidateCommit.parents)&&candidateCommit.parents.length===1&&candidateCommit.parents[0].sha===INITIAL_TRANSITION.candidateParent);
+    const association=associatedMerge(await api.associated(baseline),baseline);
+    const bpr=await api.pr(association.number),bReviews=await api.reviews(association.number),
       pre=await api.pr(a.preReviewPR),preReviews=await api.reviews(a.preReviewPR);
-    sourcePR(bpr,bReviews,association[0],baseline,INITIAL_TRANSITION.baseline);
+    sourcePR(bpr,bReviews,association,baseline,INITIAL_TRANSITION.baseline);
     const reviewedBaseline=await api.commit(bpr.head.sha);
     need(reviewedBaseline.sha===bpr.head.sha&&reviewedBaseline.tree?.sha===baseCommit.tree?.sha);
     exactPreReview(pre,preReviews,a);
@@ -404,7 +405,7 @@ async function verifyFeatureAdmission({github,context,workflowSha,workflowRef,ba
     verifyProtection(await api.rule(MAIN),await api.rule(ruleIds[0]),await api.applicable("main"),
       await api.applicable(BRANCH),ruleIds[0],a.mainRulePins,a.ruleCustody);
     const bEnd=await api.pr(bpr.number),bEndReviews=await api.reviews(bpr.number);
-    sourcePR(bEnd,bEndReviews,association[0],baseline,INITIAL_TRANSITION.baseline);
+    sourcePR(bEnd,bEndReviews,association,baseline,INITIAL_TRANSITION.baseline);
     need(reviewPin(bEnd,bEndReviews)===reviewPin(bpr,bReviews));
     const preEnd=await api.pr(a.preReviewPR),preEndReviews=await api.reviews(a.preReviewPR);
     exactPreReview(preEnd,preEndReviews,a);
@@ -553,12 +554,13 @@ function terminalJobs(page,run,issuer,source,branch){
 }
 async function exactHistoricalTransition(api,row){
   const initialPin=await verifyInitialBaseline(api,row.main);
+  await verifyCandidateParent(api);
   const [r,b,c]=await Promise.all([api.commit(row.source),api.commit(row.baseline),api.commit(row.candidate)]);
-  need(c.sha===row.candidate&&row.candidate!==INITIAL_TRANSITION.candidate&&Array.isArray(c.parents)&&c.parents.length===1&&c.parents[0].sha===INITIAL_TRANSITION.candidate);
+  need(c.sha===row.candidate&&row.candidate!==INITIAL_TRANSITION.candidate&&row.candidate!==INITIAL_TRANSITION.candidateParent&&Array.isArray(c.parents)&&c.parents.length===1&&c.parents[0].sha===INITIAL_TRANSITION.candidateParent);
   need(r.sha===row.source&&b.sha===row.baseline&&Array.isArray(r.parents)&&r.parents.length===1&&r.parents[0].sha===row.baseline&&Array.isArray(b.parents)&&b.parents.length===1&&b.parents[0].sha===INITIAL_TRANSITION.baseline);
   for(const [commit,parent] of [[b,INITIAL_TRANSITION.baseline],[r,row.baseline]]){
-    const list=await api.associated(commit.sha);need(list.length===1&&id(list[0].number)&&list[0].merge_commit_sha===commit.sha);
-    const p=await api.pr(list[0].number),reviews=await api.reviews(p.number);sourcePR(p,reviews,list[0],commit.sha,parent);
+    const owner=associatedMerge(await api.associated(commit.sha),commit.sha);
+    const p=await api.pr(owner.number),reviews=await api.reviews(p.number);sourcePR(p,reviews,owner,commit.sha,parent);
     const approved=await api.commit(p.head.sha);need(approved.sha===p.head.sha&&approved.tree?.sha===commit.tree?.sha);
   }
   const compare=await api.compare(row.baseline,row.source),tree=await exactTree(api,r,[REQUEST]);

@@ -125,15 +125,24 @@ jobs:
               const M=m.commit.sha,B=b.commit.sha,C=context.sha;
               // One exact forward-only successor of previously reviewed B1; no reset or arbitrary ancestor.
               const initial='1759148ce3618cb991d653866811c5fdc60148fa',initialTree='f3cf214bf8adf80fa7957a754f680b010127fed0',initialHead='539bf899a159d7b571352ca7bdf31c555aef4f3f';
-              const initialCandidate='b724961f42b06cf68eb43cf9fc6b01f80c80ce6f';
-              need(M==='60cb27bda03a7297519fc5397b9932853c067432'&&new Set([M,initial,B,initialCandidate,C]).size===5);
-              const correctedCandidate=await commit(C);
-              need(correctedCandidate.sha===C&&Array.isArray(correctedCandidate.parents)&&correctedCandidate.parents.length===1&&correctedCandidate.parents[0].sha===initialCandidate);
+              const initialCandidate='b724961f42b06cf68eb43cf9fc6b01f80c80ce6f',previousCandidate='cd65aee8bbe33fc3eee9de9579a19434980a0cdc';
+              need(M==='60cb27bda03a7297519fc5397b9932853c067432'&&new Set([M,initial,B,initialCandidate,previousCandidate,C]).size===6);
+              const previous=await commit(previousCandidate),correctedCandidate=await commit(C);
+              need(previous.sha===previousCandidate&&previous.tree?.sha==='0680b79dc93161691a9325ce576031a5aa53a04e'&&Array.isArray(previous.parents)&&previous.parents.length===1&&previous.parents[0].sha===initialCandidate
+                &&correctedCandidate.sha===C&&Array.isArray(correctedCandidate.parents)&&correctedCandidate.parents.length===1&&correctedCandidate.parents[0].sha===previousCandidate);
               const old=await commit(initial);
               need(old.sha===initial&&old.tree?.sha===initialTree&&Array.isArray(old.parents)&&old.parents.length===1&&old.parents[0].sha===M);
-              const oldAssociated=await get('GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls',{commit_sha:initial,per_page:100});
-              need(Array.isArray(oldAssociated)&&oldAssociated.length===1&&oldAssociated[0].number===199&&oldAssociated[0].merge_commit_sha===initial
-                &&oldAssociated[0].base?.ref===transition&&sameRepo(oldAssociated[0].base.repo)&&sameRepo(oldAssociated[0].head?.repo));
+              // Related descendant PRs may be returned by this native endpoint. Only the unique exact merged owner is proof.
+              function associatedMerge(rows,sha){
+                need(Array.isArray(rows)&&rows.length>0&&rows.length<100&&rows.every(row=>row&&typeof row==='object'&&!Array.isArray(row)
+                  &&id(row.number)&&['open','closed'].includes(row.state)&&(row.merge_commit_sha===null||hex(row.merge_commit_sha,40)))
+                  &&new Set(rows.map(row=>row.number)).size===rows.length);
+                const matches=rows.filter(row=>row.merge_commit_sha===sha);
+                need(matches.length===1&&matches[0].state==='closed'&&matches[0].base?.ref===transition
+                  &&sameRepo(matches[0].base.repo)&&sameRepo(matches[0].head?.repo));return matches[0];
+              }
+              const oldAssociated=associatedMerge(await get('GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls',{commit_sha:initial,per_page:100}),initial);
+              need(oldAssociated.number===199);
               const oldPR=await pr(199),oldReviews=await reviews(199),oldReviewed=await commit(initialHead);
               need(oldPR.number===199&&oldPR.merged===true&&oldPR.state==='closed'&&oldPR.draft===false&&oldPR.merge_commit_sha===initial
                 &&oldPR.base?.ref===transition&&sameRepo(oldPR.base.repo)&&sameRepo(oldPR.head?.repo)&&oldPR.head.sha===initialHead
@@ -143,11 +152,9 @@ jobs:
                 &&r.state==='APPROVED'&&r.commit_id===initialHead).length===1);
               const bc=await commit(B);
               need(bc.sha===B&&Array.isArray(bc.parents)&&bc.parents.length===1&&bc.parents[0].sha===initial&&hex(bc.tree?.sha,40));
-              const associated=await get('GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls',{commit_sha:B,per_page:100});
-              need(Array.isArray(associated)&&associated.length===1&&id(associated[0].number)&&associated[0].merge_commit_sha===B
-                &&associated[0].base?.ref===transition&&sameRepo(associated[0].base.repo)&&sameRepo(associated[0].head?.repo));
-              const bp=await pr(associated[0].number);
-              need(bp.number===associated[0].number&&bp.merged===true&&bp.state==='closed'&&bp.draft===false
+              const associated=associatedMerge(await get('GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls',{commit_sha:B,per_page:100}),B);
+              const bp=await pr(associated.number);
+              need(bp.number===associated.number&&bp.merged===true&&bp.state==='closed'&&bp.draft===false
                 &&bp.merge_commit_sha===B&&bp.base?.ref===transition&&sameRepo(bp.base.repo)&&sameRepo(bp.head?.repo)
                 &&hex(bp.head.sha,40)&&sourceRef(bp.head.ref));
               approved(bp,await reviews(bp.number));

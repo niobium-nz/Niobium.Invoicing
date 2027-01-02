@@ -67,7 +67,7 @@ function fixture(){
     source:{name:BRANCH,protected:true,commit:{sha:source}},mainRule,sourceRule,
     mainApplicable:applied(MAIN_RULES,MAIN),sourceApplicable:applied(CORE_RULES,sourceRuleId),
     baselineCommit:{sha:r.baseline,parents:[{sha:INITIAL_TRANSITION.baseline}]},sourceCommit:{sha:source,parents:[{sha:r.baseline}]},
-    candidateCommit:{sha:r.candidate,parents:[{sha:INITIAL_TRANSITION.candidate}]},
+    candidateCommit:{sha:r.candidate,parents:[{sha:INITIAL_TRANSITION.candidateParent}]},
     baselineAssociated:[baselinePR],requestAssociated:[requestPR],baselinePR,requestPR,baselineReviews,requestReviews,candidatePR,candidateReviews,
     candidateBranch:{name:candidatePR.head.ref,commit:{sha:r.candidate}},
     candidateCompare:{status:"ahead",base_commit:{sha:r.currentMain},merge_base_commit:{sha:r.currentMain},ahead_by:3,behind_by:0},
@@ -95,6 +95,19 @@ test("native current protection, all old main protections and exact source rules
     f=>f.observed.mainRule.rules.find(r=>r.type==="required_status_checks").parameters.required_status_checks[0].context="invented"]){
     const f=fixture();change(f);refuse(f);
   }
+});
+test("associated native related open or merged PR is nonproof; exact owner required",()=>{
+  const f=fixture();for(const rows of [f.observed.baselineAssociated,f.observed.requestAssociated])
+    rows.push({number:77,state:"open",merge_commit_sha:sha("9")},{number:78,state:"closed",merge_commit_sha:sha("8")},{number:79,state:"open",merge_commit_sha:null});
+  assert.equal(verifyNativeSource(f.expected,f.observed).requestPin,f.expected.requestFilePin.sha256);
+  for(const mutate of [
+    f=>f.observed.baselineAssociated.push({...f.observed.baselineAssociated[0],number:77}),
+    f=>f.observed.baselineAssociated.push({number:77,state:"open",merge_commit_sha:"invalid"}),
+    f=>f.observed.baselineAssociated[0].merge_commit_sha=sha("9"),
+    f=>f.observed.baselineAssociated[0].state="open",
+    f=>f.observed.baselineAssociated[0].base.ref="main",
+    f=>f.observed.baselineAssociated[0].head.repo={id:1,full_name:"invented/foreign"}
+  ]){const f=fixture();mutate(f);refuse(f);}
 });
 test("source PR exact protected source independent reviews and single data-only squash child",()=>{
   for(const change of [
