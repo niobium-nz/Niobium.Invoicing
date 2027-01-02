@@ -35,7 +35,7 @@ Use [command tests](../../src/Niobium.Invoicing.Integration.Tests/OwnedBilleeCom
 for ownership, validation and lifecycle cases. Check the exact release run for
 deployment status.
 
-The [deployed TEST scenario](../../src/Niobium.Invoicing.Deployment.Tests/DeployedOwnedApplicationQueryTests.cs)
+The [historical v1 deployed TEST scenario](https://github.com/niobium-nz/Niobium.Invoicing/blob/60cb27bda03a7297519fc5397b9932853c067432/src/Niobium.Invoicing.Deployment.Tests/DeployedOwnedApplicationQueryTests.cs)
 uses a dedicated synthetic subject and one fresh billee. It checks create,
 exact retry, update and disable receipts, the durable marker, existing own
 and foreign record versions, and invoice identities and versions. Clean up

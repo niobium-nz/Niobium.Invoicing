@@ -23,6 +23,10 @@ function fixture(opts={}){
   return {github:{rest,paginate:async(fn,args)=>fn(args)},
     context:{repo:{owner:"niobium-nz",repo:"Niobium.Invoicing"},eventName:"workflow_dispatch",sha,ref:opts.ref??"refs/heads/main",
       payload:{inputs:{environment:opts.tier??"test",revoke_incompatible_sessions:opts.revoke??"false"}}},
+    terminal:async input=>{assert.equal(input.currentMain,sha);assert.equal(input.candidate,head);assert.equal(input.expectedMain,old);
+      const rows=opts.statuses??[{context:"Identity trigger-only TEST deployment verified",state:"success"}];
+      if(rows.length!==1||rows[0].context!=="Identity trigger-only TEST deployment verified"||rows[0].state!=="success")throw Error("Missing exact v2 terminal receipt.");
+      return {run:123,attempt:2,baseline:old};},
     workflowRef:opts.workflowRef??full+"/.github/workflows/azure-deploy.yml@refs/heads/main"};
 }
 test("normal manual deployment defaults no revocation; destructive selection refuses unverified client",async()=>{
@@ -35,7 +39,7 @@ test("never accept arbitrary branch, workflow, unknown environment or changed ma
     await assert.rejects(verifyManualRelease(fixture(opts)));
 });
 test("exact merged reviewed tree and real independent test proof are required",async()=>{
-  for(const opts of [{approved:false},{reviews:[{id:1,user:{login:'other-writer',id:8765,type:'User'},state:'APPROVED',commit_id:head}]},{pr:{merged:false}},{tree:old},{statuses:[]},
+  for(const opts of [{approved:false},{reviews:[{id:1,user:{login:'other-writer',id:8765,type:'User'},state:'APPROVED',commit_id:head}]},{pr:{merged:false}},{tree:old},{statuses:[]},{statuses:[{context:"Test deployment verified",state:"success"}]},
                      {run:{head_sha:old}},{jobs:[]}])
     await assert.rejects(verifyManualRelease(fixture(opts)));
 });

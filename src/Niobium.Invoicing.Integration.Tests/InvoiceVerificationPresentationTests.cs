@@ -7,17 +7,17 @@ namespace Niobium.Invoicing.Integration.Tests;
 public sealed class InvoiceVerificationPresentationTests
 {
     [TestMethod]
-    public void Only_explicit_known_hint_selects_fixed_display_copy_regardless_of_deployment_label()
+    public void All_deployments_and_legacy_hints_use_the_same_ordinary_mailbox_copy()
     {
         (string? Hint, string Expected)[] cases =
         [
-            ("operator-assisted", "No email is sent in TEST. Contact your verification operator for assistance."),
-            ("check-mailbox", "Check your email for an eight-digit code. It expires in ten minutes."),
-            (null, "Follow the verification instructions provided by your sign-in service."),
-            ("", "Follow the verification instructions provided by your sign-in service."),
-            (" operator-assisted ", "Follow the verification instructions provided by your sign-in service."),
-            ("OPERATOR-ASSISTED", "Follow the verification instructions provided by your sign-in service."),
-            ("<unexpected-display-value>", "Follow the verification instructions provided by your sign-in service."),
+            ("operator-assisted", "Check your email for a six-digit code. It expires in ten minutes."),
+            ("check-mailbox", "Check your email for a six-digit code. It expires in ten minutes."),
+            (null, "Check your email for a six-digit code. It expires in ten minutes."),
+            ("", "Check your email for a six-digit code. It expires in ten minutes."),
+            (" operator-assisted ", "Check your email for a six-digit code. It expires in ten minutes."),
+            ("OPERATOR-ASSISTED", "Check your email for a six-digit code. It expires in ten minutes."),
+            ("<unexpected-display-value>", "Check your email for a six-digit code. It expires in ten minutes."),
         ];
         foreach (string label in new[] { "fictional-a", "fictional-b", "test", "prod" })
         {
@@ -32,7 +32,7 @@ public sealed class InvoiceVerificationPresentationTests
                 Assert.AreEqual(expected, InvoiceVerificationPresentation.Read(configuration));
             }
         }
-        Assert.AreEqual("Follow the verification instructions provided by your sign-in service.",
+        Assert.AreEqual("Check your email for a six-digit code. It expires in ten minutes.",
             InvoiceVerificationPresentation.Read(null));
     }
 }

@@ -284,6 +284,8 @@ jobs:
           persist-credentials: false
       - uses: actions/github-script@v8
         id: deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
         with:
           script: |
             const { selectRecovery } = require('./scripts/recovery-source.cjs');
