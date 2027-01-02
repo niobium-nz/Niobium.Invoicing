@@ -43,12 +43,21 @@ jobs:
               };
               const branch=branch=>get('GET /repos/{owner}/{repo}/branches/{branch}',{branch});
               const commit=commit_sha=>get('GET /repos/{owner}/{repo}/git/commits/{commit_sha}',{commit_sha});
-              const verifyReviewed=async c=>{
-                const associated=await get('GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls',{commit_sha:c.sha,per_page:100});
-                need(Array.isArray(associated)&&associated.length===1&&id(associated[0].number)&&associated[0].merge_commit_sha===c.sha
-                  &&associated[0].base?.ref===branchName&&sameRepo(associated[0].base.repo)&&sameRepo(associated[0].head?.repo));
-                const p=await get('GET /repos/{owner}/{repo}/pulls/{pull_number}',{pull_number:associated[0].number});
-                need(p.number===associated[0].number&&p.merged===true&&p.state==='closed'&&p.draft===false
+              const initial=Object.freeze({main:'60cb27bda03a7297519fc5397b9932853c067432',baseline:'1759148ce3618cb991d653866811c5fdc60148fa',
+                tree:'f3cf214bf8adf80fa7957a754f680b010127fed0',head:'539bf899a159d7b571352ca7bdf31c555aef4f3f',pr:199,review:6589836992});
+              function associatedMerge(rows,sha){
+                need(Array.isArray(rows)&&rows.length>0&&rows.length<100&&rows.every(row=>row&&typeof row==='object'&&!Array.isArray(row)
+                  &&id(row.number)&&['open','closed'].includes(row.state)&&(row.merge_commit_sha===null||hex(row.merge_commit_sha)))
+                  &&new Set(rows.map(row=>row.number)).size===rows.length);
+                const matches=rows.filter(row=>row.merge_commit_sha===sha);
+                need(matches.length===1&&matches[0].state==='closed'&&matches[0].base?.ref===branchName
+                  &&sameRepo(matches[0].base.repo)&&sameRepo(matches[0].head?.repo));return matches[0];
+              }
+              const verifyReviewed=async (c,fixed=false)=>{
+                const associated=associatedMerge(await get('GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls',{commit_sha:c.sha,per_page:100}),c.sha);
+                if(fixed)need(associated.number===initial.pr);
+                const p=await get('GET /repos/{owner}/{repo}/pulls/{pull_number}',{pull_number:associated.number});
+                need(p.number===associated.number&&p.merged===true&&p.state==='closed'&&p.draft===false
                   &&p.merge_commit_sha===c.sha&&p.base?.ref===branchName&&sameRepo(p.base.repo)&&sameRepo(p.head?.repo)
                   &&hex(p.head.sha)&&typeof p.head.ref==='string'&&/^transition-source\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p.head.ref)
                   &&p.head.ref===p.head.ref.trim()&&!p.head.ref.includes('..')&&!p.head.ref.endsWith('.')&&!p.head.ref.endsWith('.lock')
@@ -65,6 +74,7 @@ jobs:
                   &&a.user.type==='User'&&a.state==='APPROVED'&&a.commit_id===p.head.sha);
                 const approved=await commit(p.head.sha);
                 need(approved.sha===p.head.sha&&approved.tree?.sha===c.tree?.sha);
+                if(fixed)need(p.head.sha===initial.head&&a.id===initial.review);
               };
               need(context.repo.owner===repo.owner&&context.repo.repo===repo.repo&&context.eventName==='push'
                 &&context.ref==='refs/heads/'+branchName&&hex(context.sha)&&sameRepo(context.payload.repository)
@@ -74,12 +84,14 @@ jobs:
               const repository=await get('GET /repos/{owner}/{repo}');
               need(sameRepo(repository)&&repository.default_branch==='main');
               const main=await branch('main'),source=await branch(branchName);
-              need(main.name==='main'&&main.protected===true&&hex(main.commit?.sha)
+              need(main.name==='main'&&main.protected===true&&main.commit?.sha===initial.main
                 &&source.name===branchName&&source.protected===true&&source.commit?.sha===context.sha);
-              const R=await commit(context.sha);need(R.sha===context.sha&&R.parents?.length===1&&hex(R.parents[0].sha)&&hex(R.tree?.sha));
-              const B=await commit(R.parents[0].sha);need(B.sha===R.parents[0].sha&&B.parents?.length===1
-                &&B.parents[0].sha===main.commit.sha&&hex(B.tree?.sha));
-              await verifyReviewed(B);await verifyReviewed(R);
+              const B1=await commit(initial.baseline);
+              need(B1.sha===initial.baseline&&B1.tree?.sha===initial.tree&&Array.isArray(B1.parents)&&B1.parents.length===1&&B1.parents[0].sha===initial.main);
+              const R=await commit(context.sha);need(R.sha===context.sha&&Array.isArray(R.parents)&&R.parents.length===1&&hex(R.parents[0].sha)&&hex(R.tree?.sha));
+              const B=await commit(R.parents[0].sha);need(B.sha===R.parents[0].sha&&Array.isArray(B.parents)&&B.parents.length===1
+                &&B.parents[0].sha===initial.baseline&&hex(B.tree?.sha)&&new Set([initial.main,B1.sha,B.sha,R.sha]).size===4);
+              await verifyReviewed(B1,true);await verifyReviewed(B);await verifyReviewed(R);
               const diff=await get('GET /repos/{owner}/{repo}/compare/{basehead}',{basehead:B.sha+'...'+R.sha});
               need(diff.status==='ahead'&&diff.base_commit?.sha===B.sha&&diff.merge_base_commit?.sha===B.sha
                 &&diff.ahead_by===1&&diff.behind_by===0&&diff.total_commits===1&&diff.commits?.length===1&&diff.commits[0].sha===R.sha

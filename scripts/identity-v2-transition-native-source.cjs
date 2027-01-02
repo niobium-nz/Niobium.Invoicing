@@ -7,6 +7,8 @@ const {verifyRequestEnvelope,BRANCH,WORKFLOW,REQUEST}=require("./identity-v2-tra
 const REPO="niobium-nz/Niobium.Invoicing", REPO_ID=1329624089, MAIN_RULE=30316505;
 const SOURCE_CHECK="Identity v2 transition source checks", LEGACY_CHECK="Test deployment verified";
 const CANDIDATE_WORKFLOW=".github/workflows/azure-deploy.yml";
+// Exact independently approved initial protected baseline, retained after the first real TEST trusted-source mismatch.
+const INITIAL_TRANSITION=Object.freeze({main:"60cb27bda03a7297519fc5397b9932853c067432",baseline:"1759148ce3618cb991d653866811c5fdc60148fa",tree:"f3cf214bf8adf80fa7957a754f680b010127fed0",head:"539bf899a159d7b571352ca7bdf31c555aef4f3f",pr:199,review:6589836992,candidate:"b724961f42b06cf68eb43cf9fc6b01f80c80ce6f",candidateParent:"cd65aee8bbe33fc3eee9de9579a19434980a0cdc",candidateParentTree:"0680b79dc93161691a9325ce576031a5aa53a04e"});
 const INTEGRATION=15368, REFUSAL="Identity v2 native source metadata refused.";
 const PINS=Object.freeze([WORKFLOW,CANDIDATE_WORKFLOW,".github/workflows/identity-v2-transition-source-checks.yml",".github/workflows/pr-readiness.yml","scripts/delivery-policy.cjs","scripts/reviewed-pipeline-activation.cjs","scripts/identity-v2-transition-request.cjs",
   "scripts/identity-v2-transition-native-source.cjs","scripts/identity-trigger-v2-receipt.cjs",
@@ -155,10 +157,16 @@ function exactPR(pr,number,target,head,base,merged,mergeSha){
     need(pr.head.ref.length===pr.head.ref.trim().length);
   }
 }
-function associated(rows,number,sha){
-  need(list(rows,2).length===1&&rows[0]?.number===number&&rows[0].merge_commit_sha===sha
-    &&rows[0].base?.ref===BRANCH&&repo(rows[0].base.repo)&&repo(rows[0].head?.repo));
+function associatedMerge(rows,sha){
+  need(hex(sha,40)&&list(rows,99).length>0&&rows.every(row=>row&&typeof row==="object"&&!Array.isArray(row)
+    &&positive(row.number)&&["open","closed"].includes(row.state)&&(row.merge_commit_sha===null||hex(row.merge_commit_sha,40)))
+    &&new Set(rows.map(row=>row.number)).size===rows.length);
+  const matches=rows.filter(row=>row.merge_commit_sha===sha);
+  need(matches.length===1&&matches[0].state==="closed"&&matches[0].base?.ref===BRANCH
+    &&repo(matches[0].base.repo)&&repo(matches[0].head?.repo));
+  return matches[0];
 }
+function associated(rows,number,sha){need(associatedMerge(rows,sha).number===number);}
 function sourceFile(row,path,pin,tree){
   need(tree&&tree.path===path&&tree.type==="blob"&&tree.mode==="100644"&&tree.sha===pin.blob);
   need(row&&row.type==="file"&&row.path===path&&row.sha===pin.blob&&row.encoding==="base64"
@@ -202,7 +210,7 @@ function verifyNativeSource(expected,observed){
       &&expected.candidateWorkflowPin.blob===r.candidateWorkflowBlob
       &&r.sourceContractPin===sourceContractPin(r,expected.sourcePins,expected.candidateWorkflowPin));
     closed(observed,["repository","main","source","mainRule","sourceRule","mainApplicable","sourceApplicable",
-      "baselineCommit","sourceCommit","baselineAssociated","requestAssociated","baselinePR","requestPR",
+      "baselineCommit","sourceCommit","candidateCommit","baselineAssociated","requestAssociated","baselinePR","requestPR",
       "baselineReviews","requestReviews","candidatePR","candidateReviews","candidateBranch","candidateCompare",
       "requestCompare","baselineFiles","sourceFiles","requestFile","candidateWorkflow",
       "baselineTree","sourceTree","requestTree","candidateWorkflowTree"]);
@@ -210,11 +218,13 @@ function verifyNativeSource(expected,observed){
     branch(observed.main,"main",r.currentMain);branch(observed.source,BRANCH,expected.source);
     verifyProtection(observed.mainRule,observed.sourceRule,observed.mainApplicable,observed.sourceApplicable,
       expected.sourceRuleId,expected.mainRulePins,expected.ruleCustody);
-    commit(observed.baselineCommit,r.baseline,r.currentMain);
+    need(r.currentMain===INITIAL_TRANSITION.main&&r.baseline!==INITIAL_TRANSITION.baseline&&r.candidate!==INITIAL_TRANSITION.candidate&&r.candidate!==INITIAL_TRANSITION.candidateParent);
+    commit(observed.candidateCommit,r.candidate,INITIAL_TRANSITION.candidateParent);
+    commit(observed.baselineCommit,r.baseline,INITIAL_TRANSITION.baseline);
     commit(observed.sourceCommit,expected.source,r.baseline);
     associated(observed.baselineAssociated,expected.baselinePR,r.baseline);
     associated(observed.requestAssociated,expected.requestPR,expected.source);
-    exactPR(observed.baselinePR,expected.baselinePR,BRANCH,expected.baselineHead,r.currentMain,true,r.baseline);
+    exactPR(observed.baselinePR,expected.baselinePR,BRANCH,expected.baselineHead,INITIAL_TRANSITION.baseline,true,r.baseline);
     exactPR(observed.requestPR,expected.requestPR,BRANCH,expected.requestHead,r.baseline,true,expected.source);
     exactPR(observed.candidatePR,r.candidatePR,"main",r.candidate,r.currentMain,false,null);
     need(normalizedApprovals(observed.baselinePR,observed.baselineReviews)===expected.baselineReviewPin
@@ -264,4 +274,4 @@ function adminRuleCustody(mainRule,sourceRule,mainApplicable,sourceApplicable,so
   }
   return Object.freeze({main:receipt(mainRule),source:receipt(sourceRule)});
 }
-module.exports={verifyNativeSource,sourceContractPin,verifyProtection,adminRuleCustody,canonicalRuleTime,REFUSAL,PINS,SOURCE_CHECK,MAIN_RULES,CORE_RULES,CANDIDATE_WORKFLOW};
+module.exports={verifyNativeSource,sourceContractPin,verifyProtection,adminRuleCustody,canonicalRuleTime,INITIAL_TRANSITION,associatedMerge,REFUSAL,PINS,SOURCE_CHECK,MAIN_RULES,CORE_RULES,CANDIDATE_WORKFLOW};
