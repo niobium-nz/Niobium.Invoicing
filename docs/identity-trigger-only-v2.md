@@ -320,8 +320,18 @@ protected publisher and exact reserved feature admission. No operation is
 run by this source. The one literal reserved feature
 `feature/reviewed-release-identity-v2-cutover` must match exact C from a
 current independently approved non-feature source PR, current main M,
-and independently reviewed protected transition baseline B (direct child
-of M). B contains the one bounded canonical data-only admission file,
+and independently reviewed protected transition baseline B2. The original
+B1 was merged separately at `1759148ce3618cb991d653866811c5fdc60148fa`,
+sole child of M (source-only #199). Actual initial candidate TEST run
+53292793849 passed deployment and candidate integration but stopped
+before trusted checkout because the resolver compared B1 to M. That
+failed attempt is not accepted or rerun. The corrected reserved feature
+uses exactly one independently reviewed forward-only B2 child of fixed
+B1 with verified native predecessor review/tree/parent, no arbitrary
+ancestor or direct-main fallback and no rule change. The trusted
+resolver binds current protected M separately from exact admitted B2;
+ordinary feature resolution still requires exact current protected main.
+B2 contains the one bounded canonical data-only admission file,
 independently pins the candidate workflow and main-rule quality/coverage
 parameters, and does not self-pin B. GitHub
 [omits the bypass list for read-only ruleset access](https://docs.github.com/en/rest/repos/rules?apiVersion=2022-11-28).
