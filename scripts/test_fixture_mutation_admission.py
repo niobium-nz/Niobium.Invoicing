@@ -19,19 +19,20 @@ class FixtureMutationAdmissionTests(unittest.TestCase):
             'InvoiceRecipientLinkTests.cs': ['await history.RecordAsync(prepared);','await invoiceRows.UpdateAsync([invoice], preconditionCheck: true, mergeIfExists: false);'],
             'InvoiceHistoryTests.cs': ['await items.UpdateAsync(persisted);'],
             'InvoiceLifecycleTests.cs': ['await repository.UpdateAsync([owned]);'],
-            'DeployedMcpOAuthTests.cs': ['using HttpResponseMessage refusedSigned = await oauth.PostAsync("/oauth/token", invalidSigned);',
-                'using HttpResponseMessage unregistered = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", query));',
-                'using HttpResponseMessage refusal = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", workflowQuery));',
-                'using HttpResponseMessage refusal = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", excessive));',
-                'using HttpResponseMessage pending = await oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize", authorization));'],
+            'DeployedMcpOAuthTests.cs': ['using HttpResponseMessage refusedSigned = await oauth.PostAsync("/oauth/token", invalidSigned);'],
         }
         for filename, calls in sites.items():
             lines = [line.strip() for line in self.source(filename).splitlines()]
             for call in calls:
                 with self.subTest(file=filename,call=call):
                     self.assertEqual('await RequireRetainedTestReleaseAsync();', lines[lines.index(call)-1])
-        operations=self.source('DeployedOperationsPageTests.cs').split('async Task<HttpResponseMessage> SendJson',1)[1].split('async Task<HttpResponseMessage> Access',1)[0]
-        self.assertIn('await RequireRetainedTestReleaseAsync();\n            return await browser.SendAsync(request);',operations)
+        # The retired actual interactive journeys no longer create authorization
+        # transactions or roles. Retain negative assertions on their old sites.
+        oauth = self.source('DeployedMcpOAuthTests.cs')
+        self.assertNotIn('oauth.GetAsync(QueryHelpers.AddQueryString("/oauth/authorize"', oauth)
+        operations = self.source('DeployedOperationsPageTests.cs')
+        self.assertNotIn('roles.AddEntityAsync', operations)
+        self.assertNotIn('browser.SendAsync(request)', operations)
         exchange=self.source('DeployedIdentityExchangeTests.cs').split('private static async Task<HttpResponseMessage> Exchange(',1)[1]
         self.assertIn('await RequireRetainedTestReleaseAsync();\n        return await http.SendAsync(request);',exchange)
 
@@ -39,7 +40,6 @@ class FixtureMutationAdmissionTests(unittest.TestCase):
         sites={
             'DeployedInvoiceTests.cs': ('"invoice-create",false','CreateAsync([invoice])','invoices.Add((owningBiller,id))'),
             'BillerInvoiceItemDeploymentTests.cs': ('"pilot-billee",false','CreateAsync([fixtureBillee]','"pilot-billee",true'),
-            'DeployedIdentityExchangeTests.cs': ('"registration-billee",false','CreateAsync([target]','"registration-billee",true'),
             'DeployedMcpWorkflowTests.cs': ('"MCP-billee",false','await Mutate(management, McpBilleeWire.Selected.Create, request)','"MCP-billee",true'),
             'ResourceTokenTests.cs': ('"readonly-probe",false','await SasInsert(scoped, attempted)','"readonly-probe");'),
             'RetainedInvoiceBlob.cs': ('Remember(container,blob,false)','container.CreateIfNotExistsAsync','Remember(container,blob,true)'),
@@ -49,6 +49,9 @@ class FixtureMutationAdmissionTests(unittest.TestCase):
             with self.subTest(file=filename):
                 before=source.index(attempt); send=source.index(transport,before); confirmed=source.index(ack,send)
                 self.assertLess(before,send); self.assertLess(send,confirmed)
+        exchange = self.source('DeployedIdentityExchangeTests.cs')
+        self.assertNotIn('"registration-billee"', exchange)
+        self.assertNotIn('CreateAsync([target]', exchange)
         mcp=self.source('DeployedMcpWorkflowTests.cs')
         self.assertLess(mcp.index('"MCP-visual-link",false'),mcp.index('cache.GetEntityAsync<TableEntity>(shard, digest + ".h")'))
         self.assertLess(mcp.index('"MCP-visual-preview-request",false'),mcp.index('await Call(directory, "preview_invoice_issue", new { input, includeHtmlLink = true })'))
@@ -67,8 +70,8 @@ class FixtureMutationAdmissionTests(unittest.TestCase):
 
     def test_role_and_probe_finalizers_hold_absence_after_unacknowledged_create(self):
         role=self.source('DeployedOperationsPageTests.cs')
-        self.assertLess(role.index('await roles.AddEntityAsync('),role.index('terminalCreate = true;'))
-        self.assertIn('DischargeAbsentSyntheticAttempt(terminalCreate,()=>ForgetRawCleanup',role)
+        self.assertNotIn('roles.AddEntityAsync', role)
+        self.assertNotIn('terminalCreate', role)
         grant=self.source('ResourceTokenTests.cs')
         self.assertLess(grant.index('Attempt(partition,line);'),grant.index('await privileged.AddEntityAsync('))
         self.assertLess(grant.index('await privileged.AddEntityAsync('),grant.index('terminalRows.Add((partition,line));'))

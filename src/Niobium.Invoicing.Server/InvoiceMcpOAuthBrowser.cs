@@ -9,13 +9,13 @@ using Niobium.Invoicing.Authentication;
 
 namespace Niobium.Invoicing.Server;
 
-public readonly record struct EmailRequest(HttpStatusCode Status, Guid Challenge = default);
+public readonly record struct EmailRequest(HttpStatusCode Status, bool DeliveryAccepted = false);
 
 /// <summary>Validates an interactive Identity sign-in and returns the matching invoicing entitlement.</summary>
 public interface IInvoiceMcpLogin
 {
     Task<EmailRequest> RequestEmailAsync(Guid application, string email, CancellationToken cancellationToken);
-    Task<BillerAccount?> VerifyEmailAsync(Guid application, string email, Guid challenge, string code, CancellationToken cancellationToken);
+    Task<BillerAccount?> VerifyEmailAsync(Guid application, string email, string code, CancellationToken cancellationToken);
     Task<BillerAccount?> AuthenticateAsync(Guid application, string account, string password, CancellationToken cancellationToken);
 }
 
@@ -85,7 +85,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
             || !InvoiceMcpOAuthForm.TryField(form, email ? "email" : "account", out string account)
             || ((!email || verify) && !InvoiceMcpOAuthForm.TryField(form, verify ? "code" : "password", out credential))
             || (email && (account.Length > 50 || account.Any(c => Char.IsControl(c) || c is '|' or ':')))
-            || (verify && (credential.Length != 8 || !credential.All(Char.IsAsciiDigit))))
+            || (verify && (credential.Length != 6 || !credential.All(Char.IsAsciiDigit))))
             return new BadRequestResult();
         if (transaction.Length != 43 || !transaction.All(character => Char.IsAsciiLetterOrDigit(character) || character is '-' or '_')
             || !request.Cookies.TryGetValue(CookiePrefix + transaction, out string? browserSecret))
@@ -110,7 +110,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
             if (email && !verify)
             {
                 EmailRequest result = await login.RequestEmailAsync(application, account, cancellationToken);
-                if (result.Status != HttpStatusCode.Accepted || result.Challenge == Guid.Empty)
+                if (result.Status != HttpStatusCode.Accepted || !result.DeliveryAccepted)
                     return result.Status switch
                     {
                         HttpStatusCode.BadRequest => Failure("Enter a valid email address of up to 50 characters.", StatusCodes.Status400BadRequest),
@@ -118,17 +118,17 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
                         _ => Failure("Email sign-in is unavailable. Please try again later.", StatusCodes.Status503ServiceUnavailable),
                     };
                 bool bound = await transactions.BindEmailAsync(transaction, browserSecret, application, account,
-                    result.Challenge, attempt.Number, cancellationToken);
+                    attempt.Number, cancellationToken);
                 return bound ? VerificationForm(request.HttpContext.Response, authorization, transaction, csrf, application, account, false)
                     : new StatusCodeResult(StatusCodes.Status403Forbidden);
             }
             if (verify)
             {
-                Guid? challenge = await transactions.EmailChallengeAsync(transaction, browserSecret, application, account,
+                bool bound = await transactions.HasBoundEmailAsync(transaction, browserSecret, application, account,
                     attempt.Number, cancellationToken);
-                if (challenge == null)
+                if (!bound)
                     return new StatusCodeResult(StatusCodes.Status403Forbidden);
-                authenticated = await login.VerifyEmailAsync(application, account, challenge.Value, credential, cancellationToken);
+                authenticated = await login.VerifyEmailAsync(application, account, credential, cancellationToken);
                 if (authenticated == null)
                     return VerificationForm(request.HttpContext.Response, authorization, transaction, csrf, application, account, true);
             }
@@ -239,7 +239,7 @@ public sealed partial class InvoiceMcpOAuthBrowser(OAuthAuthorizationCodeFlow? c
                     <input type="hidden" name="email" value="{{HtmlEncoder.Default.Encode(email)}}">
                     <p><label>One-time code
                       <input name="code" type="text" autocomplete="one-time-code" inputmode="numeric"
-                        pattern="[0-9]{8}" minlength="8" maxlength="8" required aria-describedby="instructions">
+                        pattern="[0-9]{6}" minlength="6" maxlength="6" required aria-describedby="instructions">
                     </label></p>
                     <button type="submit">Verify and continue</button>
                   </form>

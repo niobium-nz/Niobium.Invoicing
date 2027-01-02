@@ -2,7 +2,9 @@ using System.Security.Cryptography;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Niobium.Invoicing.Authentication;
+using Niobium.Channel.Identity;
 using Niobium.Platform.Identity;
+using IdentityServiceOptions = Niobium.Platform.Identity.IdentityServiceOptions;
 
 namespace Niobium.Invoicing.Server;
 
@@ -94,7 +96,8 @@ public static class InvoiceMcpOAuthComposition
             AllowAutoRedirect = false,
             UseCookies = false,
             MaxResponseHeadersLength = 16,
-        }).RedactLoggedHeaders(["Authorization", "Cookie", "Set-Cookie"]);
+        }).RedactLoggedHeaders(["Authorization", "Cookie", "Set-Cookie"])
+            .ConfigureAppLoginTransport();
         return services;
     }
 

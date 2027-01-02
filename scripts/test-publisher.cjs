@@ -2,6 +2,10 @@
 const { authenticatePipeline } = require('./delivery-policy.cjs');
 const { authorizedPromotionRerun } = require('./test-promotion.cjs');
 const { verifyReleasePackageProof } = require('./reviewed-pipeline-activation.cjs');
+const { readFileSync, lstatSync } = require('node:fs');
+const { resolve } = require('node:path');
+const { verifyFeatureAdmission, FEATURE, ADMISSION } = require('./identity-v2-transition-acquire-source.cjs');
+
 
 // Only a confirmed absent or moved feature ref is skippable; trusted-main drift is an error.
 class SupersededFeaturePush extends Error {}
@@ -15,8 +19,25 @@ async function authorizePublisher({ github, context, trustedSha, triggeringActor
       push.repository.fork !== false || !context.actor || !triggeringActor || !/^[a-f0-9]{40}$/.test(trustedSha)) {
     throw new Error('A current feature push in the deployment repository is required.');
   }
+  // Only the fixed, pre-reviewed transition feature can use the separately
+  // protected baseline. No other feature or environment can select it.
+  const transition = branch === FEATURE;
+  let reviewedMain = trustedSha;
+  if (transition) {
+    const admissionPath = resolve(__dirname, '..', ADMISSION);
+    const stat = lstatSync(admissionPath);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > 8192)
+      throw new Error('Exact protected v2 admission is unavailable.');
+    const admissionBytes = readFileSync(admissionPath);
+    const admitted = await verifyFeatureAdmission({github, context, baseline:trustedSha,
+      workflowSha:process.env.GITHUB_WORKFLOW_SHA, workflowRef:process.env.GITHUB_WORKFLOW_REF,
+      admissionBytes});
+    reviewedMain = admitted.currentMain;
+    if (admitted.baseline !== trustedSha || admitted.candidate !== context.sha)
+      throw new Error('Exact protected v2 admission changed.');
+  }
   for (const username of new Set([context.actor, triggeringActor])) {
-    if (username === triggeringActor && username !== context.actor &&
+    if (!transition && username === triggeringActor && username !== context.actor &&
         await authorizedPromotionRerun({github,context,trustedSha,triggeringActor,promotionEnabled,promotionActor})) continue;
     const { data } = await github.rest.repos.getCollaboratorPermissionLevel({ owner, repo, username });
     if (!['admin', 'maintain'].includes(data.role_name)) {
@@ -28,7 +49,7 @@ async function authorizePublisher({ github, context, trustedSha, triggeringActor
     ref('main'),
     ref(branch).then(sha => ({ sha }), error => ({ error }))
   ]);
-  if (mainSha !== trustedSha) throw new Error('The reviewed main revision has been superseded.');
+  if (mainSha !== reviewedMain) throw new Error('The reviewed main revision has been superseded.');
   if (candidate.error) {
     if (candidate.error.status !== 404) throw candidate.error;
     throw new SupersededFeaturePush('The feature branch is no longer present.');
@@ -36,9 +57,10 @@ async function authorizePublisher({ github, context, trustedSha, triggeringActor
   if (candidate.sha !== context.sha) {
     throw new SupersededFeaturePush('The deployment feature revision has been superseded.');
   }
-  const { data } = await github.rest.repos.compareCommits({ owner, repo, base: trustedSha, head: context.sha });
+  const { data } = await github.rest.repos.compareCommits({ owner, repo, base: reviewedMain, head: context.sha });
   if (!['ahead', 'identical'].includes(data.status)) throw new Error('Update the deployment branch from main.');
-  // The workflow, settings helper and reviewed pipeline files must all match immutable main.
+  // The workflow, settings helper and reviewed pipeline files must all match
+  // the independently authorized immutable baseline (ordinary main otherwise).
   const mode=await authenticatePipeline(github, owner, repo, context.sha, trustedSha);
   if(mode!=='active'&&!context.ref.startsWith('refs/heads/feature/reviewed-release-'))
     throw new Error('Exact reviewed release activation requires the dedicated candidate branch.');

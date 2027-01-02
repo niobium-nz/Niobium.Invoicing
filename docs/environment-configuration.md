@@ -49,56 +49,24 @@ It does not move historical data or update existing grants.
 
 ### Verification presentation
 
-The checked-in [nonsecret presentation descriptor](../infra/verification-presentation.json)
-is the explicit current owning-service display configuration for each named
-deployment: `operator-assisted` for TEST, `check-mailbox` for PROD. The existing
-application template passes it as `InvoiceVerificationPresentation__Hint` through
-generic app settings. This is not a GitHub secret, fixture, authorization option
-or delivery-mode setting. Existing normalized reserved-setting filtering prevents
-caller aliases from changing the selected value. The reusable Function App
-module, protected publisher/workflow and staging manifest are unchanged.
-Reconcile this descriptor with the independently reviewed Identity deployment
-before changing a value. Local or earlier deployments with no value show neutral
-instructions, never infer authority or mode from a hostname. See the
+The current local typed source uses the same fixed mailbox instructions in
+every configured deployment. The former stage-specific nonsecret descriptor
+and template projection are retired. Stale or malformed
+`InvoiceVerificationPresentation__Hint` values are ignored by the app;
+the normalized reserved-setting filter continues to refuse caller aliases
+so they cannot reintroduce a projected hint. No template change is applied
+to an actual environment by this source work.
+
+The public Operations configuration, including its existing `isTest` field,
+remains compatible, but neither current UI uses it to select instructions.
+Authority and delivery depend on the ordinary configured resources, not on
+site name or test mode. See the
 [display rule](authentication-and-mcp-oauth.md#rule-verification-presentation).
-Actual candidate/trusted deployment and provisioning scope must be verified
-before promotion; source projection alone is not deployed evidence.
+Actual candidate/trusted deployment and provisioning scope remain separate.
 
 ### Synthetic Login reader
 
-The [reviewed workflow](delivery-and-operations.md#deployment-authority)
-uses `test` for deployment, candidate verification and trusted verification.
-Keep the existing `TEST_NOTIFICATION_RECIPIENT` secret there. It serves
-invoice notification tests. No registration email is sent from TEST.
-The same Actions OIDC identity can run both suites. No additional GitHub
-environment, federated client, mailbox or Table secret is required.
-
-The preparation job uses [Bicep](../infra/test-login-reader.bicep) from
-reviewed main to grant the OIDC principal Storage Table Data Reader on
-`rg-niobium-identity-test / niobiumidentitystdtest / Login`. It needs
-permission to deploy that template and create that assignment. The role
-covers all rows in that TEST table. Keep synthetic data in TEST. It does
-not grant writes, access to User or Profile, or any production access.
-Review existing privileges separately. Remove obsolete role assignments
-if replacing the principal. Neither Function App needs a runner credential.
-
-The [reader](../test-support/SyntheticLoginReader.cs) uses the active Azure
-CLI session and HTTPS. It only reads fresh generated rows in partition
-`60|<app-guid>` with row key `synthetic|<generated email>`. Candidate and
-trusted addresses begin with `ivc-` and `ivt-` respectively. The
-[fixture](../src/Niobium.Invoicing.Deployment.Tests/RegistrationFixture.cs)
-checks absence before creation, checks the challenge and confirms code
-consumption. Never log an address, assertion or code. For manual TEST sign-in
-inspect only your own Login row, using your exact email as the row key for an
-ordinary TEST address. If it is absent, try the address with the domain
-lowercased. Enter `TestEmailCode` privately in the original form. Successful
-verification clears the code. [Identity inspection rules](https://github.com/niobium-nz/Niobium.Identity/blob/main/docs/email-registration.md#test-inspection)
-
-Use `IDENTITY_APPLICATION_ID` for the current group. Leave
-`IDENTITY_ADDITIONAL_APPLICATION_IDS` unset until adding a group.
-Every registered application supports sign-up. Production delivery uses
-Niobium.Notification with the app's email verification template and sender.
-Check that setup before enabling production OAuth.
+Retired historical fixture; no current operator action, query, code retrieval or redemption is authorized. The [immutable v1 procedure](https://github.com/niobium-nz/Niobium.Invoicing/blob/60cb27bda03a7297519fc5397b9932853c067432/docs/environment-configuration.md#synthetic-login-reader) is evidence only. The local v2 source removes the reader and registration fixture, retains matching app registry and unrelated invoice delivery settings; actual workflow/role cleanup requires the separately reviewed controlled transition, not this source change. No new mailbox, key, secret or access is required by isolated full authentication tests. See [v2 acceptance](identity-trigger-only-v2.md).
 
 ## Required environment settings
 
@@ -385,9 +353,7 @@ provider-owned allowlisted receipt.
    The app GUID selects the exact `Template` row and referenced body only.
    It checks the sender, name, safe subject and both
    `{{VERIFICATIONCODE}}` and `{{VALIDITYMINUTES}}` placeholders without
-   sending mail or publishing a message. TEST Identity intentionally uses
-   synthetic Login inspection and never calls Notification or Resend; sender
-   and template checks are not applicable, not missing permissions.
+   sending mail or publishing a message. This was the historical v1 PROD-only diagnostic. The revised same-composition source requires independently reviewed matching TEST Notification readiness before the single trigger/handoff; no old inspection or real code retrieval. Do not infer actual TEST readiness from the historical diagnostic.
 
 A permission-denied template **row** check is distinct from a **body**
 failure or missing resource. The same applies to Identity/Notification
