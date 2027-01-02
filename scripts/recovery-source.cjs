@@ -1,4 +1,4 @@
-async function selectRecovery({github, context, readHealth, testedRun = require('./delivery-policy.cjs').testedRun}) {
+async function selectRecovery({github, context, readHealth, testedRun = require('./delivery-policy.cjs').testedRun,token=process.env.GH_TOKEN,terminal=require('./identity-v2-transition-acquire-source.cjs').readNativeV2Terminal}) {
   const repo = context.repo;
   const repository = `${repo.owner}/${repo.repo}`;
   if (repository !== 'niobium-nz/Niobium.Invoicing' || context.ref !== 'refs/heads/main' || !['push','workflow_dispatch','schedule'].includes(context.eventName))
@@ -39,30 +39,11 @@ async function selectRecovery({github, context, readHealth, testedRun = require(
   }
   if (!shaFormat.test(commit) || commit !== health) throw new Error('The exact eligible running TEST deployment is required.');
   
-  const result = await github.rest.repos.getCombinedStatusForRef({ ...repo, ref: commit });
-  const verification = result.data.statuses.find(status => status.context === 'Test deployment verified' && status.state === 'success');
-  const prefix = `https://github.com/${repository}/actions/runs/`;
-  const certified = verification?.target_url?.startsWith(prefix) ? verification.target_url.slice(prefix.length) : '';
-  if (!idFormat.test(certified) || !Number.isSafeInteger(Number(certified)) || (runId && certified !== runId))
-    throw new Error('The selected deployment needs the protected TEST verification result.');
-  
-  if (context.eventName !== 'push') {
-    const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
-      ...repo, run_id: Number(certified), filter: 'latest', per_page: 100,
-    });
-    const trusted = jobs.find(job => job.name === 'Verify trusted deployed integration' && job.conclusion === 'success');
-    const verifiedSteps = trusted?.steps?.flatMap(step => {
-      const match = /^Run trusted deployed integration tests at ([0-9a-f]{40})$/.exec(step.name);
-      return match && step.conclusion === 'success' ? [match[1]] : [];
-    });
-    if (verifiedSteps?.length !== 1) throw new Error('The deployment needs one exact reviewed TEST harness.');
-    trustedMain = verifiedSteps[0];
-    const comparison = await github.rest.repos.compareCommits({ ...repo, base: trustedMain, head: harness });
-    if (!['ahead', 'identical'].includes(comparison.data.status))
-      throw new Error('The tested harness must be a reviewed main revision.');
-  }
-  await testedRun(github, repo.owner, repo.repo, commit, trustedMain, Number(certified));
-  return {commit, harness, runId:Number(certified)};
+  const receipt=await terminal({github,token,currentMain:harness,candidate:commit,mode:"historical",
+    expectedRun:runId?Number(runId):null,expectedMain:trustedMain??null});
+  const verified=await testedRun(github, repo.owner, repo.repo, commit, receipt.baseline, receipt.run);
+  if(verified.run_attempt!==receipt.attempt)throw new Error("TEST attempt was superseded.");
+  return {commit, harness, runId:receipt.run};
 }
 
 async function previousRecovery({github,context}) {

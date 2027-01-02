@@ -10,7 +10,7 @@ on:
         default: test
         options: [test, prod]
   workflow_run:
-    workflows: ["Azure Deployment"]
+    workflows: ["Azure Deployment", "PR readiness"]
     types: [completed]
   push:
     branches-ignore: [main]
@@ -64,6 +64,8 @@ jobs:
           persist-credentials: false
       - uses: actions/github-script@v8
         id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
         with:
           script: |
             const selected = await require('./scripts/readiness-source.cjs').selectReadiness({github,context});

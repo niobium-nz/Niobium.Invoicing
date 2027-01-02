@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,7 +26,7 @@ public sealed class InvoiceMcpOAuthCompositionTests
     }
 
     [TestMethod]
-    public void Host_composition_uses_registered_clients_and_the_approved_Identity_origin()
+    public async Task Host_composition_uses_registered_clients_and_the_approved_Identity_origin()
     {
         string application = Guid.NewGuid().ToString("D");
         using RSA assertionKey = RSA.Create(2048);
@@ -55,6 +56,10 @@ public sealed class InvoiceMcpOAuthCompositionTests
         services.AddSingleton<PrincipalParser>();
         services.AddSingleton<InvoiceIdentityResolver>();
         services.AddInvoiceMcpOAuth(configuration);
+        var probe = new UnavailableCredentialProbe();
+        // Intercept below the actual credential resilience policy. No request
+        // is passed to the primary handler or a remote service.
+        services.AddHttpClient(nameof(IInvoiceMcpLogin)).AddHttpMessageHandler(() => probe);
         using ServiceProvider provider = services.BuildServiceProvider();
 
         InvoiceMcpOAuthTokenService tokens = provider.GetRequiredService<InvoiceMcpOAuthTokenService>();
@@ -62,7 +67,11 @@ public sealed class InvoiceMcpOAuthCompositionTests
         Assert.AreEqual("https://invoicing.example.invalid", tokens.Issuer);
         Assert.AreEqual("https://invoicing.example.invalid/mcp", codes.Resource);
         CollectionAssert.AreEqual(new[] { "none" }, codes.TokenEndpointAuthenticationMethods.ToArray());
-        Assert.IsInstanceOfType<InvoiceMcpIdentityLogin>(provider.GetRequiredService<IInvoiceMcpLogin>());
+        IInvoiceMcpLogin login = provider.GetRequiredService<IInvoiceMcpLogin>();
+        Assert.IsInstanceOfType<InvoiceMcpIdentityLogin>(login);
+        EmailRequest result = await login.RequestEmailAsync(Guid.Parse(application),"synthetic@example.invalid",default);
+        Assert.IsFalse(result.DeliveryAccepted);
+        Assert.AreEqual(1,probe.Calls);
         Assert.IsNotNull(provider.GetRequiredService<InvoiceMcpOAuthMetadata>());
         Assert.IsNotNull(provider.GetRequiredService<OAuthTransactionRetention>());
 
@@ -71,6 +80,19 @@ public sealed class InvoiceMcpOAuthCompositionTests
         configuration["InvoiceIdentityOptions:Applications:0"] = application;
         configuration["InvoiceMcpOAuthOptions:MaximumStartsPerMinute"] = "129";
         Assert.ThrowsExactly<InvalidOperationException>(() => new ServiceCollection().AddInvoiceMcpOAuth(configuration));
+    }
+
+    private sealed class UnavailableCredentialProbe : DelegatingHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken)
+        {
+            Calls++;
+            Assert.AreEqual(HttpMethod.Post,request.Method);
+            Assert.IsTrue(request.RequestUri!.IsLoopback);
+            Assert.IsNull(request.Headers.Authorization);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }
     }
 
     [TestMethod]

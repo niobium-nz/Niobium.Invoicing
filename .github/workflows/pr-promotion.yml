@@ -2,7 +2,7 @@ name: Reviewed TEST promotion
 
 on:
   workflow_run:
-    workflows: [Azure Deployment, PR promotion signal]
+    workflows: [Azure Deployment, PR readiness, PR promotion signal]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -38,6 +38,8 @@ jobs:
       - name: Locate exact promotion or deferred ordinary TEST resume
         id: plan
         uses: actions/github-script@v8
+        env:
+          GH_TOKEN: ${{ github.token }}
         with:
           script: |
             const readHealth=async()=>(await exec.getExecOutput('python3',['-c',
@@ -63,21 +65,24 @@ jobs:
           permission-statuses: read
       - name: Resume only the exact verified original feature push
         if: steps.plan.outputs.status == 'rerun-eligible'
-        uses: actions/github-script@v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          PROMOTION_APP_TOKEN: ${{ steps.app.outputs.token }}
           EXPECTED_PR: ${{ steps.plan.outputs.pr }}
           EXPECTED_SHA: ${{ steps.plan.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_RUN: ${{ steps.plan.outputs.runId }}
           EXPECTED_ATTEMPT: ${{ steps.plan.outputs.attempt }}
           EXPECTED_JOB: ${{ steps.plan.outputs.jobId }}
         with:
-          github-token: ${{ steps.app.outputs.token }}
           script: |
+            const appGithub=getOctokit(process.env.PROMOTION_APP_TOKEN);
+            delete process.env.PROMOTION_APP_TOKEN;
             const readHealth=async()=>(await exec.getExecOutput('python3',['-c',
               "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
             ],{silent:true})).stdout.trim();
             const result=await require('./scripts/test-promotion.cjs').rerunPromotion({
-              github,appGithub:github,context,readHealth,trustedSha:process.env.GITHUB_WORKFLOW_SHA,
+              github,appGithub,context,readHealth,trustedSha:process.env.GITHUB_WORKFLOW_SHA,
               workflowRef:process.env.GITHUB_WORKFLOW_REF,expected:{
                 pr:Number(process.env.EXPECTED_PR),sha:process.env.EXPECTED_SHA,runId:Number(process.env.EXPECTED_RUN),
                 attempt:Number(process.env.EXPECTED_ATTEMPT),jobId:Number(process.env.EXPECTED_JOB)
@@ -86,19 +91,23 @@ jobs:
             core.notice('Reviewed TEST promotion: '+result.status);
       - name: Merge only while exact independent TEST certification is active
         if: steps.plan.outputs.status == 'candidate-active'
-        uses: actions/github-script@v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          PROMOTION_APP_TOKEN: ${{ steps.app.outputs.token }}
           EXPECTED_SHA: ${{ steps.plan.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_RUN: ${{ steps.plan.outputs.runId }}
+          EXPECTED_ATTEMPT: ${{ steps.plan.outputs.attempt }}
         with:
-          github-token: ${{ steps.app.outputs.token }}
           script: |
+            const appGithub=getOctokit(process.env.PROMOTION_APP_TOKEN);
+            delete process.env.PROMOTION_APP_TOKEN;
             const readHealth=async()=>(await exec.getExecOutput('python3',['-c',
               "import sys; sys.path.insert(0,'scripts'); from deployment_identity import deployed_identity; v=deployed_identity('test'); print(v[1] if v else '')"
             ],{silent:true})).stdout.trim();
-            const input={github,appGithub:github,context,readHealth,
+            const input={github,appGithub,context,readHealth,
               trustedSha:process.env.GITHUB_WORKFLOW_SHA,workflowRef:process.env.GITHUB_WORKFLOW_REF,
-              sha:process.env.EXPECTED_SHA,runId:Number(process.env.EXPECTED_RUN)};
+              sha:process.env.EXPECTED_SHA,runId:Number(process.env.EXPECTED_RUN),expectedAttempt:Number(process.env.EXPECTED_ATTEMPT)};
             const controller=require('./scripts/test-promotion.cjs');
             const {setTimeout:sleep}=require('node:timers/promises');
             // Existing independent protected status controller can lag the completed

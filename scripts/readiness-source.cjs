@@ -6,9 +6,9 @@ const names = {
   prod: ["Deploy production and run read-only integration"],
 };
 const trustedPath = ".github/workflows/azure-deploy.yml";
-const statusContext = "Test deployment verified";
+const publisherPath=".github/workflows/pr-readiness.yml";
 
-async function selectReadiness({github, context, testedRun = require('./delivery-policy.cjs').testedRun, pause = ms => new Promise(resolve => setTimeout(resolve, ms))}) {
+async function selectReadiness({github, context, testedRun = require('./delivery-policy.cjs').testedRun, token=process.env.GH_TOKEN,signalReader=require('./identity-v2-transition-acquire-source.cjs').candidateFromPublisherSignal}) {
   const repo = context.repo;
   const full = repo.owner + "/" + repo.repo;
   if (full !== "niobium-nz/Niobium.Invoicing")
@@ -23,6 +23,14 @@ async function selectReadiness({github, context, testedRun = require('./delivery
   }
   if (context.eventName !== "workflow_run") throw new Error("Unexpected readiness event.");
   const run = context.payload.workflow_run;
+  if(run?.path===publisherPath){
+    if(run.conclusion!=="success"||run.event!=="workflow_run"||run.head_repository?.full_name!==full)return null;
+    const receipt=await signalReader({github,token,currentMain:context.sha,run,mode:"historical"});
+    if(!receipt)return null;
+    const verified=await testedRun(github,repo.owner,repo.repo,receipt.candidate,receipt.baseline,receipt.run);
+    if(verified.run_attempt!==receipt.attempt)throw new Error("TEST attempt was superseded.");
+    return {tier:"test",commit:receipt.candidate};
+  }
   if (!run || run.conclusion !== "success" || run.path !== trustedPath ||
       run.head_repository?.full_name !== full || !SHA.test(run.head_sha) ||
       !Number.isSafeInteger(run.id) || run.id <= 0 || !Number.isSafeInteger(run.run_attempt) || run.run_attempt <= 0)
@@ -53,34 +61,9 @@ async function selectReadiness({github, context, testedRun = require('./delivery
   if (!tier) return null;
   if (names[tier].some(name => jobs.filter(job => job.name === name && job.conclusion === "success").length !== 1))
     return null; // successful no-op or unrelated workflow is not deployment evidence
-  if (tier === "test") {
-    const target = "https://github.com/" + full + "/actions/runs/" + run.id;
-    // The independent protected status controller may complete just after the
-    // deployment's completion event. Only an exact success receipt admits.
-    const trusted = jobs.filter(job => job.name === "Verify trusted deployed integration" && job.conclusion === "success");
-    const steps = trusted[0]?.steps?.flatMap(step => {
-      const match = /^Run trusted deployed integration tests at ([0-9a-f]{40})$/.exec(step.name);
-      return match && step.status === "completed" && step.conclusion === "success" ? [match[1]] : [];
-    });
-    if (steps?.length !== 1) throw new Error("Missing exact trusted TEST harness.");
-    const {data: ancestry} = await github.rest.repos.compareCommits({...repo, base:steps[0], head:context.sha});
-    if (!["identical","ahead"].includes(ancestry.status))
-      throw new Error("TEST harness is not a reviewed main revision.");
-    for (let attempt = 0; attempt !== 6; ++attempt) {
-      const {data} = await github.rest.repos.getCombinedStatusForRef({...repo, ref:run.head_sha});
-      if (data.statuses.some(s => s.context === statusContext && s.state === "success" && s.target_url === target)) {
-        // Use the existing exact-pipeline verifier, not the status's writable label
-        // as authentication. It checks the current eligible workflow attempt and
-        // every required independently pinned test/publisher job.
-        const verified = await testedRun(github,repo.owner,repo.repo,run.head_sha,steps[0],run.id);
-        if (verified.run_attempt !== run.run_attempt)
-          throw new Error("TEST attempt was superseded.");
-        return {tier, commit:run.head_sha};
-      }
-      if (attempt !== 5) await pause(10000);
-    }
-    throw new Error("No exact protected TEST deployment receipt; use the manual check when ready.");
-  }
+  // Feature completion is not terminal readiness; the separately protected
+  // PR readiness completion signal admits exact v2 receipt without polling.
+  if (tier === "test") return null;
   // The PR-closed workflow's head SHA is the branch tip, not the squash merge
   // deployed to PROD. Identify the exact merged PR; the health proof uses its
   // verified merge_commit_sha, never the feature head or guessed current main.

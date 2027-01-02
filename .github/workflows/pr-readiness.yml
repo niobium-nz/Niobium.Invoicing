@@ -5,26 +5,145 @@ on:
     workflows: [Azure Deployment]
     types: [completed]
 
-permissions:
-  contents: read
-  actions: read
-  statuses: write
+permissions: {}
+
+concurrency:
+  group: test-deploy
+  cancel-in-progress: false
+  queue: max
 
 jobs:
   readiness:
+    name: Verify and publish exact ordinary v2 readiness
+    if: >-
+      github.repository == 'niobium-nz/Niobium.Invoicing' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.run_attempt == 1 && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'feature/') &&
+      github.event.workflow_run.head_branch != 'feature/reviewed-release-identity-v2-cutover' &&
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      statuses: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # Pin policy code to the immutable default-branch commit that defined this controller.
-          # Never check out the feature SHA or consume executable run artifacts here.
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - uses: actions/github-script@v8
+      - name: Verify exact protected current-main checkout
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
         with:
           script: |
-            await require('./scripts/delivery-policy.cjs').readiness({
-              github, context, core,
-              trustedSha: process.env.GITHUB_WORKFLOW_SHA,
-              workflowRef: process.env.GITHUB_WORKFLOW_REF
-            });
+            const sha=process.env.GITHUB_WORKFLOW_SHA,ref=process.env.GITHUB_WORKFLOW_REF;
+            if(context.repo.owner!=='niobium-nz'||context.repo.repo!=='Niobium.Invoicing'||context.ref!=='refs/heads/main'||
+              context.eventName!=='workflow_run'||process.env.GITHUB_RUN_ATTEMPT!=='1'||sha!==context.sha||
+              typeof sha!=='string'||sha.length!==40||!/^[0-9a-f]{40}$/.test(sha)||
+              ref!=='niobium-nz/Niobium.Invoicing/.github/workflows/pr-readiness.yml@refs/heads/main')throw Error('Protected main source refused.');
+            const result=await github.request('GET /repos/{owner}/{repo}/branches/{branch}',{
+              ...context.repo,branch:'main',request:{signal:AbortSignal.timeout(20000),retries:0}});
+            if(result.status!==200||result.data?.name!=='main'||result.data?.protected!==true||result.data?.commit?.sha!==sha)
+              throw Error('Current protected main source refused.');
+      - name: Checkout exact reviewed current main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Verify independently protected ordinary source and current run
+        id: source
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const canon=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canon).join(',')+']':
+              '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}';
+            const receipt=await require('./scripts/identity-v2-transition-acquire-source.cjs').acquireSteadySource({github,context,
+              workflowSha:process.env.GITHUB_WORKFLOW_SHA,workflowRef:process.env.GITHUB_WORKFLOW_REF,attempt:process.env.GITHUB_RUN_ATTEMPT});
+            core.setOutput('receipt',canon(receipt));
+      - name: Verify actual native ordinary v2 TEST and owning evidence
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RECEIPT: ${{ steps.source.outputs.receipt }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          proof="$(python3 -I -S -B - <<'PY'
+          import hashlib,json,os,pathlib,stat,sys,tempfile
+          try:
+              root=pathlib.Path.cwd()
+              if root!=pathlib.Path(os.environ["GITHUB_WORKSPACE"]) or root.resolve(strict=True)!=root:raise ValueError()
+              raw=os.environ["SOURCE_RECEIPT"]
+              if not 0<len(raw)<=32768:raise ValueError()
+              value=json.loads(raw)
+              if json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True)!=raw:raise ValueError()
+              expected=("identity_trigger_v2_evidence_acquisition.py","identity_trigger_v2_composed.py",
+                  "identity_trigger_v2_native_adapter.py","identity_trigger_v2_identity_native.py",
+                  "identity_trigger_v2_identity_bundle.py","identity_trigger_v2_upload_link.py",
+                  "identity_trigger_v2_native.py","identity_trigger_v2_artifact.py","verify-identity-trigger-v2.py")
+              pins=value["pythonPins"]
+              if set(pins)!=set(expected):raise ValueError()
+              temp=pathlib.Path(os.environ["RUNNER_TEMP"])
+              info=temp.lstat()
+              if temp.resolve(strict=True)!=temp or not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid():raise ValueError()
+              with tempfile.TemporaryDirectory(prefix="identity-v2-steady-evidence-",dir=temp) as private:
+                  closure=pathlib.Path(private)
+                  for name in expected:
+                      path=root/"scripts"/name;info=path.lstat()
+                      if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_nlink!=1 or not 0<info.st_size<=512*1024:raise ValueError()
+                      data=path.read_bytes()
+                      if len(data)!=info.st_size or hashlib.sha256(data).hexdigest()!=pins[name]:raise ValueError()
+                      with (closure/name).open("xb") as f:f.write(data)
+                  sys.path.insert(0,str(closure))
+                  from identity_trigger_v2_evidence_acquisition import acquire_steady_evidence
+                  result=acquire_steady_evidence(os.environ["GH_TOKEN"],value["expected"])
+                  print(json.dumps(result,sort_keys=True,separators=(",",":"),ensure_ascii=True))
+          except Exception:
+              sys.exit("Exact current ordinary v2 native evidence refused.")
+          PY
+          )"
+          test -n "$proof"
+          printf 'proof=%s\n' "$proof" >> "$GITHUB_OUTPUT"
+      - name: Publish exact ordinary v2 status
+        id: publish
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        env:
+          SOURCE_RECEIPT: ${{ steps.source.outputs.receipt }}
+          PROOF: ${{ steps.evidence.outputs.proof }}
+        with:
+          script: |
+            const canon=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canon).join(',')+']':
+              '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canon(v[k])).join(',')+'}';
+            const result=await require('./scripts/identity-v2-transition-publish.cjs').publishSteady({github,context,env:process.env,
+              sourceText:process.env.SOURCE_RECEIPT,proofText:process.env.PROOF});
+            core.setOutput('receipt',canon(result));
+      - name: Materialize exact categorical publisher receipt
+        env:
+          RECEIPT: ${{ steps.publish.outputs.receipt }}
+          CANDIDATE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -I -S -B - <<'PY'
+          import hashlib,json,os,pathlib,stat
+          try:
+              raw=os.environ["RECEIPT"]
+              if not 0<len(raw)<=8192:raise ValueError()
+              row=json.loads(raw)
+              canonical=lambda x:json.dumps(x,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
+              if canonical(row)!=raw.encode("ascii") or row["candidate"]!=os.environ["CANDIDATE_SHA"] or row["source"]!=os.environ["GITHUB_WORKFLOW_SHA"] or row["publisherRun"]!=int(os.environ["GITHUB_RUN_ID"]) or row["publisherAttempt"]!=1:raise ValueError()
+              unsigned=dict(row);pin=unsigned.pop("receiptPin")
+              if hashlib.sha256(b"identity-v2-native-terminal-receipt\0"+canonical(unsigned)).hexdigest()!=pin:raise ValueError()
+              temp=pathlib.Path(os.environ["RUNNER_TEMP"]);info=temp.lstat()
+              if temp.resolve(strict=True)!=temp or not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid():raise ValueError()
+              directory=temp/"identity-v2-publisher-receipt";directory.mkdir(mode=0o700)
+              with (directory/"receipt.json").open("xb") as f:f.write(raw.encode("ascii"))
+          except Exception:
+              raise SystemExit("Exact categorical publication receipt refused.") from None
+          PY
+      - name: Upload exact categorical publisher receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: identity-v2-publisher-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.event.workflow_run.head_sha }}
+          path: ${{ runner.temp }}/identity-v2-publisher-receipt/receipt.json
+          if-no-files-found: error
+          overwrite: false

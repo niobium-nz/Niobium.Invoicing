@@ -69,7 +69,7 @@ function completedTrustedPublisher(jobs) {
  return baseline[0].name.slice(-40);
 }
 
-async function acceptedRelease(github,repo,runId,tier,main,current=null) {
+async function acceptedRelease(github,repo,runId,tier,main,current=null,terminal=require("./identity-v2-transition-acquire-source.cjs").readNativeV2Terminal,token=process.env.GH_TOKEN) {
  if(!integer(runId)||!["test","prod"].includes(tier))throw new Error("Invalid exact release selection.");
  const {data:latest}=await github.rest.actions.getWorkflowRun({...repo,run_id:runId});
  let run=latest;
@@ -81,7 +81,7 @@ async function acceptedRelease(github,repo,runId,tier,main,current=null) {
    throw new Error("The exact package attempt is not a completed trusted deployment.");
  const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
    {...repo,run_id:run.id,attempt_number:run.run_attempt,per_page:100});
- let source,publisher,published;
+ let source,publisher,published,terminalReceipt;
  if(tier==="test"&&run.event==="push"&&typeof run.head_branch==="string"&&run.head_branch.startsWith("feature/")){
    source=run.head_sha;
    exactJob(jobs,"Build and local tests");
@@ -100,15 +100,19 @@ async function acceptedRelease(github,repo,runId,tier,main,current=null) {
      exactStep(exactJob(jobs,names.test.verify),"Run deployed integration tests");
      if(!reviewedPublisher)throw new Error("Missing independent TEST harness source.");
      publisher=reviewedPublisher;
-     const {data:status}=await github.rest.repos.getCombinedStatusForRef({...repo,ref:source});
-     if(!status.statuses.some(s=>s.context==="Test deployment verified"&&s.state==="success"&&s.target_url===prefix+run.id))
-       throw new Error("Missing exact protected TEST deployment status.");
+     terminalReceipt=await terminal({github,token,currentMain:main,candidate:source,mode:"historical",expectedRun:run.id,expectedAttempt:run.run_attempt});
+     if(terminalReceipt.baseline!==publisher)throw new Error("Missing exact protected TEST v2 baseline receipt.");
      // Historical acceptance, independently approved exact merge tree, and
      // the original immutable package receipt establish the target.
      await mergedProof(github,repo,source,main);
    }
-   await ancestor(github,repo,publisher,main);
-   await ancestor(github,repo,publisher,source);
+   if(terminalReceipt?.issuer==="transition"){
+     await ancestor(github,repo,terminalReceipt.main,main);
+     await ancestor(github,repo,terminalReceipt.main,source);
+   }else{
+     await ancestor(github,repo,publisher,main);
+     await ancestor(github,repo,publisher,source);
+   }
    await authenticateHistoricalCustody(github,repo,source,publisher);
  } else if(tier==="prod"&&run.event==="pull_request"){
    published=exactJob(jobs,names.prod.publish,!current);
@@ -199,11 +203,11 @@ async function observedSource(tier,request=fetch) {
  return {source:data.commit,publisher:data.releasePublisher,run:Number(data.releaseRun),attempt:Number(data.releaseAttempt)};
 }
 
-async function currentRelease(github,repo,tier,main,observed) {
- return await acceptedRelease(github,repo,observed.run,tier,main,observed);
+async function currentRelease(github,repo,tier,main,observed,terminal,token) {
+ return await acceptedRelease(github,repo,observed.run,tier,main,observed,terminal,token);
 }
 
-async function selectRollback({github,context,observe=observedSource}) {
+async function selectRollback({github,context,observe=observedSource,terminal=require("./identity-v2-transition-acquire-source.cjs").readNativeV2Terminal,token=process.env.GH_TOKEN}) {
  const repo=context.repo;
  if(repo.owner+"/"+repo.repo!==full||context.ref!=="refs/heads/main"||context.eventName!=="workflow_dispatch"||!SHA.test(context.sha))
    throw new Error("Rollback must select the reviewed current-main workflow.");
@@ -215,8 +219,8 @@ async function selectRollback({github,context,observe=observedSource}) {
     !/^[1-9][0-9]{0,15}$/.test(input.release_run??"")||!integer(Number(input.release_run)))
    throw new Error("Select one environment, check/rollback, and the previous verified GitHub Actions run ID.");
  const running=await observe(tier);
- const target=await acceptedRelease(github,repo,Number(input.release_run),tier,context.sha);
- const current=await currentRelease(github,repo,tier,context.sha,running);
+ const target=await acceptedRelease(github,repo,Number(input.release_run),tier,context.sha,null,terminal,token);
+ const current=await currentRelease(github,repo,tier,context.sha,running,terminal,token);
  return {tier,action,current,target};
 }
 module.exports={acceptedRelease,currentRelease,selectRollback,observedSource};

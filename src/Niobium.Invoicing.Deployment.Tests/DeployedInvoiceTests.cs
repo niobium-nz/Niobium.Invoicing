@@ -49,10 +49,10 @@ public sealed partial class DeployedInvoiceTests
         Assert.AreEqual("test", Required("TEST_ENVIRONMENT"), "Only the test environment is allowed.");
         recoveryDrill = ReadRecoveryDrillPhase();
         rollbackOnly = Environment.GetEnvironmentVariable("TEST_ROLLBACK_DRILL") == "true";
-        if (rollbackOnly)
-            Assert.IsTrue(recoveryDrill == RecoveryDrillPhase.Inline && Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
-                Environment.GetEnvironmentVariable("GITHUB_REF") == "refs/heads/main" && Environment.GetEnvironmentVariable("AZURE_ENV_NAME") == "test",
-                "Only the reviewed hosted TEST rollback drill may omit unrelated fixture setup.");
+        Assert.IsFalse(rollbackOnly, "Legacy interactive rollback proof is not eligible under the trigger-only contract; no deployed login may be attempted.");
+        if (recoveryDrill == RecoveryDrillPhase.Inline)
+            Assert.AreEqual("trigger-only-v2", Required("TEST_OAUTH_VERIFICATION"),
+                "Ordinary deployed verification requires the explicit reviewed v2 contract before any fixture I/O.");
         Uri endpoint = new(Required("TEST_API_URL"));
         Assert.IsTrue(endpoint.Scheme == "https" && endpoint.Host.EndsWith(".azurewebsites.net", StringComparison.Ordinal)
             && endpoint.Host.Contains("test", StringComparison.OrdinalIgnoreCase), "A test Azure Functions hostname is required.");
@@ -148,9 +148,6 @@ public sealed partial class DeployedInvoiceTests
     public async Task RequireRecoveryCase()
     {
         await RequireRetainedTestReleaseAsync();
-        if (rollbackOnly)
-            Assert.AreEqual(nameof(Deployed_scoped_MCP_OAuth_enforces_code_resource_and_biller_binding), TestContext.TestName,
-                "The exact hosted rollback continuity test must be selected.");
         if (recoveryDrill != RecoveryDrillPhase.Inline)
             Assert.AreEqual(nameof(Deployed_retained_blob_restores_the_committed_invoice_cutoff), TestContext.TestName,
                 "A split recovery phase must select the retained-copy case.");

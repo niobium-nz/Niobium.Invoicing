@@ -65,7 +65,7 @@ public sealed partial class OAuthTransactionStorageTests
     }
 
     [TestMethod]
-    public async Task Superseded_email_attempts_cannot_bind_a_challenge_register_or_complete_login()
+    public async Task Superseded_email_attempts_cannot_bind_delivery_register_or_complete_login()
     {
         TableServiceClient service = LocalStore();
         string table = "OAuth" + Guid.NewGuid().ToString("N");
@@ -94,21 +94,23 @@ public sealed partial class OAuthTransactionStorageTests
             var fast = await Begin(second, OAuthLoginAction.RequestEmail);
             Assert.IsNotNull(slow);
             Assert.IsNotNull(fast);
-            Guid firstCode = Guid.NewGuid();
-            bool staleBind = await first.BindEmailAsync(transaction, secret, app, email, Guid.NewGuid(), slow.Number, default);
+            bool staleBind = await first.BindEmailAsync(transaction, secret, app, email, slow.Number, default);
             Assert.IsFalse(staleBind);
-            bool bound = await second.BindEmailAsync(transaction, secret, app, email, firstCode, fast.Number, default);
+            bool bound = await second.BindEmailAsync(transaction, secret, app, email, fast.Number, default);
             Assert.IsTrue(bound);
 
             var verification = await Begin(first, OAuthLoginAction.VerifyEmail);
             Assert.IsNotNull(verification);
-            Assert.AreEqual(firstCode, await first.EmailChallengeAsync(transaction, secret, app, email, verification.Number, default));
+            Assert.IsTrue(await first.HasBoundEmailAsync(transaction, secret, app, email, verification.Number, default));
+            Assert.IsFalse(await first.HasBoundEmailAsync(transaction, secret, app, "different@example.invalid", verification.Number, default));
+            Assert.IsFalse(await first.HasBoundEmailAsync(transaction, secret, Guid.NewGuid(), email, verification.Number, default));
+            Assert.IsFalse(await first.HasBoundEmailAsync(transaction, new string('a',43), app, email, verification.Number, default));
             var newer = await Begin(second, OAuthLoginAction.RequestEmail);
             Assert.IsNotNull(newer);
-            Guid replacement = Guid.NewGuid();
-            bound = await second.BindEmailAsync(transaction, secret, app, email, replacement, newer.Number, default);
+            Assert.IsFalse(await second.HasBoundEmailAsync(transaction, secret, app, email, newer.Number, default));
+            bound = await second.BindEmailAsync(transaction, secret, app, email, newer.Number, default);
             Assert.IsTrue(bound);
-            Assert.IsNull(await first.EmailChallengeAsync(transaction, secret, app, email, verification.Number, default));
+            Assert.IsFalse(await first.HasBoundEmailAsync(transaction, secret, app, email, verification.Number, default));
             bool staleRegistration = await first.RequireRegistrationAsync(transaction, secret, grant, verification.Number, default);
             Assert.IsFalse(staleRegistration);
             Assert.IsNull(await first.AuthorizeAsync(transaction, secret, grant, verification.Number, default));
@@ -118,12 +120,211 @@ public sealed partial class OAuthTransactionStorageTests
             var last = await Begin(second, OAuthLoginAction.VerifyEmail);
             Assert.IsNotNull(last);
             Assert.AreEqual(5, last.Number);
-            Assert.AreEqual(replacement, await second.EmailChallengeAsync(transaction, secret, app, email, last.Number, default));
+            Assert.IsTrue(await second.HasBoundEmailAsync(transaction, secret, app, email, last.Number, default));
             Assert.IsNotNull(await second.AuthorizeAsync(transaction, secret, grant, last.Number, default));
+            StorageKey key = OAuthTransaction.Key(transaction);
+            TableEntity storedRow = (await service.GetTableClient(table).GetEntityAsync<TableEntity>(key.PartitionKey,key.RowKey)).Value;
+            using JsonDocument payload = JsonDocument.Parse(storedRow.GetString(nameof(OAuthTransaction.TransactionData))!);
+            Assert.IsFalse(payload.RootElement.GetProperty("typedEmailDeliveryAccepted").GetBoolean());
+            Assert.AreEqual(JsonValueKind.Null,payload.RootElement.GetProperty("typedEmailDigest").ValueKind);
         }
         finally
         {
             await service.DeleteTableAsync(table);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("legacy")]
+    [DataRow("admission")]
+    [DataRow("refresh")]
+    [DataRow("cimd")]
+    [DataRow("mixed")]
+    [DataRow("missing")]
+    [DataRow("partial")]
+    [DataRow("false-with-digest")]
+    [DataRow("duplicate")]
+    [DataRow("request-duplicate-redirect")]
+    [DataRow("request-duplicate-challenge")]
+    [DataRow("request-unknown")]
+    [DataRow("request-missing")]
+    [DataRow("request-case-variant")]
+    [DataRow("pending-grant")]
+    [DataRow("pending-code")]
+    [DataRow("quoted-attempts")]
+    [DataRow("quoted-state")]
+    [DataRow("fractional-attempts")]
+    [DataRow("non-https-redirect")]
+    [DataRow("redirect-userinfo")]
+    [DataRow("redirect-fragment")]
+    [DataRow("non-https-resource")]
+    [DataRow("resource-fragment")]
+    [DataRow("unknown-scope")]
+    [DataRow("missing-read-scope")]
+    public async Task Old_or_ambiguous_browser_rows_refuse_all_login_transitions_without_mutation(string shape)
+    {
+        TableServiceClient service = LocalStore();
+        string tableName = "OAuth" + Guid.NewGuid().ToString("N");
+        TableClient table = service.GetTableClient(tableName);
+        await service.CreateTableAsync(tableName);
+        try
+        {
+            OAuthTransactionDomain domain = new(new CloudTableRepository<OAuthTransaction>(new Factory(service),
+                NullLogger<CloudTableRepository<OAuthTransaction>>.Instance) { TableName = tableName }, TimeProvider.System);
+            OAuthAuthorizationRequest request = new("synthetic-client", "https://client.example.invalid/callback",
+                "https://invoicing.example.invalid/mcp", "invoicing.mcp.read", "synthetic-state", ComputeS256Challenge(new string('z',43)));
+            OAuthLoginTicket ticket = await domain.CreateAsync(request, default);
+            Guid app = Guid.NewGuid(), user = Guid.NewGuid();
+            const string email = "owner@example.invalid";
+            var attempt = await domain.BeginLoginAttemptAsync(ticket.Transaction, ticket.BrowserSecret, ticket.Csrf, default, app, OAuthLoginAction.RequestEmail);
+            Assert.IsNotNull(attempt);
+            Assert.IsTrue(await domain.BindEmailAsync(ticket.Transaction, ticket.BrowserSecret, app, email, attempt.Number, default));
+            StorageKey key = OAuthTransaction.Key(ticket.Transaction);
+            TableEntity row = (await table.GetEntityAsync<TableEntity>(key.PartitionKey, key.RowKey)).Value;
+            Assert.AreEqual(5,row.GetInt32(nameof(OAuthTransaction.Version)).GetValueOrDefault());
+            var payload = System.Text.Json.Nodes.JsonNode.Parse(row.GetString(nameof(OAuthTransaction.TransactionData))!)!.AsObject();
+            Assert.IsTrue(payload["typedEmailDeliveryAccepted"]!.GetValue<bool>());
+            Assert.IsNotNull(payload["typedEmailDigest"]);
+            Assert.IsNull(payload["emailChallenge"]);
+            Assert.IsFalse(payload.ToJsonString().Contains(email, StringComparison.Ordinal));
+            Assert.IsFalse(payload.ToJsonString().Contains(ticket.BrowserSecret, StringComparison.Ordinal));
+            switch (shape)
+            {
+                case "legacy":
+                    row[nameof(OAuthTransaction.Version)] = 1;
+                    payload.Remove("typedEmailDeliveryAccepted");
+                    payload.Remove("typedEmailDigest");
+                    payload["emailChallenge"] = Guid.NewGuid().ToString("D");
+                    payload["emailDigest"] = new string('a',43);
+                    break;
+                case "admission": row[nameof(OAuthTransaction.Version)] = 2; break;
+                case "refresh": row[nameof(OAuthTransaction.Version)] = 3; break;
+                case "cimd": row[nameof(OAuthTransaction.Version)] = 4; break;
+                case "mixed": payload["emailChallenge"] = Guid.NewGuid().ToString("D"); break;
+                case "missing": payload.Remove("typedEmailDeliveryAccepted"); break;
+                case "partial": payload["typedEmailDigest"] = null; break;
+                case "false-with-digest": payload["typedEmailDeliveryAccepted"] = false; break;
+                case "request-unknown": payload["request"]!.AsObject()["unknown"] = true; break;
+                case "request-missing": payload["request"]!.AsObject().Remove("redirectUri"); break;
+                case "request-case-variant":
+                    var requestFields = payload["request"]!.AsObject();
+                    requestFields["RedirectUri"] = requestFields["redirectUri"]!.DeepClone();
+                    requestFields.Remove("redirectUri");
+                    break;
+                case "pending-grant":
+                    payload["grant"] = new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["subject"] = user.ToString(), ["biller"] = user.ToString(),
+                        ["managementGroup"] = app.ToString(), ["scope"] = request.Scope,
+                    };
+                    break;
+                case "pending-code": payload["codeDigest"] = ComputeS256Challenge(new string('x',43)); break;
+                case "quoted-attempts": payload["attempts"] = "1"; break;
+                case "quoted-state": payload["state"] = "0"; break;
+                case "fractional-attempts": payload["attempts"] = 1.5; break;
+                case "non-https-redirect": payload["request"]!.AsObject()["redirectUri"] = "http://client.example.invalid/callback"; break;
+                case "redirect-userinfo": payload["request"]!.AsObject()["redirectUri"] = "https://fictional@client.example.invalid/callback"; break;
+                case "redirect-fragment": payload["request"]!.AsObject()["redirectUri"] = "https://client.example.invalid/callback#fragment"; break;
+                case "non-https-resource": payload["request"]!.AsObject()["resource"] = "http://invoicing.example.invalid/mcp"; break;
+                case "resource-fragment": payload["request"]!.AsObject()["resource"] = "https://invoicing.example.invalid/mcp#fragment"; break;
+                case "unknown-scope": payload["request"]!.AsObject()["scope"] = "invoicing.mcp.read fictional"; break;
+                case "missing-read-scope": payload["request"]!.AsObject()["scope"] = "invoicing.mcp.draft"; break;
+            }
+            string data = payload.ToJsonString();
+            if (shape == "duplicate")
+                data = data[..^1] + ",\"typedEmailDeliveryAccepted\":true}";
+            if (shape == "request-duplicate-redirect")
+                data = data.Replace("\"redirectUri\":", "\"redirectUri\":\"https://other.example.invalid/callback\",\"redirectUri\":", StringComparison.Ordinal);
+            if (shape == "request-duplicate-challenge")
+                data = data.Replace("\"codeChallenge\":", "\"codeChallenge\":\"" + ComputeS256Challenge(new string('x',43)) + "\",\"codeChallenge\":", StringComparison.Ordinal);
+            row[nameof(OAuthTransaction.TransactionData)] = data;
+            await table.UpdateEntityAsync(row, row.ETag, TableUpdateMode.Replace);
+            TableEntity before = (await table.GetEntityAsync<TableEntity>(key.PartitionKey,key.RowKey)).Value;
+            foreach (OAuthLoginAction action in Enum.GetValues<OAuthLoginAction>())
+                Assert.IsNull(await domain.BeginLoginAttemptAsync(ticket.Transaction,ticket.BrowserSecret,ticket.Csrf,default,app,action));
+            Assert.IsFalse(await domain.BindEmailAsync(ticket.Transaction,ticket.BrowserSecret,app,email,attempt.Number,default));
+            Assert.IsFalse(await domain.HasBoundEmailAsync(ticket.Transaction,ticket.BrowserSecret,app,email,attempt.Number,default));
+            OAuthBusinessGrant grant = new(user,user,app,request.Scope);
+            Assert.IsFalse(await domain.RequireRegistrationAsync(ticket.Transaction,ticket.BrowserSecret,grant,attempt.Number,default));
+            Assert.IsNull(await domain.AuthorizeAsync(ticket.Transaction,ticket.BrowserSecret,grant,attempt.Number,default));
+            TableEntity after = (await table.GetEntityAsync<TableEntity>(key.PartitionKey,key.RowKey)).Value;
+            Assert.AreEqual(before.ETag, after.ETag);
+            Assert.AreEqual(before.GetString(nameof(OAuthTransaction.TransactionData)), after.GetString(nameof(OAuthTransaction.TransactionData)));
+        }
+        finally
+        {
+            await service.DeleteTableAsync(tableName);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("duplicate")]
+    [DataRow("unknown")]
+    [DataRow("missing")]
+    [DataRow("case-variant")]
+    [DataRow("wrong-group")]
+    [DataRow("code-present")]
+    [DataRow("typed-marker-present")]
+    public async Task Ambiguous_nonnull_registration_grants_cannot_advance_or_mutate(string shape)
+    {
+        TableServiceClient service = LocalStore();
+        string tableName = "OAuth" + Guid.NewGuid().ToString("N");
+        TableClient table = service.GetTableClient(tableName);
+        await service.CreateTableAsync(tableName);
+        try
+        {
+            OAuthTransactionDomain domain = new(new CloudTableRepository<OAuthTransaction>(new Factory(service),
+                NullLogger<CloudTableRepository<OAuthTransaction>>.Instance) { TableName = tableName }, TimeProvider.System);
+            OAuthAuthorizationRequest request = new("synthetic-client", "https://client.example.invalid/callback",
+                "https://invoicing.example.invalid/mcp", "invoicing.mcp.read", "synthetic-state", ComputeS256Challenge(new string('z',43)));
+            OAuthLoginTicket ticket = await domain.CreateAsync(request, default);
+            Guid app = Guid.NewGuid(), user = Guid.NewGuid();
+            var attempt = await domain.BeginLoginAttemptAsync(ticket.Transaction,ticket.BrowserSecret,ticket.Csrf,default,app,OAuthLoginAction.RequestEmail);
+            Assert.IsNotNull(attempt);
+            Assert.IsTrue(await domain.BindEmailAsync(ticket.Transaction,ticket.BrowserSecret,app,"owner@example.invalid",attempt.Number,default));
+            var verify = await domain.BeginLoginAttemptAsync(ticket.Transaction,ticket.BrowserSecret,ticket.Csrf,default,app,OAuthLoginAction.VerifyEmail);
+            Assert.IsNotNull(verify);
+            OAuthBusinessGrant grant = new(user,user,app,request.Scope);
+            Assert.IsTrue(await domain.RequireRegistrationAsync(ticket.Transaction,ticket.BrowserSecret,grant,verify.Number,default));
+            StorageKey key = OAuthTransaction.Key(ticket.Transaction);
+            TableEntity row = (await table.GetEntityAsync<TableEntity>(key.PartitionKey,key.RowKey)).Value;
+            var payload = System.Text.Json.Nodes.JsonNode.Parse(row.GetString(nameof(OAuthTransaction.TransactionData))!)!.AsObject();
+            Assert.IsFalse(payload["typedEmailDeliveryAccepted"]!.GetValue<bool>());
+            Assert.IsNull(payload["typedEmailDigest"]);
+            Assert.IsNull(payload["emailChallenge"]);
+            Assert.IsNull(payload["emailDigest"]);
+            var grantFields = payload["grant"]!.AsObject();
+            switch (shape)
+            {
+                case "unknown": grantFields["unknown"] = true; break;
+                case "missing": grantFields.Remove("biller"); break;
+                case "case-variant":
+                    grantFields["Subject"] = grantFields["subject"]!.DeepClone();
+                    grantFields.Remove("subject");
+                    break;
+                case "wrong-group": grantFields["managementGroup"] = Guid.NewGuid().ToString("D"); break;
+                case "code-present": payload["codeDigest"] = ComputeS256Challenge(new string('x',43)); break;
+                case "typed-marker-present":
+                    payload["typedEmailDeliveryAccepted"] = true;
+                    payload["typedEmailDigest"] = ComputeS256Challenge(new string('x',43));
+                    break;
+            }
+            string data = payload.ToJsonString();
+            if (shape == "duplicate")
+                data = data.Replace("\"subject\":", "\"subject\":\"" + Guid.NewGuid().ToString("D") + "\",\"subject\":", StringComparison.Ordinal);
+            row[nameof(OAuthTransaction.TransactionData)] = data;
+            await table.UpdateEntityAsync(row,row.ETag,TableUpdateMode.Replace);
+            TableEntity before = (await table.GetEntityAsync<TableEntity>(key.PartitionKey,key.RowKey)).Value;
+            foreach (RegistrationAction action in Enum.GetValues<RegistrationAction>())
+                Assert.IsNull(await domain.RegistrationAsync(ticket.Transaction,ticket.BrowserSecret,ticket.Csrf,action,default));
+            Assert.IsNull(await domain.AuthorizeAsync(ticket.Transaction,ticket.BrowserSecret,grant,verify.Number,default));
+            TableEntity after = (await table.GetEntityAsync<TableEntity>(key.PartitionKey,key.RowKey)).Value;
+            Assert.AreEqual(before.ETag,after.ETag);
+            Assert.AreEqual(before.GetString(nameof(OAuthTransaction.TransactionData)),after.GetString(nameof(OAuthTransaction.TransactionData)));
+        }
+        finally
+        {
+            await service.DeleteTableAsync(tableName);
         }
     }
 
@@ -486,6 +687,15 @@ public sealed partial class OAuthTransactionStorageTests
     [DataRow("workflow-email", "", false)]
     [DataRow("signup", "", false)]
     [DataRow("throttled", "", false)]
+    [DataRow("delivery-unconfirmed", "", false)]
+    [DataRow("malformed-redirect", "", false)]
+    [DataRow("malformed-challenge", "", false)]
+    [DataRow("malformed-quoted-attempts", "", false)]
+    [DataRow("malformed-quoted-state", "", false)]
+    [DataRow("malformed-unsafe-redirect", "", false)]
+    [DataRow("malformed-unsafe-resource", "", false)]
+    [DataRow("malformed-unknown-scope", "", false)]
+    [DataRow("malformed-missing-read-scope", "", false)]
     [DataRow("last-attempt", "", false)]
     [DataRow("wrong-code", "", false)]
     [DataRow("email-returning", "", false)]
@@ -554,19 +764,23 @@ public sealed partial class OAuthTransactionStorageTests
             });
             registration.Setup(service => service.RegisterAsync(account, It.Is<BillerRegistration>(d => d.BusinessName == "Example" && d.TaxRatePercentile == 1500),
                 It.IsAny<CancellationToken>())).ReturnsAsync(scenario == "save-failed" ? RegistrationStatus.Unavailable : RegistrationStatus.Created);
-            bool signup = scenario is "signup" or "last-attempt" or "throttled" or "mismatch" or "wrong-code" or "email-returning" or "workflow-email";
+            bool signup = scenario is "signup" or "last-attempt" or "throttled" or "delivery-unconfirmed" or "mismatch" or "wrong-code" or "email-returning" or "workflow-email"
+                || scenario.StartsWith("malformed-", StringComparison.Ordinal);
             InvoiceIdentityResolver identities = new(Microsoft.Extensions.Options.Options.Create(
                 new InvoiceIdentityOptions { Applications = [grant.ManagementGroup] }),
                 new Niobium.Platform.Identity.PrincipalParser(Microsoft.Extensions.Options.Options.Create(new Niobium.Platform.Identity.IdentityServiceOptions())));
             Mock<IInvoiceMcpLogin> login = new(MockBehavior.Strict);
             const string address = "person@example.invalid";
-            Guid challenge = Guid.NewGuid();
             if (signup)
             {
                 login.Setup(i => i.RequestEmailAsync(grant.ManagementGroup, address, It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(scenario == "throttled" ? new EmailRequest(HttpStatusCode.TooManyRequests)
-                        : new EmailRequest(HttpStatusCode.Accepted, challenge));
-                login.Setup(i => i.VerifyEmailAsync(grant.ManagementGroup, address, challenge, "01234567", It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(scenario switch
+                    {
+                        "throttled" => new EmailRequest(HttpStatusCode.TooManyRequests),
+                        "delivery-unconfirmed" => new EmailRequest(HttpStatusCode.Accepted),
+                        _ => new EmailRequest(HttpStatusCode.Accepted, true),
+                    });
+                login.Setup(i => i.VerifyEmailAsync(grant.ManagementGroup, address, "012345", It.IsAny<CancellationToken>()))
                     .ReturnsAsync(scenario == "wrong-code" ? null : account);
             }
             login.Setup(i => i.AuthenticateAsync(grant.ManagementGroup, "owner", "test-only-password", It.IsAny<CancellationToken>())).ReturnsAsync(account);
@@ -617,6 +831,49 @@ public sealed partial class OAuthTransactionStorageTests
             Assert.AreEqual(403, ((StatusCodeResult)badProof.Result).StatusCode);
             login.VerifyNoOtherCalls();
 
+            if (scenario.StartsWith("malformed-", StringComparison.Ordinal))
+            {
+                TableClient table = service.GetTableClient(tableName);
+                StorageKey key = OAuthTransaction.Key(transaction);
+                TableEntity row = (await table.GetEntityAsync<TableEntity>(key.PartitionKey,key.RowKey)).Value;
+                string data = row.GetString(nameof(OAuthTransaction.TransactionData))!;
+                string changed;
+                if (scenario is "malformed-redirect" or "malformed-challenge")
+                {
+                    string field = scenario == "malformed-redirect" ? "redirectUri" : "codeChallenge";
+                    string alternate = scenario == "malformed-redirect" ? "https://other.example.invalid/callback" : ComputeS256Challenge(new string('x',43));
+                    string prefix = "\"" + field + "\":";
+                    changed = data.Replace(prefix,prefix + "\"" + alternate + "\"," + prefix,StringComparison.Ordinal);
+                }
+                else
+                {
+                    var payload = System.Text.Json.Nodes.JsonNode.Parse(data)!.AsObject();
+                    var requestFields = payload["request"]!.AsObject();
+                    switch (scenario)
+                    {
+                        case "malformed-quoted-attempts": payload["attempts"] = "0"; break;
+                        case "malformed-quoted-state": payload["state"] = "0"; break;
+                        case "malformed-unsafe-redirect": requestFields["redirectUri"] = "http://client.example.invalid/callback"; break;
+                        case "malformed-unsafe-resource": requestFields["resource"] = "https://invoicing.example.invalid/mcp#fragment"; break;
+                        case "malformed-unknown-scope": requestFields["scope"] = "invoicing.mcp.read fictional"; break;
+                        case "malformed-missing-read-scope": requestFields["scope"] = "invoicing.mcp.draft"; break;
+                        default: Assert.Fail("Unknown synthetic malformed case."); break;
+                    }
+                    changed = payload.ToJsonString();
+                }
+                Assert.AreNotEqual(data,changed);
+                row[nameof(OAuthTransaction.TransactionData)] = changed;
+                await table.UpdateEntityAsync(row,row.ETag,TableUpdateMode.Replace);
+                TableEntity before = (await table.GetEntityAsync<TableEntity>(key.PartitionKey,key.RowKey)).Value;
+                Assert.AreEqual(403,((StatusCodeResult)(await SignInAsync(cookie,csrf)).Result).StatusCode);
+                login.VerifyNoOtherCalls();
+                registration.VerifyNoOtherCalls();
+                TableEntity after = (await table.GetEntityAsync<TableEntity>(key.PartitionKey,key.RowKey)).Value;
+                Assert.AreEqual(before.ETag,after.ETag);
+                Assert.AreEqual(changed,after.GetString(nameof(OAuthTransaction.TransactionData)));
+                return;
+            }
+
             if (scenario == "last-attempt")
             {
                 for (int i = 0; i < 4; i++)
@@ -637,12 +894,14 @@ public sealed partial class OAuthTransactionStorageTests
             {
                 var page = (ContentResult)completed.Result;
                 Assert.IsFalse(completed.Context.Response.Headers.ContainsKey("Location"));
-                Assert.IsFalse(page.Content!.Contains("01234567"));
-                Assert.IsFalse(page.Content!.Contains(challenge.ToString("D")));
+                Assert.IsFalse(page.Content!.Contains("012345"));
+                Assert.IsFalse(page.Content!.Contains("challengeId", StringComparison.OrdinalIgnoreCase));
                 registration.VerifyNoOtherCalls();
-                if (scenario == "throttled")
+                if (scenario is "throttled" or "delivery-unconfirmed")
                 {
-                    Assert.AreEqual(429, page.StatusCode);
+                    Assert.AreEqual(scenario == "throttled" ? 429 : 503, page.StatusCode);
+                    Assert.IsFalse(page.Content!.Contains("autocomplete=\"one-time-code\"",StringComparison.Ordinal));
+                    login.Verify(i => i.VerifyEmailAsync(It.IsAny<Guid>(),It.IsAny<string>(),It.IsAny<string>(),It.IsAny<CancellationToken>()),Times.Never);
                     return;
                 }
                 Assert.AreEqual(200, page.StatusCode);
@@ -652,11 +911,12 @@ public sealed partial class OAuthTransactionStorageTests
                 if (workflow)
                     VerifyWorkflowNotice(page.Content);
                 StringAssert.Contains(page.Content, "autocomplete=\"one-time-code\"");
+                StringAssert.Contains(page.Content, "pattern=\"[0-9]{6}\"");
                 completed = await SignInAsync(cookie, csrf, true);
                 if (scenario == "mismatch")
                 {
                     Assert.AreEqual(403, ((StatusCodeResult)completed.Result).StatusCode);
-                    login.Verify(i => i.VerifyEmailAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Guid>(),
+                    login.Verify(i => i.VerifyEmailAsync(It.IsAny<Guid>(), It.IsAny<string>(),
                         It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
                     registration.VerifyNoOtherCalls();
                     return;
@@ -665,7 +925,7 @@ public sealed partial class OAuthTransactionStorageTests
                 {
                     var retry = (ContentResult)completed.Result;
                     Assert.AreEqual(401, retry.StatusCode);
-                    Assert.IsFalse(retry.Content!.Contains("01234567"));
+                    Assert.IsFalse(retry.Content!.Contains("012345"));
                     Assert.IsFalse(retry.Content.Contains("Signed in successfully", StringComparison.Ordinal));
                     registration.VerifyNoOtherCalls();
                     return;
@@ -761,7 +1021,7 @@ public sealed partial class OAuthTransactionStorageTests
                 It.IsAny<CancellationToken>()), signup ? Times.Once() : Times.Never());
             login.Verify(i => i.AuthenticateAsync(grant.ManagementGroup, "owner", "test-only-password", It.IsAny<CancellationToken>()),
                 signup ? Times.Never() : Times.Once());
-            login.Verify(i => i.VerifyEmailAsync(grant.ManagementGroup, address, challenge, "01234567", It.IsAny<CancellationToken>()),
+            login.Verify(i => i.VerifyEmailAsync(grant.ManagementGroup, address, "012345", It.IsAny<CancellationToken>()),
                 signup ? Times.Once() : Times.Never());
 
             if (scenario == "signup")
@@ -823,7 +1083,7 @@ public sealed partial class OAuthTransactionStorageTests
                     if (verify)
                     {
                         values["application"] = grant.ManagementGroup.ToString("D");
-                        values["code"] = "01234567";
+                        values["code"] = "012345";
                     }
                 }
                 using FormUrlEncodedContent request = new(values);
@@ -885,7 +1145,7 @@ public sealed partial class OAuthTransactionStorageTests
                     StringAssert.Contains(body, "Plugins page");
                 StringAssert.Contains(response.Headers["Content-Security-Policy"].ToString(), "default-src 'none'");
                 Assert.IsFalse(body.Contains("test-only-password", StringComparison.Ordinal)
-                    || body.Contains("01234567", StringComparison.Ordinal) || body.Contains(address, StringComparison.Ordinal)
+                    || body.Contains("012345", StringComparison.Ordinal) || body.Contains(address, StringComparison.Ordinal)
                     || body.Contains(grant.Subject.ToString(), StringComparison.Ordinal)
                     || body.Contains("<unsafe>", StringComparison.Ordinal)
                     || body.Contains("<script", StringComparison.OrdinalIgnoreCase)

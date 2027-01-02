@@ -184,7 +184,8 @@ async function currentTestedRun(github, owner, repo, sha, trustedSha, runId, pau
 }
 
 // This is a pre-merge agent check, never a gate between a merged PR and production.
-async function mergeEligibility({ github, context, pullNumber }) {
+async function mergeEligibility({ github, context, pullNumber,token=process.env.GH_TOKEN,
+  terminal=require("./identity-v2-transition-acquire-source.cjs").readNativeV2Terminal }) {
   const { owner, repo } = context.repo;
   const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
   if (pr.state !== 'open' || pr.draft || pr.base.ref !== 'main' || pr.head.repo?.full_name !== `${owner}/${repo}`) {
@@ -193,13 +194,17 @@ async function mergeEligibility({ github, context, pullNumber }) {
   const reviews = await github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number: pullNumber, per_page: 100 });
   if (!approvedHead(reviews, pr.head.sha, pr.user)) throw new Error('Independent designated 5he11 approval of the current PR head is required.');
   const { data: main } = await github.rest.repos.getBranch({ owner, repo, branch: 'main' });
-  const run = await currentTestedRun(github, owner, repo, pr.head.sha, main.commit.sha);
+  const receipt=await terminal({github,token,currentMain:main.commit.sha,candidate:pr.head.sha,mode:"current",expectedMain:main.commit.sha});
+  const run = await currentTestedRun(github, owner, repo, pr.head.sha, receipt.baseline,receipt.run);
+  if(run.run_attempt!==receipt.attempt)throw new Error("TEST attempt was superseded.");
   const { data: comparison } = await github.rest.repos.compareCommits({ owner, repo, base: main.commit.sha, head: pr.head.sha });
   if (!['ahead', 'identical'].includes(comparison.status)) throw new Error('Update the feature branch from main and repeat deployment/tests.');
   return { pr, run };
 }
 
-async function readiness({ github, context, core, trustedSha, workflowRef, pause }) {
+// Read-only historical v1 shape for old evidence diagnosis; no current certification or status writer.
+function legacyShape(value){return Object.freeze({...value,contract:"identity-interactive-v1",historical:true,current:false});}
+async function historicalReadinessShape({ github, context, core, trustedSha, workflowRef, pause }) {
   const { owner, repo } = context.repo;
   const mainRef = 'refs/heads/main';
   if (context.eventName !== 'workflow_run' || context.ref !== mainRef ||
@@ -240,19 +245,18 @@ async function readiness({ github, context, core, trustedSha, workflowRef, pause
     throw error;
   }
   if (failure instanceof DeferredPromotionRun && eligibleRun(current, sha, `${owner}/${repo}`)) {
-    await github.rest.repos.createCommitStatus({ owner, repo, sha, state: 'pending', context: 'Test deployment verified',
-      description: 'Public build passed; prior approved active TEST deployment retains its slot.', target_url: current.html_url });
-    core.notice('TEST deployment correctly deferred; no deployment success claimed.');
-    return;
+    core.notice('Historical TEST deployment was deferred; no current success claimed.');
+    return legacyShape({owner,repo,sha,state:'pending',context:'Test deployment verified',
+      description:'Public build passed; prior approved active TEST deployment retains its slot.',target_url:current.html_url});
   }
   if (failure) {
-    await github.rest.repos.createCommitStatus({ owner, repo, sha, state: 'failure', context: 'Test deployment verified',
-      description: 'A successful run with the trusted main pipeline definition is required.' });
+    failure.legacyShape=legacyShape({owner,repo,sha,state:'failure',context:'Test deployment verified',
+      description:'A successful run with the trusted main pipeline definition is required.'});
     throw failure;
   }
-  await github.rest.repos.createCommitStatus({ owner, repo, sha, state: 'success', context: 'Test deployment verified',
-    description: 'This commit passed the authenticated deployed integration workflow.', target_url: current.html_url });
-  core.notice(`Feature commit is eligible for review: ${current.html_url}`);
+  core.notice('Historical v1 evaluation only; no current eligibility or status publication.');
+  return legacyShape({owner,repo,sha,state:'success',context:'Test deployment verified',
+    description:'Historical authenticated deployed integration shape only.',target_url:current.html_url});
 }
 
-module.exports = { isDeferredPromotion, mergeEligibility, readiness, testedRun, currentTestedRun, eligibleRun, approvedHead, DESIGNATED_REVIEWER, authenticatePipeline, PIPELINE_FILES };
+module.exports = { isDeferredPromotion, mergeEligibility, historicalReadinessShape, testedRun, currentTestedRun, eligibleRun, approvedHead, DESIGNATED_REVIEWER, authenticatePipeline, PIPELINE_FILES };

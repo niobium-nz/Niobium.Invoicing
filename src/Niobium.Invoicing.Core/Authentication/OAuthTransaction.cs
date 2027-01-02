@@ -71,7 +71,8 @@ public sealed partial class OAuthTransaction
     {
         MaxDepth = 8,
     };
-    private const int SchemaVersion = 1;
+    // 1: legacy browser, 2: admission, 3: refresh, 4: CIMD replay.
+    private const int TypedBrowserVersion = 5;
     private const int AdmissionVersion = 2;
     private const int HandleLength = 43;
     private const int AuthorizationCodeLength = 2 * HandleLength + 1;
@@ -198,21 +199,92 @@ public sealed partial class OAuthTransaction
             Shard = key.PartitionKey,
             HandleDigest = key.RowKey,
             ExpiresAt = expiresAt,
-            Version = SchemaVersion,
+            Version = TypedBrowserVersion,
             TransactionData = Encode(new StoredTransaction(request, Digest(browserSecret), OAuthTransactionState.Pending, 0, null, null)),
         };
     }
 
-    internal StoredTransaction Read()
+    internal StoredTransaction? ReadBrowser()
     {
-        if (Version != SchemaVersion || TransactionData.Length is 0 or > 16384)
-            throw new InvalidDataException("Invalid authorization transaction representation.");
-        StoredTransaction stored = JsonSerializer.Deserialize<StoredTransaction>(TransactionData, Codec)
-            ?? throw new InvalidDataException("Missing authorization transaction.");
-        if (stored.Request == null || !Enum.IsDefined(stored.State) || stored.Attempts < 0 || stored.Attempts > 5
-            || !IsHandle(stored.BrowserDigest))
-            throw new InvalidDataException("Invalid authorization transaction state.");
+        // A short-lived legacy browser or other record is not a typed delivery
+        // transaction. Never reinterpret or migrate it during authentication.
+        if (Version != TypedBrowserVersion || TransactionData is not { Length: > 0 and <= 16384 })
+            return null;
+        StoredTransaction? stored;
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(TransactionData, new JsonDocumentOptions { MaxDepth = 8 });
+            JsonElement root = document.RootElement;
+            // Version 5 explicitly represents all marker fields and all
+            // nested authorization/grant fields. Never let deserialization
+            // choose among duplicate, missing, case-variant or unknown members.
+            if (!HasExactFields(root, "request", "browserDigest", "state", "attempts", "codeDigest", "grant", "application",
+                    "emailChallenge", "emailDigest", "typedEmailDeliveryAccepted", "typedEmailDigest")
+                || !IsIntegerToken(root.GetProperty("state")) || !IsIntegerToken(root.GetProperty("attempts"))
+                || !HasExactFields(root.GetProperty("request"), "clientId", "redirectUri", "resource", "scope", "state", "codeChallenge")
+                || (root.GetProperty("grant") is { ValueKind: not JsonValueKind.Null } grant
+                    && !HasExactFields(grant, "subject", "biller", "managementGroup", "scope")))
+                return null;
+            stored = document.RootElement.Deserialize<StoredTransaction>(Codec);
+        }
+        catch (JsonException) { return null; }
+        if (stored == null || stored.Request == null || !HasValidStoredRequest(stored.Request) || !Enum.IsDefined(stored.State) || stored.Attempts < 0 || stored.Attempts > 5
+            || !IsDigest(stored.BrowserDigest) || stored.Application == Guid.Empty || stored.EmailChallenge != null || stored.EmailDigest != null
+            || !HasValidState(stored)
+            || (stored.TypedEmailDeliveryAccepted
+                ? !IsDigest(stored.TypedEmailDigest)
+                    || stored.State != OAuthTransactionState.Pending || stored.Application is not Guid app || app == Guid.Empty
+                    || stored.Attempts is < 1 or > 5
+                : stored.TypedEmailDigest != null))
+            return null;
         return stored;
+    }
+
+    private static bool HasExactFields(JsonElement value, params string[] names)
+    {
+        if (value.ValueKind != JsonValueKind.Object)
+            return false;
+        HashSet<string> fields = new(names, StringComparer.Ordinal);
+        return !value.EnumerateObject().Any(field => !fields.Remove(field.Name)) && fields.Count == 0;
+    }
+
+    private static bool IsIntegerToken(JsonElement value)
+        => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _);
+
+    private static bool HasValidStoredRequest(OAuthAuthorizationRequest request)
+    {
+        // Reuse the pure admission predicates without looking up a new client
+        // registration, redirect or resource. The original exact callback binding
+        // is unchanged; a corrupted stored request cannot start authentication.
+        InvoiceMcpScopes scopes = InvoiceMcpScopePolicy.Parse(request.Scope);
+        return IsAuthorizationRequest(request) && OAuthEndpoint.IsHttpsIdentifier(request.RedirectUri)
+            && OAuthEndpoint.IsHttpsIdentifier(request.Resource) && InvoiceMcpScopePolicy.Allows(scopes, scopes);
+    }
+
+    private static bool IsDigest(string? value)
+        => IsHandle(value) && S256FinalCharacters.Contains(value![^1]);
+
+    private static bool HasValidState(StoredTransaction stored)
+    {
+        if (stored.State == OAuthTransactionState.Pending)
+            return stored.Grant == null && stored.CodeDigest == null
+                && (stored.Attempts != 0 || stored.Application == null);
+        if (stored.Attempts == 0 || stored.Grant is not { } grant
+            || grant.Subject == Guid.Empty || grant.Biller == Guid.Empty || grant.ManagementGroup == Guid.Empty
+            || !InvoiceMcpScopePolicy.Allows(InvoiceMcpScopePolicy.Parse(stored.Request.Scope), InvoiceMcpScopePolicy.Parse(grant.Scope))
+            || (stored.Application != null && (stored.Application != grant.ManagementGroup || grant.Subject != grant.Biller)))
+            return false;
+        // These are the existing produced state shapes. Registration owns a
+        // full same-app grant; only Authorized can carry a code digest.
+        return stored.State switch
+        {
+            OAuthTransactionState.AwaitingRegistration or OAuthTransactionState.Registering or OAuthTransactionState.Cancelled
+                => stored.Application == grant.ManagementGroup && grant.Subject == grant.Biller
+                    && grant.Scope == stored.Request.Scope && stored.CodeDigest == null,
+            OAuthTransactionState.Authorized => IsDigest(stored.CodeDigest),
+            OAuthTransactionState.Redeemed => stored.CodeDigest == null,
+            _ => false,
+        };
     }
 
     internal OAuthTransaction Change(StoredTransaction stored, DateTimeOffset? expiresAt = null) => new()
@@ -221,7 +293,7 @@ public sealed partial class OAuthTransaction
         HandleDigest = HandleDigest,
         ETag = ETag,
         ExpiresAt = expiresAt ?? ExpiresAt,
-        Version = SchemaVersion,
+        Version = TypedBrowserVersion,
         TransactionData = Encode(stored),
     };
 
@@ -253,18 +325,28 @@ public sealed partial class OAuthTransaction
         return value.Length <= 16384 ? value : throw new InvalidDataException("Authorization transaction exceeds its size limit.");
     }
 
+    internal static bool IsEmailIdentity(string? email) => email is { Length: > 0 and <= 50 }
+        && email.All(c => Char.IsAscii(c) && !Char.IsWhiteSpace(c) && !Char.IsControl(c) && c is not ('|' or ':'));
+
     internal sealed record StoredTransaction(OAuthAuthorizationRequest Request, string BrowserDigest,
         OAuthTransactionState State, int Attempts, string? CodeDigest, OAuthBusinessGrant? Grant, Guid? Application = null,
-        Guid? EmailChallenge = null, string? EmailDigest = null)
+        Guid? EmailChallenge = null, string? EmailDigest = null,
+        bool TypedEmailDeliveryAccepted = false, string? TypedEmailDigest = null)
     {
-        internal StoredTransaction WithEmail(string browserSecret, string email, Guid challenge) => this with
+        private string EmailBinding(string browserSecret, string email)
+            => Digest($"typed-email-v1|{browserSecret}|{Application:D}|{email}");
+
+        internal StoredTransaction WithEmail(string browserSecret, string email) => this with
         {
-            EmailChallenge = challenge,
-            EmailDigest = Digest($"{browserSecret}|{Application:D}|{email}|{challenge:N}"),
+            EmailChallenge = null,
+            EmailDigest = null,
+            TypedEmailDeliveryAccepted = true,
+            TypedEmailDigest = EmailBinding(browserSecret, email),
         };
 
-        internal Guid? EmailFor(string browserSecret, string email) => EmailDigest is { } expected && EmailChallenge is Guid id
-            && FixedEquals(expected, Digest($"{browserSecret}|{Application:D}|{email}|{id:N}")) ? id : null;
+        internal bool EmailMatches(string browserSecret, string email) => TypedEmailDeliveryAccepted
+            && TypedEmailDigest is { } expected && IsEmailIdentity(email)
+            && FixedEquals(expected, EmailBinding(browserSecret, email));
 
         internal bool MatchesBrowser(string secret) => IsHandle(secret) && FixedEquals(BrowserDigest, Digest(secret));
 

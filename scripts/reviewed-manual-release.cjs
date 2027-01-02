@@ -8,7 +8,7 @@ const prefix="https://github.com/"+full+"/actions/runs/";
 const jobNames=["Build and local tests","Verify deployment source on reviewed main",
   "Publish the approved TEST revision","Deploy test and run integration","Verify trusted deployed integration"];
 
-async function verifyManualRelease({github,context,workflowRef}) {
+async function verifyManualRelease({github,context,workflowRef,token=process.env.GH_TOKEN,terminal=require("./identity-v2-transition-acquire-source.cjs").readNativeV2Terminal}) {
   const repo=context.repo;
   if(repo.owner+"/"+repo.repo!==full || context.eventName!=="workflow_dispatch" ||
      context.ref!=="refs/heads/main" || workflowRef!==full+"/.github/workflows/azure-deploy.yml@refs/heads/main" ||
@@ -52,25 +52,20 @@ async function verifyManualRelease({github,context,workflowRef}) {
   const {data:candidate}=await github.rest.repos.getCommit({...repo,ref:head});
   if(merge.commit.tree.sha!==candidate.commit.tree.sha)
     throw new Error("Merged deployment source differs from the tested candidate tree.");
-  const {data:status}=await github.rest.repos.getCombinedStatusForRef({...repo,ref:head});
-  const check=status.statuses.find(s=>s.context==="Test deployment verified" && s.state==="success");
-  const id=check?.target_url?.startsWith(prefix)?check.target_url.slice(prefix.length):"";
-  if(!RUN.test(id) || !Number.isSafeInteger(Number(id)))
-    throw new Error("The merged head needs the exact protected TEST receipt.");
-  const {data:run}=await github.rest.actions.getWorkflowRun({...repo,run_id:Number(id)});
-  if(run.id!==Number(id) || run.head_sha!==head || run.head_repository?.full_name!==full ||
-     run.path!==".github/workflows/azure-deploy.yml" || run.event!=="push" ||
-     run.conclusion!=="success" || !Number.isSafeInteger(run.run_attempt))
+  const receipt=await terminal({github,token,currentMain:context.sha,candidate:head,mode:"historical",expectedMain:predecessor});
+  const {data:run}=await github.rest.actions.getWorkflowRun({...repo,run_id:receipt.run});
+  if(run.id!==receipt.run || run.run_attempt!==receipt.attempt || run.head_sha!==head || run.head_repository?.full_name!==full ||
+     run.path!==".github/workflows/azure-deploy.yml" || run.event!=="push" || run.conclusion!=="success")
     throw new Error("The merged head's exact deployment attempt is unverified.");
   const jobs=await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt,
      {...repo,run_id:run.id,attempt_number:run.run_attempt,per_page:100});
   if(jobNames.some(name=>jobs.filter(j=>j.name===name && j.conclusion==="success").length!==1))
     throw new Error("The merged head lacks the complete successful candidate and trusted TEST workflow.");
   for(const [name,step] of [["Deploy test and run integration","Run deployed integration tests"],
-                            ["Verify trusted deployed integration","Run trusted deployed integration tests at "+predecessor]]) {
+                            ["Verify trusted deployed integration","Run trusted deployed integration tests at "+receipt.baseline]]) {
     if(!jobs.find(j=>j.name===name).steps?.some(s=>s.name===step && s.status==="completed" && s.conclusion==="success"))
       throw new Error("The exact independent TEST harness receipt is missing.");
   }
-  return {tier,revoke,commit:context.sha,baseline:predecessor,testedHead:head,run:run.id,attempt:run.run_attempt};
+  return {tier,revoke,commit:context.sha,baseline:receipt.baseline,testedHead:head,run:run.id,attempt:run.run_attempt};
 }
 module.exports={verifyManualRelease};

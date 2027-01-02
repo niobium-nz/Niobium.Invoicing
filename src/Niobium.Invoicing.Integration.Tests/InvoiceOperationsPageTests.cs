@@ -2,11 +2,13 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
@@ -25,8 +27,10 @@ public sealed class InvoiceOperationsPageTests
     private const string Resource = Origin + "/api";
     private const string Client = "synthetic-eligible-public-client";
     private const string Secret = "synthetic-operations-token-secret-not-used-in-deployed-environments";
-    private const string Email = "operator@example.invalid", Code = "12345678", Assertion = "synthetic-identity-assertion";
-    private static readonly Guid App = Guid.NewGuid(), OtherApp = Guid.NewGuid(), Operator = Guid.NewGuid(), Challenge = Guid.NewGuid();
+    private const string Email = "operator@example.invalid", Code = "012345", AssertionIssuer = "https://synthetic-identity.example.invalid";
+    private static readonly Guid App = Guid.NewGuid(), OtherApp = Guid.NewGuid(), Operator = Guid.NewGuid();
+    private static readonly RSA AssertionKey = RSA.Create(2048);
+    private static readonly string AssertionPublicKey = AssertionKey.ExportSubjectPublicKeyInfoPem();
 
     private static IConfigurationRoot Configuration() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
     {
@@ -37,6 +41,8 @@ public sealed class InvoiceOperationsPageTests
     private static IdentityServiceOptions SharedSettings() => new()
     {
         TokenExchangeClientIds = [Client],
+        IDTokenIssuer = AssertionIssuer,
+        IDTokenPublicKey = AssertionPublicKey,
         AccessTokenSecret = Secret,
         AccessTokenIssuer = "https://synthetic-issuer.example.invalid",
         AccessTokenAudience = "synthetic-access",
@@ -61,6 +67,53 @@ public sealed class InvoiceOperationsPageTests
         return new(configuration ?? Configuration(), Microsoft.Extensions.Options.Options.Create(bindings ?? InvoiceSettings()),
             identity, factory, new PrincipalParser(identity));
     }
+    private static string Assertion(Guid? application = null, bool wrongSignature = false)
+    {
+        Guid app = application ?? App;
+        using RSA wrongKey = RSA.Create(2048);
+        lock (AssertionKey)
+        {
+            return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+            {
+                Issuer = AssertionIssuer, Audience = app.ToString("D"), Expires = DateTime.UtcNow.AddMinutes(10),
+                Subject = new ClaimsIdentity([new Claim(ClaimTypes.Sid, Operator.ToString("D")),
+                    new Claim(ClaimTypes.GroupSid, app.ToString("D")), new Claim(ClaimTypes.Role,"User")]),
+                SigningCredentials = new(new RsaSecurityKey(wrongSignature ? wrongKey : AssertionKey), SecurityAlgorithms.RsaSha256),
+            });
+        }
+    }
+
+    private static HttpResponseMessage NoStore(HttpStatusCode status)
+        => new(status) { Headers = { CacheControl = new CacheControlHeaderValue { NoStore = true } } };
+
+    private static HttpResponseMessage VerifiedAssertion(string assertion)
+    {
+        HttpResponseMessage response = NoStore(HttpStatusCode.OK);
+        response.Headers.TryAddWithoutValidation("Authorization", "Bearer " + assertion);
+        return response;
+    }
+
+    private static async Task CheckTypedRequest(HttpRequestMessage request, string? code)
+    {
+        Assert.AreEqual(HttpMethod.Post, request.Method);
+        Assert.AreEqual($"{Identity}/applications/{App:D}/auth",request.RequestUri!.AbsoluteUri);
+        Assert.IsTrue(request.Headers.CacheControl?.NoStore);
+        Assert.IsNull(request.Headers.Authorization);
+        Assert.AreEqual("application/json",request.Content!.Headers.ContentType!.MediaType);
+        using JsonDocument body = JsonDocument.Parse(await request.Content.ReadAsStringAsync());
+        Assert.AreEqual(1,body.RootElement.EnumerateObject().Count());
+        JsonElement entries = body.RootElement.GetProperty("logins");
+        Assert.AreEqual(1,entries.GetArrayLength());
+        JsonElement entry = entries[0];
+        Assert.AreEqual(code == null ? 2 : 3,entry.EnumerateObject().Count());
+        Assert.AreEqual("email",entry.GetProperty("loginKind").GetString());
+        Assert.AreEqual(Email,entry.GetProperty("identity").GetString());
+        if (code == null)
+            Assert.IsFalse(entry.TryGetProperty("credential",out _));
+        else
+            Assert.AreEqual(code,entry.GetProperty("credential").GetString());
+    }
+
     private static string Bearer(bool role = true, Guid? group = null)
     {
         IdentityServiceOptions settings = SharedSettings();
@@ -91,14 +144,23 @@ public sealed class InvoiceOperationsPageTests
     private static IHttpClientFactory Factory(Func<HttpRequestMessage, Task<HttpResponseMessage>> send)
     {
         Mock<IHttpClientFactory> factory = new(MockBehavior.Strict);
-        factory.Setup(x => x.CreateClient(InvoiceOperationsPage.HttpClientName)).Returns(() => new HttpClient(new Transport(send)));
+        factory.Setup(x => x.CreateClient(InvoiceOperationsPage.HttpClientName)).Returns(() => new HttpClient(new Transport(request =>
+        {
+            Assert.AreEqual(Origin + "/token",request.RequestUri!.AbsoluteUri);
+            return send(request);
+        })));
+        factory.Setup(x => x.CreateClient(InvoiceOperationsPage.CredentialHttpClientName)).Returns(() => new HttpClient(new Transport(request =>
+        {
+            Assert.AreEqual($"{Identity}/applications/{App:D}/auth",request.RequestUri!.AbsoluteUri);
+            return send(request);
+        })));
         return factory.Object;
     }
 
     [TestMethod]
     public async Task Operations_page_reuses_shared_email_and_exchange_to_return_only_authorized_real_signed_access_bearer()
     {
-        string bearer = Bearer();
+        string bearer = Bearer(), assertion = Assertion();
         int calls = 0;
         InvoiceOperationsPage page = Page(Factory(async request =>
         {
@@ -107,25 +169,15 @@ public sealed class InvoiceOperationsPageTests
             Assert.IsTrue(request.Headers.CacheControl?.NoStore);
             if (calls == 1)
             {
-                Assert.AreEqual($"{Identity}/applications/{App:D}/email-challenges", request.RequestUri!.AbsoluteUri);
-                using JsonDocument body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
-                Assert.AreEqual(Email, body.RootElement.GetProperty("email").GetString());
-                return new(HttpStatusCode.Accepted)
-                {
-                    Content = JsonContent.Create(new
-                    {
-                        challengeId = Challenge
-                    })
-                };
+                await CheckTypedRequest(request,null);
+                HttpResponseMessage response = NoStore(HttpStatusCode.Accepted);
+                response.Content = JsonContent.Create(new { method = "email" });
+                return response;
             }
             if (calls == 2)
             {
-                Assert.AreEqual(Identity + "/auth", request.RequestUri!.AbsoluteUri);
-                Assert.AreEqual("Basic", request.Headers.Authorization?.Scheme);
-                Assert.AreEqual($"{App:D}|{Email}:EMAIL:{Challenge:N}:{Code}", Encoding.UTF8.GetString(Convert.FromBase64String(request.Headers.Authorization!.Parameter!)));
-                HttpResponseMessage response = new(HttpStatusCode.OK);
-                response.Headers.TryAddWithoutValidation("Authorization", "Bearer " + Assertion);
-                return response;
+                await CheckTypedRequest(request,Code);
+                return VerifiedAssertion(assertion);
             }
             Assert.AreEqual(Origin + "/token", request.RequestUri!.AbsoluteUri);
             Assert.AreEqual(App.ToString("D"), request.Headers.GetValues(InvoiceIdentityResolver.ApplicationHeader).Single());
@@ -134,7 +186,7 @@ public sealed class InvoiceOperationsPageTests
                 .ToDictionary(x => WebUtility.UrlDecode(x[0]), x => WebUtility.UrlDecode(x[1]));
             Assert.AreEqual(Client, form["client_id"]);
             Assert.AreEqual(Resource, form["resource"]);
-            Assert.AreEqual(Assertion, form["subject_token"]);
+            Assert.AreEqual(assertion, form["subject_token"]);
             Assert.AreEqual("urn:ietf:params:oauth:grant-type:token-exchange", form["grant_type"]);
             return new(HttpStatusCode.OK)
             {
@@ -150,13 +202,15 @@ public sealed class InvoiceOperationsPageTests
         HttpRequest start = Request(new OperationsChallenge(App, Email));
         JsonResult challenge = (JsonResult)await page.InvoiceOperationsPageChallenge(start, default);
         Assert.AreEqual(202, challenge.StatusCode);
-        Assert.AreEqual(Challenge, JsonSerializer.SerializeToElement(challenge.Value).GetProperty("challengeId").GetGuid());
-        HttpRequest finish = Request(new OperationsVerification(App, Email, Challenge, Code));
+        JsonElement delivery = JsonSerializer.SerializeToElement(challenge.Value);
+        Assert.AreEqual(1,delivery.EnumerateObject().Count());
+        Assert.IsTrue(delivery.GetProperty("deliveryAccepted").GetBoolean());
+        HttpRequest finish = Request(new OperationsVerification(App, Email, Code));
         JsonResult result = (JsonResult)await page.InvoiceOperationsPageSession(finish, default);
         JsonElement json = JsonSerializer.SerializeToElement(result.Value);
         Assert.AreEqual(bearer, json.GetProperty("accessToken").GetString());
         Assert.HasCount(1, json.EnumerateObject().ToArray());
-        Assert.IsFalse(json.GetRawText().Contains(Assertion));
+        Assert.IsFalse(json.GetRawText().Contains(assertion));
         Assert.AreEqual(3, calls);
         Assert.AreEqual("no-store", finish.HttpContext.Response.Headers.CacheControl.ToString());
         Assert.AreEqual(0, finish.HttpContext.Response.Headers.SetCookie.Count);
@@ -179,9 +233,7 @@ public sealed class InvoiceOperationsPageTests
         {
             if (++calls == 1)
             {
-                HttpResponseMessage result = new(HttpStatusCode.OK);
-                result.Headers.TryAddWithoutValidation("Authorization", "Bearer " + Assertion);
-                return Task.FromResult(result);
+                return Task.FromResult(VerifiedAssertion(Assertion()));
             }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
@@ -194,7 +246,7 @@ public sealed class InvoiceOperationsPageTests
                 })
             });
         }));
-        HttpRequest request = Request(new OperationsVerification(App, Email, Challenge, Code));
+        HttpRequest request = Request(new OperationsVerification(App, Email, Code));
         Assert.AreEqual(403, ((StatusCodeResult)await page.InvoiceOperationsPageSession(request, default)).StatusCode);
         Assert.AreEqual(2, calls);
         Assert.AreEqual(0L, request.HttpContext.Response.Body.Length);
@@ -212,10 +264,8 @@ public sealed class InvoiceOperationsPageTests
         {
             if (++calls == 1)
             {
-                Assert.AreEqual(Identity + "/auth", request.RequestUri!.AbsoluteUri);
-                HttpResponseMessage result = new(HttpStatusCode.OK);
-                result.Headers.TryAddWithoutValidation("Authorization", "Bearer " + Assertion);
-                return Task.FromResult(result);
+                Assert.AreEqual($"{Identity}/applications/{App:D}/auth", request.RequestUri!.AbsoluteUri);
+                return Task.FromResult(VerifiedAssertion(Assertion()));
             }
             Assert.AreEqual(Origin + "/token", request.RequestUri!.AbsoluteUri);
             return Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)
@@ -223,11 +273,117 @@ public sealed class InvoiceOperationsPageTests
                 Content = JsonContent.Create(new TokenExchangeError { Error = error, Reason = reason })
             });
         }));
-        HttpRequest request = Request(new OperationsVerification(App, Email, Challenge, Code));
+        HttpRequest request = Request(new OperationsVerification(App, Email, Code));
         Assert.AreEqual(expected, ((StatusCodeResult)await page.InvoiceOperationsPageSession(request, default)).StatusCode);
         Assert.AreEqual(2, calls);
         Assert.AreEqual(0L, request.HttpContext.Response.Body.Length);
         Assert.AreEqual(0, request.HttpContext.Response.Headers.SetCookie.Count);
+    }
+
+    [TestMethod]
+    [DataRow("malformed",503)]
+    [DataRow("no-store",503)]
+    [DataRow("prompt",503)]
+    [DataRow("throttled",429)]
+    public async Task Operations_delivery_only_accepts_exact_shared_typed_receipt(string scenario,int expected)
+    {
+        int calls = 0;
+        InvoiceOperationsPage page = Page(Factory(async request =>
+        {
+            calls++;
+            await CheckTypedRequest(request,null);
+            HttpResponseMessage response = NoStore(scenario == "throttled" ? HttpStatusCode.TooManyRequests : HttpStatusCode.Accepted);
+            response.Content = JsonContent.Create(new { method = scenario == "prompt" ? "authenticator" : "email" });
+            if (scenario == "malformed")
+                response.Content = JsonContent.Create(new { method = "email", challengeId = Guid.NewGuid() });
+            if (scenario == "no-store")
+                response.Headers.CacheControl = null;
+            return response;
+        }));
+        IActionResult result = await page.InvoiceOperationsPageChallenge(Request(new OperationsChallenge(App,Email)),default);
+        Assert.AreEqual(expected,((StatusCodeResult)result).StatusCode);
+        Assert.AreEqual(1,calls);
+    }
+
+    [TestMethod]
+    [DataRow("bad-signature",503)]
+    [DataRow("wrong-app",503)]
+    [DataRow("no-store",503)]
+    [DataRow("body-present",503)]
+    [DataRow("rejected",401)]
+    [DataRow("denied",401)]
+    [DataRow("throttled",429)]
+    public async Task Operations_verification_refusal_never_reaches_exchange(string scenario,int expected)
+    {
+        int calls = 0;
+        InvoiceOperationsPage page = Page(Factory(async request =>
+        {
+            calls++;
+            await CheckTypedRequest(request,Code);
+            HttpResponseMessage response = scenario switch
+            {
+                "rejected" => NoStore(HttpStatusCode.Unauthorized),
+                "denied" => NoStore(HttpStatusCode.Forbidden),
+                "throttled" => NoStore(HttpStatusCode.TooManyRequests),
+                _ => VerifiedAssertion(Assertion(scenario == "wrong-app" ? OtherApp : App,scenario == "bad-signature")),
+            };
+            if (scenario == "no-store")
+                response.Headers.CacheControl = null;
+            if (scenario == "body-present")
+                response.Content = JsonContent.Create(new { unexpected = true });
+            return response;
+        }));
+        IActionResult result = await page.InvoiceOperationsPageSession(Request(new OperationsVerification(App,Email,Code)),default);
+        Assert.AreEqual(expected,((StatusCodeResult)result).StatusCode);
+        Assert.AreEqual(1,calls);
+    }
+
+    [TestMethod]
+    public async Task Operations_credential_transport_does_not_retry_an_unsafe_Post()
+    {
+        ServiceCollection services = [];
+        services.AddInvoiceOperations();
+        var probe = new UnavailableCredentialProbe();
+        services.AddHttpClient(InvoiceOperationsPage.CredentialHttpClientName).AddHttpMessageHandler(() => probe);
+        using ServiceProvider provider = services.BuildServiceProvider();
+        IHttpClientFactory factory = provider.GetRequiredService<IHttpClientFactory>();
+        using HttpClient client = factory.CreateClient(InvoiceOperationsPage.CredentialHttpClientName);
+        // Even an erroneous handler configuration can only address loopback.
+        using var request = new HttpRequestMessage(HttpMethod.Post,"https://127.0.0.1/applications/fixture/auth");
+        using HttpResponseMessage response = await client.SendAsync(request);
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable,response.StatusCode);
+        Assert.AreEqual(1,probe.Calls);
+        using HttpClient exchange = factory.CreateClient(InvoiceOperationsPage.HttpClientName);
+        Assert.AreEqual(TimeSpan.FromSeconds(30),exchange.Timeout);
+    }
+
+    private sealed class UnavailableCredentialProbe : DelegatingHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellationToken)
+        {
+            Calls++;
+            Assert.IsTrue(request.RequestUri!.IsLoopback);
+            Assert.AreEqual(HttpMethod.Post,request.Method);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }
+    }
+
+    [TestMethod]
+    public async Task Operations_caller_cancellation_does_not_start_exchange()
+    {
+        using CancellationTokenSource cancellation = new();
+        int calls = 0;
+        InvoiceOperationsPage page = Page(Factory(async request =>
+        {
+            calls++;
+            await CheckTypedRequest(request,Code);
+            cancellation.Cancel();
+            return VerifiedAssertion(Assertion());
+        }));
+        await Assert.ThrowsAsync<OperationCanceledException>(async () =>
+            await page.InvoiceOperationsPageSession(Request(new OperationsVerification(App,Email,Code)),cancellation.Token));
+        Assert.AreEqual(1,calls);
     }
 
     [TestMethod]
@@ -240,21 +396,24 @@ public sealed class InvoiceOperationsPageTests
             Assert.AreEqual(403, ((StatusCodeResult)await page.InvoiceOperationsPageChallenge(request, default)).StatusCode);
         foreach (var input in new[] { new OperationsChallenge(Guid.NewGuid(), Email), new OperationsChallenge(App, "bad|email@invalid"), new OperationsChallenge(App, "bad") })
             Assert.IsInstanceOfType<BadRequestResult>(await page.InvoiceOperationsPageChallenge(Request(input), default));
-        Assert.IsInstanceOfType<BadRequestResult>(await page.InvoiceOperationsPageSession(Request(new OperationsVerification(App, Email, Challenge, "123")), default));
+        Assert.IsInstanceOfType<BadRequestResult>(await page.InvoiceOperationsPageSession(Request(new OperationsVerification(App, Email, "123")), default));
+        foreach (string code in new[] { "12345", "1234567", "12345678", "１２３４５６" })
+            Assert.IsInstanceOfType<BadRequestResult>(await page.InvoiceOperationsPageSession(Request(new OperationsVerification(App,Email,code)),default));
+        Assert.IsInstanceOfType<BadRequestResult>(await page.InvoiceOperationsPageSession(Request(new { application = App,email = Email,challenge = Guid.NewGuid(),code = Code }),default));
         transport.VerifyNoOtherCalls();
     }
 
     [TestMethod]
-    public void Operations_html_projects_only_known_presentation_copy_without_changing_existing_public_config()
+    public void Operations_html_uses_same_ordinary_mailbox_copy_without_changing_existing_public_config()
     {
         Mock<IHttpClientFactory> transport = new(MockBehavior.Strict);
         DefaultHttpContext context = new();
         (string? Hint, string Expected)[] cases =
         [
-            ("operator-assisted", "No email is sent in TEST. Contact your verification operator for assistance."),
-            ("check-mailbox", "Check your email for an eight-digit code. It expires in ten minutes."),
-            ("<unexpected-display-value>", "Follow the verification instructions provided by your sign-in service."),
-            (null, "Follow the verification instructions provided by your sign-in service."),
+            ("operator-assisted", "Check your email for a six-digit code. It expires in ten minutes."),
+            ("check-mailbox", "Check your email for a six-digit code. It expires in ten minutes."),
+            ("<unexpected-display-value>", "Check your email for a six-digit code. It expires in ten minutes."),
+            (null, "Check your email for a six-digit code. It expires in ten minutes."),
         ];
         foreach ((string? hint, string expected) in cases)
         {

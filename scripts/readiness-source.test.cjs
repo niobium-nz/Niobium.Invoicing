@@ -24,6 +24,10 @@ function fixture(eventName, input = {}) {
     pulls:{get:data({...pull,merged:true,merge_commit_sha:merge,...input.pull})},
   };
   return {calls, github:{rest:api,paginate:async (fn,args)=>fn(args)},
+    signalReader:async args=>{assert.equal(args.currentMain,main);assert.equal(args.mode,"historical");if(input.noop)return null;
+      const rows=input.statuses??[{context:"Identity trigger-only TEST deployment verified",state:"success",target_url:"publisher"}];
+      if(rows.length!==1||rows[0].context!=="Identity trigger-only TEST deployment verified"||rows[0].state!=="success"||rows[0].target_url!=="publisher")throw Error("No exact protected TEST v2 terminal receipt.");
+      return {candidate:head,baseline:main,run:123,attempt:2};},
     testedRun:async (...args)=>{calls.push(["tested",...args.slice(3)]);return {run_attempt:input.verifiedAttempt??2};},
     context:{repo,sha:main,ref:input.ref??"refs/heads/main",eventName,
       payload:{workflow_run:run,inputs:{environment:input.environment??"test"}}},
@@ -35,15 +39,15 @@ test("manual only exact current main and explicit known tier",async()=>{
   await assert.rejects(selectReadiness(fixture("workflow_dispatch",{main:head})),/current main/);
   await assert.rejects(selectReadiness(fixture("workflow_dispatch",{ref:"refs/heads/unsafe"})),/current main/);
 });
-test("TEST exact attempt, two successful suites, and exact protected status",async()=>{
-  const f=fixture("workflow_run");
+test("TEST uses terminal publisher completion, not earlier Azure candidate completion",async()=>{
+  const pub={path:".github/workflows/pr-readiness.yml",event:"workflow_run",head_sha:main,run_attempt:1,id:456};
+  const f=fixture("workflow_run",{run:pub});
   assert.deepEqual(await selectReadiness(f),{tier:"test",commit:head});
-  assert.equal(f.calls[0][1].attempt_number,2);
-  assert.equal(f.calls[1][1].ref,head);
-  assert.deepEqual(f.calls[2],["tested",head,main,123]);
-  await assert.rejects(selectReadiness(fixture("workflow_run",{verifiedAttempt:1})),/superseded/);
-  assert.equal(await selectReadiness(fixture("workflow_run",{jobs:[]})),null);
-  await assert.rejects(selectReadiness(fixture("workflow_run",{statuses:[{context:"Test deployment verified",state:"success",target_url:"other"}]})),/No exact protected TEST/);
+  assert.deepEqual(f.calls,[["tested",head,main,123]]);
+  await assert.rejects(selectReadiness(fixture("workflow_run",{run:pub,verifiedAttempt:1})),/superseded/);
+  assert.equal(await selectReadiness(fixture("workflow_run")),null);
+  assert.equal(await selectReadiness(fixture("workflow_run",{run:pub,noop:true})),null);
+  await assert.rejects(selectReadiness(fixture("workflow_run",{run:pub,statuses:[{context:"Test deployment verified",state:"success",target_url:"other"}]})),/No exact protected TEST/);
 });
 test("PROD exact merged squash commit, not feature head", async()=>{
   const step={name:"Run production read-only integration tests",status:"completed",conclusion:"success"};
