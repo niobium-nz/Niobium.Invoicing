@@ -67,7 +67,7 @@ function fixture(){
     source:{name:BRANCH,protected:true,commit:{sha:source}},mainRule,sourceRule,
     mainApplicable:applied(MAIN_RULES,MAIN),sourceApplicable:applied(CORE_RULES,sourceRuleId),
     baselineCommit:{sha:r.baseline,parents:[{sha:INITIAL_TRANSITION.baseline}]},sourceCommit:{sha:source,parents:[{sha:r.baseline}]},
-    candidateCommit:{sha:r.candidate,parents:[{sha:INITIAL_TRANSITION.candidate}]},
+    candidateCommit:{sha:r.candidate,parents:[{sha:INITIAL_TRANSITION.candidateParent}]},
     baselineAssociated:[baselinePR],requestAssociated:[requestPR],baselinePR,requestPR,baselineReviews,requestReviews,candidatePR,candidateReviews,
     candidateBranch:{name:candidatePR.head.ref,commit:{sha:r.candidate}},
     candidateCompare:{status:"ahead",base_commit:{sha:r.currentMain},merge_base_commit:{sha:r.currentMain},ahead_by:3,behind_by:0},
@@ -83,6 +83,7 @@ function addInitial(commits,associated,prs,reviews){
   const [r]=approvals(i.head);r[0].id=i.review;
   commits[i.baseline]={sha:i.baseline,tree:{sha:i.tree},parents:[{sha:i.main}]};
   commits[i.head]={sha:i.head,tree:{sha:i.tree}};
+  commits[i.candidateParent]={sha:i.candidateParent,tree:{sha:i.candidateParentTree},parents:[{sha:i.candidate}]};
   associated[i.baseline]=[p];prs[i.pr]=p;reviews[i.pr]=r;
 }
 function makeTrees(files, trees, counter){
@@ -253,17 +254,35 @@ test("one fixed actual predecessor and separate successor native review required
     x=>x.commits[x.f.expected.request.baseline].parents[0].sha=i.main,
     x=>x.commits[x.f.expected.request.candidate].parents[0].sha=i.main,
     x=>x.commits[x.f.expected.request.candidate].parents.push({sha:sha("9")}),
-    x=>x.commits[x.f.expected.request.candidate].parents={0:{sha:i.candidate},length:1},
+    x=>x.commits[x.f.expected.request.candidate].parents={0:{sha:i.candidateParent},length:1},
     x=>x.commits[x.f.expected.request.baseline].parents={0:{sha:i.baseline},length:1},
     x=>x.commits[i.baseline].parents={0:{sha:i.main},length:1},
     x=>x.commits[i.baseline].parents[0].sha=sha("9"),
     x=>x.commits[i.head].tree.sha=sha("9"),
+    x=>x.commits[i.candidateParent].tree.sha=sha("9"),
+    x=>x.commits[i.candidateParent].parents[0].sha=i.main,
     x=>x.associated[i.baseline][0].number=198,
     x=>x.reviews[i.pr][0].id=1,
     x=>x.reviews[i.pr][0].state="DISMISSED"
   ]){
     let x=featureFixture();mutate(x);await assert.rejects(verifyFeatureAdmission(x.featureInput),{message:ACQUISITION_REFUSAL});
     x=acquisitionFixture();mutate(x);await assert.rejects(acquireSource(x.input),{message:ACQUISITION_REFUSAL});
+  }
+});
+function related(){return [{number:77,state:"open",merge_commit_sha:sha("9")},{number:78,state:"closed",merge_commit_sha:sha("8")},{number:79,state:"open",merge_commit_sha:null}];}
+test("actual acquisition and feature accept related associations but only exact owning merge",async()=>{
+  for(const route of ["feature","publisher"]){
+    let x=route==="feature"?featureFixture():acquisitionFixture(),call=route==="feature"?verifyFeatureAdmission:acquireSource,input=route==="feature"?x.featureInput:x.input;
+    for(const rows of Object.values(x.associated))rows.push(...related());
+    assert.ok(await call(input));
+    for(const change of [
+      rows=>rows.push({...rows[0],number:98}),rows=>rows.push({number:98,state:"open",merge_commit_sha:"invalid"}),
+      rows=>{rows[0].merge_commit_sha=sha("9");},rows=>{rows[0].state="open";},rows=>{rows[0].base.ref="main";},
+      rows=>{rows[0].head.repo={id:1,full_name:"foreign/repo"};}
+    ]){
+      x=route==="feature"?featureFixture():acquisitionFixture();input=route==="feature"?x.featureInput:x.input;
+      change(x.associated[INITIAL_TRANSITION.baseline]);await assert.rejects(call(input));
+    }
   }
 });
 test("new feature scope or stale advanced transition branch cannot enter admission",async()=>{
@@ -344,6 +363,19 @@ test("exact trusted harness selects protected successor for reserved feature and
       [true,sha("b"),{...m,commit:{sha:sha("9")}},b],[true,sha("b"),m,{...b,protected:false}],
       [true,sha("b"),m,{...b,commit:{sha:sha("9")}}],[false,sha("b"),m,b],[false,m.commit.sha,{...m,protected:false},b]])
       await assert.rejects(run(...args));
+  }
+});
+test("embedded precheckout native association selector accepts unrelated and refuses ambiguous/malformed owner",()=>{
+  const fs=require("node:fs"),path=require("node:path");
+  for(const file of [".github/workflows/azure-deploy.yml",".github/reviewed-pipelines/azure-deploy.yml"]){
+    const text=fs.readFileSync(path.resolve(__dirname,"..",file),"utf8");
+    const body=text.split("function associatedMerge(rows,sha){",2)[1].split("\n              }",1)[0];
+    const fn=new Function("need","id","hex","transition","sameRepo","return function associatedMerge(rows,sha){"+body+"\n}")(
+      x=>{if(!x)throw Error("refused");},x=>Number.isSafeInteger(x)&&x>0,(x,n)=>typeof x==="string"&&x.length===n&&/^[0-9a-f]+$/.test(x),BRANCH,x=>x?.id===RID&&x?.full_name===REPO);
+    const i=INITIAL_TRANSITION,row=pr(i.pr,BRANCH,i.head,i.main,i.baseline);
+    assert.equal(fn([...related(),row],i.baseline).number,i.pr);
+    for(const rows of [[...related()],[row,{...row,number:200}],[row,{number:200,state:"open",merge_commit_sha:"bad"}],[{...row,state:"open"}],[{...row,base:{...row.base,ref:"main"}}]])
+      assert.throws(()=>fn(rows,i.baseline));
   }
 });
 test("both exact prospective workflows select fixed transition branch only for two early checkouts",()=>{
@@ -523,7 +555,7 @@ function terminalFixture(kind="steady",mode="current"){
       const p=pr(n,BRANCH,head,parent,merge);prs[n]=p;reviews[n]=approvals(head)[0];associated[merge]=[p];commits[head]={sha:head,tree:{sha:t}};
     }
     addInitial(commits,associated,prs,reviews);
-    commits[candidate]={sha:candidate,parents:[{sha:INITIAL_TRANSITION.candidate}]};
+    commits[candidate]={sha:candidate,parents:[{sha:INITIAL_TRANSITION.candidateParent}]};
     compares[baseline+"..."+source]={status:"ahead",base_commit:{sha:baseline},merge_base_commit:{sha:baseline},ahead_by:1,behind_by:0,
       total_commits:1,commits:[{sha:source}],files:[{filename:REQUEST,status:"added",sha:rp.blob}]};
   }
@@ -560,11 +592,20 @@ function terminalFixture(kind="steady",mode="current"){
     jobs:async n=>structuredClone(n===publisherRun?{total_count:1,jobs:[pj]}:{total_count:cj.length,jobs:cj}),commit:async s=>structuredClone(commits[s]),tree:async s=>structuredClone(trees[s]),file:async(s,p)=>structuredClone(files[s]?.[p]),
     associated:async s=>structuredClone(associated[s]),pr:async n=>structuredClone(prs[n]),reviews:async n=>structuredClone(reviews[n]),compare:async(b,h)=>structuredClone(compares[b+"..."+h])};
   const input={api,currentMain,candidate,mode,expectedRun:candidateRun,expectedAttempt:2,expectedMain:oldMain,readArchive:async()=>{archiveReads++;return structuredClone(original);}};
-  return {input,row,original,publisher,pj,cj,status,statuses,currentRule,branches,files,commits,prs,reviews,compares,deployments,deploymentStatuses,archiveReads:()=>archiveReads};
+  return {input,row,original,publisher,pj,cj,status,statuses,currentRule,branches,files,commits,prs,reviews,associated,compares,deployments,deploymentStatuses,archiveReads:()=>archiveReads};
 }
 test("exact terminal native steady current and historical, transition B/R and original receipt scope",async()=>{
   for(const kind of ["steady","transition"])for(const mode of ["current","historical"]){
     const f=terminalFixture(kind,mode),got=await verifyTerminalNative(f.input);assert.equal(got.issuer,kind);assert.equal(got.run,22);assert.equal(got.artifact,123);assert.equal(f.archiveReads(),1);
+  }
+});
+test("terminal exact historical owner tolerates native related open/merged rows only",async()=>{
+  for(const mode of ["current","historical"]){
+    let f=terminalFixture("transition",mode);for(const rows of Object.values(f.associated))rows.push(...related());
+    assert.equal((await verifyTerminalNative(f.input)).issuer,"transition");
+    for(const change of [rows=>rows.push({...rows[0],number:98}),rows=>rows.push({number:98,state:"open",merge_commit_sha:"invalid"}),rows=>{rows[0].merge_commit_sha=sha("9");}]){
+      f=terminalFixture("transition",mode);change(f.associated[f.row.baseline]);await assert.rejects(verifyTerminalNative(f.input));
+    }
   }
 });
 test("native terminal proof refuses mixed success, wrong source/attempt, incomplete terminal artifact and historical drift",async()=>{
@@ -575,7 +616,7 @@ test("native terminal proof refuses mixed success, wrong source/attempt, incompl
     f=>f.cj[5].steps[0].conclusion="failure",f=>f.branches.main.protected=false
   ]){const f=terminalFixture();change(f);await assert.rejects(verifyTerminalNative(f.input),{message:ACQUISITION_REFUSAL});}
   for(const change of [f=>f.reviews[13]=[],f=>f.commits[f.row.source].parents[0].sha=sha("f"),f=>f.row.owningInputPin=h("f"),f=>f.reviews[INITIAL_TRANSITION.pr]=[],f=>f.commits[f.row.baseline].parents[0].sha=INITIAL_TRANSITION.main,f=>f.commits[f.row.candidate].parents[0].sha=INITIAL_TRANSITION.main,
-    f=>f.commits[f.row.candidate].parents={0:{sha:INITIAL_TRANSITION.candidate},length:1},
+    f=>f.commits[f.row.candidate].parents={0:{sha:INITIAL_TRANSITION.candidateParent},length:1},
     f=>f.commits[f.row.baseline].parents={0:{sha:INITIAL_TRANSITION.baseline},length:1},
     f=>f.commits[f.row.source].parents={0:{sha:f.row.baseline},length:1},
     f=>f.commits[INITIAL_TRANSITION.baseline].parents={0:{sha:INITIAL_TRANSITION.main},length:1},

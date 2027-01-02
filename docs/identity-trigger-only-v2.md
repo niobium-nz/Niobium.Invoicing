@@ -331,6 +331,15 @@ B1 with verified native predecessor review/tree/parent, no arbitrary
 ancestor or direct-main fallback and no rule change. The trusted
 resolver binds current protected M separately from exact admitted B2;
 ordinary feature resolution still requires exact current protected main.
+The corrected source-only C2 additionally exposed GitHub's actual related
+PR association behavior: the B1 native commit endpoint returned exact
+historical #199 plus distinct open successor #201. No ordinary related
+PR is proof. The next C3 is the exact direct child of fixed reviewed C2
+(and verifies C2's original tree and sole C1 parent); the unmerged #201
+source can advance only through fresh independent review, preserving the
+actual B1 protected history. All current and historical native readers
+select the unique exact merged owner and separately verify its actual
+merged PR, review and tree; malformed or ambiguous matches refuse.
 B2 contains the one bounded canonical data-only admission file,
 independently pins the candidate workflow and main-rule quality/coverage
 parameters, and does not self-pin B. GitHub

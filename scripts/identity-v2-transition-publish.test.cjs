@@ -222,18 +222,22 @@ test("protected publisher inline checkout trust root admits only exact independe
   const run=new AsyncFunction("github","context","process",text);
   function nativeFixture(){
     const f=fixture(),repo={id:RID,full_name:REPO};
-    const B=f.r.baseline,R=f.context.sha,M=f.r.currentMain,Bhead=sha("7"),Rhead=sha("8");
+    const initial=require("./identity-v2-transition-native-source.cjs").INITIAL_TRANSITION;
+    const B=f.r.baseline,R=f.context.sha,M=initial.main,Bhead=sha("7"),Rhead=sha("8");
     const trees={B:sha("0"),R:sha("1")};
     const commits={
-      [B]:{sha:B,parents:[{sha:M}],tree:{sha:trees.B}},[R]:{sha:R,parents:[{sha:B}],tree:{sha:trees.R}},
+      [initial.baseline]:{sha:initial.baseline,parents:[{sha:M}],tree:{sha:initial.tree}},[initial.head]:{sha:initial.head,tree:{sha:initial.tree}},
+      [B]:{sha:B,parents:[{sha:initial.baseline}],tree:{sha:trees.B}},[R]:{sha:R,parents:[{sha:B}],tree:{sha:trees.R}},
       [Bhead]:{sha:Bhead,tree:{sha:trees.B}},[Rhead]:{sha:Rhead,tree:{sha:trees.R}}};
     const prs={};
-    for(const [number,merge,head] of [[12,B,Bhead],[13,R,Rhead]]){
+    for(const [number,merge,head] of [[initial.pr,initial.baseline,initial.head],[12,B,Bhead],[13,R,Rhead]]){
       prs[number]={number,state:"closed",merged:true,draft:false,merge_commit_sha:merge,
         base:{ref:BRANCH,repo},head:{sha:head,ref:"transition-source/invented-"+number,repo},user:{id:88,login:"invented-author"}};
     }
     const reviews={12:[{id:70,user:{id:965517,login:"5he11",type:"User"},state:"APPROVED",commit_id:Bhead}],
-      13:[{id:71,user:{id:965517,login:"5he11",type:"User"},state:"APPROVED",commit_id:Rhead}]};
+      13:[{id:71,user:{id:965517,login:"5he11",type:"User"},state:"APPROVED",commit_id:Rhead}],
+      [initial.pr]:[{id:initial.review,user:{id:965517,login:"5he11",type:"User"},state:"APPROVED",commit_id:initial.head}]};
+    const associated={[initial.baseline]:[prs[initial.pr]],[B]:[prs[12]],[R]:[prs[13]]};
     const branches={main:{name:"main",protected:true,commit:{sha:M}},[BRANCH]:{name:BRANCH,protected:true,commit:{sha:R}}};
     const compare={status:"ahead",base_commit:{sha:B},merge_base_commit:{sha:B},ahead_by:1,behind_by:0,
       total_commits:1,commits:[{sha:R}],files:[{filename:"config/identity-v2-transition-request.json",status:"added",sha:sha("6")}]};
@@ -244,7 +248,7 @@ test("protected publisher inline checkout trust root admits only exact independe
         case "GET /repos/{owner}/{repo}":data={...repo,default_branch:"main"};break;
         case "GET /repos/{owner}/{repo}/branches/{branch}":data=branches[args.branch];break;
         case "GET /repos/{owner}/{repo}/git/commits/{commit_sha}":data=commits[args.commit_sha];break;
-        case "GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls":data=[args.commit_sha===B?prs[12]:prs[13]];break;
+        case "GET /repos/{owner}/{repo}/commits/{commit_sha}/pulls":data=associated[args.commit_sha];break;
         case "GET /repos/{owner}/{repo}/pulls/{pull_number}":data=prs[args.pull_number];break;
         case "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews":data=reviews[args.pull_number];break;
         case "GET /repos/{owner}/{repo}/compare/{basehead}":data=compare;break;
@@ -252,11 +256,16 @@ test("protected publisher inline checkout trust root admits only exact independe
       }
       return {status:200,data:structuredClone(data),headers:{}};
     }};
-    return {f,github,commits,prs,reviews,branches,compare,Bhead,Rhead};
+    return {f,github,commits,prs,reviews,branches,compare,Bhead,Rhead,initial,B,R,associated};
   }
   let x=nativeFixture();
+  for(const rows of Object.values(x.associated))rows.push({number:77,state:"open",merge_commit_sha:sha("9")},{number:78,state:"closed",merge_commit_sha:sha("8")},{number:79,state:"open",merge_commit_sha:null});
   await run(x.github,x.f.context,{env:x.f.env});
   for(const mutate of [x=>x.commits[x.Rhead].tree.sha=sha("3"),x=>x.reviews[12].length=0,
+    x=>x.commits[x.B].parents[0].sha=x.initial.main,x=>x.commits[x.initial.baseline].tree.sha=sha("3"),
+    x=>x.reviews[x.initial.pr][0].id=1,x=>x.associated[x.initial.baseline].push({...x.prs[x.initial.pr],number:99}),
+    x=>x.associated[x.B].push({number:99,state:"open",merge_commit_sha:"bad"}),x=>x.associated[x.R][0].merge_commit_sha=sha("9"),
+    x=>x.commits[x.B].parents={0:{sha:x.initial.baseline},length:1},
     x=>x.compare.files.push({filename:"scripts/extra",status:"modified"}),x=>x.branches[BRANCH].protected=false]){
     x=nativeFixture();mutate(x);
     await assert.rejects(run(x.github,x.f.context,{env:x.f.env}),{message:"Exact independently reviewed protected publisher checkout refused."});
