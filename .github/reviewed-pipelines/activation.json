@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "base": {
-    ".github/workflows/azure-deploy.yml": "e155aabd14fd3a68798dacda47278ca6ad5573da",
+    ".github/workflows/azure-deploy.yml": "d6e0c5f35c51d0e761aa0f9df03f23ccc3b4a63a",
     "azure.yaml": "64e374741e972070a6316f68fd9d5b73b5f2148e",
     "scripts/check-coverage.py": "7c2b6a0502f26d7fd7ab9226a991000f2775cfe5",
     "scripts/test-resources.py": "fff5459d87802f90683354893415857a51b62a32",
@@ -22,7 +22,7 @@
     {
       "path": ".github/workflows/azure-deploy.yml",
       "staged": ".github/reviewed-pipelines/azure-deploy.yml",
-      "sha": "0ba32bd5aacb540d3cf6c902e8d3972063a56514"
+      "sha": "82bf2d3a0cede92ac6a96379b91f20a50d4e372a"
     },
     {
       "path": "scripts/deployment_identity.py",

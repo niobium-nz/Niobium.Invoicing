@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
 const {createHash}=require("node:crypto");
-const {verifyNativeSource,sourceContractPin,adminRuleCustody,REFUSAL,PINS,SOURCE_CHECK,MAIN_RULES,CORE_RULES,CANDIDATE_WORKFLOW}=require("./identity-v2-transition-native-source.cjs");
+const {verifyNativeSource,sourceContractPin,adminRuleCustody,INITIAL_TRANSITION,REFUSAL,PINS,SOURCE_CHECK,MAIN_RULES,CORE_RULES,CANDIDATE_WORKFLOW}=require("./identity-v2-transition-native-source.cjs");
 const {BRANCH,REQUEST}=require("./identity-v2-transition-request.cjs");
 const REPO="niobium-nz/Niobium.Invoicing",RID=1329624089,MAIN=30316505;
 const sha=x=>x.repeat(40),h=x=>x.repeat(64);
@@ -42,7 +42,7 @@ function pr(n,target,head,base,merge){
     draft:false,user:{id:88,login:"invented-author"},state:merge?"closed":"open",merged:!!merge,merge_commit_sha:merge};
 }
 function fixture(){
-  const r={schema:1,repository:REPO,repositoryId:RID,contract:"identity-trigger-only-v2",currentMain:sha("a"),baseline:sha("b"),
+  const r={schema:1,repository:REPO,repositoryId:RID,contract:"identity-trigger-only-v2",currentMain:INITIAL_TRANSITION.main,baseline:sha("b"),
     candidate:sha("c"),candidatePR:11,candidateRun:22,candidateAttempt:1,candidateWorkflowBlob:sha("d"),
     sourceContractPin:h("a"),consumerShapePin:h("b"),identityHandoffPin:h("c"),candidateInventory:h("d"),
     trustedInventory:h("e"),nativeDeployment:44,nativeDeploymentStatus:45};
@@ -51,7 +51,7 @@ function fixture(){
   const source=sha("e"),baselineHead=sha("f"),requestHead=sha("0"),sourceRuleId=50;
   const [baselineReviews,baselineReviewPin]=approvals(baselineHead),[requestReviews,requestReviewPin]=approvals(requestHead),
     [candidateReviews,candidateReviewPin]=approvals(r.candidate);
-  const baselinePR=pr(12,BRANCH,baselineHead,r.currentMain,r.baseline),
+  const baselinePR=pr(12,BRANCH,baselineHead,INITIAL_TRANSITION.baseline,r.baseline),
     requestPR=pr(13,BRANCH,requestHead,r.baseline,source),candidatePR=pr(r.candidatePR,"main",r.candidate,r.currentMain,null);
   const mainRule=rule(MAIN,true),sourceRule=rule(sourceRuleId,false);
   const mainRulePins={quality:digest("native-rule-parameters",{severity:"invented"}),coverage:digest("native-rule-parameters",{mode:"invented"})};
@@ -66,7 +66,8 @@ function fixture(){
   const observed={repository:{...repo,default_branch:"main"},main:{name:"main",protected:true,commit:{sha:r.currentMain}},
     source:{name:BRANCH,protected:true,commit:{sha:source}},mainRule,sourceRule,
     mainApplicable:applied(MAIN_RULES,MAIN),sourceApplicable:applied(CORE_RULES,sourceRuleId),
-    baselineCommit:{sha:r.baseline,parents:[{sha:r.currentMain}]},sourceCommit:{sha:source,parents:[{sha:r.baseline}]},
+    baselineCommit:{sha:r.baseline,parents:[{sha:INITIAL_TRANSITION.baseline}]},sourceCommit:{sha:source,parents:[{sha:r.baseline}]},
+    candidateCommit:{sha:r.candidate,parents:[{sha:INITIAL_TRANSITION.candidate}]},
     baselineAssociated:[baselinePR],requestAssociated:[requestPR],baselinePR,requestPR,baselineReviews,requestReviews,candidatePR,candidateReviews,
     candidateBranch:{name:candidatePR.head.ref,commit:{sha:r.candidate}},
     candidateCompare:{status:"ahead",base_commit:{sha:r.currentMain},merge_base_commit:{sha:r.currentMain},ahead_by:3,behind_by:0},
@@ -98,6 +99,10 @@ test("native current protection, all old main protections and exact source rules
 test("source PR exact protected source independent reviews and single data-only squash child",()=>{
   for(const change of [
     f=>f.observed.baselineCommit.parents.push({sha:sha("9")}),
+    f=>f.observed.baselineCommit.parents[0].sha=INITIAL_TRANSITION.main,
+    f=>f.observed.baselineCommit.parents[0].sha=sha("9"),
+    f=>f.observed.candidateCommit.parents[0].sha=INITIAL_TRANSITION.main,
+    f=>f.observed.candidateCommit.parents.push({sha:sha("9")}),
     f=>f.observed.sourceCommit.parents[0].sha=sha("9"),
     f=>f.observed.requestAssociated.push(f.observed.requestPR),
     f=>f.observed.baselinePR.head.ref="feature/invented",

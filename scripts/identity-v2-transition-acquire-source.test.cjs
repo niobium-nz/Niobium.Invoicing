@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
 const {createHash}=require("node:crypto");
-const {verifyNativeSource,sourceContractPin,REFUSAL,PINS,SOURCE_CHECK,MAIN_RULES,CORE_RULES,CANDIDATE_WORKFLOW}=require("./identity-v2-transition-native-source.cjs");
+const {verifyNativeSource,sourceContractPin,INITIAL_TRANSITION,REFUSAL,PINS,SOURCE_CHECK,MAIN_RULES,CORE_RULES,CANDIDATE_WORKFLOW}=require("./identity-v2-transition-native-source.cjs");
 const {BRANCH,REQUEST,WORKFLOW}=require("./identity-v2-transition-request.cjs");
 const REPO="niobium-nz/Niobium.Invoicing",RID=1329624089,MAIN=30316505;
 const sha=x=>x.repeat(40),h=x=>x.repeat(64);
@@ -42,7 +42,7 @@ function pr(n,target,head,base,merge){
     draft:false,user:{id:88,login:"invented-author"},state:merge?"closed":"open",merged:!!merge,merge_commit_sha:merge};
 }
 function fixture(){
-  const r={schema:1,repository:REPO,repositoryId:RID,contract:"identity-trigger-only-v2",currentMain:sha("a"),baseline:sha("b"),
+  const r={schema:1,repository:REPO,repositoryId:RID,contract:"identity-trigger-only-v2",currentMain:INITIAL_TRANSITION.main,baseline:sha("b"),
     candidate:sha("c"),candidatePR:11,candidateRun:22,candidateAttempt:1,candidateWorkflowBlob:sha("d"),
     sourceContractPin:h("a"),consumerShapePin:h("b"),identityHandoffPin:h("c"),candidateInventory:h("d"),
     trustedInventory:h("e"),nativeDeployment:44,nativeDeploymentStatus:45};
@@ -51,7 +51,7 @@ function fixture(){
   const source=sha("e"),baselineHead=sha("f"),requestHead=sha("0"),sourceRuleId=50;
   const [baselineReviews,baselineReviewPin]=approvals(baselineHead),[requestReviews,requestReviewPin]=approvals(requestHead),
     [candidateReviews,candidateReviewPin]=approvals(r.candidate);
-  const baselinePR=pr(12,BRANCH,baselineHead,r.currentMain,r.baseline),
+  const baselinePR=pr(12,BRANCH,baselineHead,INITIAL_TRANSITION.baseline,r.baseline),
     requestPR=pr(13,BRANCH,requestHead,r.baseline,source),candidatePR=pr(r.candidatePR,"main",r.candidate,r.currentMain,null);
   const mainRule=rule(MAIN,true),sourceRule=rule(sourceRuleId,false);
   const mainRulePins={quality:digest("native-rule-parameters",{severity:"invented"}),coverage:digest("native-rule-parameters",{mode:"invented"})};
@@ -66,7 +66,8 @@ function fixture(){
   const observed={repository:{...repo,default_branch:"main"},main:{name:"main",protected:true,commit:{sha:r.currentMain}},
     source:{name:BRANCH,protected:true,commit:{sha:source}},mainRule,sourceRule,
     mainApplicable:applied(MAIN_RULES,MAIN),sourceApplicable:applied(CORE_RULES,sourceRuleId),
-    baselineCommit:{sha:r.baseline,parents:[{sha:r.currentMain}]},sourceCommit:{sha:source,parents:[{sha:r.baseline}]},
+    baselineCommit:{sha:r.baseline,parents:[{sha:INITIAL_TRANSITION.baseline}]},sourceCommit:{sha:source,parents:[{sha:r.baseline}]},
+    candidateCommit:{sha:r.candidate,parents:[{sha:INITIAL_TRANSITION.candidate}]},
     baselineAssociated:[baselinePR],requestAssociated:[requestPR],baselinePR,requestPR,baselineReviews,requestReviews,candidatePR,candidateReviews,
     candidateBranch:{name:candidatePR.head.ref,commit:{sha:r.candidate}},
     candidateCompare:{status:"ahead",base_commit:{sha:r.currentMain},merge_base_commit:{sha:r.currentMain},ahead_by:3,behind_by:0},
@@ -77,6 +78,13 @@ function fixture(){
   return {expected,observed};
 }
 const {acquireSource,verifyFeatureAdmission,acquireSteadySource,verifyTerminalNative,candidateFromPublisherSignal,pipelineDigest,PIPELINE,ADMISSION,FEATURE,REFUSAL:ACQUISITION_REFUSAL}=require("./identity-v2-transition-acquire-source.cjs");
+function addInitial(commits,associated,prs,reviews){
+  const i=INITIAL_TRANSITION,p=pr(i.pr,BRANCH,i.head,i.main,i.baseline);
+  const [r]=approvals(i.head);r[0].id=i.review;
+  commits[i.baseline]={sha:i.baseline,tree:{sha:i.tree},parents:[{sha:i.main}]};
+  commits[i.head]={sha:i.head,tree:{sha:i.tree}};
+  associated[i.baseline]=[p];prs[i.pr]=p;reviews[i.pr]=r;
+}
 function makeTrees(files, trees, counter){
   const root={};
   for(const [path,pin] of Object.entries(files)){
@@ -130,7 +138,7 @@ function acquisitionFixture(){
   const commits={
     [r.baseline]:{...o.baselineCommit,tree:{sha:makeTrees({...pipelinePins,[ADMISSION]:admissionPin},trees,counter)}},
     [e.source]:{...o.sourceCommit,tree:{sha:makeTrees({...pipelinePins,[ADMISSION]:admissionPin,[REQUEST]:e.requestFilePin},trees,counter)}},
-    [r.candidate]:{sha:r.candidate,tree:{sha:makeTrees(pipelinePins,trees,counter)}}
+    [r.candidate]:{...o.candidateCommit,tree:{sha:makeTrees(pipelinePins,trees,counter)}}
   };
   commits[e.baselineHead]={sha:e.baselineHead,tree:{sha:commits[r.baseline].tree.sha}};
   commits[e.requestHead]={sha:e.requestHead,tree:{sha:commits[e.source].tree.sha}};
@@ -139,6 +147,7 @@ function acquisitionFixture(){
   const prRows={[e.baselinePR]:o.baselinePR,[e.requestPR]:o.requestPR,[r.candidatePR]:o.candidatePR,[prePR.number]:prePR};
   const reviews={[e.baselinePR]:o.baselineReviews,[e.requestPR]:o.requestReviews,[r.candidatePR]:o.candidateReviews,[prePR.number]:preReviews};
   const associated={[r.baseline]:o.baselineAssociated,[e.source]:o.requestAssociated};
+  addInitial(commits,associated,prRows,reviews);
   const rules={[MAIN]:structuredClone(o.mainRule),[e.sourceRuleId]:structuredClone(o.sourceRule)};
   for(const rule of Object.values(rules))delete rule.bypass_actors;
   const applicable={main:o.mainApplicable,[BRANCH]:o.sourceApplicable};
@@ -238,6 +247,25 @@ test("reserved exact candidate feature acquires reviewed baseline and identical 
   assert.ok(x.records.length<100);
   assert.equal(x.records.filter(x=>x.route.endsWith("/contents/{path}")).length,2);
 });
+test("one fixed actual predecessor and separate successor native review required",async()=>{
+  const i=INITIAL_TRANSITION;
+  for(const mutate of [
+    x=>x.commits[x.f.expected.request.baseline].parents[0].sha=i.main,
+    x=>x.commits[x.f.expected.request.candidate].parents[0].sha=i.main,
+    x=>x.commits[x.f.expected.request.candidate].parents.push({sha:sha("9")}),
+    x=>x.commits[x.f.expected.request.candidate].parents={0:{sha:i.candidate},length:1},
+    x=>x.commits[x.f.expected.request.baseline].parents={0:{sha:i.baseline},length:1},
+    x=>x.commits[i.baseline].parents={0:{sha:i.main},length:1},
+    x=>x.commits[i.baseline].parents[0].sha=sha("9"),
+    x=>x.commits[i.head].tree.sha=sha("9"),
+    x=>x.associated[i.baseline][0].number=198,
+    x=>x.reviews[i.pr][0].id=1,
+    x=>x.reviews[i.pr][0].state="DISMISSED"
+  ]){
+    let x=featureFixture();mutate(x);await assert.rejects(verifyFeatureAdmission(x.featureInput),{message:ACQUISITION_REFUSAL});
+    x=acquisitionFixture();mutate(x);await assert.rejects(acquireSource(x.input),{message:ACQUISITION_REFUSAL});
+  }
+});
 test("new feature scope or stale advanced transition branch cannot enter admission",async()=>{
   for(const mutate of [
     x=>x.featureInput.context.ref="refs/heads/feature/other",
@@ -294,6 +322,30 @@ test("ordinary publisher guard consumes only fixed protected local admission for
   }finally{fs.rmSync(temp,{recursive:true,force:true});}
 });
 
+test("exact trusted harness selects protected successor for reserved feature and main for ordinary feature",async()=>{
+  const fs=require("node:fs"),path=require("node:path"),AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+  for(const file of [".github/workflows/azure-deploy.yml",".github/reviewed-pipelines/azure-deploy.yml"]){
+    const text=fs.readFileSync(path.resolve(__dirname,"..",file),"utf8");
+    const block=text.split("- name: Resolve reviewed test harness",2)[1].split("\n      -",1)[0];
+    const script=block.split("script: |\n",2)[1].split("\n").map(line=>line.slice(12)).join("\n");
+    async function run(reserved,expected,main,transition){
+      const selected=[],calls=[];
+      const github={rest:{repos:{getBranch:async({branch})=>{calls.push(branch);return {data:branch==="main"?main:transition};}}}};
+      const core={setOutput:(key,value)=>selected.push([key,value])};
+      await new AsyncFunction("github","context","core",script.replace("${{ needs.publisher.outputs.main }}",expected))(
+        github,{repo:{owner:"niobium-nz",repo:"Niobium.Invoicing"},ref:reserved?"refs/heads/"+FEATURE:"refs/heads/feature/ordinary"},core);
+      return {selected,calls};
+    }
+    const m={name:"main",protected:true,commit:{sha:INITIAL_TRANSITION.main}},
+      b={name:BRANCH,protected:true,commit:{sha:sha("b")}};
+    assert.deepEqual(await run(true,sha("b"),m,b),{selected:[["sha",sha("b")]],calls:["main",BRANCH]});
+    assert.deepEqual(await run(false,m.commit.sha,m,b),{selected:[["sha",m.commit.sha]],calls:["main"]});
+    for(const args of [[true,m.commit.sha,m,b],[true,INITIAL_TRANSITION.baseline,m,{...b,commit:{sha:INITIAL_TRANSITION.baseline}}],
+      [true,sha("b"),{...m,commit:{sha:sha("9")}},b],[true,sha("b"),m,{...b,protected:false}],
+      [true,sha("b"),m,{...b,commit:{sha:sha("9")}}],[false,sha("b"),m,b],[false,m.commit.sha,{...m,protected:false},b]])
+      await assert.rejects(run(...args));
+  }
+});
 test("both exact prospective workflows select fixed transition branch only for two early checkouts",()=>{
   const fs=require("node:fs"),path=require("node:path");
   const root=path.resolve(__dirname,"..");
@@ -446,7 +498,7 @@ test("ordinary source rejects immutable pipeline, branch, status rule and publis
 
 
 function terminalFixture(kind="steady",mode="current"){
-  const oldMain=sha("a"),currentMain=mode==="current"?oldMain:sha("9"),candidate=sha("c"),baseline=kind==="steady"?oldMain:sha("b"),
+  const oldMain=kind==="transition"?INITIAL_TRANSITION.main:sha("a"),currentMain=mode==="current"?oldMain:sha("9"),candidate=sha("c"),baseline=kind==="steady"?oldMain:sha("b"),
     source=kind==="steady"?oldMain:sha("d"),branch=kind==="steady"?"main":BRANCH,feature=kind==="steady"?"feature/ordinary-reviewed":FEATURE;
   const publisherRun=77,candidateRun=22,publisherJob=88,statusId=99;
   const path=kind==="steady"?STEADY_WORKFLOW:WORKFLOW;
@@ -466,10 +518,12 @@ function terminalFixture(kind="steady",mode="current"){
       nativeDeployment:row.deployment,nativeDeploymentStatus:row.deploymentStatus};
     const [request,rp]=file(REQUEST,Buffer.from(canon(envelope(r))+"\n"));row.owningInputPin=rp.sha256;files[source][REQUEST]=request;
     const bt=makeTrees({[path]:wfp},trees,count),rt=makeTrees({[path]:wfp,[REQUEST]:rp},trees,count);
-    commits[baseline]={sha:baseline,parents:[{sha:oldMain}],tree:{sha:bt}};commits[source]={sha:source,parents:[{sha:baseline}],tree:{sha:rt}};
-    for(const [n,merge,head,parent,t] of [[12,baseline,sha("6"),oldMain,bt],[13,source,sha("7"),baseline,rt]]){
+    commits[baseline]={sha:baseline,parents:[{sha:INITIAL_TRANSITION.baseline}],tree:{sha:bt}};commits[source]={sha:source,parents:[{sha:baseline}],tree:{sha:rt}};
+    for(const [n,merge,head,parent,t] of [[12,baseline,sha("6"),INITIAL_TRANSITION.baseline,bt],[13,source,sha("7"),baseline,rt]]){
       const p=pr(n,BRANCH,head,parent,merge);prs[n]=p;reviews[n]=approvals(head)[0];associated[merge]=[p];commits[head]={sha:head,tree:{sha:t}};
     }
+    addInitial(commits,associated,prs,reviews);
+    commits[candidate]={sha:candidate,parents:[{sha:INITIAL_TRANSITION.candidate}]};
     compares[baseline+"..."+source]={status:"ahead",base_commit:{sha:baseline},merge_base_commit:{sha:baseline},ahead_by:1,behind_by:0,
       total_commits:1,commits:[{sha:source}],files:[{filename:REQUEST,status:"added",sha:rp.blob}]};
   }
@@ -520,7 +574,11 @@ test("native terminal proof refuses mixed success, wrong source/attempt, incompl
     f=>f.row.publisherJob++,f=>f.row.workflowBlob=sha("f"),f=>f.row.run++,f=>f.row.issuerSourcePin=h("f"),
     f=>f.cj[5].steps[0].conclusion="failure",f=>f.branches.main.protected=false
   ]){const f=terminalFixture();change(f);await assert.rejects(verifyTerminalNative(f.input),{message:ACQUISITION_REFUSAL});}
-  for(const change of [f=>f.reviews[13]=[],f=>f.commits[f.row.source].parents[0].sha=sha("f"),f=>f.row.owningInputPin=h("f"),
+  for(const change of [f=>f.reviews[13]=[],f=>f.commits[f.row.source].parents[0].sha=sha("f"),f=>f.row.owningInputPin=h("f"),f=>f.reviews[INITIAL_TRANSITION.pr]=[],f=>f.commits[f.row.baseline].parents[0].sha=INITIAL_TRANSITION.main,f=>f.commits[f.row.candidate].parents[0].sha=INITIAL_TRANSITION.main,
+    f=>f.commits[f.row.candidate].parents={0:{sha:INITIAL_TRANSITION.candidate},length:1},
+    f=>f.commits[f.row.baseline].parents={0:{sha:INITIAL_TRANSITION.baseline},length:1},
+    f=>f.commits[f.row.source].parents={0:{sha:f.row.baseline},length:1},
+    f=>f.commits[INITIAL_TRANSITION.baseline].parents={0:{sha:INITIAL_TRANSITION.main},length:1},
     f=>f.compares[f.row.main+"..."+f.input.currentMain].merge_base_commit.sha=sha("f")]){
     const f=terminalFixture("transition","historical");change(f);await assert.rejects(verifyTerminalNative(f.input),{message:ACQUISITION_REFUSAL});
   }
